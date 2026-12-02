@@ -197,12 +197,13 @@ export default function ChangelogPage() {
 
   return (
     <>
-    <PhoneBar back={{ to: "/more", label: t("我的", "Me") }} title={t("更新日志", "Changelog")} />
+    <PhoneBar back={{ to: "/more", label: t("我的", "More") }} title={t("更新日志", "Changelog")} />
     <ReadingLayout aside={aside}>
       <header className="pb-6">
         <h1 data-page-title="" className="text-ui-heading-lg font-semibold leading-[1.3] text-ink">{t("更新日志", "Changelog")}</h1>
         <p className="mt-1.5 text-ui-label text-ink-3">{t("新功能、调整、下线，都写在这里。", "New features, improvements and retirements.")}</p>
       </header>
+      {groups.size === 0 && <p className="text-ui-label text-ink-3">{t("暂时没有更新记录。", "No updates available yet.")}</p>}
       {/* Another type: its releases fade in where the last list was. */}
       <div key={kind ?? "all"} className={`space-y-4 ${filtered ? "anim-fade-in" : ""}`}>
         {[...groups.entries()].map(([date, releases]) => {

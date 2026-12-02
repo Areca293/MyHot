@@ -8,7 +8,7 @@ import { ITEM_COPY, withSubject } from '@aihot/site';
 import type { OgCard } from '../media/og.ts';
 import type { Poster } from '../media/poster.ts';
 import { sql } from '../db.ts';
-import { inEnglish } from './english.ts';
+import { articleCopy, inReaderEnglish, sourceName } from './english.ts';
 import { itemUrl } from './links.ts';
 import { hasItemPage, publicSourceName } from './rules.ts';
 
@@ -25,10 +25,10 @@ export async function loadItemShare(id: string, lang: Locale = 'zh') {
     score: summaryOnly || row.score === null ? null : Math.round(Number(row.score)), timelineAt: row.timeline_at.toISOString(),
     source: { name: publicSourceName(row.source_name) } };
   if (lang === 'zh') return share;
-  // Title and summary together, as on the page; the source by its English name.
-  return inEnglish(share, (s, c) => {
-    const [title, summary] = c.all([['headline', s.title], ['text', s.summary]], s.id);
-    return { ...s, title, summary, source: { name: c.one('name', s.source.name) } };
+  return inReaderEnglish<typeof share | null>(share, (s, c) => {
+    if (!s || !c.original(s.id)) return null;
+    const { title, summary } = articleCopy(c, s.id, s.title, s.summary);
+    return { ...s, title, summary, source: { name: sourceName(c, s.source.name) } };
   });
 }
 

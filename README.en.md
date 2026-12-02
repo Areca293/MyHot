@@ -128,6 +128,12 @@ For machines without Node, servers in mainland China, domains and HTTPS, or runn
 
 Once the site is up, `/agent` lets you copy how to connect over MCP, RSS or the API; agents that can only read web pages start from `/api/v1/agent`; the API description is at `/openapi-v1.json`.
 
+## MyHOT reader editions
+
+The site opens in English at `/` and uses `/en` for shareable English links. Open `/zh` for the Chinese homepage. Existing unprefixed article and feature links open the Chinese edition. Choose **More → Language** on desktop or in the mobile tab bar to switch editions.
+
+The English edition reads English originals. It can use the original title before editorial translations are ready, and summaries or other prose may be temporarily unavailable. Both editions use the same local saved items. The existing `/feed.xml` subscription stays Chinese, and `/en/feed.xml` is the English subscription. Reader API endpoints support `lang=en`. Selected sync keeps its existing behavior.
+
 ## Make it your field
 
 The easiest way: open your coding agent (Claude Code or Codex both work), give it this repository, and say:

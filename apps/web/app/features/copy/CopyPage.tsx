@@ -3,7 +3,7 @@ import type { CopyDocument, RenderedCopy } from "../../lib/markdown";
 import { ArticleLayout, RailSection } from "../../components/ui/Page";
 import { PhoneBar } from "../../components/shell/PhoneBar";
 import { Link } from "../../lib/link";
-import { useT, zh } from "../../lib/i18n";
+import { useT } from "../../lib/i18n";
 import { jumpTo } from "../../lib/motion";
 
 /**
@@ -13,8 +13,8 @@ import { jumpTo } from "../../lib/motion";
  */
 export function CopyPage({ doc, rendered, eyebrow, footer }: { doc: CopyDocument; rendered: RenderedCopy; eyebrow?: ReactNode; footer?: ReactNode }) {
   const t = useT();
-  // Keys of the document's own meta table, shown as the document writes them: its pages have no English edition.
-  const facts = [zh("版本"), zh("生效日期"), zh("运营主体"), zh("联系方式"), zh("备案号")].filter((k) => doc.meta[k]);
+  const keys = t(["版本", "生效日期", "运营主体", "联系方式", "备案号"], ["Version", "Effective date", "Operator", "Contact", "Registration"]);
+  const facts = keys.filter((k) => doc.meta[k]);
   const info = facts.length > 0 && (
     <RailSection title={t("文档信息", "Document info")}>
       <dl className="space-y-2 text-ui-caption-lg">
@@ -44,7 +44,7 @@ export function CopyPage({ doc, rendered, eyebrow, footer }: { doc: CopyDocument
   );
   return (
     <>
-    <PhoneBar back={{ to: "/more", label: t("我的", "Me") }} title={doc.title} />
+    <PhoneBar back={{ to: "/more", label: t("我的", "More") }} title={doc.title} />
     <ArticleLayout
       left={info}
       right={

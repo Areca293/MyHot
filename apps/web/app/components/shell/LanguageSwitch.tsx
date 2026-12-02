@@ -1,13 +1,13 @@
 import { useLocation } from "react-router";
 import { SITE } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
-import { counterpart, useLocale, useT, zh, type Locale } from "../../lib/i18n";
+import { counterpart, L, useLocale, useT, type Locale, type Phrase } from "../../lib/i18n";
+import { useHydrated } from "../../lib/hydration";
 import { dismissEnglishHint } from "./EnglishHint";
 
-/** Each language named in itself. */
-const OPTIONS: Array<{ key: Locale; label: string; lang: string }> = [
-  { key: "zh", label: zh("中文"), lang: SITE.locale },
-  { key: "en", label: "English", lang: "en" },
+const OPTIONS: Array<{ key: Locale; label: Phrase; lang: string }> = [
+  { key: "zh", label: L("中文", "Chinese"), lang: SITE.locale },
+  { key: "en", label: L("English", "English"), lang: "en" },
 ];
 
 /**
@@ -16,17 +16,21 @@ const OPTIONS: Array<{ key: Locale; label: string; lang: string }> = [
  * page with no English edition leads to the English home. Plain links: the whole page changes language at once.
  * Choosing 中文 also says no to the English hint (EnglishHint) in this browser.
  */
-export function LanguageSwitch({ className = "", compact = false, page }: { className?: string; compact?: boolean; page?: string }) {
+export function LanguageSwitch({ className = "", compact = false }: { className?: string; compact?: boolean }) {
   const t = useT();
   const locale = useLocale();
-  const { pathname, search, hash } = useLocation();
+  const { pathname, search } = useLocation();
+  const hydrated = useHydrated();
+  // Fragments stay in the browser, including on the initial server-rendered page.
+  const hash = hydrated ? window.location.hash : "";
   if (!ENGLISH) return null;
   const index = OPTIONS.findIndex((o) => o.key === locale);
-  const href = (to: Locale) => {
-    // A shared, queryless page supplies its canonical path for the rendered links.
-    if (page) return counterpart(page, to) ?? "/en";
+  const href = (to: Locale, fragment = hash) => {
     const path = counterpart(pathname, to);
-    return path ? `${path}${search}${hash}` : "/en";
+    const params = new URLSearchParams(search);
+    for (const key of [...params.keys()]) if (key.startsWith("utm_")) params.delete(key);
+    const query = params.toString();
+    return path ? `${path}${query ? `?${query}` : ""}${fragment}` : "/en";
   };
   return (
     <nav aria-label={t("语言", "Language")} className={`relative grid ${compact ? "h-7" : "h-[34px]"} grid-cols-2 rounded-full border border-line bg-bg-sunk p-[3px] ${className}`}>
@@ -39,17 +43,18 @@ export function LanguageSwitch({ className = "", compact = false, page }: { clas
         <a
           key={o.key}
           href={href(o.key)}
-          lang={o.lang}
+          lang={o.key === "en" || locale === "en" ? "en" : SITE.locale}
           hrefLang={o.lang}
           onClick={(e) => {
             // Choosing 中文 also says no to the English hint. The language already shown stays put: no reload.
             if (o.key === "zh") dismissEnglishHint();
             if (o.key === locale) e.preventDefault();
+            else e.currentTarget.href = href(o.key, window.location.hash);
           }}
           aria-current={o.key === locale ? "page" : undefined}
           className={`relative z-10 flex items-center justify-center rounded-full ${compact ? "text-ui-caption" : "text-ui-label"} transition-colors touch:before:absolute touch:before:inset-x-0 touch:before:top-1/2 touch:before:h-11 touch:before:-translate-y-1/2 touch:before:content-[''] ${o.key === locale ? "text-ink" : "text-ink-4 hover:text-ink-2"}`}
         >
-          {o.label}
+          {t(o.label)}
         </a>
       ))}
     </nav>

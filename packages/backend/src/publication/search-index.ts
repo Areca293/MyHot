@@ -7,6 +7,7 @@ import { ENGLISH } from "@aihot/contracts/english";
 import { CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import type { TimelineFilters } from "@aihot/contracts/site";
 import { sql, type Db } from "../db.ts";
+import { englishOriginals } from "./english-original.ts";
 
 const EMPTY_BUF = Buffer.alloc(0);
 let fullXorMaxPubs = 5_000;
@@ -1021,12 +1022,17 @@ export async function searchPoolIds(
     offset: number;
     limit: number;
     cap: number;
+    englishOnly?: boolean;
   },
 ): Promise<{ ids: string[]; total: number }> {
   const c = await syncCorpus(db);
   const compiled = compileTerms(c, opts.terms);
   const nowMs = opts.now.getTime();
-  const candidates = candidatePubs(c, compiled, opts.entityTag);
+  let candidates = candidatePubs(c, compiled, opts.entityTag);
+  if (opts.englishOnly) {
+    const originals = await englishOriginals(candidates.map((p) => p.id), db);
+    candidates = candidates.filter((p) => originals.has(p.id));
+  }
 
   if (opts.tab === "time") {
     candidates.sort((a, b) =>
@@ -1159,6 +1165,7 @@ export async function searchV1Ids(
     nowMs: number;
     after: { a: number; i: string } | null;
     limit: number;
+    englishOnly?: boolean;
   },
 ): Promise<string[]> {
   const c = await syncCorpus(db);
@@ -1208,5 +1215,8 @@ export async function searchV1Ids(
   candidates.sort((a, b) =>
     b.sortMs !== a.sortMs ? b.sortMs - a.sortMs : (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
-  return candidates.slice(0, opts.limit).map((x) => x.id);
+  const ids = candidates.map((candidate) => candidate.id);
+  if (!opts.englishOnly) return ids.slice(0, opts.limit);
+  const originals = await englishOriginals(ids, db);
+  return ids.filter((id) => originals.has(id)).slice(0, opts.limit);
 }

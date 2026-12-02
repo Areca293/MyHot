@@ -73,7 +73,7 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
   });
 }
 
-const BACK = { to: "/more", label: L("我的", "Me") };
+const BACK = { to: "/more", label: L("我的", "More") };
 
 /** Phones: a row per topic in a grouped list; wider screens: a card per topic. */
 function TopicCard({ topic }: { topic: TopicSummary }) {

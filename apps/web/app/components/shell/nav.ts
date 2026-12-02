@@ -140,7 +140,7 @@ const ENGINE_TABS: Tab[] = [
   { key: "featured", to: "/", label: L("精选", "Top Picks"), icon: IconBolt },
   { key: "hot", to: "/hot", label: L("热点", "Trending"), icon: IconFlame },
   { key: "daily", to: "/daily", label: L("日报", "Daily"), icon: IconDoc, covers: ["/weekly", "/monthly"] },
-  { key: "me", to: "/more", label: L("我的", "Me"), icon: IconUser, changelog: true },
+  { key: "me", to: "/more", label: L("我的", "More"), icon: IconUser, changelog: true },
 ];
 
 /** The tab bar: the engine's, the modules' before 我的. */

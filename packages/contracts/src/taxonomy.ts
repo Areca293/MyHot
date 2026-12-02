@@ -4,6 +4,7 @@
 import { CATEGORIES, TAG_DISPLAY } from "@aihot/industry/taxonomy";
 import { CATEGORY_EN, TAG_EN, TOPIC_EN } from "@aihot/industry/english";
 import { PUBLIC_CATEGORIES } from "@aihot/site";
+import { needsEnglish } from "./english.ts";
 
 type Category = (typeof CATEGORIES)[number];
 
@@ -75,7 +76,8 @@ export function channelLabel(key: ChannelKey, lang: Lang): string {
 /** displayTag in the reader's language. */
 export function displayTagIn(tag: string, lang: Lang): string | null {
   const shown = displayTag(tag);
-  return shown === null || lang === "zh" ? shown : (TAG_EN[shown] ?? TAG_EN[tag] ?? shown);
+  if (shown === null || lang === "zh") return shown;
+  return TAG_EN[shown] ?? TAG_EN[tag] ?? (needsEnglish(shown) ? null : shown);
 }
 
 export function feedCategoryLabelIn(key: PublicApiCategoryKey, lang: Lang): string {
@@ -94,10 +96,10 @@ export function sectionLabelIn(label: string, lang: Lang, key?: string): string 
 
 /** A topic's name (topics.json) in the reader's language; `name` is its Chinese name. */
 export function topicName(slug: string, name: string, lang: Lang): string {
-  return lang === "en" ? TOPIC_EN[slug]?.name ?? name : name;
+  return lang === "en" ? TOPIC_EN[slug]?.name ?? (needsEnglish(name) ? "AI topic" : name) : name;
 }
 
 /** A topic's one-line definition in the reader's language; `definition` is the Chinese one. */
 export function topicDefinition(slug: string, definition: string, lang: Lang): string {
-  return lang === "en" ? TOPIC_EN[slug]?.definition ?? definition : definition;
+  return lang === "en" ? TOPIC_EN[slug]?.definition ?? (needsEnglish(definition) ? "" : definition) : definition;
 }

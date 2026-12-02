@@ -375,7 +375,7 @@ export function agentGuide(lang: Locale = "zh"): string {
       + `。下面的地址都是匿名只读的 GET，不需要 API Key；返回整理好的中文 Markdown，末尾的「回答提示」说明怎么讲给用户。这份说明由 ${SITE.name} 维护，新能力会先加在这里，以它为准。`,
       `${SITE.name} (${siteUrl("/en")}) is a ${SITE.subject} news site: editors' Top Picks, all public news, trending stories and the Daily, Weekly and Monthly.`
       + ` Every address below is an anonymous, read-only GET with no API key, answering in Markdown; the “How to answer” section at its end says how to present it.`
-      + ` With lang=en, titles, summaries and digests come in English once translated (the few not yet translated stay in Chinese), links open the English pages, and every address an answer offers asks in English too.`
+      + ` With lang=en, the results use English originals and page links open in English. When English summary or digest copy is unavailable, the answer can omit it.`
       + ` ${SITE.name} maintains this guide and adds new abilities here first.`,
     ),
     "",

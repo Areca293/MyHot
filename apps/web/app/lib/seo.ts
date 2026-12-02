@@ -6,7 +6,7 @@ import { STORY_INDEX_MIN_SOURCES, type StoryDetail, type TimelineFilters } from 
 import { REPORT_NAMES, REPORT_NAMES_EN, reportDateLabel, reportDateLabelEn, type ReportDetail } from "@aihot/contracts/reports";
 import { isCategoryKey, isChannelKey, sectionLabelIn, topicName } from "@aihot/contracts/taxonomy";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
-import { ENGLISH, WAITING_ENGLISH_SECONDS, needsEnglish } from "@aihot/contracts/english";
+import { DEFAULT_READER_LANGUAGE, ENGLISH, WAITING_ENGLISH_SECONDS, needsEnglish } from "@aihot/contracts/english";
 import { feedPath, hasEnglish, localizePath, ogPath, translator, type Locale, type Text } from "./i18n.ts";
 
 /**
@@ -143,13 +143,13 @@ export function pageMeta(input: PageMetaInput): MetaDescriptor[] {
   const noindex = input.noindex || waitingForTitle(input.locale, input.title);
   if (noindex) tags.push({ name: "robots", content: input.nofollow ? "noindex, nofollow" : "noindex, follow" });
   else {
-    // A page in both languages names both, the Chinese as the default, so search engines show readers their own.
+    // Name both editions and the site’s default for search engines.
     if (ENGLISH && hasEnglish(input.path.split(/[?#]/)[0]!)) {
       const zh = address(input.path, "zh");
       tags.push(
         { tagName: "link", rel: "alternate", hrefLang: SITE.locale, href: zh },
         { tagName: "link", rel: "alternate", hrefLang: "en", href: address(input.path, "en") },
-        { tagName: "link", rel: "alternate", hrefLang: "x-default", href: zh },
+        { tagName: "link", rel: "alternate", hrefLang: "x-default", href: address(input.path, DEFAULT_READER_LANGUAGE) },
       );
     }
     // Search results and Discover may show an indexable page's picture large, as they do for news sites.

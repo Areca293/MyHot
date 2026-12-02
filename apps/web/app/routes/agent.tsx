@@ -18,7 +18,7 @@ import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
 import { useNavigate } from "../lib/link";
 import { scrollBehavior, useSwapped } from "../lib/motion";
-import { L, localeOf, localizePath, shownIn, translator, useLocale, useT, type Locale, type Text } from "../lib/i18n";
+import { L, localeOf, localizePath, shownIn, translator, useLocale, useT, zh, type Locale, type Text } from "../lib/i18n";
 
 export const handle: Screen = { tab: "me", name: L("Agent 接入", "For Agents") };
 
@@ -50,7 +50,7 @@ const anchorHref = (id: string) => `${hrefOf(ANCHORS.get(id)!)}#${id}`;
 
 /** Machine-readable entry points, with what each one is for. */
 const RESOURCES: Array<[label: Text, href: Text, note: Text]> = [
-  ["llms.txt", "/llms.txt", L("给大模型读的站点说明", "The site explained for LLMs")],
+  ["llms.txt", "/llms.txt", zh("给大模型读的站点说明")],
   [L("Agent 使用说明", "Agent guide"), L("/api/v1/agent", "/api/v1/agent?lang=en"), L(`Agent 读了就能查${GUIDE_CLIENTS ? `，${GUIDE_CLIENTS.zh} 用的也是它` : ""}`, `Agents read it and can start querying${GUIDE_CLIENTS ? `; it also powers ${GUIDE_CLIENTS.en}` : ""}`)],
   ["OpenAPI 3.1", "/openapi-v1.json", L(`REST API 的完整定义 · ${V}`, `The full REST API definition · ${V}`)],
   ...AGENT_PARTS.flatMap((p) => p.resources ?? []),
@@ -235,7 +235,7 @@ export default function AgentPage() {
 
   return (
     <>
-    <PhoneBar back={{ to: "/more", label: L("我的", "Me") }} title={t("Agent 接入", "For Agents")} />
+    <PhoneBar back={{ to: "/more", label: L("我的", "More") }} title={t("Agent 接入", "For Agents")} />
     <ReadingLayout aside={aside}>
       <header className="lg:pt-5">
         <Kicker>{t("AGENT 接入", "For Agents")}</Kicker>

@@ -12,13 +12,15 @@ import { feedCategoryLabelIn, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, typ
 import { EDITION_WHEN, REPORTS, SITE, subjectAfter } from "@aihot/site";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
-import { escapeXml } from "../lib/text.ts";
+import { escapeXml, stripTags } from "../lib/text.ts";
+import { localizePath } from "@aihot/contracts/reader-pages";
 import { proxyBodyImages } from "../media/imgproxy.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { feedIssues, type FeedIssue } from "./reports.ts";
 import { textToHtml } from "../content/sanitize.ts";
 import { isChineseText } from "../lib/text.ts";
 import * as english from "./english.ts";
+import { englishOriginalCondition } from "./english-original.ts";
 import { quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
 import { PUBLIC_ITEM_COLUMNS, publicCategoryCondition, exportTranslation, xView, type ItemRow } from "./items.ts";
 import { publicSourceName } from "./rules.ts";
@@ -87,7 +89,7 @@ const FEEDS = {
 export function feedMeta(id: ItemFeedKind | ReportKind, lang: FeedLanguage = "zh") {
   const meta = FEEDS[id];
   return {
-    path: inLanguage(meta.path, lang), homePath: inLanguage(meta.homePath, lang),
+    path: inLanguage(meta.path, lang), homePath: localizePath(meta.homePath, lang),
     title: meta.title[lang], description: meta.description[lang],
     pollHintMinutes: meta.pollHintMinutes,
   };
@@ -114,7 +116,7 @@ function channel(meta: { title: string; description: string; homePath: string; s
     <language>${lang === "en" ? "en" : "zh-CN"}</language>
     <atom:link href="${escapeXml(siteUrl(meta.selfPath))}" rel="self" type="application/rss+xml" />
     <ttl>${meta.ttl}</ttl>
-    <generator>${escapeXml(`${SITE.name} (${siteUrl("/agent")})`)}</generator>
+    <generator>${escapeXml(`${SITE.name} (${siteUrl("/agent", lang)})`)}</generator>
 ${items.join("\n")}
   </channel>
 </rss>
@@ -162,7 +164,7 @@ function fullContent(r: FeedRow, aihot: string, lang: FeedLanguage): string | nu
   }
   if (!html) return null;
   // In English, a body written in Chinese is not carried: judged by its words, as a declared language can be wrong.
-  if (en && isChineseText(html.replace(/<[^>]+>/g, " "))) return null;
+  if (en && needsEnglish(stripTags(html))) return null;
   const credit = en
     ? `<p>— Collected by ${escapeXml(SITE.name)}; the full page and more ${escapeXml(SITE.subject)} news at <a href="${aihot}">${aihot}</a></p>`
     : `<p>—— 本文由 ${escapeXml(SITE.name)} 聚合整理，完整版与${escapeXml(subjectAfter("更多", "动态"))}见 <a href="${aihot}">${aihot}</a></p>`;
@@ -191,9 +193,10 @@ function itemXml(r: FeedRow, includeContent: boolean, lang: FeedLanguage): strin
 }
 
 /** An English feed's articles as the English pages show them: the title and summary together, the source's name. */
-const feedRows: english.Overlay<FeedRow[]> = (rows, c) => rows.map((r) => {
-  const [title, summary] = c.all([["headline", r.title], ["text", r.summary]]);
-  return { ...r, title, summary, source_name: c.one("name", r.source_name) };
+const feedRows: english.Overlay<FeedRow[]> = (rows, c) => rows.flatMap((r) => {
+  if (!c.original(r.id)) return [];
+  const { title, summary } = english.articleCopy(c, r.id, r.title, r.summary);
+  return [{ ...r, title, summary, source_name: english.sourceName(c, r.source_name) }];
 });
 
 export type ItemFeedKind = "selected" | "selected-full" | "all";
@@ -210,7 +213,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
         ${category ? sql`AND coalesce(p.published_at, p.discovered_at) >= ${new Date(now.getTime() - 7 * 86400_000)}` : sql``}`;
   const rows = await sql<FeedRow[]>`
     WITH page AS MATERIALIZED (
-      SELECT p.article_id FROM publications p WHERE ${scope}
+      SELECT p.article_id FROM publications p WHERE ${scope} ${lang === "en" ? englishOriginalCondition() : sql``}
       ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC LIMIT ${ITEMS_KEPT}
     )
     SELECT ${PUBLIC_ITEM_COLUMNS}
@@ -223,8 +226,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
       LEFT JOIN quote_translations qt ON p.channel = 'x' AND qt.tweet_id = ${quotedTweetIdSql()}` : sql``}
     ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC`;
   const named = rows.map((r) => ({ ...r, source_name: publicSourceName(r.source_name) }));
-  // In English, an article whose title or summary is not yet is left out.
-  const shown = lang === "en" ? (await english.inEnglish(named, feedRows)).filter((r) => !needsEnglish(r.title) && !needsEnglish(r.summary)) : named;
+  const shown = lang === "en" ? await english.inReaderEnglish(named, feedRows) : named;
   const m = feedMeta(kind, lang);
   let meta = { title: m.title, description: m.description, homePath: m.homePath, selfPath: m.path, ttl: m.pollHintMinutes };
   if (category) {
@@ -243,7 +245,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
         description: includeContent
           ? `${SITE.name}「${label}」分类精选：允许转载的来源直接附上全文，其余提供摘要与阅读链接。`
           : `${SITE.name}「${label}」分类精选摘要，方便只订阅自己关心的方向。`,
-        homePath: "/", selfPath, ttl: m.pollHintMinutes,
+        homePath: localizePath("/", "zh"), selfPath, ttl: m.pollHintMinutes,
       };
   }
   const items = shown.map((r) => itemXml(r, includeContent, lang));
@@ -274,14 +276,7 @@ export async function reportFeed(kind: ReportKind, lang: FeedLanguage = "zh"): P
   const meta = { title: m.title, description: m.description, homePath: m.homePath, selfPath: m.path, ttl: m.pollHintMinutes };
   let issues = await feedIssues(kind, ISSUES_KEPT[kind]);
   if (lang === "en") {
-    // An issue enters once its headline and lead are in English; an entry or section still in Chinese waits.
-    issues = (await english.inEnglish(issues, english.feedIssues(kind)))
-      .filter((r) => !needsEnglish(r.headline) && !needsEnglish(r.leadParagraph))
-      .map((r) => ({
-        ...r,
-        sections: r.sections.filter((s) => !needsEnglish(s.label))
-          .map((s) => ({ ...s, items: s.items.filter((i) => !needsEnglish(i.title)) })).filter((s) => s.items.length > 0),
-      }));
+    issues = (await english.inReaderEnglish(issues, english.feedIssues(kind))).filter((r) => r.sections.length > 0);
   }
   return channel(meta, issues.map((r) => issueXml(kind, r, lang)), lang);
 }

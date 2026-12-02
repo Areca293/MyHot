@@ -75,7 +75,7 @@ const TIPS: Phrase[] = [
   L("你看到了什么，原本想做什么", "What you saw, and what you were trying to do"),
   L("有截图更好，记得先遮盖敏感信息", "A screenshot helps; cover anything sensitive first"),
 ];
-const BACK = { to: "/more", label: L("我的", "Me") };
+const BACK = { to: "/more", label: L("我的", "More") };
 
 /**
  * A refusal in the reader's language. The server explains its refusals in Chinese only: an English page says what
@@ -399,14 +399,10 @@ export default function FeedbackPage() {
                 </Link>
                 处理。
               </>,
-              // The privacy notice has no English edition: the link goes to the Chinese page.
               <>
                 Please don't include passwords, API keys, ID documents or sensitive details unrelated to the problem. By sending, you understand that your
                 feedback, optional email, page details and screenshot are handled as described in the{" "}
-                <a href="/privacy" className="text-accent hover:underline">
-                  privacy notice
-                </a>{" "}
-                (in Chinese).
+                <Link viewTransition to="/privacy" className="text-accent hover:underline">privacy notice</Link>.
               </>,
             )}
           </p>

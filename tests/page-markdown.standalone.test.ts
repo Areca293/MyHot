@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Fastify from "fastify";
 import { sendPageMarkdown } from "../apps/api/src/http/respond.ts";
-import { ENGLISH } from "@aihot/contracts/english";
+import { DEFAULT_READER_LANGUAGE, ENGLISH } from "@aihot/contracts/english";
 import { SITE } from "@aihot/site";
 import { pageMeta, siteUrl } from "../apps/web/app/lib/seo.ts";
 
@@ -46,7 +46,7 @@ test("a published page names its own address and language", () => {
   assert.equal(find("property", "og:url")?.content, url);
   assert.equal(find("property", "og:locale")?.content, ENGLISH ? "en_US" : SITE.locale.replace("-", "_"));
   // A page without an English edition keeps its one address.
-  assert.equal((pageMeta({ locale: "en", path: "/privacy" }).find((tag) => (tag as Record<string, unknown>).rel === "canonical") as Record<string, string>).href, `${siteUrl()}/privacy`);
+  assert.equal((pageMeta({ locale: "en", path: "/unpublished-policy" }).find((tag) => (tag as Record<string, unknown>).rel === "canonical") as Record<string, string>).href, `${siteUrl()}/unpublished-policy`);
 });
 
 test("a page in both languages names both for search engines; an English page still in Chinese stays out of search", () => {
@@ -57,9 +57,9 @@ test("a page in both languages names both for search engines; an English page st
     assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/hot" })), [], "a site without an English edition names no other language");
     return;
   }
-  const both = [`${SITE.locale} ${siteUrl()}/hot`, `en ${siteUrl()}/en/hot`, `x-default ${siteUrl()}/hot`];
+  const both = [`${SITE.locale} ${siteUrl()}/hot`, `en ${siteUrl()}/en/hot`, `x-default ${siteUrl()}${DEFAULT_READER_LANGUAGE === "en" ? "/en/hot" : "/hot"}`];
   for (const locale of ["zh", "en"] as const) assert.deepEqual(alternates(pageMeta({ locale, path: "/hot", title: "Trending" })), both, locale);
-  assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/privacy" })), [], "a page with no English edition names none");
+  assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/unpublished-policy" })), [], "a page with no English edition names none");
   assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/hot", noindex: true })), [], "a page out of search names none");
   const untranslated = pageMeta({ locale: "en", path: "/items/abc", title: "还没翻译的标题" });
   assert.match(robots(untranslated) ?? "", /^noindex/, "its words are not translated yet");

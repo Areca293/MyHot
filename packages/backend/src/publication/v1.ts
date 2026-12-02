@@ -6,6 +6,7 @@ import { newShortId } from "../lib/ids.ts";
 import { publicCategoryCondition, API_ITEM_COLUMNS, API_ITEM_FROM, rowToV1, type V1ItemPayload, type ApiItemRow } from "./items.ts";
 import { browsedCondition, listedCondition, seatedCondition } from "./scope.ts";
 import { searchTerms, withSearchCapacity } from "./pool.ts";
+import { englishOriginalCondition } from "./english-original.ts";
 import { searchV1Ids } from "./search-index.ts";
 import { sharedSearch } from "../lib/cache.ts";
 
@@ -17,6 +18,7 @@ export interface V1ItemsQuery {
   q: string | null;
   limit: number;
   cursor: string | null;
+  englishOnly?: boolean;
 }
 
 export interface V1ItemsResult {
@@ -28,14 +30,14 @@ export interface V1ItemsResult {
 
 /** Search callers across HTTP and tools share one read. */
 export const v1Items = sharedSearch(
-  (q: V1ItemsQuery) => JSON.stringify([q.mode, q.window, q.by, q.category, q.q, q.limit, q.cursor]),
+  (q: V1ItemsQuery) => JSON.stringify([q.mode, q.window, q.by, q.category, q.q, q.limit, q.cursor, q.englishOnly]),
   queryItems, (q) => !!q.q?.trim(),
 );
 
 async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult> {
   const windowMs = query.window === "24h" ? 86400000 : 7 * 86400000;
   const windowStart = new Date(now.getTime() - windowMs);
-  const binding = queryBinding({ m: query.mode, w: query.window, b: query.by, c: query.category, q: query.q });
+  const binding = queryBinding({ m: query.mode, w: query.window, b: query.by, c: query.category, q: query.q, ...(query.englishOnly ? { lang: "en" } : {}) });
   // by=timeline is the site's own order: a selected item at its reading-group anchor, anything else at its timeline time.
   const sortCol = query.by === "published" ? sql`coalesce(p.published_at, p.discovered_at)` : query.mode === "selected" ? sql`p.sort_at` : sql`p.timeline_at`;
   let after: { a: number; i: string } | null = null;
@@ -48,6 +50,7 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
     after = { a: c.a, i: c.i };
   }
   const scope = query.mode === "selected" ? seatedCondition(now) : query.q ? listedCondition(now) : browsedCondition(now);
+  const language = query.englishOnly ? englishOriginalCondition() : sql``;
   const terms = query.q ? searchTerms(query.q) : [];
 
   const run = async (db: Db) => {
@@ -61,11 +64,12 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
         nowMs: now.getTime(),
         after,
         limit: query.limit + 1,
+        englishOnly: query.englishOnly,
       });
       if (ids.length === 0) return [];
       const fetched = await db<(ApiItemRow & { sort_at: Date })[]>`
         SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
-        WHERE p.article_id = ANY(${ids}::text[]) AND ${scope} ${publicCategoryCondition(query.category)}
+        WHERE p.article_id = ANY(${ids}::text[]) AND ${scope} ${publicCategoryCondition(query.category)} ${language}
           AND ${sortCol} >= ${windowStart} AND ${sortCol} <= ${now}`;
       const byId = new Map(fetched.map((r) => [r.id, r]));
       return ids.flatMap((id) => {
@@ -75,7 +79,7 @@ async function queryItems(query: V1ItemsQuery, now: Date): Promise<V1ItemsResult
     }
     return db<(ApiItemRow & { sort_at: Date })[]>`
       SELECT ${API_ITEM_COLUMNS}, ${sortCol} AS sort_at ${API_ITEM_FROM}
-      WHERE ${scope} ${publicCategoryCondition(query.category)}
+      WHERE ${scope} ${publicCategoryCondition(query.category)} ${language}
         AND ${sortCol} >= ${windowStart} AND ${sortCol} <= ${now}
         ${after ? sql`AND (${sortCol}, p.article_id) < (${new Date(after.a)}, ${after.i})` : sql``}
       ORDER BY ${sortCol} DESC, p.article_id DESC

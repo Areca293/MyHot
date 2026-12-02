@@ -2,10 +2,7 @@
 // 网页和后端都读它；改完重新构建（docker compose up --build）即可生效。
 // 域名不在这里：部署时用环境变量 SITE_URL 设置。
 
-import type { Founder } from "@aihot/contracts/site-config";
-
-/** 英文版（/en/…）上本站自己写的文案；不做英文版就保持 null，网站只有中文版。 */
-export const ENGLISH = null;
+import type { EnglishEdition, Founder } from "@aihot/contracts/site-config";
 
 /**
  * 日报、周报、月报什么时候出（北京时间，HH:mm）：日报收这个时间之前的 24 小时，周报在每个自然周之后的周一出，
@@ -360,3 +357,86 @@ export const SEO_TITLES = {
   topic: (name: string, group: "company" | "field" | "genre", updated: string | null): string =>
     `${name} ${group === "company" ? "最新消息与动态" : "最新动态与进展"}${updated ? `（${updated}更新）` : ""}`,
 };
+
+/** The language readers get at the bare site address. */
+export const DEFAULT_READER_LANGUAGE = "en";
+
+/** Copy for the site's English reader edition. */
+export const ENGLISH = {
+  homeTitle: "MyHOT — AI News, Top Picks and Daily Briefings",
+  topicsTitle: "AI Topics — Companies, Technologies and Trends",
+  description: "Follow noteworthy developments in AI through curated stories, coverage from multiple sources and daily briefings.",
+  tagline: "AI developments worth following",
+  footerNote: "Powered by the open-source AIHOT framework",
+  keywords: ["AI news", "AI industry", "AI daily briefing", "artificial intelligence"],
+  feedback: {
+    lead: "Tell us about a bug, a feature you would like, or anything we can improve.",
+    example: "For example: When I searched for a keyword, I expected to find…",
+    emailHint: "Leave your email if you would like a reply.",
+  },
+  reasonLabel: "Why it matters",
+  editionWhen: {
+    daily: `Daily at ${EDITION_TIMES.daily} (UTC+8)`,
+    weekly: `Mondays at ${EDITION_TIMES.weekly} (UTC+8)`,
+    monthly: `On the first of each month at ${EDITION_TIMES.monthly} (UTC+8)`,
+  },
+  seoTitles: {
+    hot: "Trending AI Stories",
+    all: "All AI Updates",
+    agent: "Connect an Agent",
+    about: `About ${SITE.name}`,
+    latestReport: (kind, date) => `AI ${({ daily: "Daily", weekly: "Weekly", monthly: "Monthly" })[kind]} Briefing · ${date}`,
+    topic: (name, _group, updated) => updated ? `${name} — Latest Updates · ${updated}` : `${name} — AI Topic`,
+  },
+  policyLinks: { terms: "Terms of Use", privacy: "Privacy" },
+  termsNotes: null,
+  reports: {
+    imprint: REPORTS.imprint,
+    motto: REPORTS.motto,
+    descriptions: {
+      daily: "A daily briefing on the latest developments in AI",
+      weekly: "A weekly review of developments in AI",
+      monthly: "A monthly review of developments in AI",
+    },
+    entry: { one: "top story", many: "top stories" },
+    metricUnits: {
+      sourcesCount: { one: "source", many: "sources" },
+      firstPartyEvents: { one: "first-party story", many: "first-party stories" },
+      selectedCount: { one: "top pick", many: "top picks" },
+      reportsCovered: { one: "briefing", many: "briefings" },
+    },
+    shareUnit: "top stories",
+    quiet: { title: "No top stories", paragraph: "There are no English-language entries in this issue yet." },
+  },
+  about: {
+    kicker: `About ${SITE.name}`,
+    description: "How MyHOT collects, groups and curates AI news.",
+    headline: ["AI moves quickly.", "Catch up on the stories that matter."],
+    lead: `${SITE.name} monitors {sources} sources, groups related reports and publishes a daily briefing. No account is required.`,
+    sourcesFallback: "multiple",
+    steps: {
+      collect: "We follow official blogs, publications and independent writers.",
+      store: "We group reports that cover the same event to show which stories are gaining attention.",
+      select: "We select reports for their relevance and substance and provide a headline, summary and reason to read.",
+      publish: "We publish briefings daily, weekly and monthly.",
+    },
+    maker: null,
+    copyright: [`${SITE.name} indexes and summarizes reporting. Original material belongs to its respective publishers. `, "Contact us", " to request a correction, removal or change in how your material is shown."],
+  },
+  agent: { search: { scope: "Search the last seven days by company, product, person or topic", ask: "What has this company released recently?" } },
+  cards: {
+    site: { kicker: "MyHOT", title: "AI developments worth following", subtitle: "Top picks and daily briefings" },
+    all: { kicker: "All AI News", title: "The latest developments in AI", subtitle: "Browse by time, category or topic." },
+    hot: { kicker: "Trending", title: "The AI stories gaining attention", subtitle: "Follow the stories drawing coverage over the past 48 hours.", accent: "hot" },
+    daily: { kicker: "AI Daily", title: "The latest AI news in one briefing", subtitle: "Top stories from the past day." },
+    weekly: { kicker: "AI Weekly", title: "The week in AI", subtitle: "Major releases, developments and discussions." },
+    monthly: { kicker: "AI Monthly", title: "The month in AI", subtitle: "A review of the month's major developments." },
+    about: { kicker: "About", title: "About MyHOT", subtitle: "How MyHOT collects and curates AI news." },
+    terms: { kicker: "Terms of Use", title: "MyHOT Terms of Use", subtitle: "Using the website, RSS, public API and MCP." },
+    privacy: { kicker: "Privacy", title: "MyHOT Privacy Notice", subtitle: "Browser data, feedback and access logs." },
+    changelog: { kicker: "Changelog", title: "MyHOT Changelog", subtitle: "Updates, announcements and retirements." },
+    feedback: { kicker: "Feedback", title: "Send feedback to MyHOT", subtitle: "Report an issue or request a correction." },
+    agent: { kicker: "For Agents", title: "Connect MyHOT to your agent", subtitle: "Read news through MCP, RSS or the public API." },
+  },
+  glossary: {},
+} satisfies EnglishEdition;

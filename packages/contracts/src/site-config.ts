@@ -58,7 +58,7 @@ export interface EnglishEdition {
     latestReport: (kind: "daily" | "weekly" | "monthly", date: string) => string;
     topic: (name: string, group: "company" | "field" | "genre", updated: string | null) => string;
   };
-  /** Links to the terms and the privacy notice, which have no English edition. */
+  /** English labels for the terms and the privacy notice. */
   policyLinks: { terms: string; privacy: string };
   /** POLICY.terms.notes in English: the usage reminders under the agent page's RSS and API panels (null without them). */
   termsNotes: { rss: string; api: string } | null;
@@ -82,7 +82,7 @@ export interface EnglishEdition {
     steps: { collect: string; store: string; select: string; publish: string };
     /** Under the maker's greeting, or null to leave the maker block out. */
     maker: { name: string; greeting: string[] } | null;
-    /** Copyright and takedown: the Chinese statement stands; this line points to it. The middle is a link to the Chinese about page. */
+    /** Copyright and takedown copy, with the feedback link in the middle. */
     copyright: [string, string, string];
   };
   agent: { search: { scope: string; ask: string } };

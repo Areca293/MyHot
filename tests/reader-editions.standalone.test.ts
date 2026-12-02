@@ -3,7 +3,7 @@ import test from "node:test";
 import type { RouteConfigEntry } from "@react-router/dev/routes";
 import { ENGLISH } from "@aihot/contracts/english";
 import { inLanguage } from "@aihot/contracts/i18n";
-import { READER_PAGES, localizePath } from "@aihot/contracts/reader-pages";
+import { CHINESE_HOME, READER_PAGES, localizePath } from "@aihot/contracts/reader-pages";
 import { MODULES } from "@aihot/site/modules";
 import routes from "../apps/web/app/routes.ts";
 
@@ -16,6 +16,8 @@ test("both editions reach the same route module and links agree with the registe
     }
   }
   visit(routes);
+  assert.equal(files.get(CHINESE_HOME), files.get("/en"));
+  assert.equal(localizePath("/?tag=one#result", "zh"), "/zh?tag=one#result");
   const expected = new Set<string>();
   function check(path: string, bilingual: boolean) {
     const english = inLanguage(path, "en");
@@ -37,7 +39,7 @@ test("both editions reach the same route module and links agree with the registe
     }
   }
   assert.deepEqual(new Set([...files.keys()].filter(p => p === "/en" || p.startsWith("/en/"))), expected);
-  for (const path of ["/terms", "/privacy", "/api/health", "//other.example/all", "https://other.example/all"]) {
+  for (const path of ["/api/health", "//other.example/all", "https://other.example/all"]) {
     assert.equal(localizePath(path, "en"), path);
   }
 });

@@ -18,8 +18,8 @@ before(async () => {
   const minuteAgo = new Date(Date.now()-60000);
   await sql`INSERT INTO sources(id,name,kind,tier,participation_mode,site_fulltext,syndicate_fulltext)
     VALUES(${T},'Cache example','rss','T1','editorial',true,true)`;
-  id = (await upsertMaterial({ sourceId:T, url:`https://example.com/${T}`,title:'公开缓存示例',
-    bodyText:'允许公开的正文。'.repeat(50),bodyStatus:'ok',via:'fetch',publishedAt:minuteAgo,discoveredAt:minuteAgo })).articleId;
+  id = (await upsertMaterial({ sourceId:T, url:`https://example.com/${T}`,title:'Cache behavior fixture',language:'en',
+    bodyText:'Content the fixture source allows to be public. '.repeat(30),bodyStatus:'ok',via:'fetch',publishedAt:minuteAgo,discoveredAt:minuteAgo })).articleId;
   await sql`INSERT INTO analyses(article_id,input_revision,origin,relevance,category,title_zh,summary_zh,score,selected)
     VALUES(${id},1,'rule','pass','ai-models','公开缓存示例','公开缓存摘要',90,true)`;
   await publishArticle(id,{releasedAt:minuteAgo});

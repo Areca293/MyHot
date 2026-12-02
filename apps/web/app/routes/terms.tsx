@@ -1,38 +1,48 @@
 import { POLICY, SITE } from "@aihot/site";
-import copy from "@aihot/site/pages/terms.md?raw";
+import { ENGLISH } from "@aihot/contracts/english";
+import chinese from "@aihot/site/pages/terms.md?raw";
+import english from "@aihot/site/pages/terms.en.md?raw";
+import type { Route } from "./+types/terms";
 import { edgeTtl } from "../lib/api.server";
 import { pageMeta } from "../lib/seo";
 import { prepareCopy } from "../lib/site-copy";
 import { CopyPage, LegalFooterLinks } from "../features/copy/CopyPage";
 import type { Screen } from "../components/shell/screens";
+import { localeOf, translator, useLocale, useT } from "../lib/i18n";
 import { webModules } from "../site-modules";
 
 export const handle: Screen = { tab: "me" };
-
-const TERMS = prepareCopy(copy);
+const TERMS = { zh: prepareCopy(chinese), en: prepareCopy(english) };
 
 export function headers() {
   return edgeTtl(300);
 }
 
-export function meta() {
-  return pageMeta({ locale: "zh", title: POLICY.terms.name, description: POLICY.terms.description, path: "/terms", image: "/og/pages/terms.png" });
+export function meta({ location }: Route.MetaArgs) {
+  const locale = localeOf(location.pathname);
+  const t = translator(locale);
+  return pageMeta({
+    locale, title: TERMS[locale].doc.title, path: "/terms", image: "/og/pages/terms.png",
+    description: t(POLICY.terms.description, "Terms for using the website, RSS, public API and MCP."),
+  });
 }
 
 export default function TermsPage() {
+  const locale = useLocale();
+  const t = useT();
+  const copy = TERMS[locale];
   return (
     <CopyPage
-      doc={TERMS.doc}
-      rendered={TERMS.rendered}
+      {...copy}
       eyebrow={SITE.name}
       footer={
         <LegalFooterLinks
           links={[
-            { to: "/privacy", label: "隐私说明" },
-            { to: "/agent", label: "Agent 接入页" },
-            ...webModules().flatMap((m) => m.termsLinks ?? []),
+            { to: "/privacy", label: t("隐私说明", ENGLISH?.policyLinks.privacy ?? "Privacy") },
+            { to: "/agent", label: t("Agent 接入页", "For Agents") },
+            ...(locale === "zh" ? webModules().flatMap((m) => m.termsLinks ?? []) : []),
           ]}
-          note={`${POLICY.terms.name} ${TERMS.doc.meta["版本"] ?? ""} · ${TERMS.doc.meta["生效日期"] ?? ""}`}
+          note={t(`${POLICY.terms.name} ${copy.doc.meta["版本"] ?? ""} · ${copy.doc.meta["生效日期"] ?? ""}`, "") || undefined}
         />
       }
     />
