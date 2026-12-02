@@ -21,7 +21,7 @@ import { IconBookmark, IconChevronRight, IconGlobe, IconGrid, IconHeart, IconMes
 import { Link } from "../lib/link";
 import { feedPath, hasEnglish, L, localeOf, translator, useLocale, useT, type Locale, type Text } from "../lib/i18n";
 
-export const handle: Screen = { tab: "me", name: L("我的", "Me") };
+export const handle: Screen = { tab: "me", name: L("我的", "More") };
 
 export function headers() {
   return edgeTtl(300);
@@ -30,7 +30,7 @@ export function headers() {
 export function meta({ location }: Route.MetaArgs) {
   const locale = localeOf(location.pathname);
   const t = translator(locale);
-  return pageMeta({ locale, title: t("我的", "Me"), path: "/more", noindex: true });
+  return pageMeta({ locale, title: t("我的", "More"), path: "/more", noindex: true });
 }
 
 /**
@@ -91,8 +91,8 @@ export default function MorePage() {
   const Account = webModules().find((m) => m.account)?.account;
   return (
     <div className="mx-auto max-w-[var(--page-max-reading)] pb-8">
-      <PhoneBar title={t("我的", "Me")} />
-      <h1 data-page-title="" className="pb-3 pt-0.5 text-ui-title-5 font-bold leading-[1.25] tracking-[-0.01em] text-ink lg:pb-4 lg:pt-1 lg:text-ui-heading-lg-sm">{t("我的", "Me")}</h1>
+      <PhoneBar title={t("我的", "More")} />
+      <h1 data-page-title="" className="pb-3 pt-0.5 text-ui-title-5 font-bold leading-[1.25] tracking-[-0.01em] text-ink lg:pb-4 lg:pt-1 lg:text-ui-heading-lg-sm">{t("我的", "More")}</h1>
       <div className="wide:grid wide:grid-cols-2 wide:items-start wide:gap-x-4 2xl:grid-cols-3">
         <Group>
           {Account && <Account place="me" />}
@@ -115,7 +115,7 @@ export default function MorePage() {
                 <IconGlobe size={20} />
               </span>
               <span className="flex-1">{t("语言", "Language")}</span>
-              <LanguageSwitch page="/more" className="w-[148px]" />
+              <LanguageSwitch className="w-[148px]" />
             </li>
           )}
         </Group>

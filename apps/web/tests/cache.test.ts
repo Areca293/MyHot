@@ -3,12 +3,16 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { ADMIN } from "@aihot/site";
 import { SIGN_IN_HOME } from "@aihot/contracts/admin";
+import { CHINESE_HOME } from "@aihot/contracts/reader-pages";
 import { ENGLISH } from "@aihot/contracts/english";
 import { isPrivatePage } from "@aihot/contracts/http-policy";
 import { CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
 import { UNSAFE_decodeViaTurboStream } from "react-router";
 import { pollFor } from "../../../tests/poll.ts";
 import { fakeApi, startWebServer, type WebServer } from "./web-server.ts";
+
+const homeData = CHINESE_HOME === "/" ? "/_.data" : `${CHINESE_HOME}.data`;
+const homeId = CHINESE_HOME === "/" ? "routes/home" : "zh-home";
 
 let web: WebServer;
 let origin: string;
@@ -55,26 +59,26 @@ before(async () => {
 after(() => web.stop());
 
 test("public route subsets produce the same complete navigation data; filters still differ", async () => {
-  const answers = await Promise.all(["", "?_routes=root", "?_routes=routes%2Fhome", "?_routes=unknown"].map(async (query) => {
-    const res = await fetch(`${origin}/_.data${query}`);
+  const answers = await Promise.all(["", "?_routes=root", `?_routes=${encodeURIComponent(homeId)}`, "?_routes=unknown"].map(async (query) => {
+    const res = await fetch(`${origin}${homeData}${query}`);
     assert.equal(res.status, 200);
     assert.match(res.headers.get("Cache-Control")!, /^public,/);
     assert.equal(res.headers.get("X-Accel-Expires"), `@${deadline}`);
     assert.doesNotMatch(res.headers.get("Cache-Control")!, /stale/);
     const body = await res.text();
-    assert.ok(body.includes("root") && body.includes("routes/home"));
+    assert.ok(body.includes("root") && body.includes(homeId));
     return body;
   }));
   assert.ok(answers.every((body) => body === answers[0]));
   const category = CATEGORY_KEYS.at(-1)!;
-  const filtered = await fetch(`${origin}/_.data?category=${category}&_routes=root`);
+  const filtered = await fetch(`${origin}${homeData}?category=${category}&_routes=root`);
   const body = await filtered.text();
   assert.ok(body.includes(category));
   assert.notEqual(body, answers[0]);
 });
 
 test("navigation streams are plain text for download managers, including errors", async () => {
-  for (const [pathname, status] of [["/_.data?_routes=root", 200], ["/items/missing.data", 404]] as const) {
+  for (const [pathname, status] of [[`${homeData}?_routes=root`, 200], ["/items/missing.data", 404]] as const) {
     const res = await fetch(origin + pathname);
     assert.equal(res.status, status, pathname);
     assert.equal(res.headers.get("Content-Type"), "text/plain; charset=utf-8", pathname);
@@ -88,13 +92,13 @@ test("navigation streams are plain text for download managers, including errors"
 });
 
 test("HTML and navigation share freshness; cookies do not personalize public results", async () => {
-  const html = await fetch(`${origin}/`);
+  const html = await fetch(`${origin}${CHINESE_HOME}`);
   assert.equal(html.status, 200);
   assert.equal(html.headers.get("X-Accel-Expires"), `@${deadline}`);
   assert.match(await html.text(), /精选/);
   // The api's deadline also fixes the result's own expiry, so reads seconds apart compare byte for byte.
-  const plain = await fetch(`${origin}/_.data`);
-  const signedIn = await fetch(`${origin}/_.data?_routes=root`, { headers: { cookie: "admin_session=private; reader=returning" } });
+  const plain = await fetch(`${origin}${homeData}`);
+  const signedIn = await fetch(`${origin}${homeData}?_routes=root`, { headers: { cookie: "admin_session=private; reader=returning" } });
   assert.match(plain.headers.get("Cache-Control")!, /^public,/);
   assert.equal(plain.headers.get("X-Accel-Expires"), `@${deadline}`);
   assert.equal(signedIn.headers.get("Set-Cookie"), null);
@@ -110,7 +114,7 @@ test("missing routes cannot be hidden by a root-only request; errors and redirec
     assert.equal(res.headers.get("X-Accel-Expires"), "0");
     await res.text();
   }
-  for (const [pathname, target] of [["/story/merged.data?_routes=root", "/story/surviving-story"], ["/_.data?q=search&_routes=root", "/all?q=search"]]) {
+  for (const [pathname, target] of [["/story/merged.data?_routes=root", "/story/surviving-story"], [`${homeData}?q=search&_routes=root`, "/all?q=search"]]) {
     const res = await fetch(origin + pathname);
     assert.equal(res.status, 202);
     assert.equal(res.headers.get("Cache-Control"), "private, no-store");
@@ -152,7 +156,7 @@ test("browser freshness shares the selected deadline and never renews an expired
   const savedDeadline = deadline;
   try {
     deadline = Math.floor(Date.now() / 1000) + 20;
-    for (const pathname of ["/", "/_.data?_routes=routes%2Fhome"]) {
+    for (const pathname of [CHINESE_HOME, `${homeData}?_routes=${encodeURIComponent(homeId)}`]) {
       const res = await fetch(origin + pathname);
       const cc = res.headers.get("Cache-Control")!;
       const browser = Number(cc.match(/(?:^|,)\s*max-age=(\d+)/)![1]);
@@ -165,7 +169,7 @@ test("browser freshness shares the selected deadline and never renews an expired
       await res.text();
     }
     deadline = Math.floor(Date.now() / 1000) - 1;
-    await Promise.all(["/", "/_.data?_routes=routes%2Fhome"].map(async (pathname) => {
+    await Promise.all([CHINESE_HOME, `${homeData}?_routes=${encodeURIComponent(homeId)}`].map(async (pathname) => {
       const res = await fetch(origin + pathname);
       assert.equal(res.status, 200);
       assert.equal(res.headers.get("Cache-Control"), "no-cache");
@@ -180,7 +184,7 @@ test("browser freshness shares the selected deadline and never renews an expired
 // A withdrawal purges the list pages at their bare addresses (modules/ops/backend/purge.ts): a filtered or later page
 // is an entry of its own at the edge, gone only when it expires. Check every language the site serves.
 test("filtered and later list pages stay in shared caches a minute at most", async () => {
-  const pathnames = ["/?tag=x", "/?category=ai-models", "/_.data?tag=x", "/all?page=2", "/all.data?page=2"];
+  const pathnames = [`${CHINESE_HOME}?tag=x`, `${CHINESE_HOME}?category=ai-models`, `${homeData}?tag=x`, "/all?page=2", "/all.data?page=2"];
   if (ENGLISH) pathnames.push("/en?tag=x", "/en.data?tag=x", "/en/all?page=2", "/en/all.data?page=2");
   const savedDeadline = deadline;
   try {
