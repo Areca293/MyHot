@@ -48,6 +48,10 @@ const api=fakeApi((url,res,req)=>{
     const items = q === "fixture" ? [{ ...item, title: "English fixture headline", summary: "English fixture summary", reason: null }] : [];
     return { filters: { channel: "all", category: null, tag: null, q, tab: "time" }, items, page: 1, pageCount: 1, total: items.length, todayCount: 1, freshness: at };
   }
+  if (p === "/api/site/en/items/pending-summary") return {
+    ...detail, id: "pending-summary", title: "Original-only headline", summary: null, reason: null,
+    body: null, bodyLanguage: "original", hasTranslation: false,
+  };
   if (p === "/api/site/en/items/navigation-fixture") return {
     ...detail, title: "English fixture headline", summary: "English fixture summary", reason: null,
     body: { zh: null, original: '<h2 id="details">English fixture section</h2>', zhKind: null, complete: true },
@@ -471,6 +475,9 @@ test("English search, report links and missing content stay in English", async (
         await link.click();
       }
     }
+    await page.goto(origin + "/en/items/pending-summary");
+    await expect(page.getByRole("heading", { name: "Original-only headline" })).toBeVisible();
+    await expect(page.getByText("An English summary is unavailable for this article.")).toBeVisible();
     await page.goto(origin + "/en/items/unavailable");
     await expect(page.getByRole("heading", { name: "Article not found" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("href", "/en");

@@ -654,10 +654,14 @@ test("English reading uses the original language, including mixed feeds and olde
   await sql`INSERT INTO sources (id, name, kind, tier, config) VALUES
     (${sourceId}, 'OpenAI News', 'rss', 'T1', '{"feedUrl":"https://openai.com/news/rss.xml"}')`;
   const texts = { title: "编辑标题待译", summary: "编辑摘要待译。", reason: "推荐理由待译。" };
-  const eligible = await report(sourceId, { ...texts, original: `An English original ${keyword}`, language: null });
+  const eligible = await report(sourceId, { ...texts, original: `An English original ${keyword}`, language: null, body: "The publisher released this article with an English headline and an English body." });
   const chinese = await report(sourceId, { ...texts, title: "中文原文已经有英文摘要", original: `中文原文 ${keyword}`, language: "zh", body: "这是中文原文。" });
   const mislabelled = await report(sourceId, { ...texts, original: `English headline ${keyword}`, language: "en", body: "这篇文章的正文完全是中文。" });
   const french = await report(sourceId, { ...texts, original: `Une annonce en français ${keyword}`, language: "fr" });
+  const unlabelledFrench = await report(sourceId, {
+    ...texts, original: `Une présentation des nouveautés ${keyword}`, language: null,
+    body: "Cette publication présente les nouveaux services. Les lecteurs peuvent consulter la documentation.",
+  });
   await sql`INSERT INTO english_copy (zh_hash, zh, kind, en)
     VALUES (${copyKey("中文原文已经有英文摘要")}, '中文原文已经有英文摘要', 'headline', ${`A translation ${keyword}`})`;
 
@@ -682,7 +686,7 @@ test("English reading uses the original language, including mixed feeds and olde
   assert.equal(available.title, `An English original ${keyword}`);
   assert.equal(available.summary, null);
   assert.equal(available.reason, null);
-  for (const id of [chinese, mislabelled, french]) {
+  for (const id of [chinese, mislabelled, french, unlabelledFrench]) {
     assert.equal((await app.inject(`/api/site/en/items/${id}`)).statusCode, 404);
     assert.equal((await app.inject(`/og/en/items/${id}.png`)).statusCode, 404);
     assert.equal((await app.inject(`/og/en/posters/${id}.png`)).statusCode, 404);
@@ -694,7 +698,7 @@ test("English reading uses the original language, including mixed feeds and olde
   assert.equal((await get(`/api/site/items/availability?ids=${chinese}`))[chinese].status, "public");
   const rss = await text("/en/feed/all.xml");
   assert.ok(rss.includes(`/en/items/${eligible}`));
-  for (const id of [chinese, mislabelled, french]) assert.ok(!rss.includes(`/items/${id}`));
+  for (const id of [chinese, mislabelled, french, unlabelledFrench]) assert.ok(!rss.includes(`/items/${id}`));
 
   const [mixed] = await sql<{ id: number; slug: string }[]>`
     INSERT INTO stories (public_id, title, summary) VALUES (gen_random_uuid(), 'A mixed-language story', 'Summary derived from both originals')
@@ -716,7 +720,7 @@ test("English reading uses the original language, including mixed feeds and olde
   assert.equal((await app.inject(`/api/site/stories/${nonEnglishStory!.slug}`)).statusCode, 200);
   const topic = await get("/api/site/en/topics/model-releases");
   assert.ok(topic.items.some((r: any) => r.id === site.a));
-  assert.ok(!topic.items.some((r: any) => [chinese, mislabelled, french].includes(r.id)));
+  assert.ok(!topic.items.some((r: any) => [chinese, mislabelled, french, unlabelledFrench].includes(r.id)));
 
   const entries = [
     { itemId: eligible, title: texts.title, summary: texts.summary, sourceName: "OpenAI News" },

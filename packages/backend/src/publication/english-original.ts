@@ -24,6 +24,10 @@ const nativeScript = HAN.slice(0, -1) + "\u3040-\u30ff\u0400-\u052f\u0600-\u06ff
 const otherLetters = `[^${nativeScript.slice(1)}`;
 const body = sql`left(coalesce(a.x_article->>'text', a.x_post->>'text', a.body_text, a.excerpt, ''), 3000)`;
 
+// Unlabelled history needs both feed provenance and some English prose. Latin script alone
+// also occurs in French, Spanish and other languages.
+const englishWords = String.raw`\m(the|and|with|for|from|this|that|are|has|was|were|will|about|their|which|your|its|been|into|through|there|more)\M`;
+
 export const englishOriginalCondition = () => sql`
   AND EXISTS (
     SELECT 1 FROM articles a
@@ -34,6 +38,7 @@ export const englishOriginalCondition = () => sql`
         lower(split_part(replace(trim(a.language), '_', '-'), '-', 1)) IN ('en', 'eng')
         OR (
           coalesce(lower(trim(a.language)), '') IN ('', 'und', 'unknown')
+          AND regexp_count(concat_ws(' ', a.title, left(${body}, 1200)), ${englishWords}, 1, 'i') >= 2
           AND EXISTS (
             SELECT 1 FROM sources s
             JOIN unnest(${feedIds}::text[], ${feedUrls}::text[]) AS feed(id, url)
