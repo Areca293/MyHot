@@ -172,7 +172,7 @@ export const changelog: Overlay<ChangelogResponse> = (data, c) => ({
     title: c.one("headline", r.title),
     body: r.body.map(line => line.startsWith("- ") ? "- " + c.one("text", line.slice(2)) : c.one("text", line)),
     ...(r.feature ? { feature: featureCopy(r.feature, c) } : {}),
-  })),
+  })).filter((r) => !c.reader || ![r.title, ...r.body, JSON.stringify(r.feature)].some(needsEnglish)),
 });
 
 /** Whether the publication `alias` may still show its original: not withdrawn, its original not withheld. */

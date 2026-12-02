@@ -426,6 +426,17 @@ export const ENGLISH = {
   agent: { search: { scope: "Search the last seven days by company, product, person or topic", ask: "What has this company released recently?" } },
   cards: {
     site: { kicker: "MyHOT", title: "AI developments worth following", subtitle: "Top picks and daily briefings" },
+    all: { kicker: "All AI News", title: "The latest developments in AI", subtitle: "Browse by time, category or topic." },
+    hot: { kicker: "Trending", title: "The AI stories gaining attention", subtitle: "Follow the stories drawing coverage over the past 48 hours.", accent: "hot" },
+    daily: { kicker: "AI Daily", title: "The latest AI news in one briefing", subtitle: "Top stories from the past day." },
+    weekly: { kicker: "AI Weekly", title: "The week in AI", subtitle: "Major releases, developments and discussions." },
+    monthly: { kicker: "AI Monthly", title: "The month in AI", subtitle: "A review of the month's major developments." },
+    about: { kicker: "About", title: "About MyHOT", subtitle: "How MyHOT collects and curates AI news." },
+    terms: { kicker: "Terms of Use", title: "MyHOT Terms of Use", subtitle: "Using the website, RSS, public API and MCP." },
+    privacy: { kicker: "Privacy", title: "MyHOT Privacy Notice", subtitle: "Browser data, feedback and access logs." },
+    changelog: { kicker: "Changelog", title: "MyHOT Changelog", subtitle: "Updates, announcements and retirements." },
+    feedback: { kicker: "Feedback", title: "Send feedback to MyHOT", subtitle: "Report an issue or request a correction." },
+    agent: { kicker: "For Agents", title: "Connect MyHOT to your agent", subtitle: "Read news through MCP, RSS or the public API." },
   },
   glossary: {},
 } satisfies EnglishEdition;

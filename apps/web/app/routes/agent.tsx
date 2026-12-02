@@ -235,7 +235,7 @@ export default function AgentPage() {
 
   return (
     <>
-    <PhoneBar back={{ to: "/more", label: L("我的", "Me") }} title={t("Agent 接入", "For Agents")} />
+    <PhoneBar back={{ to: "/more", label: L("我的", "More") }} title={t("Agent 接入", "For Agents")} />
     <ReadingLayout aside={aside}>
       <header className="lg:pt-5">
         <Kicker>{t("AGENT 接入", "For Agents")}</Kicker>

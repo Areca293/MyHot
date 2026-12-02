@@ -155,7 +155,7 @@ export function ErrorBoundary() {
         <h1 className="mt-1.5 text-ui-heading font-bold text-ink">{notFound ? t("找不到这个页面", "Page not found") : t("暂时无法加载", "Can't load this page")}</h1>
         <p className="mt-2 text-ui-label-lg leading-relaxed text-ink-3">
           {notFound
-            ? t("链接可能有误，或者这条内容已经下架。", "The link may be wrong, or this page has been taken down.")
+            ? t("链接可能有误，或者这条内容已经下架。", "This page may have moved or be unavailable in this edition.")
             : t("页面暂时无法显示，请重新加载后再试。", "Something went wrong while loading this page. Reload and try again.")}
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2.5">

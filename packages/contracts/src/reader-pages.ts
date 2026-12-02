@@ -12,7 +12,7 @@ interface ReaderPage {
 
 export const CHINESE_HOME = DEFAULT_READER_LANGUAGE === "en" ? "/zh" : "/";
 
-/** Both editions render the same route module. Legal texts are published in Chinese only. */
+/** Both editions render the same route module. */
 export const READER_PAGES: readonly ReaderPage[] = [
   { path: "", file: "routes/home.tsx" },
   { path: "all", file: "routes/all.tsx" },
@@ -33,8 +33,8 @@ export const READER_PAGES: readonly ReaderPage[] = [
   { path: "topics/:slug", file: "routes/topic.tsx", id: "topic" },
   { path: "topics/:slug/page/:page", file: "routes/topic.tsx", id: "topic-page" },
   { path: "about", file: "routes/about.tsx" },
-  { path: "terms", file: "routes/terms.tsx", chineseOnly: true },
-  { path: "privacy", file: "routes/privacy.tsx", chineseOnly: true },
+  { path: "terms", file: "routes/terms.tsx" },
+  { path: "privacy", file: "routes/privacy.tsx" },
   { path: "changelog", file: "routes/changelog.tsx" },
   { path: "feedback", file: "routes/feedback.tsx" },
   { path: "more", file: "routes/more.tsx" },

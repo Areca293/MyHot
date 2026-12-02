@@ -31,7 +31,7 @@ export function meta({ location }: Route.MetaArgs) {
   return pageMeta({ locale, title: t("我的收藏", "Saved"), description: t(`收藏的 ${SITE.name} 内容，适合稍后阅读和回看。`, `What you've saved on ${SITE.name}, to read later or come back to.`), path: "/starred", noindex: true });
 }
 
-const BACK = { to: "/more", label: L("我的", "Me") };
+const BACK = { to: "/more", label: L("我的", "More") };
 const items = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
 
 function reportText(r: ImportReport, t: Translate): string {

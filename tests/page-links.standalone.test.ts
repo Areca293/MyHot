@@ -136,3 +136,26 @@ test("an event page says when it was first reported, by the Beijing day and its 
   const undated = await page("/story/links-undated");
   assert.ok(!undated("h1").closest("header").text().includes("首报"));
 });
+
+
+test("English policy and feedback links stay in the edition", async () => {
+  const cases = [
+    ["/en/more", "More", ["/en/terms", "/en/privacy"]],
+    ["/en/about", "About", ["/en/terms", "/en/privacy", "/en/feedback"]],
+    ["/en/terms", "Terms of Use", ["/en/privacy", "/en/agent"]],
+    ["/en/privacy", "Privacy Notice", ["/en/terms", "/en/feedback"]],
+    ["/en/agent?tab=api", "REST API and OpenAPI Docs", ["/en/terms"]],
+    ["/en/feedback", "Feedback", ["/en/privacy"]],
+  ] as const;
+  for (const [path, title, links] of cases) {
+    const $ = await page(path);
+    assert.equal($("html").attr("lang"), "en");
+    assert.ok($("title").text().includes(title), path);
+    assert.doesNotMatch($("main").text(), /[㐀-䶿一-鿿]/, path);
+    const hrefs = $("main a[href]").toArray().map((a) => $(a).attr("href"));
+    for (const link of links) assert.ok(hrefs.includes(link), `${path}: ${link}`);
+    assert.ok(!hrefs.some((href) => href && ["/about", "/terms", "/privacy", "/feedback", "/agent"].includes(href)), path);
+  }
+  assert.equal((await page("/terms"))("html").attr("lang"), "zh-CN");
+  assert.equal((await page("/privacy"))("html").attr("lang"), "zh-CN");
+});

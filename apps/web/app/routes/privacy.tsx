@@ -1,30 +1,46 @@
 import { POLICY, SITE } from "@aihot/site";
-import copy from "@aihot/site/pages/privacy.md?raw";
+import { ENGLISH } from "@aihot/contracts/english";
+import chinese from "@aihot/site/pages/privacy.md?raw";
+import english from "@aihot/site/pages/privacy.en.md?raw";
+import type { Route } from "./+types/privacy";
 import { edgeTtl } from "../lib/api.server";
 import { pageMeta } from "../lib/seo";
 import { prepareCopy } from "../lib/site-copy";
 import { CopyPage, LegalFooterLinks } from "../features/copy/CopyPage";
 import type { Screen } from "../components/shell/screens";
+import { localeOf, translator, useLocale, useT } from "../lib/i18n";
 
 export const handle: Screen = { tab: "me" };
-
-const PRIVACY = prepareCopy(copy);
+const PRIVACY = { zh: prepareCopy(chinese), en: prepareCopy(english) };
 
 export function headers() {
   return edgeTtl(300);
 }
 
-export function meta() {
-  return pageMeta({ locale: "zh", title: "隐私说明", description: POLICY.privacy.description, path: "/privacy", image: "/og/pages/privacy.png" });
+export function meta({ location }: Route.MetaArgs) {
+  const locale = localeOf(location.pathname);
+  const t = translator(locale);
+  return pageMeta({
+    locale, title: PRIVACY[locale].doc.title, path: "/privacy", image: "/og/pages/privacy.png",
+    description: t(POLICY.privacy.description, "How MyHOT handles browser data, feedback and access logs."),
+  });
 }
 
 export default function PrivacyPage() {
+  const locale = useLocale();
+  const t = useT();
+  const copy = PRIVACY[locale];
   return (
     <CopyPage
-      doc={PRIVACY.doc}
-      rendered={PRIVACY.rendered}
+      {...copy}
       eyebrow={SITE.name}
-      footer={<LegalFooterLinks links={[{ to: "/terms", label: POLICY.terms.name }, { to: "/feedback", label: "反馈页" }]} note={`隐私说明 ${PRIVACY.doc.meta["版本"] ?? ""} · ${PRIVACY.doc.meta["生效日期"] ?? ""}`} />}
+      footer={<LegalFooterLinks
+        links={[
+          { to: "/terms", label: t(POLICY.terms.name, ENGLISH?.policyLinks.terms ?? "Terms of Use") },
+          { to: "/feedback", label: t("反馈页", "Feedback") },
+        ]}
+        note={t(`隐私说明 ${copy.doc.meta["版本"] ?? ""} · ${copy.doc.meta["生效日期"] ?? ""}`, "") || undefined}
+      />}
     />
   );
 }

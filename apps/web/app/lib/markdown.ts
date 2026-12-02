@@ -102,10 +102,10 @@ export function parseCopyFile(md: string, firstSection = /^## /m): CopyDocument 
   const title = (/^#\s+(.+)$/m.exec(md)?.[1] ?? "").replace(/（现行版）|（现网）/g, "").trim();
   const meta: Record<string, string> = {};
   for (const m of md.matchAll(/^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|$/gm)) {
-    if (m[1] !== zh("项") && !/^-+$/.test(m[1]!)) meta[m[1]!] = m[2]!;
+    if (m[1] !== zh("项") && m[1] !== "Field" && !/^-+$/.test(m[1]!)) meta[m[1]!] = m[2]!;
   }
-  const introMatch = /页首说明：\s*\n+((?:>.*\n?)+)/.exec(md);
-  const intro = introMatch ? introMatch[1]!.replace(/^>\s?/gm, "").replace(/\n/g, "").trim() : null;
+  const introMatch = /^(?:页首说明：|Overview)\s*\n+((?:>.*\n?)+)/m.exec(md);
+  const intro = introMatch ? introMatch[1]!.replace(/^>\s?/gm, "").replace(/\n/g, introMatch[0].startsWith("Overview") ? " " : "").trim() : null;
   const start = md.search(firstSection);
   return { title, meta, intro, body: start >= 0 ? md.slice(start) : md };
 }

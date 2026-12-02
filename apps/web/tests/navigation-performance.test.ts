@@ -43,6 +43,11 @@ const api=fakeApi((url,res,req)=>{
     cards: [{ key: item.id, anchorAt: at, item: { ...item, title: "English fixture headline", summary: "English fixture summary", reason: null }, group: null }],
     nextCursor: null, hot: null, dayCounts: { "2026-10-04": 1 },
   };
+  if (p === "/api/site/en/pool") {
+    const q = url.searchParams.get("q");
+    const items = q === "fixture" ? [{ ...item, title: "English fixture headline", summary: "English fixture summary", reason: null }] : [];
+    return { filters: { channel: "all", category: null, tag: null, q, tab: "time" }, items, page: 1, pageCount: 1, total: items.length, todayCount: 1, freshness: at };
+  }
   if (p === "/api/site/en/items/navigation-fixture") return {
     ...detail, title: "English fixture headline", summary: "English fixture summary", reason: null,
     body: { zh: null, original: '<h2 id="details">English fixture section</h2>', zhKind: null, complete: true },
@@ -78,8 +83,8 @@ const api=fakeApi((url,res,req)=>{
   const dailyIndex=[{key:'2026-10-04',issueNumber:1,title:'日报 10月4日'},{key:'2026-10-03',issueNumber:2,title:'日报 10月3日'},
     {key:'2026-10-02',issueNumber:3,title:'日报 10月2日'},{key:'2026-09-30',issueNumber:4}];
   if(p==='/api/site/reports/daily/months/2026-09')return {items:[{key:'2026-09-30',issueNumber:4,title:'九月三十日的标题'}]};
-  const kind=p.match(/^\/api\/site\/reports\/(daily|weekly|monthly)\/latest-page$/)?.[1] as 'daily'|'weekly'|'monthly'|undefined;
-  if(kind){const r=report(kind);return {report:r,index:kind==='daily'?dailyIndex:[{key:r.key,issueNumber:1,title:r.title}]};}
+  const kind=p.match(/^\/api\/site(?:\/en)?\/reports\/(daily|weekly|monthly)\/latest-page$/)?.[1] as 'daily'|'weekly'|'monthly'|undefined;
+  if(kind){const r=report(kind);return {report:r,index:kind==='daily'&&!p.includes("/en/")?dailyIndex:[{key:r.key,issueNumber:1,title:r.title}]};}
 });
 
 before(async()=>{
@@ -436,5 +441,38 @@ test("mobile starts in English and the More page switches languages without losi
     await page.getByRole("navigation", { name: "底部导航" }).getByRole("link", { name: "我的" }).click();
     await page.getByRole("navigation", { name: "语言", exact: true }).getByRole("link", { name: "English" }).click();
     await expect(page).toHaveURL(origin + "/en/more");
+  } finally { await context.close(); }
+});
+
+
+test("English search, report links and missing content stay in English", async () => {
+  const context = await chrome.newContext({ viewport: { width: 1200, height: 900 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8_000);
+  try {
+    await visit(page, origin + "/en");
+    const search = page.getByLabel("Search titles and summaries", { exact: true }).filter({ visible: true });
+    await search.fill("fixture");
+    await search.press("Enter");
+    await expect(page).toHaveURL(origin + "/en/all?q=fixture");
+    await expect(page.getByRole("link", { name: "English fixture headline" })).toHaveAttribute("href", /\/en\/items\/navigation-fixture/);
+    await search.fill("absent");
+    await search.press("Enter");
+    await expect(page.getByText("Nothing found", { exact: true })).toBeVisible();
+
+    await visit(page, origin + "/en/daily");
+    for (const kind of ["daily", "weekly", "monthly"]) {
+      await expect(page.locator("main")).toContainText(`Fixture ${kind}`);
+      await expect(page.locator("main")).not.toContainText(/[㐀-䶿一-鿿]/);
+      const next = kind === "daily" ? "Weekly" : kind === "weekly" ? "Monthly" : null;
+      if (next) {
+        const link = page.getByRole("link", { name: next, exact: true }).filter({ visible: true }).first();
+        await expect(link).toHaveAttribute("href", `/en/${next.toLowerCase()}`);
+        await link.click();
+      }
+    }
+    await page.goto(origin + "/en/items/unavailable");
+    await expect(page.getByRole("heading", { name: "Article not found" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("href", "/en");
   } finally { await context.close(); }
 });

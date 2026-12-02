@@ -51,7 +51,7 @@ export function meta({ location }: Route.MetaArgs) {
 const EN = ENGLISH?.about ?? null;
 
 const NO_SOURCES: RiverSource[] = [];
-const BACK = { to: "/more", label: L("我的", "Me") };
+const BACK = { to: "/more", label: L("我的", "More") };
 
 /** 3.6 万 from ten thousand up, digits with separators below; English writes 36K and 1.2M. */
 function figure(n: number, t: Translate): { value: string; unit: string } {
@@ -335,36 +335,19 @@ export default function AboutPage() {
             </Link>
             {ABOUT.copyright[1]}
           </>,
-          // The copyright and takedown statement stands in Chinese only; English points to it on the Chinese about page.
-          EN && <>{EN.copyright[0]}<a href="/about" className="text-accent hover:underline">{EN.copyright[1]}</a>{EN.copyright[2]}</>,
+          EN && <>{EN.copyright[0]}<Link viewTransition to="/feedback" className="text-accent hover:underline">{EN.copyright[1]}</Link>{EN.copyright[2]}</>,
         )}
       </p>
 
       <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-ui-caption-lg text-ink-4">
         <span>{t<string | null>(SITE.footerNote, ENGLISH ? ENGLISH.footerNote : SITE.footerNote)}</span>
         <nav className="flex gap-5" aria-label={t("规则与隐私", "Terms and privacy")}>
-          {/* The terms and the privacy notice have no English edition: English links to the Chinese pages. */}
-          {t(
-            <Link
-              viewTransition
-              id={ABOUT.termsAnchor ?? undefined}
-              to="/terms"
-              className="transition-colors hover:text-accent"
-            >
-              {POLICY.terms.name}
-            </Link>,
-            <a id={ABOUT.termsAnchor ?? undefined} href="/terms" className="transition-colors hover:text-accent">
-              {ENGLISH?.policyLinks.terms ?? POLICY.terms.name}
-            </a>,
-          )}
-          {t(
-            <Link viewTransition to="/privacy" className="transition-colors hover:text-accent">
-              隐私说明
-            </Link>,
-            <a href="/privacy" className="transition-colors hover:text-accent">
-              {ENGLISH?.policyLinks.privacy ?? "Privacy"}
-            </a>,
-          )}
+          <Link viewTransition id={ABOUT.termsAnchor ?? undefined} to="/terms" className="transition-colors hover:text-accent">
+            {t(POLICY.terms.name, ENGLISH?.policyLinks.terms ?? "Terms of Use")}
+          </Link>
+          <Link viewTransition to="/privacy" className="transition-colors hover:text-accent">
+            {t("隐私说明", ENGLISH?.policyLinks.privacy ?? "Privacy")}
+          </Link>
         </nav>
       </footer>
     </div>

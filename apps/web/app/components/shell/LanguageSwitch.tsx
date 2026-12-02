@@ -27,7 +27,10 @@ export function LanguageSwitch({ className = "", compact = false }: { className?
   const index = OPTIONS.findIndex((o) => o.key === locale);
   const href = (to: Locale, fragment = hash) => {
     const path = counterpart(pathname, to);
-    return path ? `${path}${search}${fragment}` : "/en";
+    const params = new URLSearchParams(search);
+    for (const key of [...params.keys()]) if (key.startsWith("utm_")) params.delete(key);
+    const query = params.toString();
+    return path ? `${path}${query ? `?${query}` : ""}${fragment}` : "/en";
   };
   return (
     <nav aria-label={t("语言", "Language")} className={`relative grid ${compact ? "h-7" : "h-[34px]"} grid-cols-2 rounded-full border border-line bg-bg-sunk p-[3px] ${className}`}>
