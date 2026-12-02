@@ -232,17 +232,18 @@ test("the news section is served even when nothing is new", async (t) => {
   assert.match(xml, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9" xmlns:news="http:\/\/www\.google\.com\/schemas\/sitemap-news\/0\.9">/);
 });
 
-test("on a site with an English edition its pages are listed again at /en, an article once its title is in English", { skip: ENGLISH === null }, async () => {
-  const untranslated = await report("not-yet-english", { at: ago(1), body: long });
-  await sql`UPDATE publications SET title = '还没翻成英文的标题' WHERE article_id = ${untranslated}`;
+test("discovery lists English originals and localized pages at their English addresses", { skip: ENGLISH === null }, async () => {
+  const original = await report("english-original", { at: ago(1), body: "A fixture report written in English. ".repeat(20) });
+  await sql`UPDATE articles SET language = 'en', title = 'English original headline' WHERE id = ${original}`;
+  await sql`UPDATE publications SET title = '尚无英文编辑标题', original_title = 'English original headline' WHERE article_id = ${original}`;
   await sql`INSERT INTO english_copy (zh_hash, zh, kind, en) VALUES (encode(sha256(convert_to('公开报道', 'UTF8')), 'hex'), '公开报道', 'headline', 'A public report')
             ON CONFLICT (zh_hash) DO UPDATE SET en = EXCLUDED.en, failures = 0`;
   const inventory = new Set((await loadDiscoveryEntries(new Date())).map((e) => e.loc));
-  for (const path of ["/en", "/en/all", "/en/hot", "/en/daily", "/en/daily/2099-01-02", "/en/weekly/2099-W01", "/en/topics", "/en/agent", "/en/about", `/en/items/${ids.long}`]) {
+  for (const path of ["/en", "/en/all", "/en/hot", "/en/daily", "/en/daily/2099-01-02", "/en/weekly/2099-W01", "/en/topics", "/en/agent", "/en/about", "/en/terms", "/en/privacy", `/en/items/${original}`]) {
     assert.ok(inventory.has(path), `${path} is listed`);
   }
-  for (const path of ["/en/terms", "/en/privacy", `/en/items/${untranslated}`, `/en/items/${ids.withdrawn}`]) {
-    assert.ok(!inventory.has(path), `${path} is not: no English edition, its title still Chinese, or not public`);
+  for (const path of [`/en/items/${ids.long}`, `/en/items/${ids.withdrawn}`]) {
+    assert.ok(!inventory.has(path), `${path} is not: the original is ineligible or withdrawn`);
   }
   // The sitemap (built earlier in this file and kept five minutes) has the English pages in sections of their own.
   const index = (await app.inject("/sitemap.xml")).body;

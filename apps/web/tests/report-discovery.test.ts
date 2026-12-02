@@ -38,6 +38,7 @@ test('the English Agent page sends agents to the English guide and tells them ho
   assert.equal(response.status, 200, web.logs());
   const $ = cheerio.load(await response.text());
   assert.ok($('a[href="/api/v1/agent?lang=en"]').length > 0 && $('a[href="/api/v1/agent"]').length === 0, 'every guide link on it is the English guide');
+  assert.equal($('a[href="/llms.txt"]').length, 0, 'the English guide is the localized resource');
   const mcp = cheerio.load(await (await fetch(`${web.origin}/en/agent?tab=mcp`)).text())('#agent-panel').text();
   assert.ok(mcp.includes('with lang "en"') && !mcp.includes('returns its summaries in Chinese'), mcp.slice(0, 300));
 });
