@@ -13,6 +13,7 @@ import path from "node:path";
 import { REPO_ROOT } from "../config.ts";
 import { sql } from "../db.ts";
 import { ENTITIES, entityNames } from "../editorial/vocabulary.ts";
+import { englishOriginals, englishOriginalCondition } from "./english-original.ts";
 import { cached, type Cached } from "../lib/cache.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { serverModules, type ServerModule } from "../modules.ts";
@@ -293,8 +294,15 @@ function summarize(t: Topic, seats: TopicMember[], now: Date, brands: Map<string
   };
 }
 
-export async function listTopicSummaries(): Promise<TopicsResponse> {
-  const [index, brands] = await Promise.all([topicIndex(), companyBrands()]);
+async function readerTopicIndex(now?: Date, englishOnly = false): Promise<TopicIndex> {
+  const index = await topicIndex(now);
+  if (!englishOnly) return index;
+  const originals = await englishOriginals([...index.bySlug.values()].flatMap((seats) => seats.map((s) => s.id)));
+  return { ...index, bySlug: new Map([...index.bySlug].map(([slug, seats]) => [slug, seats.filter((s) => originals.has(s.id))])) };
+}
+
+export async function listTopicSummaries(englishOnly = false): Promise<TopicsResponse> {
+  const [index, brands] = await Promise.all([readerTopicIndex(undefined, englishOnly), companyBrands()]);
   const live = await currentSeats(TOPICS.flatMap((t) => index.bySlug.get(t.slug)!.slice(0, LATEST_CANDIDATES).map((s) => s.id)), new Date());
   return { groups: TOPIC_GROUPS, topics: TOPICS.map((t) => summarize(t, index.bySlug.get(t.slug)!, index.at, brands, live)) };
 }
@@ -334,18 +342,20 @@ export async function topicPageCounts(now?: Date, revisions = false): Promise<To
 const poolCounts = new Map<string, Cached<number>>();
 
 /** Every listed report of the topic, selected or not (收录). */
-function poolTotal(t: Topic, now?: Date): Promise<number> {
-  const read = async (at: Date) => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM publications p WHERE ${listedCondition(at)} AND ${inTopic(t)}`)[0]?.n ?? 0;
+function poolTotal(t: Topic, now?: Date, englishOnly = false): Promise<number> {
+  const read = async (at: Date) => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM publications p
+    WHERE ${listedCondition(at)} AND ${inTopic(t)} ${englishOnly ? englishOriginalCondition() : sql``}`)[0]?.n ?? 0;
   if (now) return read(now);
-  let count = poolCounts.get(t.slug);
-  if (!count) poolCounts.set(t.slug, (count = cached(() => read(new Date()), { freshMs: 60_000, maxStaleMs: 60_000 })));
+  const key = englishOnly ? `en:${t.slug}` : t.slug;
+  let count = poolCounts.get(key);
+  if (!count) poolCounts.set(key, (count = cached(() => read(new Date()), { freshMs: 60_000, maxStaleMs: 60_000 })));
   return count.get();
 }
 
-export async function loadTopicPage(slug: string, page: number, now?: Date): Promise<TopicPage | null> {
+export async function loadTopicPage(slug: string, page: number, now?: Date, englishOnly = false): Promise<TopicPage | null> {
   const topic = findTopic(slug);
   if (!topic || !Number.isInteger(page) || page < 1) return null;
-  const index = await topicIndex(now);
+  const index = await readerTopicIndex(now, englishOnly);
   const seats = index.bySlug.get(slug)!;
   const pageCount = Math.max(1, Math.ceil(seats.length / TOPIC_PAGE_SIZE));
   if (page > pageCount) return null;
@@ -364,7 +374,7 @@ export async function loadTopicPage(slug: string, page: number, now?: Date): Pro
       ? sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${seatedCondition(at)} AND ${inTopic(topic)}
           ORDER BY p.timeline_at DESC, p.article_id DESC`
       : [],
-    poolTotal(topic, now),
+    poolTotal(topic, now, englishOnly),
     companyBrands(),
     currentSeats(recheck, at, [topic]),
   ]);

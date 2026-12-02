@@ -4,6 +4,7 @@ import path from "node:path";
 import { HAN } from "@aihot/contracts/english";
 import { REPO_ROOT } from "../config.ts";
 import { sql, type Db } from "../db.ts";
+import { evidenceCondition, storyReportCondition } from "./scope.ts";
 
 interface SeedSource {
   id: string;
@@ -56,4 +57,27 @@ export async function englishOriginals(ids: Iterable<string>, db: Db = sql): Pro
     FROM publications p
     WHERE p.article_id = ANY(${keys}::text[]) AND p.visibility IN ('public', 'summary-only') ${englishOriginalCondition()}`;
   return new Map(rows.map(({ id, title }) => [id, { title }]));
+}
+
+export interface EnglishStoryEvidence {
+  publicId: string;
+  itemId: string;
+  title: string;
+  originalTitle: string | null;
+}
+
+/** One current English original can supply a safe link title for an event. */
+export async function englishStoryEvidence(publicIds: Iterable<string>): Promise<Map<string, EnglishStoryEvidence>> {
+  const ids = [...new Set(publicIds)].filter((id) => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id));
+  if (!ids.length) return new Map();
+  const rows = await sql<EnglishStoryEvidence[]>`
+    SELECT DISTINCT ON (st.public_id) st.public_id AS "publicId", p.article_id AS "itemId", p.title,
+      CASE WHEN NOT p.suppress_original THEN p.original_title END AS "originalTitle"
+    FROM stories st JOIN facts f ON f.story_id = st.id
+    JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
+    JOIN sources s ON s.id = p.source_id
+    WHERE st.public_id = ANY(${ids}::uuid[]) AND st.merged_into IS NULL
+      AND ${evidenceCondition()} AND ${storyReportCondition(new Date())} ${englishOriginalCondition()}
+    ORDER BY st.public_id, p.timeline_at DESC, p.article_id DESC`;
+  return new Map(rows.map((row) => [row.publicId, row]));
 }

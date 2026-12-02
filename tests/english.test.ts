@@ -295,7 +295,7 @@ test("English named after an original title is not shown once that article is wi
   const [redone] = await sql<{ original_of: string | null; en: string }[]>`SELECT original_of, en FROM english_copy WHERE zh = ${title}`;
   assert.deepEqual([redone?.original_of, redone?.en], [null, english(title)], "translated again without the original");
   const weekly = await get("/api/site/en/reports/weekly/2099-W01");
-  assert.ok(weekly.sections[0].items.some((i: any) => i.title === english(title)));
+  assert.ok(!weekly.sections[0].items.some((i: any) => i.itemId === site.w));
 });
 
 test("a text the model leaves out goes alone next time and stays out of English after three attempts", { skip: ENGLISH === null }, async () => {
@@ -676,4 +676,48 @@ test("English reading uses the original language, including mixed feeds and olde
   const rss = await text("/en/feed/all.xml");
   assert.ok(rss.includes(`/en/items/${eligible}`));
   for (const id of [chinese, mislabelled, french]) assert.ok(!rss.includes(`/items/${id}`));
+
+  const [mixed] = await sql<{ id: number; slug: string }[]>`
+    INSERT INTO stories (public_id, title, summary) VALUES (gen_random_uuid(), 'A mixed-language story', 'Summary derived from both originals')
+    RETURNING id, public_id::text AS slug`;
+  const [nonEnglishStory] = await sql<{ id: number; slug: string }[]>`
+    INSERT INTO stories (public_id, title) VALUES (gen_random_uuid(), 'An English translation of a foreign-language story')
+    RETURNING id, public_id::text AS slug`;
+  for (const [story, ids] of [[mixed!, [eligible, chinese]], [nonEnglishStory!, [french]]] as const) {
+    const [fact] = await sql<{ id: number }[]>`
+      INSERT INTO facts (public_id, story_id, title) VALUES (${`fact-${story.id}`}, ${story.id}, 'A development') RETURNING id`;
+    for (const id of ids) await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${id}, 'primary')`;
+  }
+  const story = await get(`/api/site/en/stories/${mixed!.slug}`);
+  assert.deepEqual(story.timeline.map((r: any) => r.id), [eligible]);
+  assert.equal(story.title, available.title);
+  assert.equal(story.summary, null);
+  assert.equal((await app.inject(`/api/site/en/stories/${nonEnglishStory!.slug}`)).statusCode, 404);
+  assert.equal((await app.inject(`/og/en/stories/${nonEnglishStory!.slug}.png`)).statusCode, 404);
+  assert.equal((await app.inject(`/api/site/stories/${nonEnglishStory!.slug}`)).statusCode, 200);
+  const topic = await get("/api/site/en/topics/model-releases");
+  assert.ok(topic.items.some((r: any) => r.id === site.a));
+  assert.ok(!topic.items.some((r: any) => [chinese, mislabelled, french].includes(r.id)));
+
+  const entries = [
+    { itemId: eligible, title: texts.title, summary: texts.summary, sourceName: "OpenAI News" },
+    { itemId: chinese, title: "中文原文已经有英文摘要", summary: "只有中文。", sourceName: "OpenAI News" },
+  ];
+  for (const [kind, key] of [["daily", "2098-01-08"], ["weekly", "2098-W02"], ["monthly", "2098-01"]] as const) {
+    const content = kind === "daily"
+      ? { lead: { title: "Translated lead for both items", leadParagraph: "Overview of both items" }, leadItemId: chinese,
+          sections: [{ key: "ai-models", label: "模型", items: entries }], highlights: [chinese, eligible] }
+      : { headline: "Translated headline for both items", overview: "Overview of both items", leadItemId: chinese,
+          themes: [{ heading: "主题待译", summary: "A section covering both items", storyRefs: entries }] };
+    await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
+      VALUES (${kind}, ${key}, now(), now(), ${sql.json(content)}, now())`;
+    const issue = await get(`/api/site/en/reports/${kind}/${key}`);
+    assert.deepEqual(issue.sections.flatMap((s: any) => s.items.map((row: any) => row.itemId)), [eligible]);
+    assert.deepEqual([issue.lead, issue.overview, issue.leadItemId], [null, null, null]);
+    assert.deepEqual(hanIn(JSON.stringify(issue)), []);
+    const issueXml = (await text(`/en/feed/${kind}.xml`)).split("<item>").find((i) => i.includes(`/en/${kind}/${key}<`))!;
+    assert.ok(issueXml.includes(`/en/items/${eligible}`) && !issueXml.includes(`/items/${chinese}`));
+    assert.ok(!issueXml.includes("Overview of both items"));
+  }
+
 });

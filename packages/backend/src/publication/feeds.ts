@@ -6,7 +6,7 @@
 // its headline and lead are (with the entries already in English); a full feed carries the original text there
 // (a body written in Chinese, none).
 import { inLanguage, L, type Locale } from "@aihot/contracts/i18n";
-import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
+import { ENGLISH } from "@aihot/contracts/english";
 import { REPORT_NAMES, REPORT_NAMES_EN, type ReportKind } from "@aihot/contracts/reports";
 import { feedCategoryLabelIn, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import { EDITION_WHEN, REPORTS, SITE, subjectAfter } from "@aihot/site";
@@ -275,14 +275,7 @@ export async function reportFeed(kind: ReportKind, lang: FeedLanguage = "zh"): P
   const meta = { title: m.title, description: m.description, homePath: m.homePath, selfPath: m.path, ttl: m.pollHintMinutes };
   let issues = await feedIssues(kind, ISSUES_KEPT[kind]);
   if (lang === "en") {
-    // An issue enters once its headline and lead are in English; an entry or section still in Chinese waits.
-    issues = (await english.inEnglish(issues, english.feedIssues(kind)))
-      .filter((r) => !needsEnglish(r.headline) && !needsEnglish(r.leadParagraph))
-      .map((r) => ({
-        ...r,
-        sections: r.sections.filter((s) => !needsEnglish(s.label))
-          .map((s) => ({ ...s, items: s.items.filter((i) => !needsEnglish(i.title)) })).filter((s) => s.items.length > 0),
-      }));
+    issues = (await english.inReaderEnglish(issues, english.feedIssues(kind))).filter((r) => r.sections.length > 0);
   }
   return channel(meta, issues.map((r) => issueXml(kind, r, lang)), lang);
 }
