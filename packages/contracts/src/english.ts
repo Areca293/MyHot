@@ -1,10 +1,11 @@
 // The site's English copy as the engine reads it. A site without an English edition writes
 // `export const ENGLISH = null` in its site.ts; read through here, the engine sees one type on every site.
-import { ENGLISH as SITE_ENGLISH } from "@aihot/site";
+import { DEFAULT_READER_LANGUAGE as SITE_DEFAULT, ENGLISH as SITE_ENGLISH } from "@aihot/site";
 import type { EnglishEdition } from "./site-config.ts";
 import type { Locale } from "./i18n.ts";
 
 export const ENGLISH: EnglishEdition | null = SITE_ENGLISH;
+export const DEFAULT_READER_LANGUAGE: Locale = ENGLISH ? SITE_DEFAULT : "zh";
 export const READER_LANGUAGES: readonly Locale[] = ENGLISH ? ["zh", "en"] : ["zh"];
 
 /** Shared cache lifetime while a public page or image waits for its English copy. */

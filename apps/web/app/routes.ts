@@ -1,7 +1,7 @@
 import { type RouteConfig, type RouteConfigEntry, index, layout, route } from "@react-router/dev/routes";
 import type { ModulePage } from "@aihot/contracts/modules";
 import { MODULES } from "@aihot/site/modules";
-import { englishPages, READER_PAGES } from "@aihot/contracts/reader-pages";
+import { CHINESE_HOME, englishPages, READER_PAGES } from "@aihot/contracts/reader-pages";
 
 /** A module's route module, from the app directory. */
 const file = (module: string, path: string) => `../../../modules/${module}/${path}`;
@@ -38,6 +38,7 @@ const PAGES: RouteConfigEntry[] = [
 
 export default [
   ...PAGES,
+  ...(CHINESE_HOME === "/" ? [] : [route(CHINESE_HOME.slice(1), "routes/home.tsx", { id: "zh-home" })]),
   ...inEnglish(PAGES),
   // The modules' admin pages (ModulePage.admin), for the admins a site module names, in their own back-office shell.
   ...(adminPages.length ? [layout("routes/admin/module-layout.tsx", { id: "module-admin-layout" }, adminPages)] : []),
