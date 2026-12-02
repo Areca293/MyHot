@@ -23,6 +23,8 @@ import { TOPIC_GROUP_EN } from "@aihot/industry/english";
 import { SITE, withSubject } from "@aihot/site";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
+import { englishOriginals, type EnglishOriginal } from "./english-original.ts";
+import { stripTags } from "../lib/text.ts";
 import { mentionsIn } from "./mentions.ts";
 import type { V1ItemPayload } from "./items.ts";
 import { siteUrl } from "./links.ts";
@@ -43,6 +45,8 @@ export interface Wanted {
 }
 
 export interface Copy {
+  readonly reader?: boolean;
+  original(id: string): EnglishOriginal | null;
   /** Link names only in the finished copy shown to readers. Gathering translation inputs needs no links. */
   mentions: typeof mentionsIn;
   /** One object's texts: all in English, or all as they are while any of them has no English yet. `item`: their article. */
@@ -57,6 +61,13 @@ export const copyKey = (zh: string) => sha256(zh);
 class Gather implements Copy {
   async mentions() { return []; }
   readonly wanted = new Map<string, Wanted>();
+  readonly articles = new Set<string>();
+  readonly reader: boolean;
+  constructor(reader = false) { this.reader = reader; }
+  original(id: string): EnglishOriginal {
+    this.articles.add(id);
+    return { title: null };
+  }
   private add(kind: CopyKind, text: string | null | undefined, item?: string | null) {
     if (!needsEnglish(text)) return;
     const known = this.wanted.get(text);
@@ -77,8 +88,14 @@ class Gather implements Copy {
 class Apply implements Copy {
   mentions = mentionsIn;
   private readonly en: ReadonlyMap<string, string>;
-  constructor(en: ReadonlyMap<string, string>) {
+  private readonly originals?: ReadonlyMap<string, EnglishOriginal>;
+  constructor(en: ReadonlyMap<string, string>, originals?: ReadonlyMap<string, EnglishOriginal>) {
     this.en = en;
+    this.originals = originals;
+  }
+  get reader() { return this.originals !== undefined; }
+  original(id: string): EnglishOriginal | null {
+    return this.originals?.get(id) ?? null;
   }
   all<const T extends readonly Part[]>(parts: T) {
     const ready = parts.every(([, text]) => !needsEnglish(text) || this.en.has(text));
@@ -172,16 +189,54 @@ export async function inEnglish<T>(value: T, overlay: Overlay<T>): Promise<T> {
   return overlay(value, new Apply(await englishOf(wanted.keys())));
 }
 
+/** Render the public reader edition using stored copy and original-language eligibility. */
+export async function inReaderEnglish<T>(value: T, overlay: Overlay<T>): Promise<T> {
+  const gather = new Gather(true);
+  await overlay(value, gather);
+  const [copy, originals] = await Promise.all([englishOf(gather.wanted.keys()), englishOriginals(gather.articles)]);
+  return overlay(value, new Apply(copy, originals));
+}
+
+export function englishText(text: string | null | undefined): string | null {
+  return text?.trim() && !needsEnglish(text) ? text : null;
+}
+
+export function articleCopy(
+  c: Copy, id: string, title: string, summary: string | null | undefined, reason?: string | null,
+) {
+  const original = c.original(id);
+  return {
+    title: englishText(c.one("headline", title, id)) ?? englishText(original?.title) ?? "Article",
+    summary: englishText(c.one("text", summary, id)),
+    reason: englishText(c.one("text", reason, id)),
+  };
+}
+
+export function sourceName(c: Copy, name: string): string {
+  const translated = c.one("name", name);
+  return c.reader ? englishText(translated) ?? "Source" : translated;
+}
+
 // Overlays, one per answer. Tags and topic slugs stay Chinese (they are the filters' values); the web shows them
 // in English. A post, an original title and an author are shown as written.
 
-const source = <S extends SourceRef>(s: S, c: Copy): S => ({ ...s, name: c.one("name", s.name) });
+const source = <S extends SourceRef>(s: S, c: Copy): S => ({ ...s, name: sourceName(c, s.name) });
 const participant = (p: HotParticipant, c: Copy): HotParticipant => ({ ...p, name: c.one("name", p.name) });
 const topicLink = <L extends TopicLink>(t: L): L => ({ ...t, name: topicName(t.slug, t.name, "en") });
 const topicGroup = (g: TopicGroup): TopicGroup => ({ ...g, ...(TOPIC_GROUP_EN[g.key] ?? {}) });
 
 export function feedItem(it: FeedItemSummary, c: Copy): FeedItemSummary {
   const [title, summary, reason] = c.all([["headline", it.title], ["text", it.summary], ["text", it.reason]], it.id);
+  if (c.reader) {
+    return {
+      ...it, ...articleCopy(c, it.id, it.title, it.summary, it.reason),
+      source: source(it.source, c),
+      x: it.x && { ...it.x, authorName: englishText(it.x.authorName) ?? it.x.handle, quoted: null },
+      sameEvent: it.sameEvent && c.original(it.sameEvent.id)
+        ? { ...it.sameEvent, title: articleCopy(c, it.sameEvent.id, it.sameEvent.title, null).title }
+        : undefined,
+    };
+  }
   return {
     ...it, title, summary, reason,
     source: source(it.source, c),
@@ -196,33 +251,44 @@ const hotStrip = (h: HotStripEntry, c: Copy): HotStripEntry => ({
 });
 
 export const timeline: Overlay<TimelineResponse> = (r, c) => ({
-  ...r, cards: r.cards.map((card) => ({ ...card, item: feedItem(card.item, c) })), hot: r.hot && r.hot.map((h) => hotStrip(h, c)),
+  ...r,
+  cards: r.cards.filter((card) => !c.reader || c.original(card.item.id)).map((card) => ({ ...card, item: feedItem(card.item, c) })),
+  hot: r.hot && r.hot.map((h) => hotStrip(h, c)),
 });
 
-export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.map((it) => feedItem(it, c)) });
+export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.filter((it) => !c.reader || c.original(it.id)).map((it) => feedItem(it, c)) });
 
 /**
  * An article page in English. Its body is the original (the route asks for it); the Chinese translation is not
  * offered, and a body written in Chinese is not sent: the page reads as its summary does. The Markdown export is
  * the Chinese page's.
  */
-export const itemDetail: Overlay<SiteItemDetail> = async (d, c) => {
+export const itemDetail: Overlay<SiteItemDetail | null> = async (d, c) => {
+  if (!d) return null;
+  if (c.reader && !c.original(d.id)) return null;
   const [title, summary, reason] = c.all([["headline", d.title], ["text", d.summary], ["text", d.reason]], d.id);
-  const chinese = d.bodyLanguage === "zh";
+  const rendered = c.reader ? articleCopy(c, d.id, d.title, d.summary, d.reason) : { title, summary, reason };
+  const chinese = d.bodyLanguage === "zh" || (c.reader && needsEnglish(stripTags(d.body?.original ?? "")));
   return {
-    ...d, title, summary, reason,
+    ...d, ...rendered,
+    ...(c.reader ? {
+      originalTitle: englishText(d.originalTitle) === rendered.title ? null : englishText(d.originalTitle),
+      author: englishText(d.author),
+    } : {}),
     source: source(d.source, c),
     story: d.story && { ...d.story, title: c.one("headline", d.story.title) },
     relatedStories: d.relatedStories.map((s) => ({ ...s, title: c.one("headline", s.title) })),
     ...(d.sameEvent ? { sameEvent: { ...d.sameEvent, title: c.one("headline", d.sameEvent.title, d.sameEvent.id) } } : {}),
     topics: d.topics.map(topicLink),
-    x: d.x && { ...d.x, quoted: d.x.quoted && { ...d.x.quoted, translationHtml: null } },
+    x: d.x && (c.reader
+      ? { ...d.x, authorName: englishText(d.x.authorName) ?? d.x.handle, quoted: null }
+      : { ...d.x, quoted: d.x.quoted && { ...d.x.quoted, translationHtml: null } }),
     body: chinese ? null : d.body && { ...d.body, zh: null, zhKind: null },
     outline: chinese ? [] : d.outline,
     hasTranslation: false,
     bodyLanguage: "original",
     markdownAvailable: false,
-    mentions: await c.mentions([summary]),
+    mentions: await c.mentions([rendered.summary]),
   };
 };
 
@@ -412,6 +478,11 @@ export const stats: Overlay<SiteStats> = (r, c) => ({
 
 /** Starred items: each one's title and summary today, and its source's name. */
 export const availability: Overlay<Record<string, ItemAvailability>> = (r, c) => Object.fromEntries(Object.entries(r).map(([id, a]) => {
+  if (c.reader) {
+    if (!c.original(id) || a.title === undefined) return [id, { status: "unavailable" } satisfies ItemAvailability];
+    const { title, summary } = articleCopy(c, id, a.title, a.summary);
+    return [id, { ...a, title, summary, sourceName: a.sourceName && sourceName(c, a.sourceName) }];
+  }
   const [title, summary] = c.all([["headline", a.title], ["text", a.summary]], id);
   return [id, {
     ...a,

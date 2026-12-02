@@ -19,6 +19,7 @@ import { feedIssues, type FeedIssue } from "./reports.ts";
 import { textToHtml } from "../content/sanitize.ts";
 import { isChineseText } from "../lib/text.ts";
 import * as english from "./english.ts";
+import { englishOriginalCondition } from "./english-original.ts";
 import { quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
 import { PUBLIC_ITEM_COLUMNS, publicCategoryCondition, exportTranslation, xView, type ItemRow } from "./items.ts";
 import { publicSourceName } from "./rules.ts";
@@ -191,9 +192,10 @@ function itemXml(r: FeedRow, includeContent: boolean, lang: FeedLanguage): strin
 }
 
 /** An English feed's articles as the English pages show them: the title and summary together, the source's name. */
-const feedRows: english.Overlay<FeedRow[]> = (rows, c) => rows.map((r) => {
-  const [title, summary] = c.all([["headline", r.title], ["text", r.summary]]);
-  return { ...r, title, summary, source_name: c.one("name", r.source_name) };
+const feedRows: english.Overlay<FeedRow[]> = (rows, c) => rows.flatMap((r) => {
+  if (!c.original(r.id)) return [];
+  const { title, summary } = english.articleCopy(c, r.id, r.title, r.summary);
+  return [{ ...r, title, summary, source_name: english.sourceName(c, r.source_name) }];
 });
 
 export type ItemFeedKind = "selected" | "selected-full" | "all";
@@ -210,7 +212,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
         ${category ? sql`AND coalesce(p.published_at, p.discovered_at) >= ${new Date(now.getTime() - 7 * 86400_000)}` : sql``}`;
   const rows = await sql<FeedRow[]>`
     WITH page AS MATERIALIZED (
-      SELECT p.article_id FROM publications p WHERE ${scope}
+      SELECT p.article_id FROM publications p WHERE ${scope} ${lang === "en" ? englishOriginalCondition() : sql``}
       ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC LIMIT ${ITEMS_KEPT}
     )
     SELECT ${PUBLIC_ITEM_COLUMNS}
@@ -223,8 +225,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
       LEFT JOIN quote_translations qt ON p.channel = 'x' AND qt.tweet_id = ${quotedTweetIdSql()}` : sql``}
     ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC`;
   const named = rows.map((r) => ({ ...r, source_name: publicSourceName(r.source_name) }));
-  // In English, an article whose title or summary is not yet is left out.
-  const shown = lang === "en" ? (await english.inEnglish(named, feedRows)).filter((r) => !needsEnglish(r.title) && !needsEnglish(r.summary)) : named;
+  const shown = lang === "en" ? await english.inReaderEnglish(named, feedRows) : named;
   const m = feedMeta(kind, lang);
   let meta = { title: m.title, description: m.description, homePath: m.homePath, selfPath: m.path, ttl: m.pollHintMinutes };
   if (category) {

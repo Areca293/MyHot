@@ -7,6 +7,7 @@ import { ENGLISH } from "@aihot/contracts/english";
 import { CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import type { TimelineFilters } from "@aihot/contracts/site";
 import { sql, type Db } from "../db.ts";
+import { englishOriginals } from "./english-original.ts";
 
 const EMPTY_BUF = Buffer.alloc(0);
 let fullXorMaxPubs = 5_000;
@@ -1021,12 +1022,17 @@ export async function searchPoolIds(
     offset: number;
     limit: number;
     cap: number;
+    englishOnly?: boolean;
   },
 ): Promise<{ ids: string[]; total: number }> {
   const c = await syncCorpus(db);
   const compiled = compileTerms(c, opts.terms);
   const nowMs = opts.now.getTime();
-  const candidates = candidatePubs(c, compiled, opts.entityTag);
+  let candidates = candidatePubs(c, compiled, opts.entityTag);
+  if (opts.englishOnly) {
+    const originals = await englishOriginals(candidates.map((p) => p.id), db);
+    candidates = candidates.filter((p) => originals.has(p.id));
+  }
 
   if (opts.tab === "time") {
     candidates.sort((a, b) =>

@@ -92,7 +92,7 @@ export function registerSite(app: FastifyInstance) {
 /** What readers read, in one language: the lists, articles, events, the hot ranking, reports and topics. */
 function registerReading(app: FastifyInstance, lang: Locale, base: string) {
   const en = lang === "en";
-  const shown = <T>(data: T, overlay: english.Overlay<T>): T | Promise<T> => (en ? english.inEnglish(data, overlay) : data);
+  const shown = <T>(data: T, overlay: english.Overlay<T>): T | Promise<T> => (en ? english.inReaderEnglish(data, overlay) : data);
   const send = async <T>(req: FastifyRequest, reply: FastifyReply, data: T, overlay: english.Overlay<T>, opts: { etagPrefix: string; cacheControl: string }) =>
     sendJsonWithEtag(req, reply, await shown(data, overlay), { ...opts, etagPrefix: en ? `en-${opts.etagPrefix}` : opts.etagPrefix });
 
@@ -105,7 +105,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     const limit = clampedInt(q.limit, 1, 40, 20);
     const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !q.cursor;
     const [data, hot] = await Promise.all([
-      loadTimeline({ ...filters, cursor: q.cursor || null, limit }),
+      loadTimeline({ ...filters, cursor: q.cursor || null, limit, englishOnly: en }),
       unfiltered ? loadHotStrip() : null,
     ]);
     // Any cache in front and the home page built from this answer share one absolute deadline.
@@ -119,7 +119,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     const page = clampedInt(q.page, 1, 50, 1);
     const search = q.q?.trim() ? q.q.trim().slice(0, 200) : null;
     const tab = q.tab === "relevance" ? "relevance" : "time";
-    return send(req, reply, await loadPool({ ...filters, q: search, tab, page }), english.pool, { etagPrefix: "pool", cacheControl: "public, max-age=60, s-maxage=60" });
+    return send(req, reply, await loadPool({ ...filters, q: search, tab, page, englishOnly: en }), english.pool, { etagPrefix: "pool", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
   // An English page reads an article's original: no body is translated into English.
@@ -127,8 +127,9 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     const id = (req.params as { id: string }).id;
     if (!ARTICLE_ID_PATTERN.test(id)) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "item not found" });
     const result = await loadItemDetail(id, en ? "original" : "zh");
-    if (result.kind === "not_found") return sendProblem(req, reply, { status: 404, code: "not_found", detail: "item not found", cacheControl: "public, max-age=60" });
-    return send(req, reply, result.item, english.itemDetail, { etagPrefix: "item", cacheControl: "public, max-age=60, s-maxage=60" });
+    const item = result.kind === "found" ? await shown(result.item, english.itemDetail) : null;
+    if (!item) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "item not found", cacheControl: "public, max-age=60" });
+    return sendJsonWithEtag(req, reply, item, { etagPrefix: en ? "en-item" : "item", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
   if (!en) {

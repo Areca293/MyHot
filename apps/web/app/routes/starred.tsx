@@ -191,12 +191,12 @@ export default function StarredPage() {
             const status = current?.status;
             const unavailable = status === "unavailable";
             // A local snapshot keeps the wording of the language it was saved in.
-            const title = current?.title ?? s.title;
-            const summary = current?.title !== undefined ? current.summary ?? null : s.summary;
+            const title = current?.title ?? t(s.title, "Saved article");
+            const summary = current?.title !== undefined ? current.summary ?? null : t(s.summary, null);
             return (
               <li key={s.id} data-card-key={s.id} className={`relative border-b border-line-soft py-4 transition-opacity lg:card lg:px-[18px] lg:py-[15px] ${!on ? "opacity-50" : unavailable ? "opacity-70" : "lg:card-hover"}`}>
                 <div className="flex items-center gap-2 text-ui-caption-lg text-ink-4">
-                  <span className="min-w-0 truncate text-ink-3">{current?.sourceName ?? s.sourceName}</span>
+                  <span className="min-w-0 truncate text-ink-3">{current?.sourceName ?? t(s.sourceName, "Source")}</span>
                   {s.publishedAt && <span className="num shrink-0">· {fullDateTime(s.publishedAt)}</span>}
                   <span className="ml-auto hidden shrink-0 sm:inline">
                     {t(<>收藏于 <span className="num">{fullDateTime(s.savedAt)}</span></>, <>Saved <span className="num">{fullDateTime(s.savedAt)}</span></>)}
@@ -225,7 +225,7 @@ export default function StarredPage() {
                   )}
                 </h2>
                 {summary && <p className="mt-1.5 line-clamp-2 text-ui-body-sm leading-[1.75] text-ink-3">{shortAddresses(summary)}</p>}
-                {unavailable && <p className="mt-2 text-ui-caption-lg text-hot">{t("这条内容已经下架，收藏会一直保留，直到你手动移除。", "This story has been taken down. It stays in Saved until you remove it.")}</p>}
+                {unavailable && <p className="mt-2 text-ui-caption-lg text-hot">{t("这条内容已经下架，收藏会一直保留，直到你手动移除。", "This article is unavailable in this edition. It stays in Saved until you remove it.")}</p>}
                 {status === "summary-only" && <p className="mt-2 text-ui-caption-lg text-amber-ink">{t("这条内容现在只提供摘要。", "Only the summary of this story is available now.")}</p>}
               </li>
             );
