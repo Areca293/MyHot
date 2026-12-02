@@ -647,25 +647,67 @@ export const availability: Overlay<Record<string, ItemAvailability>> = (r, c) =>
 /** Who reads a v1 answer: a program (JSON) or an agent (the Markdown and the MCP tools' text). */
 export type V1Reader = "json" | "text";
 
-const v1Source = <S extends { name: string }>(s: S, c: Copy, by: V1Reader): S => (by === "text" ? { ...s, name: c.one("name", publicSourceName(s.name)) } : s);
-const v1Name = (name: string, c: Copy, by: V1Reader) => (by === "text" ? c.one("name", publicSourceName(name)) : name);
-const v1Entry = <E extends { title: string; summary?: string | null; source: { name: string } }>(e: E, c: Copy, by: V1Reader): E => ({
-  ...e, title: c.one("headline", e.title), ...(e.summary !== undefined ? { summary: c.one("text", e.summary) } : {}), source: v1Source(e.source, c, by),
-});
+const v1Source = <S extends { name: string }>(s: S, c: Copy, by: V1Reader): S => (by === "text" ? { ...s, name: sourceName(c, publicSourceName(s.name)) } : s);
+const v1Name = (name: string, c: Copy, by: V1Reader) => (by === "text" ? sourceName(c, publicSourceName(name)) : name);
+type MachineItem = { id: string | null; title: string; summary?: string | null; source: { name: string } };
+
+function v1Entry<E extends MachineItem>(e: E, c: Copy, by: V1Reader): E {
+  const title = c.reader && e.id ? articleCopy(c, e.id, e.title, null).title : c.one("headline", e.title);
+  const translated = c.one("text", e.summary, e.id);
+  const summary = c.reader && typeof translated === "string" ? englishText(translated) ?? "" : translated;
+  return { ...e, title, ...(e.summary !== undefined ? { summary } : {}), source: v1Source(e.source, c, by) };
+}
+
+function v1Entries<E extends MachineItem>(items: E[], c: Copy, by: V1Reader): E[] {
+  return items.filter((e) => !c.reader || (e.id && c.original(e.id))).map((e) => v1Entry(e, c, by));
+}
 
 /** v1 items and search results. */
 export const v1Items = (by: V1Reader) => <R extends { items: V1ItemPayload[] }>(r: R, c: Copy): R => ({
-  ...r, items: r.items.map((i) => ({ ...v1Entry(i, c, by), reason: c.one("text", i.reason) })),
+  ...r, items: v1Entries(r.items, c, by).map((i) => ({
+    ...i,
+    reason: c.reader ? englishText(c.one("text", i.reason, i.id)) : c.one("text", i.reason),
+    originalTitle: c.reader ? englishText(i.originalTitle) : i.originalTitle,
+  })),
 });
 
 type V1Hot = Awaited<ReturnType<typeof v1HotTopics>>;
-export const v1Hot = (by: V1Reader): Overlay<V1Hot> => (r, c) => ({
-  ...r, items: r.items.map((t) => ({ ...t, title: c.one("headline", t.title), source: v1Source(t.source, c, by), sourceNames: t.sourceNames.map((n) => v1Name(n, c, by)) })),
-});
+export const v1Hot = (by: V1Reader): Overlay<V1Hot> => (r, c) => {
+  const items = r.items.filter((t) => !c.reader || c.original(t.id)).flatMap((t) => {
+    const story = c.reader ? storyLink({ publicId: t.storyPublicId, title: t.title }, c) : { title: c.one("headline", t.title) };
+    return story ? [{
+      ...t, title: story.title, source: v1Source(t.source, c, by),
+      sourceNames: c.reader ? [] : t.sourceNames.map((n) => v1Name(n, c, by)),
+    }] : [];
+  });
+  return { ...r, items, count: items.length };
+};
 
 type V1Story = NonNullable<Awaited<ReturnType<typeof v1Story>>>;
 export const v1StoryAnswer = (by: V1Reader): Overlay<V1Story> => (r, c) => {
   const s = r.story;
+  if (c.reader) {
+    const evidence = storyLink(s, c);
+    const reports = evidence ? v1Entries(s.reports, c, by) : [];
+    const whole = reports.length > 0 && reports.length === s.reportCount;
+    return {
+      ...r,
+      story: {
+        ...s,
+        title: (whole && englishText(c.one("headline", s.title))) || evidence?.title || "Story",
+        digest: whole ? englishText(c.one("text", s.digest)) : null,
+        digestUpdatedAt: whole ? s.digestUpdatedAt : null,
+        latest: reports[0]?.title ?? "",
+        latestAt: reports[0]?.publishedAt ?? s.latestAt,
+        firstReportAt: reports.at(-1)?.publishedAt ?? s.firstReportAt,
+        reportCount: reports.length,
+        sourceCount: new Set(reports.map((report) => report.source.id)).size,
+        reports,
+        storyline: englishStoryLinks(s.storyline, c),
+        related: englishStoryLinks(s.related, c),
+      },
+    };
+  }
   const neighbour = <N extends { title: string }>(n: N): N => ({ ...n, title: c.one("headline", n.title) });
   return {
     ...r,
@@ -678,18 +720,24 @@ export const v1StoryAnswer = (by: V1Reader): Overlay<V1Story> => (r, c) => {
 
 export const v1DailyAnswer = (by: V1Reader): Overlay<V1DailyResponse> => (r, c) => {
   const d = r.report;
+  const items = d.sections.flatMap((s) => s.items).concat(d.highlights);
+  const whole = !c.reader || (items.length > 0 && [...items, ...d.flashes].every((i) => i.id && c.original(i.id)));
+  const lead = d.lead && { title: c.one("headline", d.lead.title), leadParagraph: c.one("text", d.lead.leadParagraph) };
   return {
     ...r,
     report: {
       ...d,
-      lead: d.lead && { title: c.one("headline", d.lead.title), leadParagraph: c.one("text", d.lead.leadParagraph) },
+      lead: c.reader
+        ? whole && lead && englishText(lead.title) ? { ...lead, leadParagraph: englishText(lead.leadParagraph) ?? "" } : null
+        : lead,
       sections: d.sections.map((s) => {
-        const next = { ...s, label: sectionLabelIn(s.label, "en", s[SECTION_KEY]), items: s.items.map((i) => v1Entry(i, c, by)) };
+        const label = sectionLabelIn(s.label, "en", s[SECTION_KEY]);
+        const next = { ...s, label: c.reader ? englishText(label) ?? "Stories" : label, items: v1Entries(s.items, c, by) };
         if (s[SECTION_KEY]) next[SECTION_KEY] = s[SECTION_KEY];
         return next;
-      }),
-      flashes: d.flashes.map((i) => v1Entry(i, c, by)),
-      highlights: d.highlights.map((i) => v1Entry(i, c, by)),
+      }).filter((s) => !c.reader || s.items.length > 0),
+      flashes: v1Entries(d.flashes, c, by),
+      highlights: v1Entries(d.highlights, c, by),
     },
   };
 };
@@ -699,7 +747,8 @@ type DailyWithNotes = NonNullable<Awaited<ReturnType<typeof dailyWithNotes>>>;
 export const v1DailyWithNotes = (by: V1Reader): Overlay<DailyWithNotes> => async (daily, c) => ({
   ...daily,
   body: await v1DailyAnswer(by)(daily.body, c),
-  notes: by === "json" ? daily.notes : new Map([...daily.notes].map(([key, n]) => [
+  leadItemId: c.reader && daily.leadItemId && !c.original(daily.leadItemId) ? null : daily.leadItemId,
+  notes: c.reader ? new Map() : by === "json" ? daily.notes : new Map([...daily.notes].map(([key, n]) => [
     key, { ...n, related: n.related.map((x) => ({ ...x, title: c.one("headline", x.title) })) },
   ])),
 });
@@ -708,6 +757,8 @@ export const v1DailyWithNotes = (by: V1Reader): Overlay<DailyWithNotes> => async
 export const v1PeriodAnswer = (kind: "weekly" | "monthly", by: V1Reader): Overlay<V1PeriodResponse> => (r, c) => {
   const p = r.report;
   const composed = p[COMPOSED_OVERVIEW];
+  const items = p.sections.flatMap((s) => s.items);
+  const whole = !c.reader || (items.length > 0 && items.every((i) => i.id && c.original(i.id)));
   let overview = c.one("text", p.overview);
   if (composed) {
     const titles = composed.named.map((n) => c.one("headline", n.title));
@@ -716,18 +767,25 @@ export const v1PeriodAnswer = (kind: "weekly" | "monthly", by: V1Reader): Overla
   return {
     ...r,
     report: {
-      ...p, headline: c.one("headline", p.headline), overview,
-      sections: p.sections.map((s) => ({ ...s, label: c.one("headline", s.label), summary: c.one("text", s.summary), items: s.items.map((i) => v1Entry(i, c, by)) })),
+      ...p,
+      headline: c.reader ? (whole ? englishText(c.one("headline", p.headline)) : null) : c.one("headline", p.headline),
+      overview: c.reader ? (whole ? englishText(overview) : null) : overview,
+      sections: p.sections.map((s) => ({
+        ...s,
+        label: c.reader ? englishText(c.one("headline", s.label)) ?? "Stories" : c.one("headline", s.label),
+        summary: c.reader ? (whole ? englishText(c.one("text", s.summary)) : null) : c.one("text", s.summary),
+        items: v1Entries(s.items, c, by),
+      })).filter((s) => !c.reader || s.items.length > 0),
     },
   };
 };
 
 export const v1DailyIndex: Overlay<Awaited<ReturnType<typeof v1Dailies>>> = (r, c) => ({
-  ...r, items: r.items.map((e) => ({ ...e, leadTitle: c.one("headline", e.leadTitle), leadParagraph: c.one("text", e.leadParagraph) })),
+  ...r, items: r.items.map((e) => ({ ...e, leadTitle: c.reader ? null : c.one("headline", e.leadTitle), leadParagraph: c.reader ? null : c.one("text", e.leadParagraph) })),
 });
 
 export const v1PeriodIndex: Overlay<Awaited<ReturnType<typeof v1Periods>>> = (r, c) => ({
-  ...r, items: r.items.map((e) => ({ ...e, headline: c.one("headline", e.headline) })),
+  ...r, items: r.items.map((e) => ({ ...e, headline: c.reader ? null : c.one("headline", e.headline) })),
 });
 
 const LINK_KEYS = new Set(["aihot", "story", "api", "url", "link"]);
@@ -758,5 +816,5 @@ const symbolsOf = (v: object) => Object.fromEntries(Object.getOwnPropertySymbols
 
 /** A v1 answer in English: its texts, then its links. */
 export async function v1InEnglish<T>(value: T, overlay: Overlay<T>): Promise<T> {
-  return englishLinks(await inEnglish(value, overlay));
+  return englishLinks(await inReaderEnglish(value, overlay));
 }

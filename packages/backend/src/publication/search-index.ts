@@ -1165,6 +1165,7 @@ export async function searchV1Ids(
     nowMs: number;
     after: { a: number; i: string } | null;
     limit: number;
+    englishOnly?: boolean;
   },
 ): Promise<string[]> {
   const c = await syncCorpus(db);
@@ -1214,5 +1215,8 @@ export async function searchV1Ids(
   candidates.sort((a, b) =>
     b.sortMs !== a.sortMs ? b.sortMs - a.sortMs : (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
-  return candidates.slice(0, opts.limit).map((x) => x.id);
+  const ids = candidates.map((candidate) => candidate.id);
+  if (!opts.englishOnly) return ids.slice(0, opts.limit);
+  const originals = await englishOriginals(ids, db);
+  return ids.filter((id) => originals.has(id)).slice(0, opts.limit);
 }

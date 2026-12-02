@@ -6,13 +6,14 @@
 // its headline and lead are (with the entries already in English); a full feed carries the original text there
 // (a body written in Chinese, none).
 import { inLanguage, L, type Locale } from "@aihot/contracts/i18n";
-import { ENGLISH } from "@aihot/contracts/english";
+import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { REPORT_NAMES, REPORT_NAMES_EN, type ReportKind } from "@aihot/contracts/reports";
 import { feedCategoryLabelIn, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import { EDITION_WHEN, REPORTS, SITE, subjectAfter } from "@aihot/site";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
-import { escapeXml } from "../lib/text.ts";
+import { escapeXml, stripTags } from "../lib/text.ts";
+import { localizePath } from "@aihot/contracts/reader-pages";
 import { proxyBodyImages } from "../media/imgproxy.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { feedIssues, type FeedIssue } from "./reports.ts";
@@ -88,7 +89,7 @@ const FEEDS = {
 export function feedMeta(id: ItemFeedKind | ReportKind, lang: FeedLanguage = "zh") {
   const meta = FEEDS[id];
   return {
-    path: inLanguage(meta.path, lang), homePath: inLanguage(meta.homePath, lang),
+    path: inLanguage(meta.path, lang), homePath: localizePath(meta.homePath, lang),
     title: meta.title[lang], description: meta.description[lang],
     pollHintMinutes: meta.pollHintMinutes,
   };
@@ -115,7 +116,7 @@ function channel(meta: { title: string; description: string; homePath: string; s
     <language>${lang === "en" ? "en" : "zh-CN"}</language>
     <atom:link href="${escapeXml(siteUrl(meta.selfPath))}" rel="self" type="application/rss+xml" />
     <ttl>${meta.ttl}</ttl>
-    <generator>${escapeXml(`${SITE.name} (${siteUrl("/agent")})`)}</generator>
+    <generator>${escapeXml(`${SITE.name} (${siteUrl("/agent", lang)})`)}</generator>
 ${items.join("\n")}
   </channel>
 </rss>
@@ -163,7 +164,7 @@ function fullContent(r: FeedRow, aihot: string, lang: FeedLanguage): string | nu
   }
   if (!html) return null;
   // In English, a body written in Chinese is not carried: judged by its words, as a declared language can be wrong.
-  if (en && isChineseText(html.replace(/<[^>]+>/g, " "))) return null;
+  if (en && needsEnglish(stripTags(html))) return null;
   const credit = en
     ? `<p>— Collected by ${escapeXml(SITE.name)}; the full page and more ${escapeXml(SITE.subject)} news at <a href="${aihot}">${aihot}</a></p>`
     : `<p>—— 本文由 ${escapeXml(SITE.name)} 聚合整理，完整版与${escapeXml(subjectAfter("更多", "动态"))}见 <a href="${aihot}">${aihot}</a></p>`;
@@ -244,7 +245,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
         description: includeContent
           ? `${SITE.name}「${label}」分类精选：允许转载的来源直接附上全文，其余提供摘要与阅读链接。`
           : `${SITE.name}「${label}」分类精选摘要，方便只订阅自己关心的方向。`,
-        homePath: "/", selfPath, ttl: m.pollHintMinutes,
+        homePath: localizePath("/", "zh"), selfPath, ttl: m.pollHintMinutes,
       };
   }
   const items = shown.map((r) => itemXml(r, includeContent, lang));

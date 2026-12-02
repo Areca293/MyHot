@@ -16,6 +16,7 @@ import { copyKey, englishOf, report as englishReport, wantedIn } from "@aihot/ba
 import { cardText } from "@aihot/backend/media/og";
 import { posterText } from "@aihot/backend/media/poster";
 import { loadItemOgCard, loadItemPoster } from "@aihot/backend/publication/og";
+import { loadDiscoveryEntries } from "@aihot/backend/publication/sitemap";
 import { loadReport } from "@aihot/backend/publication/reports";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { digestInputsHash, digestReports } from "@aihot/backend/publication/story-evidence";
@@ -487,7 +488,13 @@ test("v1, the Agent addresses and the MCP tools in English: English pages, the n
   const items = (await get("/api/v1/items?lang=en")).items as Array<Record<string, any>>;
   const zhItems = (await get("/api/v1/items")).items as Array<Record<string, any>>;
   assert.ok(items.length > 0 && items.every((i) => i.links.aihot.includes("/en/items/")), "items link to their English pages");
-  assert.deepEqual(items.map((i) => [i.id, i.links.original, i.source.name]), zhItems.map((i) => [i.id, i.links.original, i.source.name]), "the same items, originals and stored source names");
+  const ids = new Set(items.map((i) => i.id));
+  assert.ok(zhItems.some((i) => i.id === site.zhBody) && !ids.has(site.zhBody));
+  assert.deepEqual(
+    items.map((i) => [i.id, i.links.original, i.source.name]),
+    zhItems.filter((i) => ids.has(i.id)).map((i) => [i.id, i.links.original, i.source.name]),
+    "eligible items keep their original URLs and stored source names",
+  );
   assert.ok(zhItems.every((i) => !i.links.aihot.includes("/en/")), "the Chinese answer is as it was");
   const story = (await get(`/api/v1/stories/${site.story}?lang=en`)).story;
   assert.ok(story.links.aihot.endsWith(`/en/story/${site.story}`));
@@ -513,7 +520,7 @@ test("v1, the Agent addresses and the MCP tools in English: English pages, the n
   assert.match((await tool(MCP_TOOL_NAMES.daily, { date: "2099-01-02", lang: "en" })).content[0]!.text, /pass date=YYYY-MM-DD, lang="en"/);
   const top = mcp.structuredContent.items[0];
   assert.ok(top.links.aihot.includes("/en/"), "its JSON links the English pages");
-  assert.deepEqual(top.sourceNames, (await get("/api/v1/hot-topics")).items[0].sourceNames, "and keeps the stored source names");
+  assert.equal(top.source.name, (await get("/api/v1/hot-topics")).items[0].source.name, "the representative keeps its stored source name");
   assert.ok(HAN.test((await tool(MCP_TOOL_NAMES.hot, {})).content[0]!.text), "without lang it answers in Chinese");
 });
 
@@ -659,6 +666,18 @@ test("English reading uses the original language, including mixed feeds and olde
     assert.equal(pool.total, 1);
     assert.deepEqual(pool.items.map((row: any) => row.id), [eligible]);
   }
+  const machine = await get(`/api/v1/items?mode=all&q=${keyword}&lang=en`);
+  assert.deepEqual(machine.items.map((row: any) => row.id), [eligible]);
+  assert.equal(machine.page.count, 1);
+  const oldApi = await get(`/api/v1/items?mode=all&q=${keyword}`);
+  assert.ok(oldApi.items.some((row: any) => row.id === chinese));
+  const agent = await text(`/api/v1/agent/search?q=${keyword}&lang=en`);
+  assert.ok(agent.includes(`/en/items/${eligible}`) && !agent.includes(`/items/${chinese}`));
+  const mcp = await tool(MCP_TOOL_NAMES.search, { q: keyword, lang: "en" });
+  assert.deepEqual(mcp.structuredContent.items.map((row: any) => row.id), [eligible]);
+  const discovery = new Set((await loadDiscoveryEntries()).map((entry) => entry.loc));
+  assert.ok(discovery.has("/zh") && discovery.has("/en"));
+  assert.ok(discovery.has(`/en/items/${eligible}`) && !discovery.has(`/en/items/${chinese}`));
   const available = await get(`/api/site/en/items/${eligible}`);
   assert.equal(available.title, `An English original ${keyword}`);
   assert.equal(available.summary, null);

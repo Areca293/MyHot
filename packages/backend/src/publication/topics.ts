@@ -316,8 +316,8 @@ export interface TopicCount {
 }
 
 /** For discovery: every topic's pages and their current content identity. */
-export async function topicPageCounts(now?: Date, revisions = false): Promise<TopicCount[]> {
-  const index = await topicIndex(now);
+export async function topicPageCounts(now?: Date, revisions = false, englishOnly = false): Promise<TopicCount[]> {
+  const index = await readerTopicIndex(now, englishOnly);
   const brands = revisions ? await companyBrands() : null;
   return TOPICS.map((t) => {
     const seats = index.bySlug.get(t.slug)!;

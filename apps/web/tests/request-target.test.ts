@@ -1,6 +1,7 @@
 // Failure cases: an origin-form // path is read as a URL authority and throws a 500; an unknown
 // double-slash path becomes a different host's root; HEAD or single-fetch data follows another rule.
 import assert from "node:assert/strict";
+import { CHINESE_HOME } from "@aihot/contracts/reader-pages";
 import { request } from "node:http";
 import { after, before, test } from "node:test";
 import { fakeApi, startWebServer, type WebServer } from "./web-server.ts";
@@ -9,7 +10,7 @@ let web: WebServer;
 const upstreamPaths: string[] = [];
 const api = fakeApi((url, _res, req) => {
   upstreamPaths.push(req.url ?? "");
-  if (url.pathname === "/api/site/timeline") return { cards: [], nextCursor: null, dayCounts: {}, hot: [], filters: { category: null, channel: null, tag: null } };
+  if (/^\/api\/site(?:\/en)?\/timeline$/.test(url.pathname)) return { cards: [], nextCursor: null, dayCounts: {}, hot: [], filters: { category: null, channel: null, tag: null } };
 });
 
 before(async () => { web = await startWebServer(api); });
@@ -32,12 +33,18 @@ function raw(path: string, method: "GET" | "HEAD") {
 test("origin-form slashes keep the router's homepage and unknown-route semantics", async () => {
   for (const method of ["GET", "HEAD"] as const) {
     const home = await raw("/", method);
-    assert.equal(home.status, 200, web.logs());
+    const redirect = CHINESE_HOME !== "/";
+    assert.equal(home.status, redirect ? 302 : 200, web.logs());
     for (const path of ["//", "////", "//?category=ai-models"]) {
       const res = await raw(path, method);
-      assert.equal(res.status, 200, `${method} ${path}: ${web.logs()}`);
+      assert.equal(res.status, home.status, `${method} ${path}: ${web.logs()}`);
       assert.equal(res.headers["content-type"], home.headers["content-type"]);
-      assert.match(res.headers["cache-control"] ?? "", /^public, max-age=\d+, s-maxage=\d+, must-revalidate$/);
+      if (redirect) {
+        assert.equal(res.headers.location, path.includes("?") ? "/en?category=ai-models" : "/en");
+        assert.equal(res.headers["cache-control"], "private, no-store");
+      } else {
+        assert.match(res.headers["cache-control"] ?? "", /^public, max-age=\d+, s-maxage=\d+, must-revalidate$/);
+      }
       if (method === "HEAD") assert.equal(res.body, "");
     }
     for (const path of ["/unknown-page", "//unknown-page", "//evil.invalid/unknown-page", "//unknown-page.data?token=private"]) {
