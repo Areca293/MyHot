@@ -21,7 +21,8 @@ import { serverModules } from "../modules.ts";
 import { latestHotRanking } from "../publication/hot.ts";
 import { listReports, loadReport, type ReportKind } from "../publication/reports.ts";
 import { publicSourceName } from "../publication/rules.ts";
-import { storyReportCondition } from "../publication/scope.ts";
+import { englishOriginalCondition } from "../publication/english-original.ts";
+import { releasedCondition, storyReportCondition } from "../publication/scope.ts";
 import { loadHot, loadStoryDetail } from "../publication/stories.ts";
 import { storyTexts } from "../publication/story-text.ts";
 import { listTopicSummaries } from "../publication/topics.ts";
@@ -83,8 +84,11 @@ const shownFact = () => sql`EXISTS (
   SELECT 1 FROM fact_articles fa JOIN publications p ON p.article_id = fa.article_id JOIN sources s ON s.id = p.source_id
   WHERE fa.fact_id = f.id AND fa.role <> 'mention' AND ${storyReportCondition(new Date())})`;
 
-async function items(window: "recent" | "reachable", limit: number): Promise<Text[]> {
-  const scope = window === "recent"
+async function items(window: "recent" | "reachable" | readonly string[], limit: number): Promise<Text[]> {
+  const requestedArticles = typeof window !== "string";
+  const scope = requestedArticles
+    ? sql`p.article_id = ANY(${window}::text[]) AND ${releasedCondition(new Date())} ${englishOriginalCondition()}`
+    : window === "recent"
     ? sql`p.discovered_at > now() - make_interval(days => ${RECENT_DAYS})`
     : sql`(p.selected OR (p.eligible AND p.discovered_at > now() - make_interval(days => ${POOL_DAYS}))
         OR EXISTS (SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
@@ -384,7 +388,8 @@ function batches(texts: Text[]): Text[][] {
  * each translated before the next is read, until the time budget is spent (no request starts that could outlast it).
  * Model calls switched off, a full budget or an outage end the run; the next one carries on.
  */
-export async function translateEnglish(opts: { budgetMs?: number } = {}): Promise<Totals> {
+/** An operator can backfill the displayed copy for explicit articles without scanning the whole site. */
+export async function translateEnglish(opts: { budgetMs?: number; articleIds?: readonly string[] } = {}): Promise<Totals> {
   const totals: Totals = { stored: 0, failed: 0, calls: 0 };
   if (!ENGLISH) return totals;
   const started = Date.now();
@@ -413,6 +418,10 @@ export async function translateEnglish(opts: { budgetMs?: number } = {}): Promis
     () => items("reachable", 100),
   ];
   try {
+    if (opts.articleIds) {
+      if (opts.articleIds.length && left()) await send(await items(opts.articleIds, opts.articleIds.length));
+      return totals;
+    }
     for (const read of sources) {
       if (!left() || !(await send(await read()))) return totals;
     }
