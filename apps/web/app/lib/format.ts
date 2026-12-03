@@ -55,13 +55,17 @@ function displayClock(local: boolean) {
   }
   const date = (at: Instant) => iso(at).slice(0, 10);
   const time = (at: Instant) => iso(at).slice(11, 16);
-  function monthDayTime(at: Instant, locale: Locale = "zh") {
+  function dateLabel(at: Instant, locale: Locale = "zh") {
     const format = locale === "en" ? monthDayEn : engineMonthDay;
-    return format(date(at), date(Date.now())) + (locale === "en" ? ", " : " ") + time(at);
+    return format(date(at), date(Date.now()));
+  }
+  function monthDayTime(at: Instant, locale: Locale = "zh") {
+    return dateLabel(at, locale) + (locale === "en" ? ", " : " ") + time(at);
   }
   return {
     date,
     time,
+    dateLabel,
     monthDayTime,
     fullDateTime: (at: Instant) => iso(at).slice(0, 16).replace("T", " "),
     relativeTime(at: string, now = Date.now(), locale: Locale = "zh") {

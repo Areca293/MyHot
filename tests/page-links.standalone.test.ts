@@ -10,7 +10,6 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
 import type { SiteItemDetail, StoryDetail } from "@aihot/contracts/site";
-import { beijingDate } from "@aihot/contracts/time";
 import { ENGLISH } from "@aihot/contracts/english";
 import { ITEM_COPY, withSubject } from "@aihot/site";
 import { fakeApi, FIXTURE_AT, itemDetail, startWebServer, type WebServer } from "../apps/web/tests/web-server.ts";
@@ -124,9 +123,9 @@ test("an article in an indexable event visibly links to the event page even with
   assert.equal(single('a[href="/story/links-lone"]').length, 0, "noindex single-report event is not linked");
 });
 
-test("an event page says when it was first reported, by the Beijing day and its year when not this one", async () => {
-  const day = beijingDate(recent);
-  for (const [id, date, at] of [["links-this-year", `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`, recent], ["links-last-year", "2025年12月31日", "2025-12-30T17:00:00.000Z"]] as const) {
+test("an event page says when it was first reported, in UTC before hydration and with its year when not this one", async () => {
+  const day = recent.slice(0, 10);
+  for (const [id, date, at] of [["links-this-year", `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`, recent], ["links-last-year", "2025年12月30日", "2025-12-30T17:00:00.000Z"]] as const) {
     const header = (await page(`/story/${id}`))("h1").closest("header");
     const line = header.text();
     assert.ok(line.includes(`${date}首报`), `${id}: ${line}`);

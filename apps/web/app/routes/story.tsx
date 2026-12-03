@@ -261,14 +261,14 @@ export default function StoryPage() {
               {t(
                 <>
                   <b className="num font-semibold text-ink">
-                    <time dateTime={story.firstReportAt}>{monthDay(clock.date(story.firstReportAt))}</time>
+                    <time dateTime={story.firstReportAt}>{clock.dateLabel(story.firstReportAt)}</time>
                   </b>
                   首报
                 </>,
                 <>
                   First reported
                   <b className="num font-semibold text-ink">
-                    <time dateTime={story.firstReportAt}>{monthDay(clock.date(story.firstReportAt), undefined, "en")}</time>
+                    <time dateTime={story.firstReportAt}>{clock.dateLabel(story.firstReportAt, "en")}</time>
                   </b>
                 </>,
               )}

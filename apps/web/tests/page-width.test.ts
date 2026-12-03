@@ -28,8 +28,8 @@ const api = fakeApi((url) => {
   if (path === "/api/site/items/fit") return article;
   if (path === "/api/admin/me") return { name: "Fixture admin", csrf: "fixture", dev: false };
   if (path === "/api/admin/runs") return {
-    checkedAt: at, processes: [], queues: [], failedJobs: [], timeline: [],
-    jobs: [{ job: "reports.compose", started_at: at, finished_at: at, status: "skipped", error: null, failed_24h: 0, runs_24h: 1 }],
+    checkedAt: at as AdminRuns["checkedAt"], processes: [], queues: [], failedJobs: [], timeline: [],
+    jobs: [{ job: "reports.compose", started_at: at as AdminRuns["checkedAt"], finished_at: at as AdminRuns["checkedAt"], status: "skipped", error: null, failed_24h: 0, runs_24h: 1 }],
     grouping: { waiting: 0, needsAttention: 0, items: [] }, lagging: [], receipts: { counts: {}, issues: [] },
     deliveries: [], errors: [], retrying: { count: 0, next: null }, ingest: [],
   } satisfies AdminRuns;
