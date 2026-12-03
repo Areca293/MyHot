@@ -88,6 +88,8 @@ function windowPoint(at: Date): string {
 /** The highlights a daily's front page lists after its lead (今日看点). */
 const DAILY_HIGHLIGHTS = 3;
 
+class MissingReportInputs extends Error {}
+
 /**
  * Daily report for Beijing date D covers the 24 hours up to the site's edition time on D (EDITION_TIMES).
  * Its most important entry leads, in its own words, and the next three are today's highlights; a thin issue
@@ -101,8 +103,8 @@ export async function composeDaily(date: string, reason?: string): Promise<{ key
   const end = beijingAt(date, EDITION_TIMES.daily);
   const start = new Date(end.getTime() - 86400000);
   const edition = await dailyEdition(date, start, end);
-  // Nothing judged in the window is a failure upstream, not a quiet day: the run fails and is caught up later.
-  if (edition.entries.length === 0 && edition.stats.judgedReports === 0) throw new Error(`daily ${date}: nothing judged in its window`);
+  // Wait for upstream judging before composing this issue. A quiet edition still needs judged material.
+  if (edition.entries.length === 0 && edition.stats.judgedReports === 0) throw new MissingReportInputs(`daily ${date}: nothing judged in its window`);
   const issue = arrangeDaily(edition.entries);
   const [lead, ...rest] = issue.main;
   const highlights = rest.slice(0, DAILY_HIGHLIGHTS).map((e) => e.entry.itemId);
@@ -219,7 +221,9 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
       const days = (Date.parse(endDateInclusive) - Date.parse(firstDate)) / 86400000 + 1;
       if (issues === days) return null;
     }
-    throw new Error(`${kind} ${key}: no daily entries in the period`);
+    const message = `${kind} ${key}: no daily entries in the period`;
+    if (reason === undefined && !hasEntries) throw new MissingReportInputs(message);
+    throw new Error(message);
   }
   const selected = await candidates(start, end);
   const groups = SECTIONS
@@ -314,9 +318,10 @@ const nextMonth = (label: string) => {
  * filled too. A kind with no issue yet only gets its latest due one. An issue that fails does not hold
  * up the others; at most `limit` issues are written per run, the next run continues.
  */
-export async function composeDueReports(now = new Date(), limit = 8): Promise<{ generated: string[]; failed: string[] }> {
+export async function composeDueReports(now = new Date(), limit = 8): Promise<{ generated: string[]; failed: string[]; waiting?: string[] }> {
   const generated: string[] = [];
   const failed: string[] = [];
+  const waiting: string[] = [];
   const kinds: Array<{ kind: ReportKind; due: string; next: (k: string) => string; end: (k: string) => string; compose: (k: string) => Promise<unknown> }> = [
     { kind: "daily", due: dueDaily(now), next: (k) => addDays(k, 1), end: (k) => k, compose: composeDaily },
     { kind: "weekly", due: dueWeekly(now), next: nextWeek, end: (k) => isoWeekRange(k)!.end, compose: composeWeekly },
@@ -337,11 +342,15 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
       } catch (error) {
         // An issue interrupted by the stop is not a failure: it is written after the restart.
         if (shutdownSignal.signal.aborted) break kinds;
+        if (error instanceof MissingReportInputs) {
+          waiting.push(`${k.kind}:${key}`);
+          continue;
+        }
         failed.push(`${k.kind}:${key}`);
         console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, error: logError(error) }));
       }
     }
   }
   if (failed.length) throw new Error(`reports: ${failed.join(", ")} failed${generated.length ? `; ${generated.join(", ")} written` : ""}`);
-  return { generated, failed };
+  return { generated, failed, ...(waiting.length ? { waiting } : {}) };
 }

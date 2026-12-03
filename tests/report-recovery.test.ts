@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { addDays } from "@aihot/contracts/time";
-import { stopBoss } from "@aihot/backend/jobs/queue";
+import { recordRun, skipRun, stopBoss } from "@aihot/backend/jobs/queue";
 import { composeDaily, composeDueReports, composeWeekly, composeMonthly } from "@aihot/backend/reports/compose";
 
 const T = tag();
@@ -89,16 +89,33 @@ test("report publication and its receipt commit together and recovery reuses the
   assert.equal((await sql`SELECT status FROM receipts WHERE subject = 'report:weekly:2024-W18'`)[0]!.status, "completed");
 });
 
-test("empty older gaps cannot starve a later daily, weekly or monthly, and failures remain visible", async () => {
+test("empty older gaps wait for input and cannot starve a later daily, weekly or monthly", async () => {
   // An older issue carried an item; the days after it are empty. Weeklies and monthlies are compiled from dailies.
   const early = await item("2024-01-23");
   await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
     VALUES ('daily', '2024-01-23', now(), now(), ${sql.json({ sections: [{ label: "行业动态", items: [{ itemId: early, title: early }] }] })}, now())`;
   await item("2024-02-02");
-  await assert.rejects(composeDueReports(editionAt("daily", "2024-02-02", 3600)), /reports:/);
+  const result = await composeDueReports(editionAt("daily", "2024-02-02", 3600));
+  assert.ok(result.waiting?.includes("daily:2024-01-24"));
+  assert.deepEqual(result.failed, []);
   for (const [kind, key] of [["daily", "2024-02-02"], ["weekly", "2024-W04"], ["monthly", "2024-01"]]) {
     assert.ok(await report(kind!, key!), `${kind} ${key} was recovered past the empty gaps`);
   }
+});
+
+test("a scheduled report without judged material is recorded as skipped and can recover", async () => {
+  const job = `report-wait-${tag()}`;
+  const due = editionAt("daily", "2024-02-09", 60);
+  await recordRun(job, async () => {
+    const result = await composeDueReports(due);
+    return { ...result, [skipRun]: !result.generated.length && !!result.waiting?.length };
+  });
+  const [run] = await sql`SELECT status, detail FROM job_runs WHERE job = ${job}`;
+  assert.equal(run!.status, "skipped");
+  assert.deepEqual(run!.detail.waiting, ["daily:2024-02-09"]);
+  assert.equal(await report("daily", "2024-02-09"), undefined);
+  await item("2024-02-09");
+  assert.ok((await composeDueReports(due)).generated.includes("daily:2024-02-09"));
 });
 
 test("a week or month that ended before the first daily is not due, so a site started mid-month runs clean", async () => {
