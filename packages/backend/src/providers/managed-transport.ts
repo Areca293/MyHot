@@ -1,6 +1,21 @@
+import { z } from "zod";
 import { modelCooldown } from "./model-quota.ts";
 import type { ManagedModel } from "./model-config.ts";
 import { ProviderRejectedError, rejectionDetail } from "./receipts.ts";
+
+const tokens = z.number().int().nonnegative().optional().catch(undefined);
+const Usage = z.object({
+  prompt_tokens: tokens,
+  completion_tokens: tokens,
+  total_tokens: tokens,
+  prompt_tokens_details: z.object({ cached_tokens: tokens }).optional().catch(undefined),
+  completion_tokens_details: z.object({ reasoning_tokens: tokens }).optional().catch(undefined),
+});
+
+export function managedUsage(value: unknown): Record<string, unknown> | null {
+  const result = Usage.safeParse(value);
+  return result.success && Object.values(result.data).some(value => value !== undefined) ? result.data : null;
+}
 
 /** The adapter exposes only classified errors. Provider bodies may echo submitted material. */
 export class ManagedHttpError extends ProviderRejectedError {
@@ -12,7 +27,7 @@ export class ManagedHttpError extends ProviderRejectedError {
     const signal = `${code} ${message}`;
     const safety = /content.?filter|prohibited.content|responsible.ai|safety.block/i.test(signal);
     const context = /context.length|too many tokens|token limit|input.*too long/i.test(signal);
-    const config = [401, 403, 404].includes(status) && !safety;
+    const config = [401, 402, 403, 404].includes(status) && !safety;
     const retryable = status === 429 || [500, 502, 503, 504].includes(status);
     const reason = safety ? "content_filter" : context ? "context_limit" : config ? "configuration" : status === 429 ? "quota" : "request_failed";
     super(`${model.service} HTTP ${status}: ${reason}`, status, retryable && !safety, config);
@@ -53,7 +68,7 @@ export async function managedRejection(model: ManagedModel, error: ManagedHttpEr
     return modelCooldown(model, daily ? "provider daily quota" : "provider rate limit", delayMs, shared, daily);
   }
   if (error.accessRefused) {
-    return modelCooldown(model, "provider configuration", 15 * 60_000, error.status === 401 || error.status === 403);
+    return modelCooldown(model, "provider configuration", 15 * 60_000, error.status !== 404);
   }
   return error;
 }

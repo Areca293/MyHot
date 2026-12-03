@@ -1,31 +1,38 @@
+import { z } from "zod";
 import { sql, type Db } from "../db.ts";
-import { aiInt, MANAGED_MODELS, type ManagedModel } from "./model-config.ts";
+import { MANAGED_MODELS, type ManagedModel } from "./model-config.ts";
 import { BudgetExceededError } from "./receipts.ts";
 
 type Limits = { rpm: number; tpm: number; rpd: number; tpd: number; softRpm: number; softTpm: number; softRpd: number };
 type Window = { rpm: number; tpm: number; rpd: number; tpd: number; estimated: number; minuteReset: Date | null; dayReset: Date | null };
 
 const defaults: Record<string, readonly [number, number, number, number, number, number, number]> = {
-  GEMINI_FLASH_LITE: [15, 250_000, 500, 0, 12, 200_000, 400],
-  GEMINI_FLASH: [5, 250_000, 20, 0, 4, 200_000, 16],
-  GROQ_ROUTINE: [30, 8000, 1000, 200_000, 30, 8000, 1000],
-  GROQ_ADVANCED: [30, 8000, 1000, 200_000, 30, 8000, 1000],
+  GEMINI_FLASH_LITE_LIMITS: [15, 250_000, 500, 0, 12, 200_000, 400],
+  GEMINI_FLASH_LIMITS: [5, 250_000, 20, 0, 4, 200_000, 16],
+  GROQ_ROUTINE_LIMITS: [30, 8000, 1000, 200_000, 30, 8000, 1000],
+  GROQ_ADVANCED_LIMITS: [30, 8000, 1000, 200_000, 30, 8000, 1000],
 };
 
-function readLimits(prefix: string): Limits {
-  const [rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd] = defaults[prefix] ?? [0, 0, 0, 0, 0, 0, 0];
-  const hard = {
-    rpm: aiInt(prefix + "_RPM", rpm, 0), tpm: aiInt(prefix + "_TPM", tpm, 0),
-    rpd: aiInt(prefix + "_RPD", rpd, 0), tpd: aiInt(prefix + "_TPD", tpd, 0),
+const cap = z.number().int().nonnegative().optional();
+const LimitsOverride = z.strictObject({ rpm: cap, tpm: cap, rpd: cap, tpd: cap, softRpm: cap, softTpm: cap, softRpd: cap });
+
+function readLimits(name: string): Limits {
+  const [rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd] = defaults[name] ?? [0, 0, 0, 0, 0, 0, 0];
+  const value = process.env[name];
+  let override: z.infer<typeof LimitsOverride> = {};
+  if (value) {
+    try { override = LimitsOverride.parse(JSON.parse(value)); }
+    catch { throw new Error(`${name} must be a JSON object with non-negative integer quota limits`); }
+  }
+  const hard = { rpm: override.rpm ?? rpm, tpm: override.tpm ?? tpm, rpd: override.rpd ?? rpd, tpd: override.tpd ?? tpd };
+  const soft = (key: "softRpm" | "softTpm" | "softRpd", limit: number, fallback: number) => {
+    const requested = override[key] ?? fallback;
+    return limit ? Math.min(requested, limit) : override[key] ?? 0;
   };
-  return {
-    ...hard, softRpm: aiInt(prefix + "_SOFT_RPM", Math.min(softRpm, hard.rpm), 0),
-    softTpm: aiInt(prefix + "_SOFT_TPM", Math.min(softTpm, hard.tpm), 0),
-    softRpd: aiInt(prefix + "_SOFT_RPD", Math.min(softRpd, hard.rpd), 0),
-  };
+  return { ...hard, softRpm: soft("softRpm", hard.rpm, softRpm), softTpm: soft("softTpm", hard.tpm, softTpm), softRpd: soft("softRpd", hard.rpd, softRpd) };
 }
 
-const sharedPrefix = (model: ManagedModel) => model.service === "gemini" ? "GEMINI_PROJECT" : "GROQ_ORG";
+const sharedEnv = (model: ManagedModel) => model.service === "gemini" ? "GEMINI_PROJECT_LIMITS" : "GROQ_ORG_LIMITS";
 const coolKey = (model: ManagedModel, shared = false) => `model.quota.${model.service}${shared ? "" : ":" + encodeURIComponent(model.model)}`;
 
 function windows(model: ManagedModel, now: Date) {
@@ -64,7 +71,7 @@ function modelLimits(model: ManagedModel): Limits[] {
   // If two roles point to the same API model, both sets of caps apply to one budget.
   return Object.values(MANAGED_MODELS)
     .filter(candidate => candidate.service === model.service && candidate.model === model.model)
-    .map(candidate => readLimits(candidate.limitPrefix));
+    .map(candidate => readLimits(candidate.limitsEnv));
 }
 
 type Reservation = { estimated_prompt_tokens: number; estimated_completion_tokens: number };
@@ -72,13 +79,15 @@ type Reservation = { estimated_prompt_tokens: number; estimated_completion_token
 export class ModelCapacityError extends Error {}
 
 /** Called under the receipt transaction's provider lock, immediately before inserting the attempt. */
-export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean, now = new Date()): Promise<void> {
+export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean): Promise<void> {
+  const [clock] = await tx<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  const now = clock!.now;
   const [paused] = await tx<{ until: number }[]>`
     SELECT max((value->>'until')::bigint)::float8 AS until FROM settings
     WHERE key IN (${coolKey(model)}, ${coolKey(model, true)})`;
   if (paused?.until > now.getTime()) throw deferred(model, "provider cooldown", new Date(paused.until), now);
   const tokens = usage.estimated_prompt_tokens + (model.service === "groq" ? usage.estimated_completion_tokens : 0);
-  const scopes = [{ label: "model", shared: false, limits: modelLimits(model) }, { label: "shared", shared: true, limits: [readLimits(sharedPrefix(model))] }];
+  const scopes = [{ label: "model", shared: false, limits: modelLimits(model) }, { label: "shared", shared: true, limits: [readLimits(sharedEnv(model))] }];
   for (const { label, shared, limits } of scopes) {
     if (shared && !limits.some(limit => Object.values(limit).some(Boolean))) continue;
     const used = await windowUsage(tx, model, shared, now);
@@ -129,8 +138,8 @@ export async function modelQuotaOverview(now = new Date()) {
       sql<{ key: string; value: { until: number; reason: string } }[]>`SELECT key, value FROM settings
         WHERE key IN (${coolKey(model)}, ${coolKey(model, true)}) AND (value->>'until')::bigint > ${now.getTime()}`,
     ]);
-    const limits = readLimits(model.limitPrefix);
-    const sharedLimits = readLimits(sharedPrefix(model));
+    const limits = readLimits(model.limitsEnv);
+    const sharedLimits = readLimits(sharedEnv(model));
     const remaining = (c: Limits, u: Window) => Object.fromEntries((["rpm", "tpm", "rpd", "tpd"] as const)
       .map(key => [key, c[key] ? Math.max(0, c[key] - u[key]) : null]));
     return {
@@ -139,4 +148,17 @@ export async function modelQuotaOverview(now = new Date()) {
       cooldown: cooldown.map(row => row.value),
     };
   }));
+}
+
+/** Planning hint only. Admission still reserves under the provider lock against fresh usage. */
+export async function modelBatchHeadroom(model: ManagedModel): Promise<number> {
+  const limits = modelLimits(model);
+  const shared = readLimits(sharedEnv(model));
+  const now = new Date();
+  const used = await windowUsage(sql, model, false, now);
+  const sharedUsed = shared.tpm || shared.softTpm ? await windowUsage(sql, model, true, now) : null;
+  const minuteCaps = (limit: Limits) => Math.min(limit.tpm || Infinity, limit.softTpm || Infinity);
+  return Math.min(model.inputLimit,
+    ...limits.map(limit => minuteCaps(limit) - used.tpm),
+    sharedUsed ? minuteCaps(shared) - sharedUsed.tpm : Infinity);
 }

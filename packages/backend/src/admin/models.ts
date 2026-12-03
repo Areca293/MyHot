@@ -6,6 +6,7 @@ import type { AdminModels, BeforeJson } from "@aihot/contracts/admin";
 import { sql } from "../db.ts";
 import { capabilities, capabilityAcceptsModel, fallbackModelFor, modelSources, setModelOverride } from "../editorial/models.ts";
 import { MODELS, modelCircuitKey } from "../providers/llm.ts";
+import { MANAGED_MODELS, managedDefault, managedRouting } from "../providers/model-config.ts";
 import { cachedTokensSql, estimatedCharge, freshTokens, priceFor } from "../providers/prices.ts";
 import { modelCircuits } from "../providers/circuit.ts";
 import { audit } from "../audit.ts";
@@ -79,13 +80,13 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       key,
       label: c.label,
       env: c.env,
-      defaultModel: c.default,
+      defaultModel: managedDefault(key, c.default),
       vision: !!c.vision,
       current: sources[key]!,
       fallback: backup ? { model: backup, primaryPaused: !!primaryCircuit?.openUntil, backupPaused: !!backupCircuit?.openUntil,
         nextProbeAt: primaryCircuit?.openUntil ? new Date(Math.max(primaryCircuit.openUntil, primaryCircuit.probeUntil)).toISOString() : null } : null,
       usage: usage
-        .filter((u) => c.purposes.includes(u.purpose))
+        .filter((u) => (c.purposes.includes(u.purpose) || (key === "prefilter" && u.purpose === "prefilter_batch")))
         .map((u) => ({
           purpose: u.purpose,
           service: u.service,
@@ -105,7 +106,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
         })),
     };
   });
-  const choices = Object.values(MODELS).map((m) => ({ key: m.key, service: m.service, vision: !!m.vision }));
+  const choices = Object.values(MODELS).filter(m => managedRouting() || !Object.hasOwn(MANAGED_MODELS, m.key)).map((m) => ({ key: m.key, service: m.service, vision: !!m.vision }));
   return { days, capabilities: steps, choices, history, benches };
 }
 
@@ -116,8 +117,10 @@ export async function switchModel(capability: string, model: string | null, reas
   if (!reason.trim()) throw Object.assign(new Error("a reason is required"), { statusCode: 400 });
   if (model !== null) {
     const spec = MODELS[model];
-    if (!spec) throw Object.assign(new Error("unknown model"), { statusCode: 400 });
-    if (!capabilityAcceptsModel(c, spec)) throw Object.assign(new Error("this capability needs a vision model"), { statusCode: 400 });
+    if (!Object.hasOwn(MODELS, model) || (!managedRouting() && Object.hasOwn(MANAGED_MODELS, model))) {
+      throw Object.assign(new Error("unknown model"), { statusCode: 400 });
+    }
+    if (!capabilityAcceptsModel(c, spec!)) throw Object.assign(new Error("this capability needs a vision model"), { statusCode: 400 });
   }
   const before = (await modelSources())[capability];
   await setModelOverride(capability, model, actor);

@@ -7,6 +7,7 @@ import { z } from "zod";
 import { EDITION_TIMES, REPORTS, SITE } from "@aihot/site";
 import { PLAIN_TERMS, RELEASE } from "@aihot/industry/taxonomy";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
+import { MANAGED_MODELS } from "../providers/model-config.ts";
 import { modelFor } from "../editorial/models.ts";
 import { ENTITIES, entityNames, isRelease } from "../editorial/vocabulary.ts";
 import type { ReportKind } from "@aihot/contracts/reports";
@@ -14,7 +15,7 @@ import { addDays, beijingAt, beijingDate, beijingTime, isoWeekLabel, isoWeekRang
 import { sql } from "../db.ts";
 import { logError } from "../lib/log-error.ts";
 import { chatJson } from "../providers/llm.ts";
-import { completeReceipt } from "../providers/receipts.ts";
+import { BudgetExceededError, completeReceipt } from "../providers/receipts.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { emit } from "../modules.ts";
 import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionKeyOf, SECTIONS, type Candidate, type EditionEntry } from "./edition.ts";
@@ -241,7 +242,7 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     written = res.data;
     receiptId = res.receiptId;
   } catch (error) {
-    if (shutdownSignal.signal.aborted) throw error;
+    if (shutdownSignal.signal.aborted || (MANAGED_MODELS[model] && error instanceof BudgetExceededError)) throw error;
     console.error(JSON.stringify({ level: "warn", msg: "period writer failed; the issue goes out with its plain overview", report: `${kind}:${key}`, error: logError(error) }));
   }
   const usable = (text: string | undefined, max: number) => {
@@ -342,7 +343,7 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
       } catch (error) {
         // An issue interrupted by the stop is not a failure: it is written after the restart.
         if (shutdownSignal.signal.aborted) break kinds;
-        if (error instanceof MissingReportInputs) {
+        if (error instanceof MissingReportInputs || error instanceof BudgetExceededError) {
           waiting.push(`${k.kind}:${key}`);
           continue;
         }

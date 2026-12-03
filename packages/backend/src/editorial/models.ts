@@ -7,7 +7,7 @@ import { DEFAULTS } from "@aihot/site/models";
 import { sql } from "../db.ts";
 import { serverModules } from "../modules.ts";
 import { MODELS } from "../providers/llm.ts";
-import { managedDefault, managedFallback } from "../providers/model-config.ts";
+import { MANAGED_MODELS, managedDefault, managedFallback, managedRouting } from "../providers/model-config.ts";
 
 export interface Capability {
   /** The step's name on the admin page, with an explanation in full-width brackets if it needs one; alerts use the name alone. */
@@ -107,14 +107,18 @@ export function capabilityAcceptsModel(capability: Capability, model: { vision?:
   return !capability.vision || model.vision === true;
 }
 
+function activeModel(role: string): boolean {
+  return Object.hasOwn(MODELS, role) && (managedRouting() || !Object.hasOwn(MANAGED_MODELS, role));
+}
+
 /** The model a capability uses now: admin switch, else environment, else the code default. */
 export async function modelFor(capability: CapabilityKey | (string & {})): Promise<string> {
   const c = capabilities()[capability];
   if (!c) throw new Error(`unknown model step: ${capability}`);
   const held = (await switches())[capability];
   const defaultModel = managedDefault(capability, c.default);
-  const chosen = held && MODELS[held] ? held : process.env[c.env] ?? defaultModel;
-  return MODELS[chosen] ? chosen : defaultModel;
+  const chosen = held && activeModel(held) ? held : process.env[c.env] ?? defaultModel;
+  return activeModel(chosen) ? chosen : defaultModel;
 }
 
 /** Where the current choice comes from, for the admin page; `invalid` is an unregistered name passed over to reach it. */
@@ -124,12 +128,12 @@ export async function modelSources(): Promise<Record<string, { model: string; so
   for (const [key, c] of Object.entries(capabilities())) {
     const pick = held[key];
     const env = process.env[c.env];
-    if (pick && MODELS[pick]) {
+    if (pick && activeModel(pick)) {
       out[key] = { model: pick, source: "admin" };
       continue;
     }
-    const invalid = pick ?? (env && !MODELS[env] ? env : undefined);
-    out[key] = { ...(env && MODELS[env] ? { model: env, source: "env" as const } : { model: managedDefault(key, c.default), source: "default" as const }), ...(invalid ? { invalid } : {}) };
+    const invalid = pick ?? (env && !activeModel(env) ? env : undefined);
+    out[key] = { ...(env && activeModel(env) ? { model: env, source: "env" as const } : { model: managedDefault(key, c.default), source: "default" as const }), ...(invalid ? { invalid } : {}) };
   }
   return out;
 }

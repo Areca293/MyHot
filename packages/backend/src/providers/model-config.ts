@@ -4,7 +4,7 @@ import { credential } from "../config.ts";
 export type ManagedProvider = "gemini" | "groq";
 export type ManagedModel = ModelPreset & {
   service: ManagedProvider;
-  limitPrefix: string;
+  limitsEnv: string;
   inputLimit: number;
   outputLimit: number;
 };
@@ -14,31 +14,38 @@ export const GEMINI_ADVANCED = "gemini-flash";
 export const GROQ_ROUTINE = "groq-routine";
 export const GROQ_ADVANCED = "groq-advanced";
 
-const endpoints = {
-  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
-  groq: "https://api.groq.com/openai/v1",
+const providers = {
+  gemini: { endpoint: "https://generativelanguage.googleapis.com/v1beta/openai",
+    baseUrlEnv: "GEMINI_BASE_URL", apiKeyEnv: "GEMINI_API_KEY", confirmation: "GEMINI_FREE_TIER_CONFIRMED" },
+  groq: { endpoint: "https://api.groq.com/openai/v1",
+    baseUrlEnv: "GROQ_BASE_URL", apiKeyEnv: "GROQ_API_KEY", confirmation: "GROQ_FREE_TIER_CONFIRMED" },
 };
 
 export const managedRouting = () => process.env.AI_ROUTING_ENABLED === "true";
 export const managedFreeOnly = () => managedRouting() && process.env.AI_FREE_TIER_ONLY !== "false";
-const providerPrefix = (service: ManagedProvider) => service.toUpperCase();
 
-function model(service: ManagedProvider, limitPrefix: string, defaultId: string, extra: Record<string, unknown>, reasoningTokens: number): ManagedModel {
-  const prefix = providerPrefix(service);
+function model(service: ManagedProvider, env: [model: string, quota: string, input: string, output: string], defaultId: string,
+  reasoning: { effort: string; tokens: number }): ManagedModel {
+  const { baseUrlEnv, apiKeyEnv } = providers[service];
+  const [modelEnv, limitsEnv, inputEnv, outputEnv] = env;
   return {
-    service, limitPrefix, baseUrlEnv: prefix + "_BASE_URL", apiKeyEnv: prefix + "_API_KEY",
-    get model() { return process.env[limitPrefix + "_MODEL"] || defaultId; },
-    get inputLimit() { return aiInt(limitPrefix + "_INPUT_LIMIT", service === "gemini" ? 1_048_576 : 131_072); },
-    get outputLimit() { return aiInt(limitPrefix + "_OUTPUT_LIMIT", 65_536); },
-    jsonMode: true, vision: service === "gemini", extra, reasoningTokens,
+    service, limitsEnv, baseUrlEnv, apiKeyEnv,
+    get model() { return process.env[modelEnv] || defaultId; },
+    get inputLimit() { return aiInt(inputEnv, service === "gemini" ? 1_048_576 : 131_072); },
+    get outputLimit() { return aiInt(outputEnv, 65_536); },
+    jsonMode: true, vision: service === "gemini", extra: { reasoning_effort: reasoning.effort }, reasoningTokens: reasoning.tokens,
   };
 }
 
 export const MANAGED_MODELS: Record<string, ManagedModel> = {
-  [GEMINI_LITE]: model("gemini", "GEMINI_FLASH_LITE", "gemini-3.5-flash-lite", { reasoning_effort: "minimal" }, 1024),
-  [GEMINI_ADVANCED]: model("gemini", "GEMINI_FLASH", "gemini-3.8-flash", { reasoning_effort: "low" }, 2048),
-  [GROQ_ROUTINE]: model("groq", "GROQ_ROUTINE", "openai/gpt-oss-120b", { reasoning_effort: "low" }, 1024),
-  [GROQ_ADVANCED]: model("groq", "GROQ_ADVANCED", "openai/gpt-oss-120b", { reasoning_effort: "medium" }, 2048),
+  [GEMINI_LITE]: model("gemini", ["GEMINI_FLASH_LITE_MODEL", "GEMINI_FLASH_LITE_LIMITS", "GEMINI_FLASH_LITE_INPUT_LIMIT", "GEMINI_FLASH_LITE_OUTPUT_LIMIT"],
+    "gemini-3.5-flash-lite", { effort: "minimal", tokens: 1024 }),
+  [GEMINI_ADVANCED]: model("gemini", ["GEMINI_FLASH_MODEL", "GEMINI_FLASH_LIMITS", "GEMINI_FLASH_INPUT_LIMIT", "GEMINI_FLASH_OUTPUT_LIMIT"],
+    "gemini-3.8-flash", { effort: "low", tokens: 2048 }),
+  [GROQ_ROUTINE]: model("groq", ["GROQ_ROUTINE_MODEL", "GROQ_ROUTINE_LIMITS", "GROQ_ROUTINE_INPUT_LIMIT", "GROQ_ROUTINE_OUTPUT_LIMIT"],
+    "openai/gpt-oss-120b", { effort: "low", tokens: 1024 }),
+  [GROQ_ADVANCED]: model("groq", ["GROQ_ADVANCED_MODEL", "GROQ_ADVANCED_LIMITS", "GROQ_ADVANCED_INPUT_LIMIT", "GROQ_ADVANCED_OUTPUT_LIMIT"],
+    "openai/gpt-oss-120b", { effort: "medium", tokens: 2048 }),
 };
 
 export function aiInt(name: string, fallback: number, min = 1): number {
@@ -50,10 +57,10 @@ export function aiInt(name: string, fallback: number, min = 1): number {
 }
 
 export function managedCredentials(model: ManagedModel): { baseUrl: string; apiKey: string | null } {
-  const official = endpoints[model.service];
+  const { endpoint: official, confirmation } = providers[model.service];
   const baseUrl = (credential("models", model.baseUrlEnv) ?? official).replace(/\/+$/, "");
   // Billing can only be verified in the provider console. Never send a managed key to a proxy in free-only mode.
-  if (managedFreeOnly() && (process.env[providerPrefix(model.service) + "_FREE_TIER_CONFIRMED"] !== "true" || baseUrl !== official)) {
+  if (managedFreeOnly() && (process.env[confirmation] !== "true" || baseUrl !== official)) {
     return { baseUrl, apiKey: null };
   }
   const legacyGroq = model.service === "groq" && credential("models", "LLM_BASE_URL")?.replace(/\/+$/, "") === official && baseUrl === official;

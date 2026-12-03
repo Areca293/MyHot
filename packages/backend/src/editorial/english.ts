@@ -309,7 +309,7 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
       promptVersion: ENGLISH_PROMPT_VERSION,
       system: SYSTEM,
       user: JSON.stringify({ texts: input, ...(names.length ? { names: Object.fromEntries(names) } : {}) }),
-      schema: Output,
+      schema: Output, batchSize: texts.length,
       temperature: 0.2,
       maxTokens: Math.min(8000, chars * 3 + 400),
       timeoutMs: REQUEST_MS,
@@ -325,7 +325,14 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     totals.failed += texts.length;
     return;
   }
-  const answers = new Map(res.data.t.map((a) => [a.id, a.en]));
+  const answers = new Map<number, string>();
+  const repeated = new Set<number>();
+  for (const { id, en } of res.data.t) {
+    if (!Number.isInteger(id) || id < 0 || id >= texts.length) continue;
+    if (answers.has(id)) repeated.add(id);
+    answers.set(id, en);
+  }
+  for (const id of repeated) answers.delete(id);
   await sql.begin(async (tx) => {
     for (const [i, t] of texts.entries()) {
       const en = accepted(t, answers.get(i));

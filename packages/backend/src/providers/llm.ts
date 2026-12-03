@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { PRESETS } from "@aihot/site/models";
 import { credential, modelCallsEnabled } from "../config.ts";
-import { sql } from "../db.ts";
+import { sql, type Db } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
@@ -15,7 +15,7 @@ import {
 import { CircuitOpenError, enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
 import { aiInt, MANAGED_MODELS, managedCredentials, managedFallback, managedFreeOnly, managedRouting } from "./model-config.ts";
 import { estimateModelInput, ModelCapacityError, reserveModelQuota } from "./model-quota.ts";
-import { ManagedHttpError, managedRejection } from "./managed-transport.ts";
+import { ManagedHttpError, managedRejection, managedUsage } from "./managed-transport.ts";
 
 export interface ModelSpec extends ModelPreset {
   key: string;
@@ -76,6 +76,8 @@ export interface ChatJsonOptions<S extends z.ZodType> {
   wireSchema?: z.ZodType;
   priority?: boolean;
   batchSize?: number;
+  /** Persist batch membership alongside the receipt claim, without storing the prompt. */
+  onClaim?: (tx: Db, receiptId: number, model: string) => Promise<void>;
   temperature?: number;
   maxTokens?: number;
   attemptTag?: string;
@@ -138,7 +140,7 @@ function formatFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpe
   const gemini = MANAGED_MODELS[spec.key]?.service === "gemini";
   const strictGroq = groq && /^openai\/gpt-oss-(20|120)b$/.test(spec.model);
   const wireSchema = gemini ? opts.wireSchema ?? opts.groqSchema ?? opts.schema
-    : strictGroq ? opts.wireSchema ?? opts.groqSchema : undefined;
+    : strictGroq ? (MANAGED_MODELS[spec.key] ? opts.wireSchema ?? opts.groqSchema : opts.groqSchema) : undefined;
   if (!wireSchema) return { type: "json_object" };
   const { $schema: _dialect, ...schema } = z.toJSONSchema(wireSchema, {
     target: "draft-7", io: gemini ? "input" : "output", unrepresentable: gemini ? "any" : "throw",
@@ -234,7 +236,7 @@ async function managedChat<S extends z.ZodType>(opts: ChatJsonOptions<S> & { fal
   const maxRetries = Math.min(5, aiInt("AI_MAX_RETRIES", 2, 0));
   for (let attempt = 0; ; attempt++) {
     try {
-      return await chatOnce(opts, true, fallbackFor, opts.fallbackReason);
+      return await chatOnce(attempt ? { ...opts, priority: true } : opts, true, fallbackFor, opts.fallbackReason);
     } catch (error) {
       // Unknown outcomes are handled by durable receipt recovery. A 429 already set a shared cooldown.
       const transient = error instanceof ProviderRejectedError && error.retryable
@@ -363,8 +365,12 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   };
 
   const wire = JSON.stringify(body);
-  const estimatedInput = estimateModelInput(JSON.stringify({ messages: body.messages, response_format: responseFormat }));
   if (managed) {
+    // Image tokens follow tiling rules, not the number of characters in the base64 transport.
+    const parts = Array.isArray(opts.user) ? opts.user : [{ type: "text" as const, text: opts.user }];
+    const imageTokens = parts.filter(part => part.type === "image_url").length * 4096;
+    const estimatedInput = imageTokens + estimateModelInput(JSON.stringify({ system: opts.system,
+      text: parts.flatMap(part => part.type === "text" ? [part.text] : []), responseFormat }));
     if (estimatedInput > managed.inputLimit || maxTokens > managed.outputLimit
       || (managed.service === "groq" && estimatedInput + maxTokens > managed.inputLimit)) {
       throw new ModelCapacityError(`Model ${opts.model} cannot fit the requested input and output limits`);
@@ -394,10 +400,11 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
           // A generation occurred, so keep its attempt and apply the existing output retry policy.
           // Groq may include the invalid generation in its error body. Store only its error code.
           if (circuit) await recordModelHealth(circuitKey, permit!, false);
+          const usage = JSON.parse(text).usage as Record<string, unknown> | undefined;
           return {
             response: { _groqInvalidJson: true },
             requestId: res.headers.get("x-request-id"),
-            usage: (JSON.parse(text).usage as Record<string, unknown> | undefined) ?? null,
+            usage: managed ? managedUsage(usage) : usage ?? null,
           };
         }
         if (managed && !res.ok) throw new ManagedHttpError(managed, res, text);
@@ -424,7 +431,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       if (finishReason === "content_filter" || finishReason === "sensitive" || refused) {
         throw new ProviderRejectedError(`${spec.service} finish_reason=${finishReason}: content_filter`, 200, false, false);
       }
-      const usage = (json.usage as Record<string, unknown> | undefined) ?? null;
+      const usage = managed ? managedUsage(json.usage) : (json.usage as Record<string, unknown> | undefined) ?? null;
       return {
         response: { ...(managed ? { choices: [{ finish_reason: finishReason, message: { content: first?.message?.content } }], usage } : json), _latencyMs: Math.round(performance.now() - started) },
         requestId: (json.id as string | undefined) ?? res.headers.get("x-request-id"),
@@ -436,6 +443,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       if (managed) await reserveModelQuota(tx, managed, request.estimatedUsage!, opts.priority ?? false);
       permit = await enterModelCircuit(tx, circuitKey, timeoutMs);
     } : undefined,
+    opts.onClaim ? (tx, receiptId) => opts.onClaim!(tx, receiptId, opts.model) : undefined,
   );
 
   let receipt: ReceiptResult;

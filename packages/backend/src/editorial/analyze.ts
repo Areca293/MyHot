@@ -19,6 +19,7 @@ import { ITEM_COPY } from "@aihot/site";
 import { sql } from "../db.ts";
 import { editorialPolicy } from "../modules.ts";
 import { chatJson, MODELS, type ContentPart } from "../providers/llm.ts";
+import { MANAGED_MODELS, managedCredentials } from "../providers/model-config.ts";
 import { completeReceipt, failedReceiptId, failureKind, providerContentRefused } from "../providers/receipts.ts";
 import { collapseWhitespace } from "../lib/text.ts";
 import { modelFor, modelRoute, modelSupportsVision } from "./models.ts";
@@ -28,18 +29,19 @@ import { syncArticleEventCopyTx } from "../events/copy.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
   buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
-  needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
+  needsShortTweetTranslation, parseTranslateOutput, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
   type IdentityGuard,
 } from "./writing.ts";
 import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { wordingProblems } from "./wording.ts";
+import { PREFILTER_VERSION, prefilterArticle } from "./prefilter.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
 
 export const PROMPT_VERSIONS = {
-  prefilter: promptVersion("prefilter"),
+  prefilter: PREFILTER_VERSION,
   score: promptVersion("selection-score"),
   understand: promptVersion("understand"),
   summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "identity-context"),
@@ -110,11 +112,6 @@ export function buildScoreInput(a: AnalyzeInputArticle): string {
 }
 
 // Step outputs
-
-const PrefilterSchema = z.object({
-  label: z.preprocess((v) => String(v ?? "").trim().toUpperCase(), z.enum(["PASS", "BLOCK", "UNKNOWN"])),
-  reason: z.string().max(200).catch(""),
-});
 
 const FactSchema = z
   .object({
@@ -250,28 +247,6 @@ const checkAnalysisRunning = () => shutdownSignal.signal.throwIfAborted();
 const subjectOf = (a: AnalyzeInputArticle) => `article:${a.id}@${a.revision}`;
 const tagged = (attemptTag: string | undefined, step: string) => [attemptTag, step].filter(Boolean).join(":") || undefined;
 
-async function runPrefilter(a: AnalyzeInputArticle, opts: StepOpts): Promise<NonNullable<AnalysisRun["prefilter"]>> {
-  const model = await modelFor("prefilter");
-  checkAnalysisRunning();
-  const res = await chatJson({
-    model,
-    purpose: "prefilter_article",
-    subject: subjectOf(a),
-    promptVersion: PROMPT_VERSIONS.prefilter,
-    system: PREFILTER_SYSTEM,
-    user: prefilterUser(a),
-    schema: PrefilterSchema,
-    wireSchema: z.strictObject({ label: z.enum(["PASS", "BLOCK", "UNKNOWN"]), reason: z.string() }),
-    priority: !!opts.attemptTag,
-    temperature: 0,
-    maxTokens: 512,
-    attemptTag: opts.attemptTag,
-  });
-  // A BLOCK without text to back it (an original post that is only media or a link) counts as UNKNOWN (which goes on).
-  const label = res.data.label === "BLOCK" && missingEvidence(a) ? "UNKNOWN" : res.data.label;
-  return { label, reason: res.data.reason, model: res.model, receiptId: res.receiptId, reused: res.reused };
-}
-
 /** The production prefilter step, exposed separately so SelectBench can preserve partial receipt evidence. */
 export async function runSelectionPrefilter(
   a: AnalyzeInputArticle,
@@ -279,7 +254,7 @@ export async function runSelectionPrefilter(
   onReceipt?: ReceiptObserver,
 ): Promise<NonNullable<AnalysisRun["prefilter"]>> {
   try {
-    const result = await runPrefilter(a, opts);
+    const result = await prefilterArticle(a, opts.attemptTag);
     onReceipt?.(result.receiptId);
     return result;
   } catch (error) {
@@ -369,7 +344,8 @@ export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {})
     });
   };
   // Image input is opt-in: an unspecified capability must not become a paid provider probe.
-  const image = modelSupportsVision(model) ? await firstImagePart(a) : null;
+  const managed = MANAGED_MODELS[model];
+  const image = modelSupportsVision(model) && (!managed || managedCredentials(managed).apiKey) ? await firstImagePart(a) : null;
   let res: Awaited<ReturnType<typeof call>>;
   try {
     res = await call(image);

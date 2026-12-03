@@ -159,7 +159,7 @@ test("managed routes reserve attempts, validate schema, use the configured backu
     AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false", AI_MAX_RETRIES: "0",
     GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key",
     GROQ_BASE_URL: backup.url, GROQ_API_KEY: "local-test-key",
-    GEMINI_FLASH_LITE_RPD: "2", GEMINI_FLASH_LITE_SOFT_RPD: "1",
+    GEMINI_FLASH_LITE_LIMITS: JSON.stringify({ rpd: 2, softRpd: 1 }),
   };
   Object.assign(process.env, env);
   try {
@@ -199,16 +199,36 @@ test("managed routes reserve attempts, validate schema, use the configured backu
 test("managed quota is atomic across simultaneous callers for RPM, TPM, and shared RPD", async () => {
   const env = {
     AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false", AI_FALLBACK_ENABLED: "false",
-    GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key", GEMINI_FLASH_LITE_RPM: "1",
-    GEMINI_FLASH_LITE_TPM: "1000", GEMINI_PROJECT_RPD: "1",
+    GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key",
+    GEMINI_FLASH_LITE_LIMITS: JSON.stringify({ rpm: 1, tpm: 1000 }), GEMINI_PROJECT_LIMITS: JSON.stringify({ rpd: 1 }),
   };
   Object.assign(process.env, env);
   try {
     const opts = (name: string, model = "gemini-flash-lite") => ({ ...request(name), model, fallbackModel: undefined });
     const before = primary.hits();
     await assert.rejects(chatJson({ ...opts("large"), user: "中".repeat(1500) }), /token quota/);
+    const childOpts = { ...opts("parallel-child"), schema: undefined };
+    const separateWorker = `
+      import { z } from "zod";
+      import { chatJson } from "@aihot/backend/providers/llm";
+      import { closeDb } from "@aihot/backend/db";
+      import { BudgetExceededError } from "@aihot/backend/providers/receipts";
+      try {
+        await chatJson({ ...${JSON.stringify(childOpts)}, schema: z.object({ value: z.string() }) });
+        console.log("sent");
+      } catch (error) {
+        if (!(error instanceof BudgetExceededError)) throw error;
+        console.log("deferred");
+      } finally { await closeDb(); }
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", separateWorker], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let workerOutput = "";
+    child.stdout.on("data", chunk => { workerOutput += chunk; });
+    const childExit = new Promise(resolve => child.on("exit", resolve));
     const results = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => chatJson(opts(`parallel-${i}`))));
-    assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(await childExit, 0);
+    assert.match(workerOutput, /^(sent|deferred)\s*$/);
+    assert.equal(results.filter(result => result.status === "fulfilled").length + Number(workerOutput.trim() === "sent"), 1);
     assert.equal(primary.hits(), before + 1);
     assert.ok(results.some(result => result.status === "rejected" && result.reason instanceof BudgetExceededError));
     await assert.rejects(chatJson(opts("advanced-shared", "gemini-flash")), /shared daily hard quota/);
