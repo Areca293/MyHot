@@ -5,7 +5,7 @@ import { CATEGORY_LABELS } from "@aihot/contracts/taxonomy";
 import type { Route } from "./+types/selectbench-run";
 import type { AdminSelectBenchCases, AdminSelectBenchDecision } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
-import { bj, num, pct } from "../../features/admin/format";
+import { useAdminTime, num, pct } from "../../features/admin/format";
 import { AdminPage, Badge, Card, Empty, FilterChips, Select } from "../../features/admin/ui";
 import { Link, useNavigate } from "../../lib/link";
 
@@ -31,6 +31,7 @@ function verdict(d: AdminSelectBenchDecision | undefined, gold: string) {
 }
 
 export default function SelectBenchRun({ loaderData: d }: Route.ComponentProps) {
+  const stamp = useAdminTime();
   const [sp] = useSearchParams();
   const navigate = useNavigate();
   const [open, setOpen] = useState<string | null>(null);
@@ -44,7 +45,7 @@ export default function SelectBenchRun({ loaderData: d }: Route.ComponentProps) 
   return (
     <AdminPage
       title={d.run.label}
-      subtitle={<>{bj(d.run.created_at, true)} · {d.run.split ?? "—"} · {num(d.run.sample_size)} 条 · 提示 {d.run.prompt_version ?? "未记录"} · <Link className="text-accent" to="/admin/selectbench">全部运行</Link></>}
+      subtitle={<>{stamp(d.run.created_at, true)} · {d.run.split ?? "—"} · {num(d.run.sample_size)} 条 · 提示 {d.run.prompt_version ?? "未记录"} · <Link className="text-accent" to="/admin/selectbench">全部运行</Link></>}
     >
       <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {d.run.models.map((m) => {

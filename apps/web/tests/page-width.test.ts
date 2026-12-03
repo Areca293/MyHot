@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, webkit, expect, type Browser, type Page } from "@playwright/test";
 import type { ReportDetail, ReportKind } from "@aihot/contracts/reports";
+import type { AdminRuns } from "@aihot/contracts/admin";
+import { ADMIN } from "@aihot/site";
 import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const longText = "查看完整说明 https://example.org/announcements/" + "a".repeat(100) + "。";
@@ -24,6 +26,13 @@ const article = itemDetail({
 const api = fakeApi((url) => {
   const path = url.pathname;
   if (path === "/api/site/items/fit") return article;
+  if (path === "/api/admin/me") return { name: "Fixture admin", csrf: "fixture", dev: false };
+  if (path === "/api/admin/runs") return {
+    checkedAt: at, processes: [], queues: [], failedJobs: [], timeline: [],
+    jobs: [{ job: "reports.compose", started_at: at, finished_at: at, status: "skipped", error: null, failed_24h: 0, runs_24h: 1 }],
+    grouping: { waiting: 0, needsAttention: 0, items: [] }, lagging: [], receipts: { counts: {}, issues: [] },
+    deliveries: [], errors: [], retrying: { count: 0, next: null }, ingest: [],
+  } satisfies AdminRuns;
   if (path === "/api/site/topics") return { groups: [], topics: [] };
   if (path === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
   if (path === "/api/site/timeline") return { filters: { channel: "all", category: null, tag: null }, cards: [groupCard], nextCursor: null, hot: null, dayCounts: { "2026-10-04": 1 } };
@@ -115,6 +124,29 @@ for (const engine of ["Chromium", "WebKit"] as const) test(`${engine}: pages sta
         await visit(page, web.origin + path);
         await ready(page, width);
         assert.deepEqual(await page.evaluate(pastEdge, width), [], `${path} at ${width}px`);
+      }
+    } finally { await context.close(); }
+  }
+});
+
+test("an article timestamp follows the browser's system timezone across midnight", async () => {
+  for (const [timezoneId, timestamp] of [
+    ["Europe/Dublin", "2026-10-04 09:00"],
+    ["Pacific/Honolulu", "2026-10-03 22:00"],
+  ]) {
+    const context = await chrome.newContext({ timezoneId });
+    try {
+      const page = await context.newPage();
+      await visit(page, web.origin + "/items/fit");
+      const time = page.locator(`article time[datetime="${at}"]`).filter({ visible: true });
+      await expect(time).toHaveText(timestamp);
+      await expect(time).toHaveAttribute("datetime", at);
+      if (ADMIN) {
+        await context.addCookies([{ name: "aihot_admin", value: "fixture", url: web.origin }]);
+        await visit(page, web.origin + "/admin/runs");
+        const row = page.getByRole("row").filter({ hasText: "reports.compose" });
+        await expect(row.getByText("等待资料", { exact: true })).toBeVisible();
+        await expect(row.locator("time")).toHaveAttribute("title", timestamp);
       }
     } finally { await context.close(); }
   }

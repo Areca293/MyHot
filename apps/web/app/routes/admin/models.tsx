@@ -4,7 +4,7 @@ import type { AdminModels } from "@aihot/contracts/admin";
 import { SITE } from "@aihot/site";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { bj, money, num } from "../../features/admin/format";
+import { useAdminTime, money, num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Empty, Field, FilterChips, ReasonDialog, Select } from "../../features/admin/ui";
 import { Link } from "../../lib/link";
 
@@ -26,6 +26,7 @@ function Unpriced() {
 const secs = (ms: number | null) => (ms == null ? "—" : ms >= 10_000 ? `${Math.round(ms / 1000)} s` : `${(ms / 1000).toFixed(1)} s`);
 
 export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
+  const stamp = useAdminTime();
   const { run, pending } = useAdminAction();
   const [target, setTarget] = useState<AdminModels["capabilities"][number] | null>(null);
   const [choice, setChoice] = useState<string>("");
@@ -53,7 +54,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                     备用 {c.fallback.model} · {c.fallback.primaryPaused
                       ? c.fallback.backupPaused ? "主备均暂停，等待恢复" : "正在接续"
                       : c.fallback.backupPaused ? "暂不可用" : "就绪"}
-                    {c.fallback.nextProbeAt && ` · ${bj(c.fallback.nextProbeAt)} 后随新请求复查主模型`}
+                    {c.fallback.nextProbeAt && ` · ${stamp(c.fallback.nextProbeAt)} 后随新请求复查主模型`}
                   </span>}
                 </span>
               }
@@ -122,7 +123,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
               rows={m.history}
               rowKey={(h) => String(h.id)}
               columns={[
-                { key: "at", label: "时间", render: (h) => <span className="num whitespace-nowrap">{bj(h.at)}</span> },
+                { key: "at", label: "时间", render: (h) => <span className="num whitespace-nowrap">{stamp(h.at)}</span> },
                 { key: "c", label: "能力", render: (h) => labelOf(h.subject) },
                 { key: "m", label: "变化", render: (h) => <span className="font-mono text-ui-caption">{h.before?.model ?? "—"} → {h.after?.model ?? "—"}</span> },
                 { key: "r", label: "原因", render: (h) => <span className="text-ink-3">{h.reason}</span> },
@@ -143,7 +144,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                 { key: "l", label: "运行", render: (b) => <Link to={`/admin/selectbench/${b.id}`} className="text-ink hover:text-accent">{b.label}</Link> },
                 { key: "m", label: "模型", render: (b) => <span className="font-mono text-ui-caption-md text-ink-3">{b.models.join("、")}</span> },
                 { key: "n", label: "样本", align: "right", render: (b) => num(b.sample_size) },
-                { key: "at", label: "时间", render: (b) => <span className="num whitespace-nowrap">{bj(b.created_at)}</span> },
+                { key: "at", label: "时间", render: (b) => <span className="num whitespace-nowrap">{stamp(b.created_at)}</span> },
               ]}
             />
           ) : (

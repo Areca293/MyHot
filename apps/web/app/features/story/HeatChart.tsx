@@ -1,7 +1,6 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import type { HeatPoint } from "@aihot/contracts/site";
-import { BEIJING_OFFSET_MS, beijingDate, beijingTime } from "@aihot/contracts/time";
-import { formatCount, monthDay, monthDayTime } from "../../lib/format";
+import { formatCount, monthDay, useLocalClock } from "../../lib/format";
 import { useEntrance } from "../../lib/hydration";
 import { L, useLocale, useT, type Locale } from "../../lib/i18n";
 import { PillTabs } from "../../components/ui/Tabs";
@@ -9,7 +8,6 @@ import { areaPath, curvePath, type Pt } from "../hot/curve";
 import { useSwapped } from "../../lib/motion";
 
 const HOUR = 3600 * 1000;
-const BEIJING = BEIJING_OFFSET_MS;
 
 function niceStep(max: number): number {
   const raw = max / 4;
@@ -50,16 +48,16 @@ function distinctRanges(points: HeatPoint[]) {
 }
 
 /**
- * Time labels on whole Beijing hours: the finest step that leaves at most six; midnight reads as the
+ * Time labels on sampled hours: the finest step that leaves at most six; midnight reads as the
  * date. Beyond four, a phone shows every other one (`wide`: only from sm up).
  */
-function timeTicks(t0: number, t1: number, locale: Locale): Array<{ t: number; label: string; wide: boolean }> {
+function timeTicks(t0: number, t1: number, locale: Locale, clock: ReturnType<typeof useLocalClock>): Array<{ t: number; label: string; wide: boolean }> {
   const span = (t1 - t0) / HOUR;
   const step = ([1, 2, 3, 6, 12, 24, 48].find((s) => span / s <= 6) ?? 72) * HOUR;
   const out: Array<{ t: number; label: string; wide: boolean }> = [];
-  for (let t = Math.ceil((t0 + BEIJING) / step) * step - BEIJING; t <= t1; t += step) {
-    const time = beijingTime(t);
-    out.push({ t, label: time === "00:00" ? monthDay(beijingDate(t), undefined, locale) : time, wide: Math.round((t + BEIJING) / step) % 2 === 1 });
+  for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
+    const time = clock.time(t);
+    out.push({ t, label: time === "00:00" ? monthDay(clock.date(t), undefined, locale) : time, wide: Math.round(t / step) % 2 === 1 });
   }
   if (out.length <= 4) for (const tick of out) tick.wide = false;
   return out;
@@ -75,6 +73,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function HeatChart({ points: all }: { points: HeatPoint[] }) {
+  const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
   const wash = `heat${useId().replace(/[^\w-]/g, "")}`;
@@ -128,8 +127,8 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
     if (run.length) runs.push(run);
     const line = runs.map(curvePath).join("");
     const area = runs.map((r) => areaPath(r, 100)).join("");
-    return { seen, last, peak, change, ticks, x, y, line, area, labels: timeTicks(t0, t1, locale) };
-  }, [series, locale]);
+    return { seen, last, peak, change, ticks, x, y, line, area, labels: timeTicks(t0, t1, locale, clock) };
+  }, [series, locale, clock]);
   if (!geometry) {
     return <p className="rounded-tile bg-bg-sunk px-4 py-8 text-center text-ui-label text-ink-4">{t("数据还在积累中，暂时画不出趋势。", "Not enough data yet to draw a trend.")}</p>;
   }
@@ -154,7 +153,7 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
           </Stat>
           <Stat label={t("最高热度", "Peak")}>
             <span className="mono text-ui-heading-lg-sm font-semibold leading-none tracking-[-0.02em] text-ink">{num(Math.round(peak.p!.heat), locale)}</span>
-            <span className="num text-ui-caption text-ink-4">{monthDayTime(new Date(peak.t).toISOString(), locale)}</span>
+            <span className="num text-ui-caption text-ink-4">{clock.monthDayTime(new Date(peak.t).toISOString(), locale)}</span>
           </Stat>
           <Stat label={t("近 24 小时变化", "24-hour change")}>
             <span className={`mono text-ui-heading-lg-sm font-semibold leading-none tracking-[-0.02em] ${change === null ? "text-ink-4" : change > 0 ? "text-hot" : "text-ink"}`}>
@@ -235,7 +234,7 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
               className="anim-fade-in pointer-events-none absolute top-0 z-10 whitespace-nowrap rounded-control border border-line bg-raised px-2.5 py-1.5 text-ui-caption shadow-[var(--shadow-pop)]"
               style={x(cur.t) > 55 ? { right: `calc(${100 - x(cur.t)}% + 10px)` } : { left: `calc(${x(cur.t)}% + 10px)` }}
             >
-              <div className="num text-ink-4">{monthDayTime(new Date(cur.t).toISOString(), locale)}</div>
+              <div className="num text-ink-4">{clock.monthDayTime(new Date(cur.t).toISOString(), locale)}</div>
               <div className="text-ink-2">
                 {t("热度 ", "Heat ")}<b className="num font-semibold text-ink">{t(cur.p!.heat.toFixed(1), cur.p!.heat.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }))}</b>
                 <span className="mx-1 text-ink-4">·</span>

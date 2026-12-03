@@ -4,7 +4,7 @@ import type { Route } from "./+types/settings";
 import type { AdminSettings } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { bj, num } from "../../features/admin/format";
+import { useAdminTime, num } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Input, ReasonDialog } from "../../features/admin/ui";
 import { toast } from "../../features/admin/toast";
 
@@ -100,6 +100,7 @@ function TargetToggle({ t }: { t: AdminSettings["targets"][number] }) {
 }
 
 export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
+  const stamp = useAdminTime();
   return (
     <AdminPage title="设置" subtitle="不改代码即可替换的运营设置。每次修改都写入审计记录。">
       <div className="grid gap-5 xl:grid-cols-2">
@@ -115,7 +116,7 @@ export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
             rowKey={(t) => t.key}
             columns={[
               { key: "k", label: "目的地", render: (t) => <div><div className="font-medium text-ink">{t.note ?? t.key}</div><div className="font-mono text-ui-caption-md text-ink-4">{t.key} · {t.config_ref}</div></div> },
-              { key: "e", label: "状态", render: (t) => (t.enabled ? <Badge tone="ok">启用于 {bj(t.enabled_at)}</Badge> : <Badge>停用</Badge>) },
+              { key: "e", label: "状态", render: (t) => (t.enabled ? <Badge tone="ok">启用于 {stamp(t.enabled_at)}</Badge> : <Badge>停用</Badge>) },
               { key: "d", label: "7 天投递", align: "right", render: (t) => num(t.deliveries_7d) },
               { key: "a", label: "", align: "right", render: (t) => <TargetToggle t={t} /> },
             ]}

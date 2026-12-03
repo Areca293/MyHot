@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { Presence } from "../../components/ui/Presence";
-import { ago, bj } from "./format";
+import { ago, useAdminTime } from "./format";
 import { Link } from "../../lib/link";
 
 export function AdminPage({ title, subtitle, actions, children }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
@@ -81,9 +81,10 @@ export function healthTone(h: string | null | undefined): Tone {
 }
 
 export function Time({ at, title }: { at: string | null | undefined; title?: string }) {
+  const stamp = useAdminTime();
   if (!at) return <span className="text-ink-4">—</span>;
   return (
-    <time dateTime={String(at)} title={title ?? bj(at, true)} className="num whitespace-nowrap" suppressHydrationWarning>
+    <time dateTime={String(at)} title={title ?? stamp(at, true)} className="num whitespace-nowrap" suppressHydrationWarning>
       {ago(at)}
     </time>
   );

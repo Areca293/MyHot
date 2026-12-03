@@ -4,7 +4,7 @@ import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { beijingDate, beijingMidnight, monthDay } from "@aihot/contracts/time";
 import { countTimelineDays, loadTimeline } from "@aihot/backend/publication/timeline";
-import { monthDay as pageMonthDay, monthDayTime } from "../apps/web/app/lib/format.ts";
+import { monthDay as pageMonthDay } from "../apps/web/app/lib/format.ts";
 
 after(closeDb);
 const reference = (grouped: readonly { anchor: number }[], days: ReadonlySet<string>) => {
@@ -49,7 +49,6 @@ test("day headers name the year only for a day outside today's year", () => {
   assert.equal(new Date(firstHalfHour).getUTCFullYear(), 2026);
   assert.equal(pageMonthDay("2026-12-31", firstHalfHour), "2026年12月31日");
   assert.equal(pageMonthDay("2027-01-01", firstHalfHour), "1月1日");
-  assert.equal(monthDayTime("2019-02-19T04:00:00.000Z"), "2019年2月19日 12:00");
 });
 
 test("deterministic varied timelines match the full-scan reference", () => {

@@ -23,6 +23,7 @@ import { Nameplate } from "./Nameplate";
 import { IssueDots } from "./IssueDots";
 import { Picture } from "../../components/ui/Picture";
 import { formatCount, monthDay } from "../../lib/format.ts";
+import { useLocalClock } from "../../lib/format";
 import { EDITION, MOTTO, dateLine, dateMark, headline, kindName, metricItems, neighbourLabel, reportPath, shortDay } from "./format";
 import { Link } from "../../lib/link";
 import { L, translator, useLocale, useT, type Locale } from "../../lib/i18n";
@@ -165,6 +166,7 @@ function FollowUp({ day, className }: { day: string; className?: string }) {
 
 /** One story: source, headline, at most four lines of summary, and the original at the foot. */
 function Story({ c, slot, dated, className = "" }: { c: ReportCitation; slot: string; dated: boolean; className?: string }) {
+  const clock = useLocalClock();
   const locale = useLocale();
   const t = useT();
   return (
@@ -172,7 +174,7 @@ function Story({ c, slot, dated, className = "" }: { c: ReportCitation; slot: st
       <div className="flex items-center gap-2 text-ui-caption text-ink-3">
         <Source c={c} />
         {c.available && <Coverage c={c} />}
-        {dated && c.publishedAt && <span className="num ml-auto shrink-0 text-ink-4">{shortDay(c.publishedAt, locale)}</span>}
+        {dated && c.publishedAt && <span className="num ml-auto shrink-0 text-ink-4">{shortDay(clock.date(c.publishedAt), locale)}</span>}
       </div>
       {c.available ? (
         <>

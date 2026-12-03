@@ -4,7 +4,7 @@ import type { Route } from "./+types/source";
 import { REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { bj, duration, num } from "../../features/admin/format";
+import { useAdminTime, duration, num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, SELECTION_CLASS_LABEL, TIER_LABEL, VISIBILITY_LABEL } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTone, Input, Json, KV, ReasonDialog, Select, Stat, Textarea, Time } from "../../features/admin/ui";
 import { Link } from "../../lib/link";
@@ -41,6 +41,7 @@ function draftOf(s: AdminSource): Draft {
 }
 
 export default function SourceDetail({ loaderData }: Route.ComponentProps) {
+  const stamp = useAdminTime();
   const { source: s, runs, items, stats, history, useLabels } = loaderData;
   const { run, pending } = useAdminAction();
   const [draft, setDraft] = useState<Draft>(() => draftOf(s));
@@ -133,7 +134,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               {s.enabled ? HEALTH_LABEL[s.health] ?? s.health : "已暂停"}
             </span>
           }
-          hint={s.fail_count ? `连续失败 ${s.fail_count} 次` : `上次成功 ${s.last_ok_at ? bj(s.last_ok_at) : "—"}`}
+          hint={s.fail_count ? `连续失败 ${s.fail_count} 次` : `上次成功 ${s.last_ok_at ? stamp(s.last_ok_at) : "—"}`}
         />
         <Stat label="累计条目" value={num(stats.total)} />
         <Stat label="近 7 天" value={num(stats.last7d)} />
@@ -148,7 +149,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               {preview.items.map((i) => (
                 <li key={i.url} className="text-ui-label">
                   <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-ink hover:text-accent">{i.title}</a>
-                  <div className="text-ui-caption text-ink-4">{i.publishedAt ? bj(i.publishedAt, true) : "无发布时间"} · {i.url}</div>
+                  <div className="text-ui-caption text-ink-4">{i.publishedAt ? stamp(i.publishedAt, true) : "无发布时间"} · {i.url}</div>
                   {i.excerpt && <div className="mt-0.5 line-clamp-2 text-ui-caption-lg text-ink-3">{i.excerpt}</div>}
                 </li>
               ))}
@@ -161,7 +162,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
 
       <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
         <div className="space-y-5">
-          <Card title="设置" right={<span>版本 {bj(s.updated_at, true)}</span>}>
+          <Card title="设置" right={<span>版本 {stamp(s.updated_at, true)}</span>}>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="名称">
                 <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
@@ -267,10 +268,10 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
           <Card title="状态">
             <KV
               items={[
-                ["上次抓取", s.last_fetch_at ? bj(s.last_fetch_at, true) : null],
-                ["上次成功", s.last_ok_at ? bj(s.last_ok_at, true) : null],
-                ["下次抓取", s.next_fetch_at ? bj(s.next_fetch_at, true) : null],
-                ["创建", bj(s.created_at, true)],
+                ["上次抓取", s.last_fetch_at ? stamp(s.last_fetch_at, true) : null],
+                ["上次成功", s.last_ok_at ? stamp(s.last_ok_at, true) : null],
+                ["下次抓取", s.next_fetch_at ? stamp(s.next_fetch_at, true) : null],
+                ["创建", stamp(s.created_at, true)],
               ]}
             />
             {s.cursor && <div className="mt-3"><Json value={s.cursor} label="游标" /></div>}
@@ -282,7 +283,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               rowKey={(r) => r.id}
               empty="还没有采集记录"
               columns={[
-                { key: "at", label: "时间", render: (r) => <span className="num whitespace-nowrap">{bj(r.started_at)}</span> },
+                { key: "at", label: "时间", render: (r) => <span className="num whitespace-nowrap">{stamp(r.started_at)}</span> },
                 {
                   key: "st",
                   label: "结果",
@@ -304,7 +305,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               <ul className="space-y-3 text-ui-caption-lg">
                 {history.map((h, i) => (
                   <li key={i}>
-                    <div className="text-ink-2"><span className="font-medium">{h.action}</span> · {h.actor} · {bj(h.created_at)}</div>
+                    <div className="text-ink-2"><span className="font-medium">{h.action}</span> · {h.actor} · {stamp(h.created_at)}</div>
                     {h.reason && <div className="text-ink-3">{h.reason}</div>}
                   </li>
                 ))}
