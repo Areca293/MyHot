@@ -175,6 +175,30 @@ test("Groq propagates a daily cooldown without issuing another request", async (
   }
 });
 
+test("Groq restores a long cooldown from prior attempts before sending anything", async ({ mock }) => {
+  const model = `groq-restart-${tag()}`;
+  const env = { LLM_MODEL: model, LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const fetch = mock.method(globalThis, "fetch", async () => Response.json({}));
+  try {
+    await assert.rejects(paidRequest({ service: "llm", model, purpose: "invariant_test", identity: { previous: tag() } },
+      async () => {
+        assertAccepted("llm", 429, '{"error":{"code":"rate_limit_exceeded","message":"Please try again in 18m24.192s."}}');
+        return { response: null };
+      }), ProviderRejectedError);
+    await assert.rejects(chatJson({ model: "default", purpose: "invariant_test", subject: tag(),
+      promptVersion: "t1", system: "s", user: "after restart", schema: z.object({ ok: z.boolean() }) }),
+    error => error instanceof BudgetExceededError && error.retryAfterSeconds >= 1103);
+    assert.equal(fetch.mock.callCount(), 0);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("Groq GPT-OSS uses strict output and retries only a rejected generation", async ({ mock }) => {
   const env = { LLM_MODEL: "openai/gpt-oss-120b", LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
   const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));

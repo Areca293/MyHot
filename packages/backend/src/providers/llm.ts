@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { PRESETS } from "@aihot/site/models";
 import { credential, modelCallsEnabled } from "../config.ts";
+import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
@@ -167,29 +168,51 @@ export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): P
 
 type ThrottledCall = (observe?: (response: Response, body: string) => void) => Promise<ReceiptResult>;
 type TokenQuota = { limit: number; remaining: number; observedAt: number };
+type GroqQueue = { tail: Promise<unknown>; resumeAt: number; quota?: TokenQuota };
 
 const GROQ_RESET_MARGIN_MS = 750;
+
+function groqMessageDelay(body: string): number {
+  const duration = /try again in ((?:[0-9.]+(?:ms|s|m|h))+)/i.exec(body)?.[1];
+  const unitMs = { h: 3_600_000, m: 60_000, s: 1000, ms: 1 };
+  return Array.from(duration?.matchAll(/([0-9.]+)(ms|s|m|h)/g) ?? []).reduce(
+    (total, [, value, unit]) => total + Number(value) * unitMs[unit as keyof typeof unitMs], 0);
+}
 
 function groqRetryDelay(response: Response, body: string): number {
   const header = response.headers.get("retry-after");
   const seconds = header?.trim() ? Number(header) : NaN;
   // The error message may give the daily window and sub-second precision absent from Retry-After.
-  const duration = /try again in ((?:[0-9.]+(?:ms|s|m|h))+)/i.exec(body)?.[1];
-  const unitMs = { h: 3_600_000, m: 60_000, s: 1000, ms: 1 };
-  const messageMs = Array.from(duration?.matchAll(/([0-9.]+)(ms|s|m|h)/g) ?? []).reduce(
-    (total, [, value, unit]) => total + Number(value) * unitMs[unit as keyof typeof unitMs], 0);
+  const messageMs = groqMessageDelay(body);
   const retryMs = Math.max(Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 0, messageMs);
   if (retryMs) return retryMs + GROQ_RESET_MARGIN_MS;
   return seconds === 0 ? 0 : GROQ_INLINE_WAIT_MS;
 }
 
-const groqQueues = new Map<string, { tail: Promise<unknown>; resumeAt: number; quota?: TokenQuota }>();
+const groqQueues = new Map<string, GroqQueue>();
 const GROQ_INLINE_WAIT_MS = 60_000;
+
+/** Recover long cooldowns from actual rejected requests so a worker restart does not probe a spent quota. */
+async function restoreGroqCooldown(spec: ModelSpec, queue: GroqQueue): Promise<void> {
+  const [last] = await sql<{ started_at: Date; error: string }[]>`
+    SELECT started_at, error FROM receipt_attempts
+    WHERE service = ${spec.service} AND model = ${spec.model} AND started_at > now() - interval '1 day'
+      AND error LIKE '%HTTP 429:%rate_limit_exceeded%'
+    ORDER BY started_at DESC LIMIT 1`;
+  if (!last) return;
+  const wait = groqMessageDelay(last.error);
+  if (wait > GROQ_INLINE_WAIT_MS) queue.resumeAt = last.started_at.getTime() + wait + GROQ_RESET_MARGIN_MS;
+}
 
 /** Pace before claiming a paid attempt, using the last response's remaining minute quota. */
 function groqCall(spec: ModelSpec, estimatedTokens: number, call: ThrottledCall): Promise<ReceiptResult> {
-  const queue = groqQueues.get(spec.model) ?? { tail: Promise.resolve(), resumeAt: 0 };
-  groqQueues.set(spec.model, queue);
+  let queue = groqQueues.get(spec.model);
+  if (!queue) {
+    const initial: GroqQueue = { tail: Promise.resolve(), resumeAt: 0 };
+    initial.tail = restoreGroqCooldown(spec, initial);
+    groqQueues.set(spec.model, initial);
+    queue = initial;
+  }
   const result = queue.tail.then(async () => {
     for (let attempt = 0; ; attempt++) {
       const now = Date.now();
