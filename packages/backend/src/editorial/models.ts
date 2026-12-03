@@ -7,6 +7,7 @@ import { DEFAULTS } from "@aihot/site/models";
 import { sql } from "../db.ts";
 import { serverModules } from "../modules.ts";
 import { MODELS } from "../providers/llm.ts";
+import { managedDefault, managedFallback } from "../providers/model-config.ts";
 
 export interface Capability {
   /** The step's name on the admin page, with an explanation in full-width brackets if it needs one; alerts use the name alone. */
@@ -111,8 +112,9 @@ export async function modelFor(capability: CapabilityKey | (string & {})): Promi
   const c = capabilities()[capability];
   if (!c) throw new Error(`unknown model step: ${capability}`);
   const held = (await switches())[capability];
-  const chosen = held && MODELS[held] ? held : process.env[c.env] ?? c.default;
-  return MODELS[chosen] ? chosen : c.default;
+  const defaultModel = managedDefault(capability, c.default);
+  const chosen = held && MODELS[held] ? held : process.env[c.env] ?? defaultModel;
+  return MODELS[chosen] ? chosen : defaultModel;
 }
 
 /** Where the current choice comes from, for the admin page; `invalid` is an unregistered name passed over to reach it. */
@@ -127,13 +129,13 @@ export async function modelSources(): Promise<Record<string, { model: string; so
       continue;
     }
     const invalid = pick ?? (env && !MODELS[env] ? env : undefined);
-    out[key] = { ...(env && MODELS[env] ? { model: env, source: "env" as const } : { model: c.default, source: "default" as const }), ...(invalid ? { invalid } : {}) };
+    out[key] = { ...(env && MODELS[env] ? { model: env, source: "env" as const } : { model: managedDefault(key, c.default), source: "default" as const }), ...(invalid ? { invalid } : {}) };
   }
   return out;
 }
 
 export function fallbackModelFor(capability: string, primary: string): string | undefined {
-  return Object.values(MODELS).find(model => model.fallbackFor?.[capability] === primary && model.service !== MODELS[primary]!.service)?.key;
+  return managedFallback(primary) ?? Object.values(MODELS).find(model => model.fallbackFor?.[capability] === primary && model.service !== MODELS[primary]!.service)?.key;
 }
 
 /** Preserve an explicit primary choice; only the site's evaluated pair may fail over. */

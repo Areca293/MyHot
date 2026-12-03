@@ -5,7 +5,7 @@
 import type { AdminModels, BeforeJson } from "@aihot/contracts/admin";
 import { sql } from "../db.ts";
 import { capabilities, capabilityAcceptsModel, fallbackModelFor, modelSources, setModelOverride } from "../editorial/models.ts";
-import { MODELS } from "../providers/llm.ts";
+import { MODELS, modelCircuitKey } from "../providers/llm.ts";
 import { cachedTokensSql, estimatedCharge, freshTokens, priceFor } from "../providers/prices.ts";
 import { modelCircuits } from "../providers/circuit.ts";
 import { audit } from "../audit.ts";
@@ -73,8 +73,8 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
   };
   const steps = Object.entries(capabilities()).map(([key, c]) => {
     const backup = fallbackModelFor(key, sources[key]!.model);
-    const primaryCircuit = circuits[MODELS[sources[key]!.model]!.service];
-    const backupCircuit = backup ? circuits[MODELS[backup]!.service] : undefined;
+    const primaryCircuit = circuits[modelCircuitKey(sources[key]!.model)];
+    const backupCircuit = backup ? circuits[modelCircuitKey(backup)] : undefined;
     return {
       key,
       label: c.label,

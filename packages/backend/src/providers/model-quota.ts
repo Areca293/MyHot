@@ -1,0 +1,142 @@
+import { sql, type Db } from "../db.ts";
+import { aiInt, MANAGED_MODELS, type ManagedModel } from "./model-config.ts";
+import { BudgetExceededError } from "./receipts.ts";
+
+type Limits = { rpm: number; tpm: number; rpd: number; tpd: number; softRpm: number; softTpm: number; softRpd: number };
+type Window = { rpm: number; tpm: number; rpd: number; tpd: number; estimated: number; minuteReset: Date | null; dayReset: Date | null };
+
+const defaults: Record<string, readonly [number, number, number, number, number, number, number]> = {
+  GEMINI_FLASH_LITE: [15, 250_000, 500, 0, 12, 200_000, 400],
+  GEMINI_FLASH: [5, 250_000, 20, 0, 4, 200_000, 16],
+  GROQ_ROUTINE: [30, 8000, 1000, 200_000, 30, 8000, 1000],
+  GROQ_ADVANCED: [30, 8000, 1000, 200_000, 30, 8000, 1000],
+};
+
+function readLimits(prefix: string): Limits {
+  const [rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd] = defaults[prefix] ?? [0, 0, 0, 0, 0, 0, 0];
+  const hard = {
+    rpm: aiInt(prefix + "_RPM", rpm, 0), tpm: aiInt(prefix + "_TPM", tpm, 0),
+    rpd: aiInt(prefix + "_RPD", rpd, 0), tpd: aiInt(prefix + "_TPD", tpd, 0),
+  };
+  return {
+    ...hard, softRpm: aiInt(prefix + "_SOFT_RPM", Math.min(softRpm, hard.rpm), 0),
+    softTpm: aiInt(prefix + "_SOFT_TPM", Math.min(softTpm, hard.tpm), 0),
+    softRpd: aiInt(prefix + "_SOFT_RPD", Math.min(softRpd, hard.rpd), 0),
+  };
+}
+
+const sharedPrefix = (model: ManagedModel) => model.service === "gemini" ? "GEMINI_PROJECT" : "GROQ_ORG";
+const coolKey = (model: ManagedModel, shared = false) => `model.quota.${model.service}${shared ? "" : ":" + encodeURIComponent(model.model)}`;
+
+function windows(model: ManagedModel, now: Date) {
+  const minute = sql`${now}::timestamptz - interval '1 minute'`;
+  const pacificDay = sql`date_trunc('day', ${now}::timestamptz AT TIME ZONE 'America/Los_Angeles')`;
+  return {
+    minute,
+    day: model.service === "gemini" ? sql`${pacificDay} AT TIME ZONE 'America/Los_Angeles'` : sql`${now}::timestamptz - interval '24 hours'`,
+    pacificReset: sql`(${pacificDay} + interval '1 day') AT TIME ZONE 'America/Los_Angeles'`,
+  };
+}
+
+async function windowUsage(db: Db, model: ManagedModel, shared: boolean, now: Date): Promise<Window> {
+  const { minute, day, pacificReset } = windows(model, now);
+  const input = sql`coalesce((usage->>'prompt_tokens')::bigint, (usage->>'estimated_prompt_tokens')::bigint, 0)`;
+  const tokens = model.service === "gemini" ? input
+    : sql`${input} + coalesce((usage->>'completion_tokens')::bigint, (usage->>'estimated_completion_tokens')::bigint, 0)`;
+  const modelFilter = shared ? sql`` : sql`AND model = ${model.model}`;
+  // Include known legacy GPT-OSS attempts when upgrading an existing deployment.
+  const legacy = model.service === "groq" ? sql`OR (service = 'llm' AND model IN ('openai/gpt-oss-120b', 'openai/gpt-oss-20b'))` : sql``;
+  const [used] = await db<Window[]>`
+    SELECT count(*) FILTER (WHERE started_at > ${minute})::int AS rpm,
+           coalesce(sum(${tokens}) FILTER (WHERE started_at > ${minute}), 0)::float8 AS tpm,
+           count(*) FILTER (WHERE started_at >= ${day})::int AS rpd,
+           coalesce(sum(${tokens}) FILTER (WHERE started_at >= ${day}), 0)::float8 AS tpd,
+           count(*) FILTER (WHERE usage->>'prompt_tokens' IS NULL)::int AS estimated,
+           min(started_at) FILTER (WHERE started_at > ${minute}) + interval '1 minute' AS "minuteReset",
+           ${model.service === "gemini" ? pacificReset : sql`min(started_at) + interval '24 hours'`} AS "dayReset"
+    FROM receipt_attempts
+    WHERE origin = 'live' AND (service = ${model.service} ${legacy}) ${modelFilter}
+      AND started_at >= least(${day}, ${minute})`;
+  return used!;
+}
+
+function modelLimits(model: ManagedModel): Limits[] {
+  // If two roles point to the same API model, both sets of caps apply to one budget.
+  return Object.values(MANAGED_MODELS)
+    .filter(candidate => candidate.service === model.service && candidate.model === model.model)
+    .map(candidate => readLimits(candidate.limitPrefix));
+}
+
+type Reservation = { estimated_prompt_tokens: number; estimated_completion_tokens: number };
+
+export class ModelCapacityError extends Error {}
+
+/** Called under the receipt transaction's provider lock, immediately before inserting the attempt. */
+export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean, now = new Date()): Promise<void> {
+  const [paused] = await tx<{ until: number }[]>`
+    SELECT max((value->>'until')::bigint)::float8 AS until FROM settings
+    WHERE key IN (${coolKey(model)}, ${coolKey(model, true)})`;
+  if (paused?.until > now.getTime()) throw deferred(model, "provider cooldown", new Date(paused.until), now);
+  const tokens = usage.estimated_prompt_tokens + (model.service === "groq" ? usage.estimated_completion_tokens : 0);
+  const scopes = [{ label: "model", shared: false, limits: modelLimits(model) }, { label: "shared", shared: true, limits: [readLimits(sharedPrefix(model))] }];
+  for (const { label, shared, limits } of scopes) {
+    if (shared && !limits.some(limit => Object.values(limit).some(Boolean))) continue;
+    const used = await windowUsage(tx, model, shared, now);
+    for (const { rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd } of limits) {
+      if ((tpm && tokens > tpm) || (tpd && tokens > tpd)) throw new ModelCapacityError(`${model.service} input exceeds ${label} token quota per request`);
+      if ((rpd && used.rpd >= rpd) || (tpd && used.tpd + tokens > tpd)) throw deferred(model, `${label} daily hard quota`, used.dayReset, now);
+      if ((rpm && used.rpm >= rpm) || (tpm && used.tpm + tokens > tpm)) throw deferred(model, `${label} minute hard quota`, used.minuteReset, now);
+      if (priority) continue;
+      if (softRpd && used.rpd >= softRpd) throw deferred(model, `${label} daily soft quota`, used.dayReset, now);
+      // A single valid input over the soft TPM can use the hard headroom in an empty window.
+      if ((softRpm && used.rpm >= softRpm) || (softTpm && used.tpm > 0 && used.tpm + tokens > softTpm)) {
+        throw deferred(model, `${label} minute soft quota`, used.minuteReset, now);
+      }
+    }
+  }
+}
+
+function deferred(model: ManagedModel, reason: string, until: Date | null, now: Date): BudgetExceededError {
+  return new BudgetExceededError(model.service, reason, Math.max(1, Math.ceil(((until?.getTime() ?? now.getTime() + 60_000) - now.getTime()) / 1000)));
+}
+
+export async function modelCooldown(model: ManagedModel, reason: string, delayMs: number, shared = false, daily = false): Promise<BudgetExceededError> {
+  const now = new Date();
+  const [row] = await sql<{ until: Date }[]>`
+    SELECT greatest(${new Date(now.getTime() + delayMs)}::timestamptz,
+      ${daily && model.service === "gemini" ? windows(model, now).pacificReset : sql`'-infinity'::timestamptz`}) AS until`;
+  const until = row!.until;
+  // Take the same lock as quota admission. An older response must never shorten an existing stop.
+  await sql.begin(async tx => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + model.service}))`;
+    await tx`
+      INSERT INTO settings (key, value, updated_by) VALUES (${coolKey(model, shared)}, ${tx.json({ until: until.getTime(), reason })}, 'model.quota')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+      WHERE (settings.value->>'until')::bigint < (EXCLUDED.value->>'until')::bigint`;
+  });
+  return deferred(model, reason, until, now);
+}
+
+/** Includes framing and schema; UTF-8 bytes give extra headroom for CJK and unusual text. */
+export function estimateModelInput(wire: string): number {
+  return Math.ceil(Buffer.byteLength(wire) / 2) + 32;
+}
+
+export async function modelQuotaOverview(now = new Date()) {
+  return Promise.all(Object.entries(MANAGED_MODELS).map(async ([role, model]) => {
+    const [used, shared, cooldown] = await Promise.all([
+      windowUsage(sql, model, false, now), windowUsage(sql, model, true, now),
+      sql<{ key: string; value: { until: number; reason: string } }[]>`SELECT key, value FROM settings
+        WHERE key IN (${coolKey(model)}, ${coolKey(model, true)}) AND (value->>'until')::bigint > ${now.getTime()}`,
+    ]);
+    const limits = readLimits(model.limitPrefix);
+    const sharedLimits = readLimits(sharedPrefix(model));
+    const remaining = (c: Limits, u: Window) => Object.fromEntries((["rpm", "tpm", "rpd", "tpd"] as const)
+      .map(key => [key, c[key] ? Math.max(0, c[key] - u[key]) : null]));
+    return {
+      role, provider: model.service, model: model.model, used, limits, remaining: remaining(limits, used),
+      shared: { used: shared, limits: sharedLimits, remaining: remaining(sharedLimits, shared) },
+      cooldown: cooldown.map(row => row.value),
+    };
+  }));
+}

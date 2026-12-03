@@ -261,6 +261,8 @@ async function runPrefilter(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
     system: PREFILTER_SYSTEM,
     user: prefilterUser(a),
     schema: PrefilterSchema,
+    wireSchema: z.strictObject({ label: z.enum(["PASS", "BLOCK", "UNKNOWN"]), reason: z.string() }),
+    priority: !!opts.attemptTag,
     temperature: 0,
     maxTokens: 512,
     attemptTag: opts.attemptTag,
@@ -305,7 +307,7 @@ async function runScores(
     try {
       const res = await chatJson({
         model, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
-        schema: ScoreSchema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
+        schema: ScoreSchema, priority: !!opts.attemptTag, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
         // Each call is its own paid request; an explicit re-evaluation gets new ones.
         attemptTag: tagged(opts.attemptTag, `score-${i + 1}`),
       });
@@ -346,6 +348,7 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
     user: buildMaterial(a),
     schema: StructureSchema,
     groqSchema: GroqStructureSchema,
+    priority: !!opts.attemptTag,
     temperature: 0.2,
     maxTokens: 1200,
     attemptTag: tagged(opts.attemptTag, "structure"),
@@ -362,7 +365,7 @@ export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {})
     return chatJson({
       model, purpose: "understand_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.understand, system: UNDERSTAND_SYSTEM,
       user: image ? [{ type: "text", text }, image] : text, schema: UnderstandSchema, temperature: 0.2, maxTokens: 16_384,
-      timeoutMs: 180_000, attemptTag: tagged(opts.attemptTag, "understand"),
+      timeoutMs: 180_000, priority: !!opts.attemptTag, attemptTag: tagged(opts.attemptTag, "understand"),
     });
   };
   // Image input is opt-in: an unspecified capability must not become a paid provider probe.
@@ -415,7 +418,7 @@ async function mendWording(a: AnalyzeInputArticle, w: NonNullable<AnalysisRun["w
         `中文稿：\n${JSON.stringify({ titleZh: w.titleZh, summaryZh: w.summaryZh, reasonZh: w.reasonZh })}`,
         `问题：\n${problems.map((p) => `- ${p}`).join("\n")}`,
       ].join("\n\n"),
-      schema: MendSchema, temperature: 0.1, maxTokens: 2048, attemptTag: tagged(opts.attemptTag, "wording"),
+      schema: MendSchema, priority: !!opts.attemptTag, temperature: 0.1, maxTokens: 2048, attemptTag: tagged(opts.attemptTag, "wording"),
     });
   } catch (error) {
     // An answer that is not the copy asked for, or a refusal the same request would meet again (each provider words
@@ -456,6 +459,7 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
     system: "",
     user: short ? buildShortTweetPrompt(t) : isX ? buildLongTweetPrompt(t) : buildArticlePrompt(t),
     schema: SummarizeSchema,
+    priority: !!opts.attemptTag,
     json: false,
     parse: parseTranslateOutput,
     temperature: 0.2,
