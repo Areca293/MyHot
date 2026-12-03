@@ -1,6 +1,5 @@
 // Public pool (/all) with numeric pages, and search in its two orderings.
 import type { PoolResponse, TimelineFilters } from "@aihot/contracts/site";
-import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
 import { one, sql, type Db } from "../db.ts";
 import { cachedByKey, sharedSearch } from "../lib/cache.ts";
 import {
@@ -159,10 +158,11 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   };
 
   const { rows, total } = q ? await withSearchCapacity(run) : await run(sql);
-  const today = beijingDate(now);
-  const meta = one(await sql<{ today_count: number; updated_at: Date | null }[]>`
-    SELECT (SELECT count(*) FROM publications p
-      WHERE ${browsedCondition(now)} AND p.timeline_at >= ${beijingMidnight(today)} ${filters}) AS today_count,
+  // Cover today even where a daylight-saving transition makes the local day 25 hours long.
+  const dayWindow = 26 * 3_600_000;
+  const meta = one(await sql<{ today_anchors: number[]; updated_at: Date | null }[]>`
+    SELECT ${q ? sql`'{}'::float8[]` : sql`ARRAY(SELECT extract(epoch FROM p.timeline_at)::float8 * 1000 FROM publications p
+      WHERE ${browsedCondition(now)} AND p.timeline_at BETWEEN ${new Date(now.getTime() - dayWindow)} AND ${new Date(now.getTime() + dayWindow)} ${filters})`} AS today_anchors,
       (SELECT max(p.updated_at) FROM publications p WHERE p.eligible) AS updated_at`);
 
   const holders = await seatHolders(rows, now);
@@ -174,7 +174,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     page,
     pageCount: Math.min(POOL_MAX_PAGES, Math.max(1, Math.ceil(total / POOL_PAGE_SIZE))),
     total,
-    todayCount: Number(meta.today_count),
+    todayCountAnchors: meta.today_anchors,
     freshness: (meta.updated_at ?? now).toISOString(),
   };
 }

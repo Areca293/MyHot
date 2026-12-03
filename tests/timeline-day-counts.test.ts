@@ -2,33 +2,22 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
-import { beijingDate, beijingMidnight, monthDay } from "@aihot/contracts/time";
-import { countTimelineDays, loadTimeline } from "@aihot/backend/publication/timeline";
+import { beijingMidnight, monthDay } from "@aihot/contracts/time";
+import { timelineDayAnchors, loadTimeline } from "@aihot/backend/publication/timeline";
 import { monthDay as pageMonthDay } from "../apps/web/app/lib/format.ts";
 
 after(closeDb);
-const reference = (grouped: readonly { anchor: number }[], days: ReadonlySet<string>) => {
-  const counts: Record<string, number> = {};
-  for (const group of grouped) {
-    const day = beijingDate(group.anchor);
-    if (days.has(day)) counts[day] = (counts[day] ?? 0) + 1;
-  }
-  return counts;
-};
 const descending = (anchors: number[]) => anchors.sort((a, b) => b - a).map(anchor => ({ anchor }));
 
-test("day counts retain exact Beijing midnight, leap-day and year boundaries", () => {
-  assert.deepEqual(countTimelineDays([], new Set()), {});
-  // UTC inputs and calendar answers are independent of the production timezone helpers.
-  const anchors = ["2023-12-30T16:00:00Z", "2023-12-31T16:00:00Z", "2024-02-28T16:00:00Z", "2024-02-29T16:00:00Z"].flatMap(time => {
-    const midnight = Date.parse(time);
-    return [midnight - 1, midnight, midnight, midnight + 1];
-  });
-  const grouped = descending(anchors);
-  const expected = { "2023-12-30": 1, "2023-12-31": 4, "2024-01-01": 3, "2024-02-28": 1, "2024-02-29": 4, "2024-03-01": 3 };
-  assert.deepEqual(countTimelineDays(grouped, new Set(Object.keys(expected))), expected);
-  assert.deepEqual(countTimelineDays(grouped, new Set()), {});
-  assert.deepEqual(countTimelineDays(grouped, new Set(["1900-01-01"])), {});
+test("complete UTC buckets keep boundary instants and duplicate anchors", () => {
+  assert.deepEqual(timelineDayAnchors([], []), {});
+  const midnight = Date.parse("2026-01-01T00:00:00Z");
+  const grouped = descending([midnight - 1, midnight, midnight, midnight + 1, midnight + 86_400_000, midnight - 10 * 86_400_000]);
+  const buckets = timelineDayAnchors(grouped, [{ anchor_at: new Date(midnight) }]);
+  assert.deepEqual(buckets["2025-12-31"], [midnight - 1]);
+  assert.deepEqual(buckets["2026-01-01"], [midnight + 1, midnight, midnight]);
+  assert.deepEqual(buckets["2026-01-02"], [midnight + 86_400_000]);
+  assert.equal(Object.values(buckets).flat().length, 5);
 });
 
 test("day headers name the year only for a day outside today's year", () => {
@@ -49,18 +38,6 @@ test("day headers name the year only for a day outside today's year", () => {
   assert.equal(new Date(firstHalfHour).getUTCFullYear(), 2026);
   assert.equal(pageMonthDay("2026-12-31", firstHalfHour), "2026年12月31日");
   assert.equal(pageMonthDay("2027-01-01", firstHalfHour), "1月1日");
-});
-
-test("deterministic varied timelines match the full-scan reference", () => {
-  let seed = 0x13579bdf;
-  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; };
-  const base = beijingMidnight("2024-03-01").getTime();
-  for (let sample = 0; sample < 40; sample++) {
-    const grouped = descending(Array.from({ length: random() % 1200 }, () => base - (random() % 10_000) * 60_000));
-    const offset = grouped.length ? random() % grouped.length : 0;
-    const days = new Set(grouped.slice(offset, offset + 40).map(group => beijingDate(group.anchor)));
-    assert.deepEqual(countTimelineDays(grouped, days), reference(grouped, days), `sample ${sample}`);
-  }
 });
 
 test("real grouped timeline pagination keeps whole-day counts across midnight", async () => {
@@ -105,13 +82,12 @@ test("real grouped timeline pagination keeps whole-day counts across midnight", 
     const data = await loadTimeline({ channel: "all", category: null, tag: T, now, limit: 7, cursor });
     const pageGroups = groups.slice(seen.length, seen.length + 7);
     assert.deepEqual(data.cards.map(card => card.key), pageGroups.map(group => group.key));
-    const days = new Set(pageGroups.map(group => beijingDate(group.anchor)));
-    assert.deepEqual(data.dayCounts, reference(groups, days));
+    assert.deepEqual(Object.values(data.dayCountAnchors).flat().sort((a, b) => b - a), groups.map((group) => group.anchor));
     seen.push(...data.cards.map(card => card.key));
     cursor = data.nextCursor;
     if (!cursor) break;
   }
   assert.deepEqual(seen, groups.map(group => group.key));
   const empty = await loadTimeline({ channel: "all", category: null, tag: `${T}-empty`, now });
-  assert.deepEqual([empty.cards, empty.dayCounts, empty.nextCursor], [[], {}, null]);
+  assert.deepEqual([empty.cards, empty.dayCountAnchors, empty.nextCursor], [[], {}, null]);
 });

@@ -41,12 +41,12 @@ const api=fakeApi((url,res,req)=>{
   if (p === "/api/site/en/timeline") return {
     filters: { channel: "all", category: url.searchParams.get("category"), tag: null },
     cards: [{ key: item.id, anchorAt: at, item: { ...item, title: "English fixture headline", summary: "English fixture summary", reason: null }, group: null }],
-    nextCursor: null, hot: null, dayCounts: { "2026-10-04": 1 },
+    nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": Array(1).fill(Date.parse(at)) },
   };
   if (p === "/api/site/en/pool") {
     const q = url.searchParams.get("q");
     const items = q === "fixture" ? [{ ...item, title: "English fixture headline", summary: "English fixture summary", reason: null }] : [];
-    return { filters: { channel: "all", category: null, tag: null, q, tab: "time" }, items, page: 1, pageCount: 1, total: items.length, todayCount: 1, freshness: at };
+    return { filters: { channel: "all", category: null, tag: null, q, tab: "time" }, items, page: 1, pageCount: 1, total: items.length, todayCountAnchors: [Date.parse(at)], freshness: at };
   }
   if (p === "/api/site/en/items/pending-summary") return {
     ...detail, id: "pending-summary", title: "Original-only headline", summary: null, reason: null,
@@ -69,13 +69,13 @@ const api=fakeApi((url,res,req)=>{
     const shown={...item,title:category?'分类 '+category:'性能检查文章'};
     if(url.searchParams.get('tag')==='long-reading'){
       const cards=Array.from({length:180},(_,i)=>({key:'long-'+i,anchorAt:i<60?at:'2026-10-03T08:00:00.000Z',item:{...item,id:'long-'+i,title:'长列表文章 '+i,summary:'用于核实深处阅读返回的固定摘要。'.repeat(3)},group:null}));
-      return {filters:{channel:'all',category:null,tag:'long-reading'},cards,nextCursor:null,hot:null,dayCounts:{'2026-10-04':60,'2026-10-03':120}};
+      return {filters:{channel:'all',category:null,tag:'long-reading'},cards,nextCursor:null,hot:null,dayCountAnchors: {'2026-10-04':Array(60).fill(Date.parse(at)),'2026-10-03':Array(120).fill(Date.parse(at))}};
     }
-    return {filters:{channel:'all',category,tag:null},cards:[{key:shown.id,anchorAt:at,item:shown,group:null}],nextCursor:null,hot:null,dayCounts:{'2026-10-04':1}};
+    return {filters:{channel:'all',category,tag:null},cards:[{key:shown.id,anchorAt:at,item:shown,group:null}],nextCursor:null,hot:null,dayCountAnchors: {'2026-10-04':Array(1).fill(Date.parse(at))}};
   }
   if(p==='/api/site/pool'){
     const page=Number(url.searchParams.get('page')||1);
-    return {filters:{channel:'all',category:null,tag:null,q:null,tab:'time'},items:[{...item,title:'全部第 '+page+' 页'}],page,pageCount:3,total:3,todayCount:1,freshness:at};
+    return {filters:{channel:'all',category:null,tag:null,q:null,tab:'time'},items:[{...item,title:'全部第 '+page+' 页'}],page,pageCount:3,total:3,todayCountAnchors: [Date.parse(at)],freshness:at};
   }
   if(p==='/api/site/items/navigation-fixture')return detail;
   if(p==='/api/site/items/navigation-fixture/original')return {...detail,body:{zh:null,original:'<p>Original fixture</p>',zhKind:null,complete:true},bodyLanguage:'original'};

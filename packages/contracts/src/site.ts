@@ -137,7 +137,8 @@ export interface TimelineResponse {
   cards: TimelineCard[];
   nextCursor: string | null;
   hot: HotStripEntry[] | null;
-  dayCounts: Record<string, number>;
+  /** Complete UTC-day buckets near this page, with one timestamp per timeline card. */
+  dayCountAnchors: Record<string, number[]>;
 }
 
 export interface PoolResponse {
@@ -148,7 +149,8 @@ export interface PoolResponse {
   page: number;
   pageCount: number;
   total: number;
-  todayCount: number;
+  /** Timeline instants that can belong to today in a reader’s time zone. */
+  todayCountAnchors: number[];
   freshness: string;
 }
 

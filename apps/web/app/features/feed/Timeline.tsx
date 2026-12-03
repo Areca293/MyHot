@@ -12,8 +12,7 @@ import { IconChevronDown } from "../../components/icons";
 import { SITE } from "@aihot/site";
 import { RingMark } from "@aihot/site/brand/Logo.tsx";
 import { EmptyState } from "../../components/ui/Page";
-import { beijingDate, monthDay, monthDayEn } from "@aihot/contracts/time";
-import { byBeijingDay, formatCount, weekdayLong, weekdayShort, useLocalClock } from "../../lib/format";
+import { byDay, formatCount, readerDayLabel, weekdayLong, weekdayShort, useLocalClock, useReaderToday } from "../../lib/format";
 import { apiIn, useLocale, useT } from "../../lib/i18n";
 import { isHydrated } from "../../lib/hydration";
 import { MOTION } from "../../lib/motion";
@@ -27,10 +26,10 @@ const STAGGER_MS = 30;
 const STAGGER_MAX = 8;
 
 interface ListState {
-  version: 2;
+  version: 3;
   cards: TimelineCard[];
   nextCursor: string | null;
-  dayCounts: Record<string, number>;
+  dayCountAnchors: Record<string, number[]>;
   collapsed: string[];
   batches: number;
 }
@@ -39,7 +38,7 @@ interface ListState {
 const readNow = () => new Set(getReadIds());
 
 function fromResponse(r: TimelineResponse): ListState {
-  return { version: 2, cards: r.cards, nextCursor: r.nextCursor, dayCounts: r.dayCounts, collapsed: [], batches: 1 };
+  return { version: 3, cards: r.cards, nextCursor: r.nextCursor, dayCountAnchors: r.dayCountAnchors, collapsed: [], batches: 1 };
 }
 
 /**
@@ -47,18 +46,17 @@ function fromResponse(r: TimelineResponse): ListState {
  * ends the row; on phones it sits beside the count unless `asideOnPhone` is false (a control: there the
  * whole bar is the fold button).
  */
-export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true }: { day: string; today: string; count: number | null; collapsed?: boolean; onToggle?: () => void; aside?: React.ReactNode; asideOnPhone?: boolean }) {
+export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true }: { day: string; today: string | null; count: number | null; collapsed?: boolean; onToggle?: () => void; aside?: React.ReactNode; asideOnPhone?: boolean }) {
   const t = useT();
   const locale = useLocale();
-  const date = t(monthDay(day, today), monthDayEn(day, today));
+  const date = readerDayLabel(day, today, locale);
   const weekday = weekdayLong(day, locale);
   const short = weekdayShort(day, locale);
   const items = (n: number) => t(<><span className="num">{n}</span> 条</>, <><span className="num">{formatCount(n, "en")}</span> {n === 1 ? "item" : "items"}</>);
   const fold = collapsed ? t(`展开${date}`, `Expand ${date}`) : t(`收起${date}`, `Collapse ${date}`);
   const phoneRow = (
     <>
-      <span className="text-ui-body-sm font-bold text-ink">{day === today ? t("今天", "Today") : date}</span>
-      {day === today && <span className="text-ui-caption-lg text-ink-4">{date}</span>}
+      <span className="text-ui-body-sm font-bold text-ink">{date}</span>
       <span className="text-ui-caption-lg text-ink-4">{short}</span>
       <span className="ml-auto flex items-center gap-1 text-ui-caption-lg text-ink-4">
         {asideOnPhone && aside}
@@ -118,7 +116,6 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
  */
 export function TimelineSlot({ at, children, fresh = false, delay = 0, dataKey }: { at: string; children: React.ReactNode; fresh?: boolean; delay?: number; dataKey?: string }) {
   const clock = useLocalClock();
-  const locale = useLocale();
   return (
     <li
       data-card-key={dataKey}
@@ -128,7 +125,7 @@ export function TimelineSlot({ at, children, fresh = false, delay = 0, dataKey }
       {/* Phones: the row without the rail (the item shows its time); a hairline between rows. */}
       <div className="grid grid-cols-[minmax(0,1fr)] border-b border-line-soft py-3.5 group-last/slot:border-b-0 lg:grid-cols-[64px_22px_minmax(0,1fr)] lg:border-b-0 lg:py-0 lg:pb-3 lg:group-last/slot:pb-0">
         <time dateTime={at} className="mono hidden text-ink-3 lg:block lg:pt-[17px] lg:text-ui-caption-lg lg:font-semibold lg:leading-6">
-          {clock.editionTime(at, locale)}
+          {clock.time(at)}
         </time>
         <span aria-hidden="true" className="relative hidden lg:block">
           <span className="absolute -bottom-[41px] left-[10.5px] top-[29px] w-px bg-line-strong group-last/slot:hidden" />
@@ -154,7 +151,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   const [state, setState] = useState<ListState>(() => {
     if (isHydrated()) {
       const snap = readSnapshot<ListState>(historyKey);
-      if (snap?.data.version === 2 && snap.data.cards.length > 0) return snap.data;
+      if (snap?.data.version === 3 && snap.data.cards.length > 0) return snap.data;
     }
     return fromResponse(initial);
   });
@@ -184,7 +181,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
       setLoadingMore(false);
       setLoadError(false);
       const snap = readSnapshot<ListState>(historyKey);
-      if (snap?.data.version === 2 && snap.data.cards.length > 0) {
+      if (snap?.data.version === 3 && snap.data.cards.length > 0) {
         setState(snap.data);
         restoreAnchor(snap.anchor, snap.scrollY);
       } else {
@@ -216,13 +213,13 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
     if (!isHydrated()) {
       // A full load keeps the server's fresh list when the reader reloaded; after a back/forward
       // that reloaded the document, it restores the saved list and position.
-      if (snap?.data.version === 2 && snap.data.cards.length > 0 && !isReload()) {
+      if (snap?.data.version === 3 && snap.data.cards.length > 0 && !isReload()) {
         setState(snap.data);
         requestAnimationFrame(() => restoreAnchor(snap.anchor, snap.scrollY));
       }
       return;
     }
-    if (snap?.data.version === 2 && snap.data.cards.length > 0) restoreAnchor(snap.anchor, snap.scrollY);
+    if (snap?.data.version === 3 && snap.data.cards.length > 0) restoreAnchor(snap.anchor, snap.scrollY);
   }, [historyKey]);
 
   // Save the snapshot whenever we leave this history entry.
@@ -265,7 +262,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
           ...prev,
           cards: [...prev.cards, ...added],
           nextCursor: page.nextCursor,
-          dayCounts: { ...prev.dayCounts, ...page.dayCounts },
+          dayCountAnchors: { ...prev.dayCountAnchors, ...page.dayCountAnchors },
           batches: prev.batches + 1,
         };
       });
@@ -291,7 +288,8 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
     return () => io.disconnect();
   }, [state.nextCursor, state.batches, loadMore]);
 
-  const today = beijingDate(Date.now());
+  const clock = useLocalClock();
+  const today = useReaderToday();
   // 只看未读 hides cards read in this browser: an ordinary card by its own id, a reading group by any
   // of its selected reports, so a read representative does not hide the unread reports behind it.
   // A group kept that way is not drawn as read; its expansion marks which reports are unread.
@@ -306,9 +304,20 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   );
   const unreadMember = (card: TimelineCard) => card.group?.memberIds?.some((id) => !readSet.has(id)) ?? false;
   const days = useMemo(
-    () => byBeijingDay(unreadOnly ? state.cards.filter(unreadVisible) : state.cards, (c) => c.anchorAt),
-    [state.cards, unreadOnly, unreadVisible],
+    () => byDay(unreadOnly ? state.cards.filter(unreadVisible) : state.cards, (c) => c.anchorAt, clock.date),
+    [state.cards, unreadOnly, unreadVisible, clock],
   );
+
+  const dayCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const anchors of Object.values(state.dayCountAnchors ?? {})) {
+      for (const anchor of anchors) {
+        const day = clock.date(anchor);
+        counts.set(day, (counts.get(day) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [state.dayCountAnchors, clock]);
 
   const visibleCount = useMemo(() => days.reduce((n, d) => n + d.entries.length, 0), [days]);
   // With the filter on, a page whose cards are all read would show nothing: keep paging until
@@ -389,7 +398,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
       {days.map(({ day, entries: cards }, dayIndex) => {
         const collapsed = state.collapsed.includes(day);
         // The server counts whole days; with the filter on, only the visible cards count.
-        const count = unreadOnly ? cards.length : (state.dayCounts[day] ?? cards.length);
+        const count = unreadOnly ? cards.length : (dayCounts.get(day) ?? cards.length);
         return (
           <section key={day} aria-label={day} className="lg:mb-1">
             <DayHeader day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={false} />
