@@ -240,7 +240,7 @@ const WITHDRAWN_NOTE = L("该内容已下架或调整展示方式。", "This ite
 
 /** The paragraph under the front page's headline: a daily's lead, a weekly or monthly's leading event or overview. */
 function dekOf(report: ReportDetail, leadStory: ReportCitation | null): string | null {
-  return report.kind === "daily" || !leadStory ? (report.lead?.leadParagraph ?? leadStory?.summary ?? report.overview) : leadStory.summary;
+  return report.kind === "daily" || !leadStory ? (report.lead?.leadParagraph || leadStory?.summary || report.overview) : leadStory.summary;
 }
 
 /** The issue's own paragraphs with the names they link, by where each stands (ReportPaper). */

@@ -1,3 +1,4 @@
+import { WAITING_ENGLISH_SECONDS } from "@aihot/contracts/english";
 import type { SiteItemDetail, StoryFollowupsResponse } from "@aihot/contracts/site";
 import { apiGet, cachedPage, loadOr404, pagePathname } from "../../lib/api.server";
 import { apiIn, localeOf, type Locale } from "../../lib/i18n";
@@ -16,5 +17,5 @@ export async function loadItemPage(request: Request, id: string, edition: "defau
   const path = apiIn(`/items/${encodeURIComponent(id)}${suffix}`, locale);
   const item = await loadOr404<SiteItemDetail>(path, { signal: request.signal });
   const followups = await loadFollowups(item, locale, request.signal);
-  return cachedPage(titleCacheSeconds(600, locale, item.indexable ? item.title : null), { item, followups });
+  return cachedPage(item.englishCopyPending ? WAITING_ENGLISH_SECONDS : titleCacheSeconds(600, locale, item.indexable ? item.title : null), { item, followups });
 }

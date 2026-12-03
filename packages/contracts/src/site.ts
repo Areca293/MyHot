@@ -170,6 +170,8 @@ export interface SiteItemDetail extends ItemSummary {
   /** Selected, but its fact's seat is held by this report: marked 同事件, without a reason of its own. */
   sameEvent?: { id: string; title: string } | null;
   readingMode: "full" | "summary-only";
+  /** Editorial prose is still waiting for usable English copy. */
+  englishCopyPending?: boolean;
   author: string | null;
   /** Whitelisted HTML of the language shown; the other one is null. */
   body: { zh: string | null; original: string | null; zhKind: "translation" | "original" | null; complete: boolean } | null;

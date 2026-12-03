@@ -13,6 +13,25 @@ let web: WebServer;
 let chrome: Browser;
 before(async () => {
   web = await startWebServer(fakeApi((url, res) => {
+    const en = url.pathname.startsWith("/api/site/en/");
+    const route = url.pathname.replace("/api/site/en/", "/api/site/");
+    if (route === "/api/site/items/bilingual-brief") return itemDetail({
+      id: "bilingual-brief", title: en ? "An example release" : "发布示例",
+      summary: en ? "The release improves coding." : "此次发布改进了编程。",
+      reason: en ? "An independent benchmark confirms the gain." : "独立基准证实了这一改进。",
+    });
+    if (route === "/api/site/reports/daily/2026-10-04") return {
+      kind: "daily", key: "2026-10-04", generatedAt: "2026-10-04T00:00:00Z", issueNumber: 1,
+      title: en ? "The daily issue" : "示例日报", leadItemId: "bilingual-brief",
+      lead: { title: en ? "An example release" : "发布示例", leadParagraph: en ? "The day opened with a coding release." : "当天的头条是一项编程发布。" },
+      sections: [{ key: "ai-models", label: "模型", items: [{
+        itemId: "bilingual-brief", title: en ? "An example release" : "发布示例",
+        summary: en ? "The release improves coding." : "此次发布改进了编程。",
+        sourceName: "Example source", available: true, sourceUrl: "https://example.org/article",
+      }] }],
+      highlights: [], flashes: [], cover: null, metrics: {}, readingMinutes: 1, prev: null, next: null, overview: null, mentions: [],
+    };
+    if (route === "/api/site/reports/daily/navigation/2026-10-04") return { items: [] };
     if (url.pathname === `/api/site${path}`) return itemDetail({ id: "article-actions", title: "菜单检查" });
     if (url.pathname === `${path}/markdown`) {
       res.setHeader("Content-Type", "text/markdown; charset=utf-8");
@@ -113,4 +132,17 @@ test("in WeChat, 复制 Markdown copies the article without the async clipboard"
   await page.getByRole("menuitem", { name: "复制 Markdown" }).click();
   await expect(page.getByRole("status")).toHaveText("Markdown 已复制");
   assert.equal(await page.evaluate(() => (window as { copied?: string }).copied), markdown);
+});
+
+
+test("the same article and issue render their editorial copy in both reader languages", async (t) => {
+  const page = await chrome.newPage({ viewport: { width: 1400, height: 900 } });
+  t.after(() => page.close());
+  for (const [prefix, labels] of [["", ["AI 导读", "独立基准证实了这一改进。", "当天的头条是一项编程发布。"]], ["/en", ["AI brief", "An independent benchmark confirms the gain.", "The day opened with a coding release."]]] as const) {
+    await page.goto(`${web.origin}${prefix}/items/bilingual-brief`);
+    await expect(page.getByText(labels[0], { exact: true })).toBeVisible();
+    await expect(page.getByText(labels[1], { exact: true }).filter({ visible: true })).toBeVisible();
+    await page.goto(`${web.origin}${prefix}/daily/2026-10-04`);
+    await expect(page.getByText(labels[2], { exact: true })).toBeVisible();
+  }
 });

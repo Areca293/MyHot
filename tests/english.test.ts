@@ -365,6 +365,16 @@ test("scoped English backfill translates the brief and reason only for requested
   const unrelated = await report(wire, { title: `无关标题${tag()}`, summary: "无关摘要", reason: "无关理由" });
   const chineseOriginal = await report(wire, { title: `中文原文标题${tag()}`, summary: "中文原文摘要", reason: "中文原文理由", language: "zh" });
   const before = requests.length;
+  const chinesePage = await get(`/api/site/items/${target}`);
+  const pending = await get(`/api/site/en/items/${target}`);
+  assert.deepEqual([chinesePage.summary, chinesePage.reason], [summary, reason]);
+  assert.deepEqual([pending.summary, pending.reason], [null, null]);
+  assert.equal(pending.englishCopyPending, true);
+  assert.equal(requests.length, before, "reading either page leaves translation to the worker");
+  // An older translation with an untranslated name passed the worker but the reader discarded it.
+  await sql`INSERT INTO english_copy (zh_hash, zh, kind, en)
+    VALUES (${copyKey(reason)}, ${reason}, 'text', 'A reason to follow the announcement by 甲.')`;
+  assert.equal((await get(`/api/site/en/items/${target}`)).reason, null);
   const totals = await translateEnglish({ ...RUN, articleIds: [target, chineseOriginal] });
   assert.equal(totals.stored, 3);
   assert.equal(totals.calls, 1);
@@ -372,6 +382,7 @@ test("scoped English backfill translates the brief and reason only for requested
   const article = await get(`/api/site/en/items/${target}`);
   assert.equal(article.summary, english(summary));
   assert.equal(article.reason, english(reason));
+  assert.equal(article.englishCopyPending, false);
   assert.equal((await get(`/api/site/en/items/${unrelated}`)).summary, null);
   assert.equal((await app.inject(`/api/site/en/items/${chineseOriginal}`)).statusCode, 404);
 });
@@ -392,6 +403,46 @@ test("RSS-only automatic translation processes newly collected public English or
     assert.equal(article.summary, english(summary));
     assert.equal(article.reason, english(reason));
     assert.equal((await get(`/api/site/en/items/${historical}`)).summary, null);
+  } finally {
+    if (saved === undefined) delete process.env.ENGLISH_RSS_COPY_SINCE;
+    else process.env.ENGLISH_RSS_COPY_SINCE = saved;
+  }
+});
+
+test("the bounded worker fills the current issue and can backfill a specific historical issue", async () => {
+  const wire = await source(`Example briefing wire ${T}`);
+  const item = await report(wire, { title: "Headline still awaiting translation", summary: "正文摘要。", reason: "文章推荐理由。" });
+  const title = "编辑的刊首标题";
+  const lead = "编辑为本期单独写的导读。";
+  const historic = "以前刊期的导读。";
+  const entry = { itemId: item, title, summary: "正文摘要。", sourceName: "Example briefing wire" };
+  const makeIssue = (leadParagraph: string) => ({
+    lead: { title, leadParagraph }, leadItemId: item, highlights: [item],
+    sections: [{ key: "ai-models", label: "模型", items: [entry] }],
+  });
+  const latestKey = "2099-12-29";
+  const oldKey = "2099-12-28";
+  for (const [key, copy] of [[latestKey, lead], [oldKey, historic]] as const) {
+    await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
+      VALUES ('daily', ${key}, now(), now(), ${sql.json(makeIssue(copy))}, now())`;
+  }
+  const getIssue = (key: string, locale: "zh" | "en") => get(`/api/site${locale === "en" ? "/en" : ""}/reports/daily/${key}`);
+  assert.equal((await getIssue(latestKey, "zh")).lead.leadParagraph, lead);
+  assert.equal((await getIssue(latestKey, "en")).lead, null);
+  const before = requests.length;
+  const saved = process.env.ENGLISH_RSS_COPY_SINCE;
+  process.env.ENGLISH_RSS_COPY_SINCE = "2099-01-01T00:00:00Z";
+  try {
+    await translateEnglish(RUN);
+    assert.ok(requests.slice(before).flat().includes(lead));
+    assert.ok(!requests.slice(before).flat().includes(historic));
+    assert.equal((await getIssue(latestKey, "en")).lead.leadParagraph, english(lead));
+    assert.equal((await getIssue(oldKey, "en")).lead.leadParagraph, "");
+    // A translated intro can already render while its headline is still pending.
+    await sql`DELETE FROM english_copy WHERE zh_hash = ${copyKey(title)}`;
+    assert.equal((await getIssue(latestKey, "en")).lead.leadParagraph, english(lead));
+    await translateEnglish({ ...RUN, issues: [{ kind: "daily", key: oldKey }] });
+    assert.equal((await getIssue(oldKey, "en")).lead.leadParagraph, english(historic));
   } finally {
     if (saved === undefined) delete process.env.ENGLISH_RSS_COPY_SINCE;
     else process.env.ENGLISH_RSS_COPY_SINCE = saved;
