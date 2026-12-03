@@ -2,14 +2,16 @@
 // deployment names in LLM_BASE_URL / LLM_API_KEY / LLM_MODEL, and every capability uses it unless the
 // site, an environment variable or the admin's model page picks one of the site's named presets
 // (site/models.ts).
+import { setTimeout as sleep } from "node:timers/promises";
 import type { z } from "zod";
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { PRESETS } from "@aihot/site/models";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sha256 } from "../lib/ids.ts";
+import { shutdownSignal } from "../lib/shutdown.ts";
 import {
-  assertAccepted, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectReceivedResponse,
-  type ReceiptRequest,
+  assertAccepted, BudgetExceededError, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectReceivedResponse,
+  type ReceiptRequest, type ReceiptResult,
 } from "./receipts.ts";
 import { enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
 
@@ -161,6 +163,40 @@ export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): P
   }
 }
 
+type ThrottledCall = (retryAfter?: (header: string | null) => void) => Promise<ReceiptResult>;
+
+const groqQueues = new Map<string, { tail: Promise<unknown>; resumeAt: number }>();
+const GROQ_INLINE_WAIT_MS = 60_000;
+
+/** Share Groq's token cooldown between jobs. Each retry still obtains its own paid-request attempt. */
+function groqCall(spec: ModelSpec, call: ThrottledCall): Promise<ReceiptResult> {
+  const queue = groqQueues.get(spec.model) ?? { tail: Promise.resolve(), resumeAt: 0 };
+  groqQueues.set(spec.model, queue);
+  const defer = () => new BudgetExceededError(spec.service, "provider rate limit",
+    Math.max(1, Math.ceil((queue.resumeAt - Date.now()) / 1000)));
+  const result = queue.tail.then(async () => {
+    for (let attempt = 0; ; attempt++) {
+      const waitMs = queue.resumeAt - Date.now();
+      if (waitMs > GROQ_INLINE_WAIT_MS) throw defer();
+      if (waitMs > 0) await sleep(waitMs, undefined, { signal: shutdownSignal.signal });
+
+      let delayMs = GROQ_INLINE_WAIT_MS;
+      try {
+        return await call(header => {
+          const seconds = Number(header);
+          if (header?.trim() && Number.isFinite(seconds) && seconds >= 0) delayMs = Math.ceil(seconds * 1000);
+        });
+      } catch (error) {
+        if (!(error instanceof ProviderRejectedError && error.status === 429 && error.retryable)) throw error;
+        queue.resumeAt = Date.now() + delayMs;
+        if (attempt === 1) throw defer();
+      }
+    }
+  });
+  queue.tail = result.catch(() => undefined);
+  return result;
+}
+
 async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit = false, fallbackFor?: string): Promise<ChatJsonResult<z.infer<S>>> {
   const spec = MODELS[opts.model];
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
@@ -186,7 +222,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     ...(spec.extra ?? {}),
   };
 
-  const receipt = await paidRequest(
+  const send: ThrottledCall = retryAfter => paidRequest(
     { ...request, fallbackFor },
     async () => {
       const started = performance.now();
@@ -199,6 +235,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(timeoutMs),
         });
+        if (res.status === 429) retryAfter?.(res.headers.get("retry-after"));
         text = await res.text();
         assertAccepted(spec.service, res.status, text);
       } catch (error) {
@@ -230,6 +267,9 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     circuit ? async tx => { permit = await enterModelCircuit(tx, spec.service, timeoutMs); } : undefined,
   );
 
+  const receipt = URL.canParse(baseUrl) && new URL(baseUrl).hostname === "api.groq.com"
+    ? await groqCall(spec, send)
+    : await send();
   const response = receipt.response as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: Record<string, unknown> };
   const content = response.choices?.[0]?.message?.content ?? "";
   let parsed: z.infer<S>;

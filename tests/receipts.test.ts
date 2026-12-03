@@ -86,6 +86,46 @@ test("an answer already received is reused instead of bought again", async () =>
   assert.equal(second.receiptId, first.receiptId);
 });
 
+test("Groq throttles concurrent chat and records a rejected attempt before retrying", async ({ mock }) => {
+  const model = `groq-throttle-${tag()}`;
+  const env = { LLM_MODEL: model, LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const hits: string[] = [];
+  const firstIn = gate();
+  const replyToFirst = gate();
+  mock.method(globalThis, "fetch", async (_input: string, init: RequestInit) => {
+    const data = JSON.parse(String(init.body));
+    const subject = data.messages.at(-1).content;
+    hits.push(subject);
+    if (hits.length === 1) {
+      firstIn.open();
+      await replyToFirst.promise;
+      return Response.json({ error: { code: "rate_limit_exceeded", message: "Tokens per minute (TPM)" } },
+        { status: 429, headers: { "retry-after": "0" } });
+    }
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }], usage });
+  });
+  const call = (subject: string) => chatJson({ model: "default", purpose: "invariant_test", subject,
+    promptVersion: "t1", system: "s", user: subject, schema: z.object({ ok: z.boolean() }) });
+  try {
+    const first = call("first");
+    await firstIn.promise;
+    const second = call("second");
+    replyToFirst.open();
+    const [a, b] = await Promise.all([first, second]);
+    assert.deepEqual(hits, ["first", "first", "second"]);
+    assert.ok(a.data.ok && b.data.ok);
+    assert.deepEqual((await sql`SELECT status FROM receipt_attempts WHERE receipt_id = ${a.receiptId} ORDER BY attempt`)
+      .map(row => row.status), ["failed", "received"]);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {
   const request = { service: "invariant-recovery-race", purpose: "invariant_test", identity: { race: tag() } };
   const asked = gate();
