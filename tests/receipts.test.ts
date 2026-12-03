@@ -126,6 +126,55 @@ test("Groq throttles concurrent chat and records a rejected attempt before retry
   }
 });
 
+test("Groq waits for the remaining token budget before a new paid attempt", async ({ mock }) => {
+  const env = { LLM_MODEL: `groq-quota-${tag()}`, LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const times: number[] = [];
+  mock.method(globalThis, "fetch", async () => {
+    times.push(Date.now());
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }], usage }, {
+      headers: { "x-ratelimit-limit-tokens": "8000000", "x-ratelimit-remaining-tokens": "600" },
+    });
+  });
+  const call = (subject: string) => chatJson({ model: "default", purpose: "invariant_test", subject,
+    promptVersion: "t1", system: "s", user: subject + "x".repeat(240), schema: z.object({ ok: z.boolean() }) });
+  try {
+    await call("first");
+    await call("second");
+    assert.equal(times.length, 2);
+    assert.ok(times[1]! - times[0]! >= 750, "the second request waits for the token budget");
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("Groq propagates a daily cooldown without issuing another request", async ({ mock }) => {
+  const env = { LLM_MODEL: `groq-daily-${tag()}`, LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const fetch = mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { code: "rate_limit_exceeded", message: "Please try again in 18m24.192s." } }, {
+      status: 429, headers: { "retry-after": "1090" },
+    }));
+  const call = (subject: string) => chatJson({ model: "default", purpose: "invariant_test", subject,
+    promptVersion: "t1", system: "s", user: subject, schema: z.object({ ok: z.boolean() }) });
+  try {
+    for (const subject of ["first", "second"]) {
+      await assert.rejects(call(subject), error => error instanceof BudgetExceededError && error.retryAfterSeconds >= 1103);
+    }
+    assert.equal(fetch.mock.callCount(), 1);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {
   const request = { service: "invariant-recovery-race", purpose: "invariant_test", identity: { race: tag() } };
   const asked = gate();

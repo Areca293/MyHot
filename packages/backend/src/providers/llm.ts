@@ -163,28 +163,54 @@ export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): P
   }
 }
 
-type ThrottledCall = (retryAfter?: (header: string | null) => void) => Promise<ReceiptResult>;
+type ThrottledCall = (observe?: (response: Response, body: string) => void) => Promise<ReceiptResult>;
+type TokenQuota = { limit: number; remaining: number; observedAt: number };
 
-const groqQueues = new Map<string, { tail: Promise<unknown>; resumeAt: number }>();
+const GROQ_RESET_MARGIN_MS = 750;
+
+function groqRetryDelay(response: Response, body: string): number {
+  const header = response.headers.get("retry-after");
+  const seconds = header?.trim() ? Number(header) : NaN;
+  // The error message may give the daily window and sub-second precision absent from Retry-After.
+  const duration = /try again in ((?:[0-9.]+(?:ms|s|m|h))+)/i.exec(body)?.[1];
+  const unitMs = { h: 3_600_000, m: 60_000, s: 1000, ms: 1 };
+  const messageMs = Array.from(duration?.matchAll(/([0-9.]+)(ms|s|m|h)/g) ?? []).reduce(
+    (total, [, value, unit]) => total + Number(value) * unitMs[unit as keyof typeof unitMs], 0);
+  const retryMs = Math.max(Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 0, messageMs);
+  if (retryMs) return retryMs + GROQ_RESET_MARGIN_MS;
+  return seconds === 0 ? 0 : GROQ_INLINE_WAIT_MS;
+}
+
+const groqQueues = new Map<string, { tail: Promise<unknown>; resumeAt: number; quota?: TokenQuota }>();
 const GROQ_INLINE_WAIT_MS = 60_000;
 
-/** Share Groq's token cooldown between jobs. Each retry still obtains its own paid-request attempt. */
-function groqCall(spec: ModelSpec, call: ThrottledCall): Promise<ReceiptResult> {
+/** Pace before claiming a paid attempt, using the last response's remaining minute quota. */
+function groqCall(spec: ModelSpec, estimatedTokens: number, call: ThrottledCall): Promise<ReceiptResult> {
   const queue = groqQueues.get(spec.model) ?? { tail: Promise.resolve(), resumeAt: 0 };
   groqQueues.set(spec.model, queue);
-  const defer = () => new BudgetExceededError(spec.service, "provider rate limit",
-    Math.max(1, Math.ceil((queue.resumeAt - Date.now()) / 1000)));
   const result = queue.tail.then(async () => {
     for (let attempt = 0; ; attempt++) {
-      const waitMs = queue.resumeAt - Date.now();
-      if (waitMs > GROQ_INLINE_WAIT_MS) throw defer();
+      const now = Date.now();
+      const quota = queue.quota;
+      const readyAt = quota && estimatedTokens > quota.remaining
+        ? quota.observedAt + (Math.min(estimatedTokens, quota.limit) - quota.remaining) * 60_000 / quota.limit + GROQ_RESET_MARGIN_MS
+        : now;
+      const waitMs = Math.max(readyAt, queue.resumeAt) - now;
+      const defer = () => new BudgetExceededError(spec.service, "provider rate limit",
+        Math.max(1, Math.ceil((queue.resumeAt - Date.now()) / 1000)));
+      if (queue.resumeAt - now > GROQ_INLINE_WAIT_MS) throw defer();
       if (waitMs > 0) await sleep(waitMs, undefined, { signal: shutdownSignal.signal });
 
       let delayMs = GROQ_INLINE_WAIT_MS;
       try {
-        return await call(header => {
-          const seconds = Number(header);
-          if (header?.trim() && Number.isFinite(seconds) && seconds >= 0) delayMs = Math.ceil(seconds * 1000);
+        return await call((response, body) => {
+          const limit = Number(response.headers.get("x-ratelimit-limit-tokens"));
+          const remaining = response.headers.get("x-ratelimit-remaining-tokens");
+          const tokens = Number(remaining);
+          if (Number.isFinite(limit) && limit > 0 && remaining?.trim() && Number.isFinite(tokens) && tokens >= 0 && tokens <= limit) {
+            queue.quota = { limit, remaining: tokens, observedAt: Date.now() };
+          }
+          if (response.status === 429) delayMs = groqRetryDelay(response, body);
         });
       } catch (error) {
         if (!(error instanceof ProviderRejectedError && error.status === 429 && error.retryable)) throw error;
@@ -222,7 +248,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     ...(spec.extra ?? {}),
   };
 
-  const send: ThrottledCall = retryAfter => paidRequest(
+  const send: ThrottledCall = observe => paidRequest(
     { ...request, fallbackFor },
     async () => {
       const started = performance.now();
@@ -235,8 +261,8 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(timeoutMs),
         });
-        if (res.status === 429) retryAfter?.(res.headers.get("retry-after"));
         text = await res.text();
+        observe?.(res, text);
         assertAccepted(spec.service, res.status, text);
       } catch (error) {
         const failure = isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
@@ -268,7 +294,9 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   );
 
   const receipt = URL.canParse(baseUrl) && new URL(baseUrl).hostname === "api.groq.com"
-    ? await groqCall(spec, send)
+    // Approximate prompt tokens from UTF-8 bytes and reserve headroom for the completion. Groq
+    // returns the actual remaining quota after each call, so the estimate need not be exact.
+    ? await groqCall(spec, Math.ceil((Buffer.byteLength(opts.system) + Buffer.byteLength(userText)) / 3.5) + 640, send)
     : await send();
   const response = receipt.response as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: Record<string, unknown> };
   const content = response.choices?.[0]?.message?.content ?? "";
