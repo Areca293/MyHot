@@ -175,6 +175,45 @@ test("Groq propagates a daily cooldown without issuing another request", async (
   }
 });
 
+test("Groq GPT-OSS uses strict output and retries only a rejected generation", async ({ mock }) => {
+  const env = { LLM_MODEL: "openai/gpt-oss-120b", LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const formats: Record<string, unknown>[] = [];
+  mock.method(globalThis, "fetch", async (_input: string, init: RequestInit) => {
+    const data = JSON.parse(String(init.body));
+    formats.push(data.response_format);
+    if (formats.length === 1) return Response.json({
+      error: { code: "json_validate_failed", failed_generation: "never store this generated text" }, usage,
+    }, { status: 400, headers: { "x-request-id": "groq-attempt" } });
+    if (formats.length === 3) return Response.json({ error: { code: "invalid_request_error" } }, { status: 400 });
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }], usage });
+  });
+  const call = (subject: string) => chatJson({ model: "default", purpose: "invariant_test", subject,
+    promptVersion: "t1", system: "s", user: subject, schema: z.object({ ok: z.boolean() }),
+    groqSchema: z.strictObject({ ok: z.boolean() }) });
+  try {
+    const subject = tag();
+    await assert.rejects(call(subject), error => error instanceof ModelOutputError && !!error.receiptId);
+    const [failed] = await sql`SELECT id, status, response FROM receipts WHERE subject = ${subject}`;
+    assert.equal(failed!.status, "failed");
+    assert.deepEqual(failed!.response, { _groqInvalidJson: true });
+    const retry = await call(subject);
+    assert.equal(retry.receiptId, Number(failed!.id));
+    const [attempt] = await sql`SELECT usage FROM receipt_attempts WHERE receipt_id = ${retry.receiptId} AND attempt = 1`;
+    assert.deepEqual(attempt!.usage, usage);
+    assert.deepEqual(formats[0], { type: "json_schema", json_schema: { name: "invariant_test", strict: true,
+      schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+    } });
+    await assert.rejects(call(tag()), error => error instanceof ProviderRejectedError && error.status === 400);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {
   const request = { service: "invariant-recovery-race", purpose: "invariant_test", identity: { race: tag() } };
   const asked = gate();

@@ -3,14 +3,14 @@
 // site, an environment variable or the admin's model page picks one of the site's named presets
 // (site/models.ts).
 import { setTimeout as sleep } from "node:timers/promises";
-import type { z } from "zod";
+import { z } from "zod";
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { PRESETS } from "@aihot/site/models";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sha256 } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
-  assertAccepted, BudgetExceededError, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectReceivedResponse,
+  assertAccepted, BudgetExceededError, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectionDetail, rejectReceivedResponse,
   type ReceiptRequest, type ReceiptResult,
 } from "./receipts.ts";
 import { enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
@@ -60,6 +60,8 @@ export interface ChatJsonOptions<S extends z.ZodType> {
   system: string;
   user: string | ContentPart[];
   schema: S;
+  /** A strict wire shape for GPT-OSS on Groq; the normal schema still validates the application result. */
+  groqSchema?: z.ZodType;
   temperature?: number;
   maxTokens?: number;
   attemptTag?: string;
@@ -234,6 +236,15 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   const { request, temperature, maxTokens, userText } = requestFor(opts, spec);
   const timeoutMs = opts.timeoutMs ?? (circuit ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
   let permit: CircuitPermit;
+  const groq = URL.canParse(baseUrl) && new URL(baseUrl).hostname === "api.groq.com";
+  let responseFormat: Record<string, unknown> | undefined;
+  if (spec.jsonMode && opts.json !== false) {
+    responseFormat = { type: "json_object" };
+    if (groq && opts.groqSchema && /^openai\/gpt-oss-(20|120)b$/.test(spec.model)) {
+      const { $schema: _dialect, ...schema } = z.toJSONSchema(opts.groqSchema, { target: "draft-7" });
+      responseFormat = { type: "json_schema", json_schema: { name: opts.purpose, strict: true, schema } };
+    }
+  }
   const body: Record<string, unknown> = {
     model: spec.model,
     messages: [
@@ -244,7 +255,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     ],
     temperature,
     max_tokens: maxTokens,
-    ...(spec.jsonMode && opts.json !== false ? { response_format: { type: "json_object" } } : {}),
+    ...(responseFormat ? { response_format: responseFormat } : {}),
     ...(spec.extra ?? {}),
   };
 
@@ -263,6 +274,16 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         });
         text = await res.text();
         observe?.(res, text);
+        if (groq && res.status === 400 && rejectionDetail(text).code === "json_validate_failed") {
+          // A generation occurred, so keep its attempt and apply the existing output retry policy.
+          // Groq may include the invalid generation in its error body. Store only its error code.
+          if (circuit) await recordModelHealth(spec.service, permit!, false);
+          return {
+            response: { _groqInvalidJson: true },
+            requestId: res.headers.get("x-request-id"),
+            usage: (JSON.parse(text).usage as Record<string, unknown> | undefined) ?? null,
+          };
+        }
         assertAccepted(spec.service, res.status, text);
       } catch (error) {
         const failure = isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
@@ -293,15 +314,16 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     circuit ? async tx => { permit = await enterModelCircuit(tx, spec.service, timeoutMs); } : undefined,
   );
 
-  const receipt = URL.canParse(baseUrl) && new URL(baseUrl).hostname === "api.groq.com"
+  const receipt = groq
     // Approximate prompt tokens from UTF-8 bytes and reserve headroom for the completion. Groq
     // returns the actual remaining quota after each call, so the estimate need not be exact.
     ? await groqCall(spec, Math.ceil((Buffer.byteLength(opts.system) + Buffer.byteLength(userText)) / 3.5) + 640, send)
     : await send();
-  const response = receipt.response as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: Record<string, unknown> };
+  const response = receipt.response as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: Record<string, unknown>; _groqInvalidJson?: boolean };
   const content = response.choices?.[0]?.message?.content ?? "";
   let parsed: z.infer<S>;
   try {
+    if (response._groqInvalidJson) throw new Error("Groq HTTP 400: json_validate_failed");
     parsed = opts.schema.parse(opts.parse ? opts.parse(content) : extractJson(content));
   } catch (error) {
     // Unusable output: record it and let a later attempt pay for a fresh answer. A reasoning model that
