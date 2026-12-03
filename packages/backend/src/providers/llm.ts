@@ -13,7 +13,7 @@ import {
   type ReceiptRequest, type ReceiptResult,
 } from "./receipts.ts";
 import { CircuitOpenError, enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
-import { aiInt, MANAGED_MODELS, managedCredentials, managedFallback, managedFreeOnly, managedRouting } from "./model-config.ts";
+import { aiInt, MANAGED_MODELS, managedCredentials, managedFallback, managedFreeOnly, managedPurposeAllowed, managedRouting, usesAdvancedGemini } from "./model-config.ts";
 import { estimateModelInput, ModelCapacityError, reserveModelQuota } from "./model-quota.ts";
 import { ManagedHttpError, managedRejection, managedUsage } from "./managed-transport.ts";
 
@@ -233,7 +233,7 @@ export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): P
 }
 
 async function managedChat<S extends z.ZodType>(opts: ChatJsonOptions<S> & { fallbackReason?: string }, fallbackFor?: string): Promise<ChatJsonResult<z.infer<S>>> {
-  const maxRetries = Math.min(5, aiInt("AI_MAX_RETRIES", 2, 0));
+  const maxRetries = Math.min(usesAdvancedGemini(MODELS[opts.model]!) ? 1 : 5, aiInt("AI_MAX_RETRIES", 2, 0));
   for (let attempt = 0; ; attempt++) {
     try {
       return await chatOnce(attempt ? { ...opts, priority: true } : opts, true, fallbackFor, opts.fallbackReason);
@@ -336,6 +336,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   const managed = MANAGED_MODELS[opts.model];
   if (managed && !managedRouting()) throw new ModelUnavailableError("Managed model routing is disabled");
   if (managedFreeOnly() && !managed) throw new ModelUnavailableError(`Model ${opts.model} is outside the managed free-tier routes`);
+  if (!managedPurposeAllowed(spec, opts.purpose)) throw new ModelUnavailableError("The advanced Gemini model is reserved for weekly and monthly reports");
   if (managed && opts.purpose === "judge_feedback") throw new ModelUnavailableError("Free-tier AI does not process reader feedback");
   const { baseUrl, apiKey } = managed ? managedCredentials(managed) : {
     baseUrl: credential("models", spec.baseUrlEnv), apiKey: credential("models", spec.apiKeyEnv),

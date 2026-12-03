@@ -6,8 +6,8 @@ import { READER_WORDING } from "@aihot/industry/wording";
 import { DEFAULTS } from "@aihot/site/models";
 import { sql } from "../db.ts";
 import { serverModules } from "../modules.ts";
-import { MODELS } from "../providers/llm.ts";
-import { MANAGED_MODELS, managedDefault, managedFallback, managedRouting } from "../providers/model-config.ts";
+import { MODELS, type ModelSpec } from "../providers/llm.ts";
+import { MANAGED_MODELS, managedDefault, managedFallback, managedPurposeAllowed, managedRouting } from "../providers/model-config.ts";
 
 export interface Capability {
   /** The step's name on the admin page, with an explanation in full-width brackets if it needs one; alerts use the name alone. */
@@ -34,7 +34,8 @@ export const CAPABILITIES = {
   digest: { label: "事件综述", env: "DIGEST_MODEL", default: DEFAULTS.digest ?? "default", purposes: ["story_digest"] },
   // Dailies are computed by rule; report_lead and report_daily remain for their older receipts.
   report: { label: "周报月报的总述与主题（日报由规则算出，不用模型）", env: "REPORT_MODEL", default: DEFAULTS.report ?? "default", purposes: ["report_weekly", "report_monthly", "report_lead", "report_daily"] },
-  translate: { label: "翻译（精选全文和引用帖的中文；有英文版的站点还有标题、摘要、事件和报告的英文）", env: "TRANSLATE_MODEL", default: DEFAULTS.translate ?? "default", purposes: ["translate_body", "translate_quoted", "translate_copy_en"] },
+  translate: { label: "中文翻译（精选全文和引用帖）", env: "TRANSLATE_MODEL", default: DEFAULTS.translate ?? "default", purposes: ["translate_body", "translate_quoted"] },
+  translateCopy: { label: "英文短文案翻译（标题、摘要、理由、事件和报告导读）", env: "TRANSLATE_COPY_MODEL", default: DEFAULTS.translateCopy ?? DEFAULTS.translate ?? "default", purposes: ["translate_copy_en"] },
   feedback: { label: "反馈筛选（读者反馈有没有内容，没有内容的不转发）", env: "FEEDBACK_MODEL", default: DEFAULTS.feedback ?? "default", purposes: ["judge_feedback"] },
 } satisfies Record<string, Capability>;
 
@@ -103,39 +104,42 @@ export function modelSupportsVision(model: string): boolean {
 }
 
 /** Whether a step can use a registered model. A model that reads images writes text as well. */
-export function capabilityAcceptsModel(capability: Capability, model: { vision?: boolean }): boolean {
-  return !capability.vision || model.vision === true;
+export function capabilityAcceptsModel(capability: Capability, model: ModelSpec): boolean {
+  return (!capability.vision || model.vision === true)
+    && (!capability.purposes.length || capability.purposes.some(purpose => managedPurposeAllowed(model, purpose)));
 }
 
-function activeModel(role: string): boolean {
-  return Object.hasOwn(MODELS, role) && (managedRouting() || !Object.hasOwn(MANAGED_MODELS, role));
+function activeModel(role: string, capability: Capability): boolean {
+  return Object.hasOwn(MODELS, role) && (managedRouting() || !Object.hasOwn(MANAGED_MODELS, role))
+    && capabilityAcceptsModel(capability, MODELS[role]!);
+}
+
+function modelChoice(key: string, c: Capability, held: Record<string, string>) {
+  const admin = held[key];
+  const env = process.env[c.env];
+  // Existing deployments used the same explicit translation override for both kinds of copy.
+  const inherited = key === "translateCopy" && !admin && !env;
+  const pick = admin ?? (inherited ? held.translate : undefined);
+  const configured = env ?? (inherited ? process.env[CAPABILITIES.translate.env] : undefined);
+  if (pick && activeModel(pick, c)) return { model: pick, source: "admin" as const };
+  const invalid = pick ?? (configured && !activeModel(configured, c) ? configured : undefined);
+  const fallback = managedDefault(key, c.default);
+  const model = activeModel(fallback, c) ? fallback : managedDefault(key, "default");
+  return { ...(configured && activeModel(configured, c) ? { model: configured, source: "env" as const }
+    : { model, source: "default" as const }), ...(invalid ? { invalid } : {}) };
 }
 
 /** The model a capability uses now: admin switch, else environment, else the code default. */
 export async function modelFor(capability: CapabilityKey | (string & {})): Promise<string> {
   const c = capabilities()[capability];
   if (!c) throw new Error(`unknown model step: ${capability}`);
-  const held = (await switches())[capability];
-  const defaultModel = managedDefault(capability, c.default);
-  const chosen = held && activeModel(held) ? held : process.env[c.env] ?? defaultModel;
-  return activeModel(chosen) ? chosen : defaultModel;
+  return modelChoice(capability, c, await switches()).model;
 }
 
-/** Where the current choice comes from, for the admin page; `invalid` is an unregistered name passed over to reach it. */
+/** Where the current choice comes from, for the admin page. */
 export async function modelSources(): Promise<Record<string, { model: string; source: "admin" | "env" | "default"; invalid?: string }>> {
   const held = await switches();
-  const out: Record<string, { model: string; source: "admin" | "env" | "default"; invalid?: string }> = {};
-  for (const [key, c] of Object.entries(capabilities())) {
-    const pick = held[key];
-    const env = process.env[c.env];
-    if (pick && activeModel(pick)) {
-      out[key] = { model: pick, source: "admin" };
-      continue;
-    }
-    const invalid = pick ?? (env && !activeModel(env) ? env : undefined);
-    out[key] = { ...(env && activeModel(env) ? { model: env, source: "env" as const } : { model: managedDefault(key, c.default), source: "default" as const }), ...(invalid ? { invalid } : {}) };
-  }
-  return out;
+  return Object.fromEntries(Object.entries(capabilities()).map(([key, c]) => [key, modelChoice(key, c, held)]));
 }
 
 export function fallbackModelFor(capability: string, primary: string): string | undefined {

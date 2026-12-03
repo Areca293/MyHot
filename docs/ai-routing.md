@@ -2,7 +2,7 @@
 
 ## 启用
 
-在 [Google AI Studio](https://aistudio.google.com/apikey) 创建或选择一个项目，为 Gemini Developer API 创建 Key，确认项目仍处于 Free 档且未关联活跃的 Cloud Billing 账户。在 [AI Studio Rate Limits](https://aistudio.google.com/rate-limit) 核对两个模型的实际额度。Groq 在 [账户 Limits](https://console.groq.com/settings/limits) 核对套餐和额度，在 [API Keys](https://console.groq.com/keys) 管理密钥。Google 按项目计量，多把同项目的 Key 共用额度。Groq 按组织计量。所有运行同一站点的 Worker 都要使用同一个 PostgreSQL 和同一套限额配置。
+在 [Google AI Studio](https://aistudio.google.com/apikey) 创建或选择一个项目，为 Gemini Developer API 创建 Key，确认项目仍处于 Free 档且未关联活跃的 Cloud Billing 账户。在 [AI Studio Rate Limits](https://aistudio.google.com/rate-limit) 核对三个模型的实际额度。Groq 在 [账户 Limits](https://console.groq.com/settings/limits) 核对套餐和额度，在 [API Keys](https://console.groq.com/keys) 管理密钥。Google 按项目计量，多把同项目的 Key 共用额度。Groq 按组织计量。所有运行同一站点的 Worker 都要使用同一个 PostgreSQL 和同一套限额配置。
 
 在服务端的 `.env` 或私有 `models.env` 填密钥。把已核实的套餐开关设为 `true`。以下是 Gemini 和 Groq 都可用时的主配置，恢复既有部署可改回 `AI_ROUTING_ENABLED=false`。
 
@@ -19,7 +19,7 @@ GROQ_FREE_TIER_CONFIRMED=true
 
 已有 `LLM_BASE_URL=https://api.groq.com/openai/v1` 的站点可沿用 `LLM_API_KEY`，并填写 `GROQ_FREE_TIER_CONFIRMED`。代理地址与 Key 不能混用，免费档模式只允许连接两个供应商的官方 HTTPS 地址。应用开关依据操作员填写的套餐确认和本地额度运行，套餐与付费权限由供应商控制台决定。请勿启用升级、后付费或额外的计费工具。检视 Google 对免费输入输出的数据用途以及适用地区的条款，仅处理有权发送的公开材料。Google 要求在欧洲经济区、瑞士或英国向用户提供适用的 API 客户端时使用 Paid Services。启用前确认部署符合条款。 [Gemini API 额外服务条款](https://aistudio.google.com/docs/terms) · [Gemini 地区可用性](https://aistudio.google.com/docs/available-regions)
 
-Docker 更新时先应用迁移，再重启运行应用的容器。新站也可按部署指南一次启动。采集继续沿用现有信源设置，首次使用可在确认信源后打开 `COLLECT_ENABLED`。
+Docker 更新先构建、应用迁移，再用 Compose 重建使用新代码和新环境变量的容器。单独更新已部署新版的模型配置时，运行 `docker compose up -d --force-recreate api worker`。采集继续沿用现有信源设置，首次使用可在确认信源后打开 `COLLECT_ENABLED`。
 
 ```sh
 docker compose build
@@ -34,21 +34,25 @@ docker compose exec -T worker node scripts/ai-usage.ts
 
 | 能力 | 默认模型 | 备用模型 |
 | --- | --- | --- |
-| 预筛、评分、结构抽取、标题摘要、稿件改词、初次归组、翻译 | `gemini-flash-lite` → `gemini-3.5-flash-lite` | `groq-routine` → `openai/gpt-oss-120b` |
-| 独立归组复核、事件综述、周报和月报导读 | `gemini-flash` → `gemini-3.8-flash` | `groq-advanced` → `openai/gpt-oss-120b` |
-| 日报、采集、只读页面 | 使用现有流程 | — |
+| 单条及批量预筛、英文标题摘要与导读等短文案翻译 | `gemini-flash-lite-small` → `gemini-3.1-flash-lite` | `groq-routine` → `openai/gpt-oss-120b` |
+| 两次独立评分、结构抽取（含标签）、标题和摘要、改词、归组与复核、常规事件综述、全文或引用帖的中文翻译 | `gemini-flash-lite` → `gemini-3.5-flash-lite` | `groq-routine` → `openai/gpt-oss-120b` |
+| 周报和月报的总述与栏目导读 | `gemini-flash` → `gemini-3.8-flash` | `groq-advanced` → `openai/gpt-oss-120b` |
+| 日报、采集、只读页面 | 使用规则与既有读取流程 | — |
 
-这两款 Gemini 都通过官方 OpenAI-compatible API 调用，结构化输出通过 Gemini 返回和应用原有 Zod 校验两道检查。模型可通过四个 `*_MODEL` 环境变量替换，步骤可继续由后台和 `PREFILTER_MODEL`、`DIGEST_MODEL` 等现有变量覆盖。在严格免费档模式中，原有未托管的模型选择会返回受控的不可用错误。保留现有 Groq 120B 作为两条路线的备用，20B 可配置为常规备用，接入后用 SelectBench 复核选择标准。含图输入需要支持视觉的备用模型，无可用视觉模型时等候。含私人信息的反馈使用既有无模型转发路径。严格免费档使用已有的文字重合度归组路径，外部付费向量调用关闭，依赖向量的讨论帖归组能力随之受限。 [Gemini 模型列表](https://aistudio.google.com/docs/models) · [Gemini 兼容接口与结构化输出](https://aistudio.google.com/docs/openai#structured-output) · [Groq 模型列表](https://console.groq.com/docs/models) · [Groq 严格结构化模式](https://console.groq.com/docs/structured-outputs)
+三个 Gemini 档共用官方 OpenAI-compatible API。供应商负责结构化输出，应用继续按原有 Zod schema 校验结果。各任务仍可通过后台或 `PREFILTER_MODEL`、`DIGEST_MODEL` 等已有变量选择。英文短文案可用 `TRANSLATE_COPY_MODEL` 单独选择，既有的显式 `TRANSLATE_MODEL` 覆盖仍适用于没有单独配置的英文文案。3.8 档只接受 `report_weekly`、`report_monthly`。旧的 `DIGEST_MODEL=gemini-flash` 或后台选择会回到 3.5 档默认路线。轻量与中档达到限额时走 Groq 备用，Groq 也不可用时等待恢复。含图输入要求备用模型支持视觉。反馈仍走现有无模型转发，严格免费档使用文字重合度归组。 [Gemini 结构化输出](https://aistudio.google.com/docs/openai#structured-output) · [Groq 结构化输出](https://console.groq.com/docs/structured-outputs)
 
-| API 模型 | RPM 软／硬 | TPM 软／硬 | RPD 软／硬 | TPD |
+| API 模型 | 本地 RPM 软／硬 | 本地 TPM 软／硬 | 本地 RPD 软／硬 | 本地 TPD |
 | --- | ---: | ---: | ---: | ---: |
-| Gemini Flash-Lite | 12 / 15 | 200,000 / 250,000 输入 | 400 / 500 | — |
-| Gemini Flash | 4 / 5 | 200,000 / 250,000 输入 | 16 / 20 | — |
+| Gemini 3.1 Flash-Lite | 12 / 15 | 200,000 / 250,000 输入 | 400 / 500 | — |
+| Gemini 3.5 Flash-Lite | 12 / 15 | 200,000 / 250,000 输入 | 400 / 500 | — |
+| Gemini 3.8 Flash | 2 / 3 | 200,000 / 250,000 输入 | 4 / 6 | — |
 | Groq GPT-OSS 120B 或 20B | 30 / 30 | 8,000 本地计入输入和输出 | 1,000 / 1,000 | 200,000 |
 
-四个角色各有一个 `*_LIMITS` JSON 对象，可覆盖 `rpm`、`tpm`、`rpd`、`tpd`、`softRpm`、`softTpm`、`softRpd`，没写的字段沿用默认值，零表示不施加该上限。以不同角色使用同一 API 模型时共享计数，两个角色的上限一并生效。已知项目或组织有额外共享限制时，在 `GEMINI_PROJECT_LIMITS` 或 `GROQ_ORG_LIMITS` 用同样的字段设置，默认不加额外的跨模型限制。Gemini 每天按美国太平洋时间零点重置，含夏令时。分钟预算使用滚动 60 秒窗口。Groq 的本地日预算使用滚动 24 小时，优先遵守服务端 429 给出的冷却和重置时间。以供应商控制台为准，配额可随账户或套餐变化。 [Gemini 限额](https://aistudio.google.com/docs/rate-limits) · [Groq 限额和响应头](https://console.groq.com/docs/rate-limits)
+2026 年 12 月 3 日可见的两个 AI Studio 免费项目均显示，3.1 和 3.5 的账户上限各为 15 RPM、250,000 TPM、500 RPD，3.8 为 5 RPM、250,000 TPM、20 RPD。上线前应在实际密钥所属项目确认这些限额。应用为 3.8 留出更小的本地窗口。Google 按项目计量，每天按美国太平洋时间零点重置。Groq 按组织计量，本地日预算使用滚动 24 小时。 [Gemini 实际项目限额](https://aistudio.google.com/rate-limit) · [Groq 限额](https://console.groq.com/docs/rate-limits)
 
-普通任务达到软限制时转备用或延后。站点的定期周报/月报导读、手动文章复评和已确认的临时故障重试可使用软硬上限之间的空间。额度检查、批次成员和请求回执在同一 PostgreSQL 事务内登记。发出请求前用输入估算预留，收到 usage 后按供应商数据核算。图片使用按张估算，Groq 输出也先估算。超时后未知的请求和缺少 usage 的失败保留保守估算。供应商侧其他应用消耗、实际 Token 超过估算和服务端容量变化都可能造成 429，已知的重试窗口保存在数据库中。内容安全拒绝按现有规则处理。
+各档的模型 ID 和预算分别由 `GEMINI_SMALL_MODEL`、`GEMINI_FLASH_LITE_MODEL`、`GEMINI_FLASH_MODEL` 及相应的 `*_LIMITS` 控制。额度 JSON 支持 `rpm`、`tpm`、`rpd`、`tpd`、`softRpm`、`softTpm`、`softRpd`。省略字段使用默认值，零表示不设置该上限。不同角色使用同一 API ID 时共享计数，相关上限同时生效。`GEMINI_PROJECT_LIMITS` 和 `GROQ_ORG_LIMITS` 可再约束跨模型总额。
+
+普通任务和报刊首次请求均受软限额约束。手动复评和可重试的临时故障能使用软硬上限之间的余量。3.8 对单个逻辑请求最多追加一次即时重试，所有尝试都受硬上限约束。额度检查、批次成员和请求回执在同一 PostgreSQL 事务内登记。发出请求前用输入估算预留，收到 usage 后按供应商数据核算。图片使用按张估算，Groq 输出也先估算。超时后未知的请求和缺少 usage 的失败保留保守估算。供应商侧其他应用消耗、实际 Token 超过估算和服务端容量变化都可能造成 429，已知的重试窗口保存在数据库中。内容安全拒绝按现有规则处理。
 
 ## 预筛与恢复
 
@@ -78,18 +82,7 @@ docker compose exec -T worker node scripts/ai-usage.ts
 | 英文版文案翻译 | 1,129 | 328 | 49 |
 | 事件综述 | 922 | 177 | 55 |
 
-### 每日情景估算
+### 3.8 Flash 调度核对（都柏林时间）
 
-以下是按上述样本和现有排程建模的工作量需求，实际发送量受模型额度限制。常规步骤假设每天有 55 / 110 / 165 条新预筛任务、50 / 100 / 150 条进入完整分析、20 / 45 / 75 次初次归组、8 / 16 / 30 次翻译。预筛按每组约 4 / 5 / 5 条计算，当前新增分布、文本长度和可用额度会改变实际组合。周期性翻译批次和长文分段占用会因文章分布变化。高难度需求含综述、归组复核与低频成刊，预估每次约 1,200 输入和 240 完成 Tokens，报告导读可能明显高于此数。请求量未扣除重复内容或成功缓存的命中增益，避免把测试样例当成生产命中率。
-
-| 每日负载 | 原常规请求 | 批量后常规请求 | 预计额外重试 | Flash-Lite 需求 / 400 | Flash 需求 / 16 | 常规输入 Tokens 原 → 新 | 常规完成 Tokens 原 → 新 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 正常 | 283 | 242 | 8 | 250 / 400（63%） | 8 / 16（50%） | 0.980M → 0.947M | 83k → 85k |
-| 高 | 571 | 483 | 39 | 522 / 400（131%） | 18 / 16（113%） | 1.975M → 1.904M | 168k → 170k |
-| 极端 | 870 | 738 | 111 | 849 / 400（212%） | 36 / 16（225%） | 2.990M → 2.885M | 255k → 258k |
-
-预筛合并预计每天省 41 / 88 / 132 次请求，主要省下重复系统提示词。批量输出因条目键和证据校验略有增长。正常负载的常规需求平均约 10 次/小时，完全没有凑出批次时仍约 283 次/日（另计重试）。一次抓取集中带回多篇时，短时请求可能超过 12 RPM，调度会把请求分摊到后续窗口。长输入也可能耗掉 TPM 余量。按 Groq 约 4,000 Tokens/次估算，备用每天约能承担 50 次，具体受 8,000 TPM 和实际内容长度限制。高负载和极端场景中超出两家的工作会等待队列恢复，采集持续进行，复杂任务不会改用未经同等质量验证的轻量模型。
-
-### 验证边界
-
-开发与回归使用隔离的 PostgreSQL 17 和本地 HTTP 测试桩。TypeScript 类型检查、迁移历史与在线安全检查和前端构建通过。主测试套件 1,272 通过、1 按英文版配置跳过，独立套件 322 通过，浏览器及前端 80 通过，隔离站点冒烟 35 项通过。Groq 官方模型列表返回了 GPT-OSS 120B 和 20B。一次真实 120B 请求处理两条虚构新闻，验证了 JSON Schema、两条中文标题和摘要、ID 映射、原文数字与条件、回执及 usage。该请求用量为 265 输入、219 完成 Tokens，完成量中有 27 推理 Tokens。当前环境没有 Gemini Key，两个 Gemini 模型的账户可用性、真实结构化输出与中文编辑质量仍待验收。启用前可用已标注的 SelectBench 内容比较召回与两次评分。
+- 12 月 3 日 21:41:43 开始的十分钟，`receipt_attempts` 记录 15 次发出，全部属于 `story_digest`，其中 8 次是重试。该段的 12 次失败返回 503，3 次超时留下未知结果。此后还有 1 次 503。回执统计应用发出的尝试数，供应商侧实际扣额由 AI Studio 计量。
+- 调整后，常规事件综述和归组复核归到 3.5 档，3.8 只处理周报、月报的总述与栏目导读。一次日常成刊通常只需要一条主请求，翻译按稿件和刊期的已有文案另行排到轻量档。

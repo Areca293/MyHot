@@ -308,7 +308,7 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
   let res;
   try {
     res = await chatJson({
-      model: await modelFor("translate"),
+      model: await modelFor("translateCopy"),
       purpose: "translate_copy_en",
       subject: `english:${copyKey(texts[0]!.zh).slice(0, 16)}${texts.length > 1 ? `+${texts.length - 1}` : ""}`,
       promptVersion: ENGLISH_PROMPT_VERSION,

@@ -120,7 +120,7 @@ export async function switchModel(capability: string, model: string | null, reas
     if (!Object.hasOwn(MODELS, model) || (!managedRouting() && Object.hasOwn(MANAGED_MODELS, model))) {
       throw Object.assign(new Error("unknown model"), { statusCode: 400 });
     }
-    if (!capabilityAcceptsModel(c, spec!)) throw Object.assign(new Error("this capability needs a vision model"), { statusCode: 400 });
+    if (!capabilityAcceptsModel(c, spec!)) throw Object.assign(new Error("this model is unavailable for the capability"), { statusCode: 400 });
   }
   const before = (await modelSources())[capability];
   await setModelOverride(capability, model, actor);

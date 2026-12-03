@@ -8,7 +8,8 @@ type Window = { rpm: number; tpm: number; rpd: number; tpd: number; estimated: n
 
 const defaults: Record<string, readonly [number, number, number, number, number, number, number]> = {
   GEMINI_FLASH_LITE_LIMITS: [15, 250_000, 500, 0, 12, 200_000, 400],
-  GEMINI_FLASH_LIMITS: [5, 250_000, 20, 0, 4, 200_000, 16],
+  GEMINI_SMALL_LIMITS: [15, 250_000, 500, 0, 12, 200_000, 400],
+  GEMINI_FLASH_LIMITS: [3, 250_000, 6, 0, 2, 200_000, 4],
   GROQ_ROUTINE_LIMITS: [30, 8000, 1000, 200_000, 30, 8000, 1000],
   GROQ_ADVANCED_LIMITS: [30, 8000, 1000, 200_000, 30, 8000, 1000],
 };

@@ -9,6 +9,7 @@ export type ManagedModel = ModelPreset & {
   outputLimit: number;
 };
 
+export const GEMINI_SMALL = "gemini-flash-lite-small";
 export const GEMINI_LITE = "gemini-flash-lite";
 export const GEMINI_ADVANCED = "gemini-flash";
 export const GROQ_ROUTINE = "groq-routine";
@@ -40,6 +41,8 @@ function model(service: ManagedProvider, env: [model: string, quota: string, inp
 export const MANAGED_MODELS: Record<string, ManagedModel> = {
   [GEMINI_LITE]: model("gemini", ["GEMINI_FLASH_LITE_MODEL", "GEMINI_FLASH_LITE_LIMITS", "GEMINI_FLASH_LITE_INPUT_LIMIT", "GEMINI_FLASH_LITE_OUTPUT_LIMIT"],
     "gemini-3.5-flash-lite", { effort: "minimal", tokens: 1024 }),
+  [GEMINI_SMALL]: model("gemini", ["GEMINI_SMALL_MODEL", "GEMINI_SMALL_LIMITS", "GEMINI_SMALL_INPUT_LIMIT", "GEMINI_SMALL_OUTPUT_LIMIT"],
+    "gemini-3.1-flash-lite", { effort: "minimal", tokens: 1024 }),
   [GEMINI_ADVANCED]: model("gemini", ["GEMINI_FLASH_MODEL", "GEMINI_FLASH_LIMITS", "GEMINI_FLASH_INPUT_LIMIT", "GEMINI_FLASH_OUTPUT_LIMIT"],
     "gemini-3.8-flash", { effort: "low", tokens: 2048 }),
   [GROQ_ROUTINE]: model("groq", ["GROQ_ROUTINE_MODEL", "GROQ_ROUTINE_LIMITS", "GROQ_ROUTINE_INPUT_LIMIT", "GROQ_ROUTINE_OUTPUT_LIMIT"],
@@ -67,18 +70,30 @@ export function managedCredentials(model: ManagedModel): { baseUrl: string; apiK
   return { baseUrl, apiKey: credential("models", model.apiKeyEnv) ?? (legacyGroq ? credential("models", "LLM_API_KEY") : null) };
 }
 
-const ADVANCED_STEPS = new Set(["groupReview", "digest", "report"]);
+const SMALL_STEPS = new Set(["prefilter", "translateCopy"]);
+const ADVANCED_PURPOSES = new Set(["report_weekly", "report_monthly"]);
+
+export function usesAdvancedGemini(model: ModelPreset): boolean {
+  return model.model === "gemini-3.8-flash"
+    || (model.service === "gemini" && model.model === MANAGED_MODELS[GEMINI_ADVANCED]!.model);
+}
+
+export function managedPurposeAllowed(model: ModelPreset, purpose: string): boolean {
+  return !managedRouting() || !usesAdvancedGemini(model) || ADVANCED_PURPOSES.has(purpose);
+}
 const INELIGIBLE_STEPS = new Set(["feedback"]); // Reader-submitted text may contain personal information.
 
 export function managedDefault(capability: string, original: string): string {
-  if (!managedRouting() || original !== "default") return original;
+  if (!managedRouting()) return original;
+  if (original !== "default" && original !== GEMINI_ADVANCED) return original;
   if (INELIGIBLE_STEPS.has(capability)) return original;
-  return ADVANCED_STEPS.has(capability) ? GEMINI_ADVANCED : GEMINI_LITE;
+  if (capability === "report") return GEMINI_ADVANCED;
+  return SMALL_STEPS.has(capability) ? GEMINI_SMALL : GEMINI_LITE;
 }
 
 export function managedFallback(primary: string): string | undefined {
   if (process.env.AI_FALLBACK_ENABLED === "false") return undefined;
   if (primary === GEMINI_ADVANCED) return GROQ_ADVANCED;
-  if (primary === GEMINI_LITE) return GROQ_ROUTINE;
+  if (primary === GEMINI_LITE || primary === GEMINI_SMALL) return GROQ_ROUTINE;
   return undefined;
 }
