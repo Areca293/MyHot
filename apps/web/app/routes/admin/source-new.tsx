@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Route } from "./+types/source-new";
 import type { AdminSourceCreated, AdminSourcePreview } from "@aihot/contracts/admin";
 import { useAdminAction } from "../../features/admin/action";
-import { bj } from "../../features/admin/format";
+import { useAdminTime } from "../../features/admin/format";
 import { KIND_LABEL, MODE_LABEL, SELECTION_CLASS_LABEL, TIER_LABEL } from "../../features/admin/labels";
 import { AdminPage, Button, Card, Empty, Field, Input, Select, Textarea } from "../../features/admin/ui";
 import { Link, useNavigate } from "../../lib/link";
@@ -21,6 +21,7 @@ const TEMPLATES: Record<string, Record<string, unknown>> = {
 
 
 export default function NewSource() {
+  const stamp = useAdminTime();
   const navigate = useNavigate();
   const { run, pending } = useAdminAction();
   const [form, setForm] = useState({ id: "", name: "", kind: "rss", tier: "T2", selection_class: "", participation_mode: "editorial", interval_minutes: 30, site_fulltext: SOURCE_DEFAULTS.siteFulltext, syndicate_fulltext: false, tags: "" });
@@ -149,7 +150,7 @@ export default function NewSource() {
               {preview.items.map((i) => (
                 <li key={i.url} className="text-ui-label">
                   <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-ink hover:text-accent">{i.title}</a>
-                  <div className="text-ui-caption text-ink-4">{i.publishedAt ? bj(i.publishedAt, true) : "无发布时间"}</div>
+                  <div className="text-ui-caption text-ink-4">{i.publishedAt ? stamp(i.publishedAt, true) : "无发布时间"}</div>
                   {i.excerpt && <div className="mt-0.5 line-clamp-2 text-ui-caption-lg text-ink-3">{i.excerpt}</div>}
                 </li>
               ))}

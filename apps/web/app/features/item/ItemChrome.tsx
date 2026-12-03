@@ -13,7 +13,7 @@ import { MentionText } from "../../components/ui/MentionText";
 import { Presence } from "../../components/ui/Presence";
 import { ScoreLabel, shownScore } from "../../components/ui/Score";
 import { copyText } from "../../lib/clipboard";
-import { fullDateTime } from "../../lib/format";
+import { useLocalClock } from "../../lib/format";
 import { localizePath, translator, useLocale, useT, type Locale } from "../../lib/i18n";
 import { siteUrl } from "../../lib/seo";
 import { ReaderToolbar } from "./ReaderTools";
@@ -97,6 +97,7 @@ export function Toast({ text }: { text: string | null }) {
 
 /** Phones, while the article loads: what the card showed, in the article's own places. */
 export function ItemPreview({ preview }: { preview: FeedItemSummary }) {
+  const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
   const [toast, setToast] = useToast();
@@ -123,7 +124,7 @@ export function ItemPreview({ preview }: { preview: FeedItemSummary }) {
           {isX && <span>· @{preview.x!.handle} · X</span>}
           <span>·</span>
           {!preview.publishedAt && <span>{t("收录时间", "Added")}</span>}
-          <time dateTime={shownAt} className="mono">{fullDateTime(shownAt)}</time>
+          <time dateTime={shownAt} className="mono">{clock.fullDateTime(shownAt)}</time>
           {preview.selected && <span className="ml-1">{preview.sameEvent ? <SameEventBadge /> : <SelectedBadge />}</span>}
           {shownScore(preview.score) !== null && (
             <span className="ml-1">

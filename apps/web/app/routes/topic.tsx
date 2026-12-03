@@ -12,7 +12,7 @@ import { DayList, Pagination } from "../features/feed/DayList";
 import { BrandMark } from "../components/BrandMark";
 import { EmptyState } from "../components/ui/Page";
 import { beijingDate } from "@aihot/contracts/time";
-import { monthDay, monthDayTime } from "../lib/format";
+import { monthDay, useLocalClock } from "../lib/format";
 import { BackLink } from "../components/shell/BackLink";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { navUp } from "../components/shell/nav";
@@ -104,6 +104,7 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
 }
 
 export default function TopicRoute() {
+  const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
   const { data } = useLoaderData<typeof loader>();
@@ -160,8 +161,8 @@ export default function TopicRoute() {
           {topic.latest && (
             <span>
               {t(
-                <><time dateTime={topic.latest.at} className="num">{monthDayTime(topic.latest.at)}</time> 更新</>,
-                <>Updated <time dateTime={topic.latest.at} className="num">{monthDayTime(topic.latest.at, "en")}</time> GMT+8</>,
+                <><time dateTime={topic.latest.at} className="num">{clock.monthDayTime(topic.latest.at)}</time> 更新</>,
+                <>Updated <time dateTime={topic.latest.at} className="num">{clock.monthDayTime(topic.latest.at, "en")}</time></>,
               )}
             </span>
           )}

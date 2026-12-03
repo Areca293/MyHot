@@ -5,7 +5,7 @@ import type { Route } from "./+types/content-item";
 import type { AdminContentChain, AdminPresentationRefresh } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { bj, money } from "../../features/admin/format";
+import { useAdminTime, money } from "../../features/admin/format";
 import { KIND_LABEL, MODE_LABEL, VISIBILITY_LABEL } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, Card, Empty, Field, Input, Json, KV, ReasonDialog, Select, Textarea } from "../../features/admin/ui";
 import { Link } from "../../lib/link";
@@ -35,6 +35,7 @@ function Step({ title, meta, children, tone = "accent", last }: { title: ReactNo
 type Dialog = null | "visibility" | "seo" | "override" | "analyze" | "extract" | "presentation" | "group" | "detach" | "merge";
 
 export default function ContentItem({ loaderData }: Route.ComponentProps) {
+  const stamp = useAdminTime();
   const c = loaderData;
   const a = c.article;
   const p = c.publication;
@@ -114,14 +115,14 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
               <ul className="space-y-1">
                 {c.discoveries.map((d, i) => (
                   <li key={i} className="flex gap-2">
-                    <span className="num text-ink-4">{bj(d.discovered_at, true)}</span>
+                    <span className="num text-ink-4">{stamp(d.discovered_at, true)}</span>
                     <span>{d.via}</span>
                     {d.source_id !== a.source_id && <span className="text-ink-3">经 {d.source_id}</span>}
                   </li>
                 ))}
               </ul>
               <div className="mt-1.5 text-ui-caption text-ink-4">
-                原文时间 {a.published_at ? bj(a.published_at, true) : "未知"}{a.published_at_claim && !a.published_at ? `（声称 ${a.published_at_claim}，未采信）` : ""} · 时间轴 {bj(a.timeline_at, true)}
+                原文时间 {a.published_at ? stamp(a.published_at, true) : "未知"}{a.published_at_claim && !a.published_at ? `（声称 ${a.published_at_claim}，未采信）` : ""} · 时间轴 {stamp(a.timeline_at, true)}
               </div>
             </Step>
             <Step title="正文与修订" meta={`第 ${a.revision} 版 · 正文 ${a.body_status} · ${a.body_chars ?? 0} 字符`}>
@@ -131,7 +132,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                     <li key={r.revision} className="flex gap-2">
                       <span className="num text-ink-4">v{r.revision}</span>
                       <span className="min-w-0 flex-1 truncate">{r.title}</span>
-                      <span className="num shrink-0 text-ink-4">{bj(r.created_at)}</span>
+                      <span className="num shrink-0 text-ink-4">{stamp(r.created_at)}</span>
                     </li>
                   ))}
                 </ul>
@@ -152,7 +153,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                         {an.selected && <Badge tone="accent">入选</Badge>}
                         <Badge tone="info">分数 {an.score}</Badge>
                         {an.category && <Badge>{CATEGORY_LABELS[an.category as keyof typeof CATEGORY_LABELS] ?? an.category}</Badge>}
-                        <span className="text-ink-4">{an.model} · {an.prompt_version} · 输入 v{an.input_revision} · {an.origin} · {bj(an.created_at)}</span>
+                        <span className="text-ink-4">{an.model} · {an.prompt_version} · 输入 v{an.input_revision} · {an.origin} · {stamp(an.created_at)}</span>
                       </div>
                       {an.title_zh && <div className="mt-2 font-medium text-ink">{an.title_zh}</div>}
                       {an.reason_zh && <div className="mt-1 text-ui-caption-lg leading-relaxed text-ink-3">{an.reason_zh}</div>}
@@ -172,12 +173,12 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                 <span className="text-ink-4">{a.participation_mode === "editorial" ? "还没有判断（等待队列或失败）" : "氛围信源不做编辑判断"}</span>
               )}
             </Step>
-            <Step title="公开" tone={p ? (p.visibility === "withdrawn" ? "bad" : "accent") : "muted"} meta={p ? `更新于 ${bj(p.updated_at, true)}` : undefined}>
+            <Step title="公开" tone={p ? (p.visibility === "withdrawn" ? "bad" : "accent") : "muted"} meta={p ? `更新于 ${stamp(p.updated_at, true)}` : undefined}>
               {p ? (
                 <KV
                   items={[
                     ["范围", VISIBILITY_LABEL[p.visibility] ?? p.visibility],
-                    ["精选", p.selected ? `是 · 可见于 ${p.visible_after ? bj(p.visible_after, true) : "立即"}` : "否"],
+                    ["精选", p.selected ? `是 · 可见于 ${p.visible_after ? stamp(p.visible_after, true) : "立即"}` : "否"],
                     ["栏目", p.category ? CATEGORY_LABELS[p.category as keyof typeof CATEGORY_LABELS] ?? p.category : null],
                     ["标签", (p.tags as string[] | null)?.join("、")],
                     ["摘要", p.summary],
@@ -195,7 +196,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
               )}
               {c.override && (
                 <div className="mt-3 rounded-control bg-accent-softer p-3 ring-1 ring-accent/15">
-                  <div className="text-ui-caption text-ink-3">人工设置 v{c.override.version} · {c.override.updated_by} · {bj(c.override.updated_at, true)}{c.override.reason ? ` · ${c.override.reason}` : ""}</div>
+                  <div className="text-ui-caption text-ink-3">人工设置 v{c.override.version} · {c.override.updated_by} · {stamp(c.override.updated_at, true)}{c.override.reason ? ` · ${c.override.reason}` : ""}</div>
                   <Json value={{ visibility: c.override.visibility, ...c.override.fields }} label="覆盖字段" collapsed={false} />
                 </div>
               )}
@@ -207,7 +208,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                     <li key={l.seq} className="flex gap-2">
                       <span className="num text-ink-4">#{l.seq}</span>
                       <Badge tone={l.op === "remove" ? "warn" : "ok"}>{l.op}</Badge>
-                      <span className="num text-ink-4">写入 {bj(l.changed_at)}</span>
+                      <span className="num text-ink-4">写入 {stamp(l.changed_at)}</span>
                     </li>
                   ))}
                 </ul>
@@ -215,7 +216,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                 <span className="text-ink-4">没有进入过精选同步流</span>
               )}
             </Step>
-            <Step title="事件归组" tone={story ? "accent" : "muted"} meta={a.grouped_at ? `归组于 ${bj(a.grouped_at, true)}` : "未归组"}>
+            <Step title="事件归组" tone={story ? "accent" : "muted"} meta={a.grouped_at ? `归组于 ${stamp(a.grouped_at, true)}` : "未归组"}>
               {c.membership.map((m) => (
                 <div key={m.fact_id} className="mb-2">
                   <div>
@@ -232,7 +233,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                 <ul className="mt-2 space-y-1 text-ui-caption-lg">
                   {c.decisions.map((d, i) => (
                     <li key={i} className="flex flex-wrap gap-2">
-                      <span className="num text-ink-4">{bj(d.created_at)}</span>
+                      <span className="num text-ink-4">{stamp(d.created_at)}</span>
                       <Badge>{d.verdict}</Badge>
                       {d.fact_id && <span>事实 #{d.fact_id}</span>}
                       {d.receipt_id && <span className="text-ink-4">回执 #{d.receipt_id}</span>}
@@ -253,7 +254,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                     <li key={i} className="flex flex-wrap gap-2">
                       <span>{d.target_key}</span>
                       <Badge tone={d.status === "sent" ? "ok" : d.status === "unknown" ? "bad" : "muted"}>{d.status}</Badge>
-                      <span className="num text-ink-4">{bj(d.created_at)}{d.sent_at ? ` → ${bj(d.sent_at)}` : ""}</span>
+                      <span className="num text-ink-4">{stamp(d.created_at)}{d.sent_at ? ` → ${stamp(d.sent_at)}` : ""}</span>
                     </li>
                   ))}
                 </ul>
@@ -280,7 +281,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
               <ul className="space-y-3 text-ui-caption-lg">
                 {c.history.map((h, i) => (
                   <li key={i}>
-                    <div className="text-ink-2"><span className="font-medium">{h.action}</span> · {h.actor} · {bj(h.created_at)}</div>
+                    <div className="text-ink-2"><span className="font-medium">{h.action}</span> · {h.actor} · {stamp(h.created_at)}</div>
                     {h.reason && <div className="text-ink-3">{h.reason}</div>}
                   </li>
                 ))}

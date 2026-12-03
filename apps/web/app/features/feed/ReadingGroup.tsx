@@ -5,7 +5,7 @@ import { Collapse } from "../../components/ui/Presence";
 import { Sheet } from "../../components/ui/Sheet";
 import type { GroupInfo, GroupReport, GroupReportsResponse, TimelineFilters } from "@aihot/contracts/site";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight } from "../../components/icons";
-import { monthDayTime } from "../../lib/format";
+import { useLocalClock } from "../../lib/format";
 import { useReadSet } from "../../lib/local-state";
 import { readTone } from "./parts";
 import { isReload } from "../../lib/restore";
@@ -215,6 +215,7 @@ function GroupSheet({ open, onClose, group, filters, parentId }: {
   filters?: TimelineFilters;
   parentId: string;
 }) {
+  const clock = useLocalClock();
   const reports = useReports(reportsUrl(group.factId, filters, useLocale()));
   useEffect(() => {
     if (open && !reports.reports && !reports.loading && !reports.error) void reports.load();
@@ -231,7 +232,7 @@ function GroupSheet({ open, onClose, group, filters, parentId }: {
             <li key={r.id} className="anim-fade-in flex items-start gap-2 py-3">
               <Link viewTransition to={`/items/${r.id}`} className="min-w-0 flex-1 active:opacity-60">
                 <span className="block text-ui-caption-lg text-ink-4">
-                  {r.source.name} · <span className="num">{monthDayTime(r.timelineAt, locale)}</span>
+                  {r.source.name} · <span className="num">{clock.monthDayTime(r.timelineAt, locale)}</span>
                 </span>
                 <span className={`mt-0.5 line-clamp-2 text-ui-body leading-[1.5] ${readTone(read.has(r.id), "text-ink-2")}`}>{r.title}</span>
               </Link>

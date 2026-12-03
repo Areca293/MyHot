@@ -1,10 +1,13 @@
-// Admin display helpers: Beijing wall-clock times, relative ages, compact numbers.
-import { beijingDate, beijingTime } from "@aihot/contracts/time";
+// Admin display helpers: local timestamps, relative ages, compact numbers.
+import { useLocalClock } from "../../lib/format";
 
-export function bj(iso: string | Date | null | undefined, withYear = false): string {
-  if (!iso || Number.isNaN(new Date(iso).getTime())) return "—";
-  const date = beijingDate(iso);
-  return `${withYear ? date : date.slice(5)} ${beijingTime(iso)}`;
+export function useAdminTime() {
+  const clock = useLocalClock();
+  return (iso: string | Date | null | undefined, withYear = false): string => {
+    if (!iso || Number.isNaN(new Date(iso).getTime())) return "—";
+    const stamp = clock.fullDateTime(iso);
+    return withYear ? stamp : stamp.slice(5);
+  };
 }
 
 export function ago(iso: string | Date | null | undefined, now = Date.now()): string {

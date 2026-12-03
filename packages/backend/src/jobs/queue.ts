@@ -192,6 +192,8 @@ export async function workModuleQueues(boss: PgBoss): Promise<void> {
   }
 }
 
+export const skipRun = Symbol("skip scheduled run");
+
 // Scheduled task bookkeeping: every run leaves a row, so operators see the latest result.
 
 export async function recordRun<T>(job: string, fn: () => Promise<T>): Promise<T> {
@@ -199,7 +201,8 @@ export async function recordRun<T>(job: string, fn: () => Promise<T>): Promise<T
   try {
     const result = await fn();
     const detail = result && typeof result === "object" && !Array.isArray(result) ? result : { result };
-    await sql`UPDATE job_runs SET status = 'ok', finished_at = now(), detail = ${sql.json(detail as never)} || jsonb_build_object('owner', detail->'owner') WHERE id = ${row!.id} AND status = 'running'`;
+    const status = result && typeof result === "object" && skipRun in result && result[skipRun] === true ? "skipped" : "ok";
+    await sql`UPDATE job_runs SET status = ${status}, finished_at = now(), detail = ${sql.json(detail as never)} || jsonb_build_object('owner', detail->'owner') WHERE id = ${row!.id} AND status = 'running'`;
     return result;
   } catch (error) {
     // A paid-call budget is an expected pause, not a failure: record it as skipped so the runs page

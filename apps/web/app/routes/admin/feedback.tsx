@@ -5,7 +5,7 @@ import type { Route } from "./+types/feedback";
 import type { AdminFeedback, AdminFeedbackRow } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { bj } from "../../features/admin/format";
+import { useAdminTime } from "../../features/admin/format";
 import { FEEDBACK_KIND, FEEDBACK_STATUS } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, Card, Empty, FilterChips, Input, Pager, ReasonDialog, Select, Textarea, Time } from "../../features/admin/ui";
 
@@ -121,6 +121,7 @@ function FeedbackCard({ f }: { f: AdminFeedbackRow }) {
 }
 
 export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
+  const stamp = useAdminTime();
   const { rows, counts, kinds, ideas, bans, page } = loaderData;
   const [sp] = useSearchParams();
   const { run } = useAdminAction();
@@ -160,8 +161,8 @@ export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
             {bans.map((b) => (
               <li key={b.source_hash} className="flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  {b.source_hash.startsWith("email:") ? "邮箱" : "来源"} · <span className="break-all font-mono text-ui-caption text-ink-3">{b.source_hash}</span> · {b.reason} · {b.created_by} · {bj(b.created_at, true)}
-                  {b.expires_at && <span> · {bj(b.expires_at, true)} 自动解除</span>}
+                  {b.source_hash.startsWith("email:") ? "邮箱" : "来源"} · <span className="break-all font-mono text-ui-caption text-ink-3">{b.source_hash}</span> · {b.reason} · {b.created_by} · {stamp(b.created_at, true)}
+                  {b.expires_at && <span> · {stamp(b.expires_at, true)} 自动解除</span>}
                 </span>
                 <Button size="sm" tone="ghost" onClick={() => run("DELETE", `/api/admin/feedback-bans/${encodeURIComponent(b.source_hash)}`, undefined, { label: `unban-${b.source_hash}`, success: "已解除封禁" })}>
                   解除

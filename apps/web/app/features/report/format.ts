@@ -1,6 +1,6 @@
 // Names, dates and grouping for daily, weekly and monthly reports.
 import { REPORT_KINDS, REPORT_NAMES, REPORT_NAMES_EN, reportDateLabel, reportDateLabelEn, type ReportNavigationEntry, type ReportKind } from "@aihot/contracts/reports";
-import { beijingDate, isoWeekLabel, isoWeekRange, longDateEn, monthDay as engineMonthDay, monthDayEn } from "@aihot/contracts/time";
+import { isoWeekLabel, isoWeekRange, longDateEn, monthDay as engineMonthDay, monthDayEn } from "@aihot/contracts/time";
 import { EDITION_WHEN, REPORTS, SITE, subjectAfter } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
 import { RELEASE } from "@aihot/industry/taxonomy";
@@ -59,8 +59,8 @@ export function headline(kind: ReportKind, key: string, count: number, locale: L
 }
 
 /** "09.16" / "Sep 16" for a story inside a week or month. */
-export function shortDay(iso: string, locale: Locale): string {
-  return locale === "en" ? monthDayEn(beijingDate(iso)) : beijingDate(iso).slice(5).replace("-", ".");
+export function shortDay(date: string, locale: Locale): string {
+  return locale === "en" ? monthDayEn(date) : date.slice(5).replace("-", ".");
 }
 
 export interface ArchiveGroup {

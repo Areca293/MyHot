@@ -13,7 +13,7 @@ import { loadItemPage } from "../features/item/page.server";
 import { pageReuse } from "../lib/page-reuse";
 import { articleLd, breadcrumbLd, pageMeta, siteUrl, titled } from "../lib/seo";
 import { useHydrated } from "../lib/hydration";
-import { fullDateTime, timeAgo } from "../lib/format";
+import { useLocalClock, timeAgo } from "../lib/format";
 import { markRead } from "../lib/local-state";
 import { copyText } from "../lib/clipboard";
 import { SameEventBadge, SelectedBadge } from "../components/ui/Badge";
@@ -192,6 +192,7 @@ interface ItemActionSpec {
 
 /** `arrived`: shown in place of the phone's preview, its text fading in over the placeholder lines. */
 function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boolean }) {
+  const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
   const hasTranslation = item.hasTranslation;
@@ -338,7 +339,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
       </div>
       <div className="mt-3 text-ui-caption text-ink-4">{timeLabel}</div>
       <time dateTime={shownAt} className="mono mt-0.5 block text-ui-caption-lg text-ink-2">
-        {fullDateTime(shownAt)}
+        {clock.fullDateTime(shownAt)}
       </time>
       <div className="mt-0.5 text-ui-caption text-ink-4 empty:hidden">
         {relative}
@@ -436,7 +437,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
             {byline && <span>· {byline}</span>}
             <span>·</span>
             {!item.publishedAt && <span>{t("收录时间", "Added")}</span>}
-            <time dateTime={shownAt} className="mono">{fullDateTime(shownAt)}</time>
+            <time dateTime={shownAt} className="mono">{clock.fullDateTime(shownAt)}</time>
             <span className="empty:hidden">{relative && `· ${relative}`}</span>
             {item.selected && (
               <span className="ml-1 side:hidden">

@@ -86,6 +86,158 @@ test("an answer already received is reused instead of bought again", async () =>
   assert.equal(second.receiptId, first.receiptId);
 });
 
+test("Groq throttles concurrent chat and records a rejected attempt before retrying", async ({ mock }) => {
+  const model = `groq-throttle-${tag()}`;
+  const env = { LLM_MODEL: model, LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const hits: string[] = [];
+  const firstIn = gate();
+  const replyToFirst = gate();
+  mock.method(globalThis, "fetch", async (_input: string, init: RequestInit) => {
+    const data = JSON.parse(String(init.body));
+    const subject = data.messages.at(-1).content;
+    hits.push(subject);
+    if (hits.length === 1) {
+      firstIn.open();
+      await replyToFirst.promise;
+      return Response.json({ error: { code: "rate_limit_exceeded", message: "Tokens per minute (TPM)" } },
+        { status: 429, headers: { "retry-after": "0" } });
+    }
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }], usage });
+  });
+  const call = (subject: string) => chatJson({ model: "default", purpose: "invariant_test", subject,
+    promptVersion: "t1", system: "s", user: subject, schema: z.object({ ok: z.boolean() }) });
+  try {
+    const first = call("first");
+    await firstIn.promise;
+    const second = call("second");
+    replyToFirst.open();
+    const [a, b] = await Promise.all([first, second]);
+    assert.deepEqual(hits, ["first", "first", "second"]);
+    assert.ok(a.data.ok && b.data.ok);
+    assert.deepEqual((await sql`SELECT status FROM receipt_attempts WHERE receipt_id = ${a.receiptId} ORDER BY attempt`)
+      .map(row => row.status), ["failed", "received"]);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("Groq waits for the remaining token budget before a new paid attempt", async ({ mock }) => {
+  const env = { LLM_MODEL: `groq-quota-${tag()}`, LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const times: number[] = [];
+  mock.method(globalThis, "fetch", async () => {
+    times.push(Date.now());
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }], usage }, {
+      headers: { "x-ratelimit-limit-tokens": "8000000", "x-ratelimit-remaining-tokens": "600" },
+    });
+  });
+  const call = (subject: string) => chatJson({ model: "default", purpose: "invariant_test", subject,
+    promptVersion: "t1", system: "s", user: subject + "x".repeat(240), schema: z.object({ ok: z.boolean() }) });
+  try {
+    await call("first");
+    await call("second");
+    assert.equal(times.length, 2);
+    assert.ok(times[1]! - times[0]! >= 750, "the second request waits for the token budget");
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("Groq propagates a daily cooldown without issuing another request", async ({ mock }) => {
+  const env = { LLM_MODEL: `groq-daily-${tag()}`, LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const fetch = mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { code: "rate_limit_exceeded", message: "Please try again in 18m24.192s." } }, {
+      status: 429, headers: { "retry-after": "1090" },
+    }));
+  const call = (subject: string) => chatJson({ model: "default", purpose: "invariant_test", subject,
+    promptVersion: "t1", system: "s", user: subject, schema: z.object({ ok: z.boolean() }) });
+  try {
+    for (const subject of ["first", "second"]) {
+      await assert.rejects(call(subject), error => error instanceof BudgetExceededError && error.retryAfterSeconds >= 1103);
+    }
+    assert.equal(fetch.mock.callCount(), 1);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("Groq restores a long cooldown from prior attempts before sending anything", async ({ mock }) => {
+  const model = `groq-restart-${tag()}`;
+  const env = { LLM_MODEL: model, LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const fetch = mock.method(globalThis, "fetch", async () => Response.json({}));
+  try {
+    await assert.rejects(paidRequest({ service: "llm", model, purpose: "invariant_test", identity: { previous: tag() } },
+      async () => {
+        assertAccepted("llm", 429, '{"error":{"code":"rate_limit_exceeded","message":"Please try again in 18m24.192s."}}');
+        return { response: null };
+      }), ProviderRejectedError);
+    await assert.rejects(chatJson({ model: "default", purpose: "invariant_test", subject: tag(),
+      promptVersion: "t1", system: "s", user: "after restart", schema: z.object({ ok: z.boolean() }) }),
+    error => error instanceof BudgetExceededError && error.retryAfterSeconds >= 1103);
+    assert.equal(fetch.mock.callCount(), 0);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("Groq GPT-OSS uses strict output and retries only a rejected generation", async ({ mock }) => {
+  const env = { LLM_MODEL: "openai/gpt-oss-120b", LLM_BASE_URL: "https://api.groq.com/openai/v1", LLM_API_KEY: "test-key" };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const formats: Record<string, unknown>[] = [];
+  mock.method(globalThis, "fetch", async (_input: string, init: RequestInit) => {
+    const data = JSON.parse(String(init.body));
+    formats.push(data.response_format);
+    if (formats.length === 1) return Response.json({
+      error: { code: "json_validate_failed", failed_generation: "never store this generated text" }, usage,
+    }, { status: 400, headers: { "x-request-id": "groq-attempt" } });
+    if (formats.length === 3) return Response.json({ error: { code: "invalid_request_error" } }, { status: 400 });
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }], usage });
+  });
+  const call = (subject: string) => chatJson({ model: "default", purpose: "invariant_test", subject,
+    promptVersion: "t1", system: "s", user: subject, schema: z.object({ ok: z.boolean() }),
+    groqSchema: z.strictObject({ ok: z.boolean() }) });
+  try {
+    const subject = tag();
+    await assert.rejects(call(subject), error => error instanceof ModelOutputError && !!error.receiptId);
+    const [failed] = await sql`SELECT id, status, response FROM receipts WHERE subject = ${subject}`;
+    assert.equal(failed!.status, "failed");
+    assert.deepEqual(failed!.response, { _groqInvalidJson: true });
+    const retry = await call(subject);
+    assert.equal(retry.receiptId, Number(failed!.id));
+    const [attempt] = await sql`SELECT usage FROM receipt_attempts WHERE receipt_id = ${retry.receiptId} AND attempt = 1`;
+    assert.deepEqual(attempt!.usage, usage);
+    assert.deepEqual(formats[0], { type: "json_schema", json_schema: { name: "invariant_test", strict: true,
+      schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+    } });
+    await assert.rejects(call(tag()), error => error instanceof ProviderRejectedError && error.status === 400);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test("stale recovery waiting on a response transaction preserves its committed answer and attempt", async () => {
   const request = { service: "invariant-recovery-race", purpose: "invariant_test", identity: { race: tag() } };
   const asked = gate();

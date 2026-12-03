@@ -1,6 +1,6 @@
 import type { StoryFollowup, StoryFollowupsResponse, StoryRef } from "@aihot/contracts/site";
 import { MoreLink } from "../../components/ui/Page";
-import { relativeTime } from "../../lib/format";
+import { useLocalClock } from "../../lib/format";
 import { Link } from "../../lib/link";
 import { useLocale, useT } from "../../lib/i18n";
 
@@ -31,6 +31,7 @@ export function StoryFollowups({ followups, story, currentId }: { followups: Sto
 }
 
 function Followups({items, more, story}: {items: StoryFollowup[]; more: boolean; story: StoryRef}) {
+  const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
   return (
@@ -47,7 +48,7 @@ function Followups({items, more, story}: {items: StoryFollowup[]; more: boolean;
             <Link viewTransition to={`/items/${d.representative.id}`} className="group flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-baseline sm:gap-3">
               <span className="min-w-0 flex-1 text-ui-label-lg leading-snug text-ink-2 group-hover:text-accent sm:truncate">{d.representative.title}</span>
               <span className="shrink-0 text-ui-caption text-ink-4" suppressHydrationWarning>
-                {d.representative.source.name} · {relativeTime(d.representative.timelineAt, undefined, locale)}
+                {d.representative.source.name} · {clock.relativeTime(d.representative.timelineAt, undefined, locale)}
               </span>
             </Link>
           </li>

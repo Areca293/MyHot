@@ -357,6 +357,47 @@ test("a text whose answer is lost goes alone once more after its request's relea
   assert.ok(requests.some((r) => r.length === 1 && r[0] === "同一批的理由。"), "the rest of its batch went alone and was translated");
 });
 
+test("scoped English backfill translates the brief and reason only for requested English originals", async () => {
+  const wire = await source(`Example backfill wire ${T}`);
+  const summary = `补译导读${tag()}`;
+  const reason = `补译理由${tag()}`;
+  const target = await report(wire, { title: `指定标题${tag()}`, summary, reason });
+  const unrelated = await report(wire, { title: `无关标题${tag()}`, summary: "无关摘要", reason: "无关理由" });
+  const chineseOriginal = await report(wire, { title: `中文原文标题${tag()}`, summary: "中文原文摘要", reason: "中文原文理由", language: "zh" });
+  const before = requests.length;
+  const totals = await translateEnglish({ ...RUN, articleIds: [target, chineseOriginal] });
+  assert.equal(totals.stored, 3);
+  assert.equal(totals.calls, 1);
+  assert.ok(requests.slice(before).flat().includes(summary));
+  const article = await get(`/api/site/en/items/${target}`);
+  assert.equal(article.summary, english(summary));
+  assert.equal(article.reason, english(reason));
+  assert.equal((await get(`/api/site/en/items/${unrelated}`)).summary, null);
+  assert.equal((await app.inject(`/api/site/en/items/${chineseOriginal}`)).statusCode, 404);
+});
+
+test("RSS-only automatic translation processes newly collected public English originals", async () => {
+  const wire = await source(`Example scheduled wire ${T}`);
+  const summary = `新 RSS 导读${tag()}`;
+  const reason = `新 RSS 理由${tag()}`;
+  const current = await report(wire, { title: `新 RSS 标题${tag()}`, summary, reason });
+  const historical = await report(wire, { title: `旧 RSS 标题${tag()}`, summary: "旧 RSS 摘要", reason: "旧 RSS 理由" });
+  const cutoff = new Date(Date.now() + 60_000);
+  await sql`UPDATE publications SET discovered_at = ${cutoff} WHERE article_id = ${current}`;
+  const saved = process.env.ENGLISH_RSS_COPY_SINCE;
+  process.env.ENGLISH_RSS_COPY_SINCE = cutoff.toISOString();
+  try {
+    assert.equal((await translateEnglish(RUN)).stored, 3);
+    const article = await get(`/api/site/en/items/${current}`);
+    assert.equal(article.summary, english(summary));
+    assert.equal(article.reason, english(reason));
+    assert.equal((await get(`/api/site/en/items/${historical}`)).summary, null);
+  } finally {
+    if (saved === undefined) delete process.env.ENGLISH_RSS_COPY_SINCE;
+    else process.env.ENGLISH_RSS_COPY_SINCE = saved;
+  }
+});
+
 test("a reason readers do not see is never sent: a summary-only report's, an unselected one's", { skip: ENGLISH === null }, async () => {
   const media = await source(`只给摘要的媒体${T}`);
   const summaryOnly = await report(media, { title: `仅展示摘要的报道${T}`, summary: "这篇只展示摘要。", reason: "编辑隐藏的理由。" });

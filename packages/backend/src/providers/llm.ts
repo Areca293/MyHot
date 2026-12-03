@@ -2,14 +2,17 @@
 // deployment names in LLM_BASE_URL / LLM_API_KEY / LLM_MODEL, and every capability uses it unless the
 // site, an environment variable or the admin's model page picks one of the site's named presets
 // (site/models.ts).
-import type { z } from "zod";
+import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { PRESETS } from "@aihot/site/models";
 import { credential, modelCallsEnabled } from "../config.ts";
+import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
+import { shutdownSignal } from "../lib/shutdown.ts";
 import {
-  assertAccepted, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectReceivedResponse,
-  type ReceiptRequest,
+  assertAccepted, BudgetExceededError, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectionDetail, rejectReceivedResponse,
+  type ReceiptRequest, type ReceiptResult,
 } from "./receipts.ts";
 import { enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
 
@@ -58,6 +61,8 @@ export interface ChatJsonOptions<S extends z.ZodType> {
   system: string;
   user: string | ContentPart[];
   schema: S;
+  /** A strict wire shape for GPT-OSS on Groq; the normal schema still validates the application result. */
+  groqSchema?: z.ZodType;
   temperature?: number;
   maxTokens?: number;
   attemptTag?: string;
@@ -161,6 +166,88 @@ export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): P
   }
 }
 
+type ThrottledCall = (observe?: (response: Response, body: string) => void) => Promise<ReceiptResult>;
+type TokenQuota = { limit: number; remaining: number; observedAt: number };
+type GroqQueue = { tail: Promise<unknown>; resumeAt: number; quota?: TokenQuota };
+
+const GROQ_RESET_MARGIN_MS = 750;
+
+function groqMessageDelay(body: string): number {
+  const duration = /try again in ((?:[0-9.]+(?:ms|s|m|h))+)/i.exec(body)?.[1];
+  const unitMs = { h: 3_600_000, m: 60_000, s: 1000, ms: 1 };
+  return Array.from(duration?.matchAll(/([0-9.]+)(ms|s|m|h)/g) ?? []).reduce(
+    (total, [, value, unit]) => total + Number(value) * unitMs[unit as keyof typeof unitMs], 0);
+}
+
+function groqRetryDelay(response: Response, body: string): number {
+  const header = response.headers.get("retry-after");
+  const seconds = header?.trim() ? Number(header) : NaN;
+  // The error message may give the daily window and sub-second precision absent from Retry-After.
+  const messageMs = groqMessageDelay(body);
+  const retryMs = Math.max(Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 0, messageMs);
+  if (retryMs) return retryMs + GROQ_RESET_MARGIN_MS;
+  return seconds === 0 ? 0 : GROQ_INLINE_WAIT_MS;
+}
+
+const groqQueues = new Map<string, GroqQueue>();
+const GROQ_INLINE_WAIT_MS = 60_000;
+
+/** Recover long cooldowns from actual rejected requests so a worker restart does not probe a spent quota. */
+async function restoreGroqCooldown(spec: ModelSpec, queue: GroqQueue): Promise<void> {
+  const [last] = await sql<{ started_at: Date; error: string }[]>`
+    SELECT started_at, error FROM receipt_attempts
+    WHERE service = ${spec.service} AND model = ${spec.model} AND started_at > now() - interval '1 day'
+      AND error LIKE '%HTTP 429:%rate_limit_exceeded%'
+    ORDER BY started_at DESC LIMIT 1`;
+  if (!last) return;
+  const wait = groqMessageDelay(last.error);
+  if (wait > GROQ_INLINE_WAIT_MS) queue.resumeAt = last.started_at.getTime() + wait + GROQ_RESET_MARGIN_MS;
+}
+
+/** Pace before claiming a paid attempt, using the last response's remaining minute quota. */
+function groqCall(spec: ModelSpec, estimatedTokens: number, call: ThrottledCall): Promise<ReceiptResult> {
+  let queue = groqQueues.get(spec.model);
+  if (!queue) {
+    const initial: GroqQueue = { tail: Promise.resolve(), resumeAt: 0 };
+    initial.tail = restoreGroqCooldown(spec, initial);
+    groqQueues.set(spec.model, initial);
+    queue = initial;
+  }
+  const result = queue.tail.then(async () => {
+    for (let attempt = 0; ; attempt++) {
+      const now = Date.now();
+      const quota = queue.quota;
+      const readyAt = quota && estimatedTokens > quota.remaining
+        ? quota.observedAt + (Math.min(estimatedTokens, quota.limit) - quota.remaining) * 60_000 / quota.limit + GROQ_RESET_MARGIN_MS
+        : now;
+      const waitMs = Math.max(readyAt, queue.resumeAt) - now;
+      const defer = () => new BudgetExceededError(spec.service, "provider rate limit",
+        Math.max(1, Math.ceil((queue.resumeAt - Date.now()) / 1000)));
+      if (queue.resumeAt - now > GROQ_INLINE_WAIT_MS) throw defer();
+      if (waitMs > 0) await sleep(waitMs, undefined, { signal: shutdownSignal.signal });
+
+      let delayMs = GROQ_INLINE_WAIT_MS;
+      try {
+        return await call((response, body) => {
+          const limit = Number(response.headers.get("x-ratelimit-limit-tokens"));
+          const remaining = response.headers.get("x-ratelimit-remaining-tokens");
+          const tokens = Number(remaining);
+          if (Number.isFinite(limit) && limit > 0 && remaining?.trim() && Number.isFinite(tokens) && tokens >= 0 && tokens <= limit) {
+            queue.quota = { limit, remaining: tokens, observedAt: Date.now() };
+          }
+          if (response.status === 429) delayMs = groqRetryDelay(response, body);
+        });
+      } catch (error) {
+        if (!(error instanceof ProviderRejectedError && error.status === 429 && error.retryable)) throw error;
+        queue.resumeAt = Date.now() + delayMs;
+        if (attempt === 1) throw defer();
+      }
+    }
+  });
+  queue.tail = result.catch(() => undefined);
+  return result;
+}
+
 async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit = false, fallbackFor?: string): Promise<ChatJsonResult<z.infer<S>>> {
   const spec = MODELS[opts.model];
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
@@ -172,6 +259,15 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   const { request, temperature, maxTokens, userText } = requestFor(opts, spec);
   const timeoutMs = opts.timeoutMs ?? (circuit ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
   let permit: CircuitPermit;
+  const groq = URL.canParse(baseUrl) && new URL(baseUrl).hostname === "api.groq.com";
+  let responseFormat: Record<string, unknown> | undefined;
+  if (spec.jsonMode && opts.json !== false) {
+    responseFormat = { type: "json_object" };
+    if (groq && opts.groqSchema && /^openai\/gpt-oss-(20|120)b$/.test(spec.model)) {
+      const { $schema: _dialect, ...schema } = z.toJSONSchema(opts.groqSchema, { target: "draft-7" });
+      responseFormat = { type: "json_schema", json_schema: { name: opts.purpose, strict: true, schema } };
+    }
+  }
   const body: Record<string, unknown> = {
     model: spec.model,
     messages: [
@@ -182,11 +278,11 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     ],
     temperature,
     max_tokens: maxTokens,
-    ...(spec.jsonMode && opts.json !== false ? { response_format: { type: "json_object" } } : {}),
+    ...(responseFormat ? { response_format: responseFormat } : {}),
     ...(spec.extra ?? {}),
   };
 
-  const receipt = await paidRequest(
+  const send: ThrottledCall = observe => paidRequest(
     { ...request, fallbackFor },
     async () => {
       const started = performance.now();
@@ -200,6 +296,17 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
           signal: AbortSignal.timeout(timeoutMs),
         });
         text = await res.text();
+        observe?.(res, text);
+        if (groq && res.status === 400 && rejectionDetail(text).code === "json_validate_failed") {
+          // A generation occurred, so keep its attempt and apply the existing output retry policy.
+          // Groq may include the invalid generation in its error body. Store only its error code.
+          if (circuit) await recordModelHealth(spec.service, permit!, false);
+          return {
+            response: { _groqInvalidJson: true },
+            requestId: res.headers.get("x-request-id"),
+            usage: (JSON.parse(text).usage as Record<string, unknown> | undefined) ?? null,
+          };
+        }
         assertAccepted(spec.service, res.status, text);
       } catch (error) {
         const failure = isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
@@ -230,10 +337,16 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     circuit ? async tx => { permit = await enterModelCircuit(tx, spec.service, timeoutMs); } : undefined,
   );
 
-  const response = receipt.response as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: Record<string, unknown> };
+  const receipt = groq
+    // Approximate prompt tokens from UTF-8 bytes and reserve headroom for the completion. Groq
+    // returns the actual remaining quota after each call, so the estimate need not be exact.
+    ? await groqCall(spec, Math.ceil((Buffer.byteLength(opts.system) + Buffer.byteLength(userText)) / 3.5) + 640, send)
+    : await send();
+  const response = receipt.response as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }>; usage?: Record<string, unknown>; _groqInvalidJson?: boolean };
   const content = response.choices?.[0]?.message?.content ?? "";
   let parsed: z.infer<S>;
   try {
+    if (response._groqInvalidJson) throw new Error("Groq HTTP 400: json_validate_failed");
     parsed = opts.schema.parse(opts.parse ? opts.parse(content) : extractJson(content));
   } catch (error) {
     // Unusable output: record it and let a later attempt pay for a fresh answer. A reasoning model that

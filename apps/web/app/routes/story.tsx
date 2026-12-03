@@ -11,8 +11,7 @@ import { MentionText } from "../components/ui/MentionText";
 import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, storyArticleLd, storyLd, titled, titleCacheSeconds } from "../lib/seo";
-import { beijingDate, beijingTime } from "@aihot/contracts/time";
-import { byBeijingDay, formatCount, monthDay, monthDayTime, relativeTime } from "../lib/format";
+import { byBeijingDay, formatCount, monthDay, useLocalClock } from "../lib/format";
 import { useCurrentSection, useHeightTween, useSwapped } from "../lib/motion";
 import { HeatChart } from "../features/story/HeatChart";
 import { sessionCache } from "../lib/session-cache";
@@ -106,6 +105,8 @@ function RailCard({ title, right, children, className = "" }: { title: ReactNode
 
 /** One report on the story timeline: time, source and marks, title, a summary that opens on demand. */
 function TimelineRow({ r }: { r: StoryReportView }) {
+  const clock = useLocalClock();
+  const locale = useLocale();
   const t = useT();
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
@@ -119,7 +120,7 @@ function TimelineRow({ r }: { r: StoryReportView }) {
   return (
     <li className="grid gap-x-3 border-b border-line-soft py-4 last:border-b-0 lg:grid-cols-[48px_minmax(0,1fr)]">
       <time dateTime={r.publishedAt} className="mono text-ui-caption leading-[20px] text-ink-4">
-        {beijingTime(r.publishedAt)}
+        {clock.editionTime(r.publishedAt, locale)}
       </time>
       <div className="min-w-0">
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-ui-caption leading-[20px] text-ink-4 lg:mt-0">
@@ -157,6 +158,7 @@ type Order = "desc" | "asc";
 const viewCache = sessionCache<{ savedAt: number; filter: Filter; order: Order }>("aihot:story-view:", 30 * 60 * 1000);
 
 export default function StoryPage() {
+  const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
   const { story } = useLoaderData<typeof loader>();
@@ -208,7 +210,7 @@ export default function StoryPage() {
         label: t("AI 综述", "AI summary"),
         text: story.digest,
         note: story.digestUpdatedAt
-          ? t(`AI 根据报道生成 · ${relativeTime(story.digestUpdatedAt)}更新`, `Written by AI from the coverage · updated ${relativeTime(story.digestUpdatedAt, undefined, "en")}`)
+          ? t(`AI 根据报道生成 · ${clock.relativeTime(story.digestUpdatedAt)}更新`, `Written by AI from the coverage · updated ${clock.relativeTime(story.digestUpdatedAt, undefined, "en")}`)
           : t("AI 根据报道生成", "Written by AI from the coverage"),
       }
     : story.summary
@@ -259,14 +261,14 @@ export default function StoryPage() {
               {t(
                 <>
                   <b className="num font-semibold text-ink">
-                    <time dateTime={story.firstReportAt}>{monthDay(beijingDate(story.firstReportAt))}</time>
+                    <time dateTime={story.firstReportAt}>{clock.dateLabel(story.firstReportAt)}</time>
                   </b>
                   首报
                 </>,
                 <>
                   First reported
                   <b className="num font-semibold text-ink">
-                    <time dateTime={story.firstReportAt}>{monthDay(beijingDate(story.firstReportAt), undefined, "en")}</time>
+                    <time dateTime={story.firstReportAt}>{clock.dateLabel(story.firstReportAt, "en")}</time>
                   </b>
                 </>,
               )}
@@ -275,7 +277,7 @@ export default function StoryPage() {
           {story.latestAt && (
             <span className="inline-flex items-center gap-1.5" suppressHydrationWarning>
               <IconClock size={15} className="text-ink-4" />
-              {t(<>{relativeTime(story.latestAt)}更新</>, <>Updated {relativeTime(story.latestAt, undefined, "en")}</>)}
+              {t(<>{clock.relativeTime(story.latestAt)}更新</>, <>Updated {clock.relativeTime(story.latestAt, undefined, "en")}</>)}
             </span>
           )}
         </div>
@@ -316,7 +318,7 @@ export default function StoryPage() {
               <div className="-mx-5 mt-5 border-t border-line-soft px-5 pt-4 lg:-mx-6 lg:px-6">
                 <div className="flex items-center gap-2.5 text-ui-caption">
                   <span className="font-semibold text-ink">{t("最新进展", "Latest update")}</span>
-                  {story.latestAt && <span className="num text-ink-4">{monthDayTime(story.latestAt, locale)}</span>}
+                  {story.latestAt && <span className="num text-ink-4">{clock.monthDayTime(story.latestAt, locale)}</span>}
                 </div>
                 {newest ? (
                   <Link viewTransition to={`/items/${newest.id}`} className="group mt-1.5 inline text-ui-body-sm leading-[1.7] text-ink-2 transition-colors hover:text-accent">
@@ -342,7 +344,7 @@ export default function StoryPage() {
                   <li key={d.factId} className="relative">
                     <span className={`absolute -left-5 top-[7px] size-[7px] rounded-full ring-4 ring-surface ${d.factId === story.developments[0]?.factId ? "bg-accent" : "bg-line-strong"}`} aria-hidden="true" />
                     <div className="num text-ui-caption text-ink-4">
-                      {monthDayTime(d.firstReportAt, locale)} · {d.reportCount}{t(" 篇报道", d.reportCount === 1 ? " report" : " reports")}
+                      {clock.monthDayTime(d.firstReportAt, locale)} · {d.reportCount}{t(" 篇报道", d.reportCount === 1 ? " report" : " reports")}
                     </div>
                     <Link viewTransition to={`/items/${d.representative.id}`} className="mt-0.5 block text-ui-body font-semibold leading-snug text-ink transition-colors hover:text-accent">
                       {d.title}
@@ -490,7 +492,7 @@ export default function StoryPage() {
                 <div className="flex justify-between gap-3">
                   <dt className="text-ink-4">{t("最早报道", "First reported")}</dt>
                   <dd className="num text-ink-2">
-                    <time dateTime={story.firstReportAt}>{monthDayTime(story.firstReportAt, locale)}</time>
+                    <time dateTime={story.firstReportAt}>{clock.monthDayTime(story.firstReportAt, locale)}</time>
                   </dd>
                 </div>
               )}
@@ -498,7 +500,7 @@ export default function StoryPage() {
                 <div className="flex justify-between gap-3">
                   <dt className="text-ink-4">{t("最近更新", "Last updated")}</dt>
                   <dd className="num text-ink-2">
-                    <time dateTime={story.latestAt}>{monthDayTime(story.latestAt, locale)}</time>
+                    <time dateTime={story.latestAt}>{clock.monthDayTime(story.latestAt, locale)}</time>
                   </dd>
                 </div>
               )}

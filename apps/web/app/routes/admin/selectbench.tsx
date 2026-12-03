@@ -4,7 +4,7 @@ import type { Route } from "./+types/selectbench";
 import type { AdminSelectBenchRuns } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { bj, num, pct } from "../../features/admin/format";
+import { useAdminTime, num, pct } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, Empty } from "../../features/admin/ui";
 import { toast } from "../../features/admin/toast";
 import { Link } from "../../lib/link";
@@ -17,6 +17,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 export const meta: Route.MetaFunction = () => [{ title: `SelectBench · ${SITE.name} 后台` }];
 
 export default function SelectBench({ loaderData }: Route.ComponentProps) {
+  const stamp = useAdminTime();
   const { run, pending } = useAdminAction();
   const file = useRef<HTMLInputElement>(null);
   return (
@@ -54,7 +55,7 @@ export default function SelectBench({ loaderData }: Route.ComponentProps) {
               <Card
                 key={r.id}
                 title={<Link to={`/admin/selectbench/${r.id}`} className="hover:text-accent">{r.label}</Link>}
-                right={<span>{bj(r.created_at, true)} · {r.split ?? "—"} · {num(r.sample_size)} 条 · {r.prompt_version ?? "提示版本未记录"}</span>}
+                right={<span>{stamp(r.created_at, true)} · {r.split ?? "—"} · {num(r.sample_size)} 条 · {r.prompt_version ?? "提示版本未记录"}</span>}
                 pad={false}
               >
                 <div className="overflow-x-auto">

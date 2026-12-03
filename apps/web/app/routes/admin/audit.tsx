@@ -3,7 +3,7 @@ import { Form, useSearchParams } from "react-router";
 import type { Route } from "./+types/audit";
 import type { AdminAudit } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
-import { bj } from "../../features/admin/format";
+import { useAdminTime } from "../../features/admin/format";
 import { AdminPage, Card, DataTable, Input, Json, Pager } from "../../features/admin/ui";
 import { Link } from "../../lib/link";
 
@@ -23,6 +23,7 @@ function subjectLink(subject: string | null) {
 }
 
 export default function Audit({ loaderData }: Route.ComponentProps) {
+  const stamp = useAdminTime();
   const [sp] = useSearchParams();
   return (
     <AdminPage title="审计记录" subtitle="所有人工操作：谁、何时、改了什么、为什么。">
@@ -36,7 +37,7 @@ export default function Audit({ loaderData }: Route.ComponentProps) {
           rowKey={(r) => r.id}
           empty="没有记录"
           columns={[
-            { key: "t", label: "时间", render: (r) => <span className="num whitespace-nowrap">{bj(r.created_at, true)}</span> },
+            { key: "t", label: "时间", render: (r) => <span className="num whitespace-nowrap">{stamp(r.created_at, true)}</span> },
             { key: "a", label: "操作", render: (r) => <span className="font-mono text-ui-caption-lg text-ink">{r.action}</span> },
             { key: "s", label: "对象", render: (r) => subjectLink(r.subject) },
             { key: "who", label: "操作人", render: (r) => r.actor },

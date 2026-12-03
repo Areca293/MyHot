@@ -141,6 +141,24 @@ export const StructureSchema = z.object({
   fact: FactSchema,
 });
 
+// Required, nullable fields match the extraction prompt. Editorial validation and old receipts
+// still use StructureSchema, which also handles incomplete or older response shapes.
+const GroqStructureSchema = z.strictObject({
+  scope: z.enum(["single", "composite", "unknown"]),
+  category: z.enum(CATEGORY_KEYS).nullable(),
+  tags: z.array(z.string()),
+  subjects: z.array(z.string()),
+  fact: z.strictObject({
+    title: z.string(),
+    subject: z.string().nullable(),
+    action: z.string().nullable(),
+    object: z.string().nullable(),
+    occurredAt: z.string().nullable(),
+    evidence: z.string().nullable(),
+    conditions: z.array(z.strictObject({ quote: z.string() })),
+  }).nullable(),
+});
+
 const UnderstandSchema = z.object({
   itemType: z.enum(ITEM_TYPES),
   authorRole: z.enum(["principal", "observer", "relayer"]).catch("relayer"),
@@ -327,6 +345,7 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
     system: STRUCTURE_SYSTEM,
     user: buildMaterial(a),
     schema: StructureSchema,
+    groqSchema: GroqStructureSchema,
     temperature: 0.2,
     maxTokens: 1200,
     attemptTag: tagged(opts.attemptTag, "structure"),

@@ -10,7 +10,7 @@ import { useHydrated } from "../lib/hydration";
 import { pageMeta } from "../lib/seo";
 import type { StarredItem } from "@aihot/contracts/sync";
 import { exportBundle, importBundle, ImportError, removeStar, restoreStar, useStarred, type ImportReport } from "../lib/local-state";
-import { fullDateTime } from "../lib/format";
+import { useLocalClock } from "../lib/format";
 import { IconBookmark, IconDownload, IconClose } from "../components/icons";
 import { readSnapshot, restoreAnchor, useSaveOnLeave } from "../lib/restore";
 import { PhoneBar } from "../components/shell/PhoneBar";
@@ -44,6 +44,7 @@ function reportText(r: ImportReport, t: Translate): string {
 }
 
 export default function StarredPage() {
+  const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
   const starred = useStarred();
@@ -197,9 +198,9 @@ export default function StarredPage() {
               <li key={s.id} data-card-key={s.id} className={`relative border-b border-line-soft py-4 transition-opacity lg:card lg:px-[18px] lg:py-[15px] ${!on ? "opacity-50" : unavailable ? "opacity-70" : "lg:card-hover"}`}>
                 <div className="flex items-center gap-2 text-ui-caption-lg text-ink-4">
                   <span className="min-w-0 truncate text-ink-3">{current?.sourceName ?? t(s.sourceName, "Source")}</span>
-                  {s.publishedAt && <span className="num shrink-0">· {fullDateTime(s.publishedAt)}</span>}
+                  {s.publishedAt && <span className="num shrink-0">· {clock.fullDateTime(s.publishedAt)}</span>}
                   <span className="ml-auto hidden shrink-0 sm:inline">
-                    {t(<>收藏于 <span className="num">{fullDateTime(s.savedAt)}</span></>, <>Saved <span className="num">{fullDateTime(s.savedAt)}</span></>)}
+                    {t(<>收藏于 <span className="num">{clock.fullDateTime(s.savedAt)}</span></>, <>Saved <span className="num">{clock.fullDateTime(s.savedAt)}</span></>)}
                   </span>
                   {/* The same bookmark as on every card: pressed again, it saves the item back. */}
                   <button

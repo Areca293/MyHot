@@ -9,7 +9,7 @@ import { ENGLISH } from "@aihot/contracts/english";
 import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { archiveLd, breadcrumbLd, pageMeta } from "../lib/seo";
-import { formatCount, monthDay, monthDayTime } from "../lib/format";
+import { formatCount, monthDay, useLocalClock } from "../lib/format";
 import { Badge } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/Page";
 import { IconChevronDown, IconInfo } from "../components/icons";
@@ -289,6 +289,7 @@ function showMethod() {
 }
 
 export default function HotPage() {
+  const clock = useLocalClock();
   const t = useT();
   const { hot } = useLoaderData<typeof loader>();
   const [lead, ...rest] = hot.entries;
@@ -319,14 +320,14 @@ export default function HotPage() {
             {hot.computedAt && (
               <span className="lg:hidden">
                 {" · "}
-                {t(<><span className="num">{monthDayTime(hot.computedAt)}</span> 更新</>, <>Updated <span className="num">{monthDayTime(hot.computedAt, "en")}</span> GMT+8</>)}
+                {t(<><span className="num">{clock.monthDayTime(hot.computedAt)}</span> 更新</>, <>Updated <span className="num">{clock.monthDayTime(hot.computedAt, "en")}</span></>)}
               </span>
             )}
           </p>
         </div>
         {hot.computedAt && (
           <p className="hidden text-ui-caption text-ink-4 lg:block">
-            {t(<><span className="num">{monthDayTime(hot.computedAt)}</span> 更新 · 按讨论热度排序</>, <>Updated <span className="num">{monthDayTime(hot.computedAt, "en")}</span> GMT+8 · Ranked by heat</>)}
+            {t(<><span className="num">{clock.monthDayTime(hot.computedAt)}</span> 更新 · 按讨论热度排序</>, <>Updated <span className="num">{clock.monthDayTime(hot.computedAt, "en")}</span> · Ranked by heat</>)}
           </p>
         )}
       </header>

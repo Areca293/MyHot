@@ -104,7 +104,7 @@ export function stopsBatchRun(error: unknown): boolean {
 }
 
 /** The provider boundary accepts both OpenAI-compatible nested errors and flat provider errors. */
-function rejectionDetail(body: string): { code: string; message: string } {
+export function rejectionDetail(body: string): { code: string; message: string } {
   let data: unknown;
   try { data = JSON.parse(body); } catch { return { code: "", message: body }; }
   if (!data || typeof data !== "object") return { code: "", message: body };

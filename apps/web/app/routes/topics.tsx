@@ -9,7 +9,7 @@ import type { TopicGroup, TopicSummary, TopicsResponse } from "@aihot/contracts/
 import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, siteUrl, titled } from "../lib/seo";
-import { formatCount, relativeTime } from "../lib/format";
+import { formatCount, useLocalClock } from "../lib/format";
 import { IconChevronRight } from "../components/icons";
 import { IntentLink } from "../components/ui/IntentLink";
 import { BrandMark } from "../components/BrandMark";
@@ -77,6 +77,7 @@ const BACK = { to: "/more", label: L("我的", "More") };
 
 /** Phones: a row per topic in a grouped list; wider screens: a card per topic. */
 function TopicCard({ topic }: { topic: TopicSummary }) {
+  const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
   return (
@@ -103,7 +104,7 @@ function TopicCard({ topic }: { topic: TopicSummary }) {
           {topic.latest?.title ?? topicDefinition(topic.slug, topic.definition, locale)}
         </span>
         <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-ui-caption-md text-ink-4 lg:mt-3 lg:justify-between">
-          {topic.latest && <time dateTime={topic.latest.at} suppressHydrationWarning>{relativeTime(topic.latest.at, Date.now(), locale)}</time>}
+          {topic.latest && <time dateTime={topic.latest.at} suppressHydrationWarning>{clock.relativeTime(topic.latest.at, Date.now(), locale)}</time>}
           <span>
             {topic.recent > 0 ? (
               t(

@@ -1,5 +1,6 @@
-import { beijingDate, beijingTime, beijingWeekday, monthDay as engineMonthDay, monthDayEn, weekdayEn } from "@aihot/contracts/time";
+import { beijingDate, beijingWeekday, monthDay as engineMonthDay, monthDayEn, weekdayEn } from "@aihot/contracts/time";
 import { translator, zh, type Locale } from "./i18n.ts";
+import { useHydrated } from "./hydration.ts";
 
 /**
  * "9月28日" / "Nov 28" of a calendar date (YYYY-MM-DD). A day of another year than `now` (Beijing) carries its year, so
@@ -31,10 +32,6 @@ export function weekdayLong(date: string, locale: Locale = "zh"): string {
   return locale === "en" ? weekdayEn(date) : beijingWeekday(date);
 }
 
-export function relativeTime(iso: string, now = Date.now(), locale: Locale = "zh"): string {
-  return timeAgo(iso, now, locale) ?? beijingDate(iso);
-}
-
 /** "3 天前" / "3d ago" while that is under a month, else null: beside a full time, the date it would fall back to says nothing new. */
 export function timeAgo(iso: string, now = Date.now(), locale: Locale = "zh"): string | null {
   const t = translator(locale);
@@ -48,14 +45,45 @@ export function timeAgo(iso: string, now = Date.now(), locale: Locale = "zh"): s
   return d < 30 ? t(`${d} 天前`, `${d}d ago`) : null;
 }
 
-export function fullDateTime(iso: string): string {
-  return `${beijingDate(iso)} ${beijingTime(iso)}`;
+type Instant = string | number | Date;
+
+function displayClock(local: boolean) {
+  function iso(at: Instant): string {
+    const date = new Date(at);
+    const offset = local ? date.getTimezoneOffset() * 60_000 : 0;
+    return new Date(date.getTime() - offset).toISOString();
+  }
+  const date = (at: Instant) => iso(at).slice(0, 10);
+  const time = (at: Instant) => iso(at).slice(11, 16);
+  function dateLabel(at: Instant, locale: Locale = "zh") {
+    const format = locale === "en" ? monthDayEn : engineMonthDay;
+    return format(date(at), date(Date.now()));
+  }
+  function monthDayTime(at: Instant, locale: Locale = "zh") {
+    return dateLabel(at, locale) + (locale === "en" ? ", " : " ") + time(at);
+  }
+  return {
+    date,
+    time,
+    dateLabel,
+    monthDayTime,
+    fullDateTime: (at: Instant) => iso(at).slice(0, 16).replace("T", " "),
+    relativeTime(at: string, now = Date.now(), locale: Locale = "zh") {
+      return timeAgo(at, now, locale) ?? date(at);
+    },
+    /** Keep the date explicit when a local time sits under a different edition day. */
+    editionTime(at: Instant, locale: Locale) {
+      return date(at) === beijingDate(at) ? time(at) : monthDayTime(at, locale);
+    },
+  };
 }
 
-/** "9月24日 10:51" / "Sep 24, 10:51" (Beijing, carrying the year on archived dates), for lists that span days. */
-export function monthDayTime(iso: string, locale: Locale = "zh"): string {
-  const date = monthDay(beijingDate(iso), undefined, locale);
-  return locale === "en" ? `${date}, ${beijingTime(iso)}` : `${date} ${beijingTime(iso)}`;
+const utcClock = displayClock(false);
+const localClock = displayClock(true);
+
+/** Render a stable UTC value during SSR, then use the browser's system clock, including daylight saving. */
+export function useLocalClock() {
+  return useHydrated() ? localClock : utcClock;
 }
 
 /** A count as the page's language writes it: 1240 in Chinese, 1,240 in English. */
