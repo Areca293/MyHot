@@ -251,6 +251,7 @@ export interface HotEntryView extends HotCard {
   summary: string | null;
   /** The latest development, one line. */
   latest: string | null;
+  latestReport: { id: string } | null;
   /** A picture from the story's public reports (the representative first), for the leading cards. */
   cover: { url: string; srcSet?: string; width: number | null; height: number | null } | null;
 }

@@ -348,10 +348,14 @@ export const followups: Overlay<StoryFollowupsResponse> = (r, c) => ({
 /** Apply available copy field by field; the original editorial copy remains visible while translation is pending. */
 export function hotEntry(e: HotEntryView, c: Copy): HotEntryView {
   const summary = c.one("text", e.summary);
+  const reportId = e.latestReport?.id;
+  const latest = c.one("headline", e.latest, reportId);
+  // When the saved translation is pending, the title of this exact report can already supply English.
+  const original = c.reader && reportId && needsEnglish(latest) ? c.original(reportId)?.title : null;
   return {
     ...hotCard(e, c),
     summary: cardText(summary, needsEnglish(summary) ? 480 : 1200),
-    latest: c.one("headline", e.latest),
+    latest: englishText(original) ?? latest,
     sourceNames: e.sourceNames.map((n) => c.one("name", n)),
   };
 }

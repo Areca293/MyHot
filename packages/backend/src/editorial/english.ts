@@ -435,7 +435,7 @@ export async function translateEnglish(opts: { budgetMs?: number; articleIds?: r
     hotStoryPages,
     latestIssues,
     topics,
-    () => english.textsIn(loadChangelog(), english.changelog),
+    () => english.textsIn(loadChangelog("en"), english.changelog),
     moduleTexts,
     () => items(reachableArticles(), 100),
   ];
