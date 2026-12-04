@@ -12,7 +12,7 @@ import { useT } from "../../lib/i18n";
 /** The text colour of a report: grey once this browser has opened it, so the unread ones stand out. */
 export const readTone = (read: boolean, unread: string) => (read ? "text-ink-4" : unread);
 
-export function SourceLine({ item, className = "" }: { item: Pick<FeedItemSummary, "source" | "x" | "channel">; className?: string }) {
+export function SourceLine({ item, className = "" }: { item: Pick<FeedItemSummary, "source" | "x" | "channel" | "xSource">; className?: string }) {
   if (item.channel === "x" && item.x) {
     return (
       <span className={`flex min-w-0 items-center gap-1.5 ${className}`}>
@@ -21,6 +21,9 @@ export function SourceLine({ item, className = "" }: { item: Pick<FeedItemSummar
         <span className="hidden shrink-0 text-ink-4 min-[400px]:inline">@{item.x.handle}</span>
       </span>
     );
+  }
+  if (item.xSource) {
+    return <span className={`min-w-0 truncate ${className}`}>@{item.xSource.handle} · X</span>;
   }
   return <span className={`min-w-0 truncate ${className}`}>{item.source.name}</span>;
 }

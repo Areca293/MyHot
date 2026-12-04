@@ -1,4 +1,4 @@
-import { resolveMaterialIdentity, upsertMaterial } from "../../content/materials.ts";
+import { recordMaterialDiscovery, resolveMaterialIdentity, upsertMaterial } from "../../content/materials.ts";
 import { type Tx } from "../../db.ts";
 import { recordSignal } from "../../events/group.ts";
 import { queueProcessing } from "../../jobs/content.ts";
@@ -58,7 +58,12 @@ export async function storeTwitterPost(tx: Tx, source: SourceRow, candidate: Can
     LEFT JOIN stories st ON st.id = f.story_id
     WHERE a.identity_key = ANY(${links}::text[]) AND s.participation_mode = 'editorial'
     ORDER BY story_id NULLS LAST, a.id LIMIT 1` : [];
-  if (linked && (!linked.story_id || source.participation_mode !== "hot_signal")) return false;
+  if (linked && (!linked.story_id || source.participation_mode !== "hot_signal")) {
+    if (allowModel && source.participation_mode === "editorial") {
+      await recordMaterialDiscovery(tx, linked.id, source.id, "fetch", at);
+    }
+    return false;
+  }
   if (links.length && !addsContext && (await tx`SELECT 1 FROM articles WHERE (raw->'twitter'->'links') ?| ${links}::text[] LIMIT 1`).length) return false;
   // Content with no model permission is useful as an exact-link signal, but cannot enter any of
   // the editorial, translation or grouping prompts. The stored signal uses a curated report's ID.

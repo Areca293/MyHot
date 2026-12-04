@@ -7,6 +7,7 @@ import { listHeartbeats } from "../operations/heartbeat.ts";
 import { audit } from "../audit.ts";
 import { failureGroupSql, requeueFailed } from "../jobs/content.ts";
 import { groupingOverview, waitingSelectedNews } from "../operations/grouping.ts";
+import { twitterStatus } from "../sources/twitter/collect.ts";
 import { awaitingRelease } from "../providers/receipts.ts";
 
 const STALE_HEARTBEAT_MS = 3 * 60_000;
@@ -28,6 +29,7 @@ export async function runsOverview(): Promise<Runs> {
     ingest,
     grouping,
     [retrying],
+    twitter,
   ] = await Promise.all([
     listHeartbeats(),
     sql<Runs["jobs"]>`
@@ -77,9 +79,11 @@ export async function runsOverview(): Promise<Runs> {
     // Articles waiting to retry after a passing provider problem (they are not failed).
     sql<{ n: number; next: Date | null }[]>`
       SELECT count(*)::int AS n, min(processing_retry_at) AS next FROM articles WHERE processing_state = 'new' AND processing_attempts > 0`,
+    twitterStatus(),
   ]);
   const now = Date.now();
   return {
+    twitter,
     checkedAt: new Date(now).toISOString(),
     processes: heartbeats.map((h) => ({
       role: h.role,

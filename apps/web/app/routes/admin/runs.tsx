@@ -3,7 +3,7 @@ import { SITE } from "@aihot/site";
 import { useFetcher } from "react-router";
 import { useEffect } from "react";
 import type { Route } from "./+types/runs";
-import type { AdminDeliveryIssue, AdminReceiptIssue, AdminRuns } from "@aihot/contracts/admin";
+import type { AdminDeliveryIssue, AdminReceiptIssue, AdminRuns, AdminTwitter } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { ago, useAdminTime, duration, num } from "../../features/admin/format";
@@ -56,6 +56,8 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         <Stat label="回执结果未知" value={num(r.receipts.issues.filter((x) => x.status === "unknown").length)} tone={r.receipts.issues.some((x) => x.status === "unknown") ? "bad" : "ok"} hint={`7 天 ${num(Object.values(r.receipts.counts).reduce((a, b) => a + b, 0))} 次付费请求`} />
         <Stat label="投递待核实" value={num(r.deliveries.filter((d) => d.status === "unknown").length)} tone={r.deliveries.some((d) => d.status === "unknown") ? "bad" : "ok"} />
       </div>
+
+      {r.twitter && (r.twitter.enabled || r.twitter.router || r.twitter.snapshot) && <TwitterStatus status={r.twitter} />}
 
       {r.grouping.waiting > 0 && (
         <Card className="mb-5" title="等待去重确认的精选" right={<span>{num(r.grouping.waiting)} 条等待 · {num(r.grouping.needsAttention)} 条超过 10 分钟</span>} pad={false} scrollable>
@@ -289,5 +291,57 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         </Field>
       </ReasonDialog>
     </AdminPage>
+  );
+}
+
+
+const TWITTER_PROVIDER_LABEL = { weir: "Weir", brightdata: "Bright Data" };
+const TWITTER_STATUS_LABEL: Record<string, string> = {
+  ok: "已采集", submitted: "已提交", pending: "采集中", "poll-deferred": "暂停查询",
+  unavailable: "全部线路暂停", "target-reached": "达到当日目标", paging: "继续翻页", capped: "达到翻页上限",
+  "missing-key": "缺少密钥", disabled: "已停用", "data-permission-required": "待确认使用权限",
+  "billing-protection-required": "待确认账单保护", "verified-posts-dataset-required": "请配置已验证的帖子 Dataset",
+  "invalid-base-url": "无效服务地址", "rate-limit": "限流", quota: "额度限制", authentication: "鉴权失败",
+  permission: "权限不足", configuration: "配置错误", server: "服务异常", timeout: "超时",
+  "invalid-response": "响应异常", omitted: "未参与路由", "acknowledgement-unknown": "提交结果待核对",
+  running: "采集任务进行中", waiting: "等待提交", discovered: "已发现帖子链接",
+};
+const twitterLabel = (label: string) => TWITTER_STATUS_LABEL[label] ?? label;
+const twitterTime = (time?: number | null) => time ? new Date(time).toISOString() : null;
+
+function TwitterStatus({ status }: { status: AdminTwitter }) {
+  const { router, snapshot, providers } = status;
+  return (
+    <Card title="Twitter/X 采集" className="mb-5" pad={false} scrollable>
+      <p className="px-4 py-3 text-ui-label text-ink-3">
+        {!status.enabled ? "采集已停用" : router?.current ? TWITTER_PROVIDER_LABEL[router.current] : "无活跃线路"}
+        {router && <> · {twitterLabel(router.result)} · <Time at={router.last} /></>}
+        {snapshot && <> · {twitterLabel(snapshot.status)}{snapshot.nextPoll && <> · 下次查询 <Time at={twitterTime(snapshot.nextPoll)} /></>}</>}
+      </p>
+      <DataTable dense rows={providers} rowKey={provider => provider.name} columns={[
+        { key: "provider", label: "线路", render: row => TWITTER_PROVIDER_LABEL[row.name] },
+        { key: "status", label: "状态", render: row => {
+          const circuit = row.circuit && row.circuit.until > Date.now() ? row.circuit : null;
+          return row.configuration ? twitterLabel(row.configuration) : circuit
+            ? <>{twitterLabel(circuit.reason)} · <Time at={twitterTime(circuit.until)} /></> : "可用";
+        } },
+        { key: "daily", label: "今日已用 / 上限", render: ({ quota }) => `${num(quota.daily.used)} / ${num(quota.dailyCap)} ${quota.unit}` },
+        { key: "monthly", label: "本月已用 / 上限", render: ({ quota }) => quota.official ? `${num(quota.monthly.used)} / ${num(quota.monthlyCap)} ${quota.unit}` : "待同步" },
+        { key: "held", label: "预留", render: ({ quota }) => num(quota.monthly.held) },
+        { key: "remaining", label: "可用 · 本地估算", render: ({ quota }) => num(quota.remaining) },
+        { key: "official", label: "官方余额同步", render: ({ quota }) => quota.official
+          ? <>{num(quota.official.remaining)} / {num(quota.official.free)} · <Time at={quota.official.syncedAt} /></> : "待同步" },
+      ]} />
+      {router?.switches.length ? (
+        <details className="px-4 py-3 text-ui-label text-ink-3">
+          <summary className="cursor-pointer">最近线路切换</summary>
+          <ul className="mt-2 space-y-1">
+            {[...router.switches].reverse().map(({ from, to, at }, index) => (
+              <li key={`${at}-${index}`}>{from ? TWITTER_PROVIDER_LABEL[from] : "暂停"} → {to ? TWITTER_PROVIDER_LABEL[to] : "暂停"} · <Time at={at} /></li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </Card>
   );
 }

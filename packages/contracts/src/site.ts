@@ -64,6 +64,15 @@ export interface StoryRef {
 }
 
 /** What every site answer about an article carries; a card and a page each add the X post in their own form. */
+export interface XSourceMeta {
+  handle: string;
+  likes?: number;
+  reposts?: number;
+  replies?: number;
+  quotes?: number;
+  views?: number;
+}
+
 export interface ItemSummary {
   id: string;
   title: string;
@@ -80,11 +89,12 @@ export interface ItemSummary {
   score: number | null;
   selected: boolean;
   channel: "news" | "x";
+  xSource?: XSourceMeta;
   story: StoryRef | null;
 }
 
 /** The fields rendered by a site feed card; full original text lives in the item detail. */
-export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel"> {
+export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "xSource"> {
   x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "media" | "article"> & {
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;

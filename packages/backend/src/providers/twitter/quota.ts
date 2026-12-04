@@ -136,7 +136,7 @@ export async function chargeTwitter<T extends { page: TwitterPage } | { snapshot
 }
 
 export function settleTwitterPage(db: Db, name: TwitterProviderName, receiptId: number, page: TwitterPage) {
-  return settle(db, name, receiptId, "ok", page.units, page.returned);
+  return settle(db, name, receiptId, "ok", page.units, name === "weir" ? page.returned : page.posts.length + page.urls.length);
 }
 
 export function settleTwitterFailure(db: Db, name: TwitterProviderName, receiptId: number) {

@@ -21,7 +21,8 @@ const ROUTER = "twitter.router";
 const circuitKey = (name: TwitterProviderName) => `twitter.circuit.${name}`;
 const asId = (value: unknown) => typeof value === "string" && /^\d{1,19}$/.test(value) ? BigInt(value) : 0n;
 
-type Member = { id: string; handle: string | null; lastId?: string; keywords?: string; since: string };
+type Member = { id: string; handle: string | null; lastId?: string; keywords?: string; since: string; scope: string };
+type Position = { scope: string; checkedThrough?: string; lastTweetId?: string };
 type Plan = {
   id: string; members: Member[]; language: string; until: string; limit: number;
   page: number; cursors: string[]; newest: Record<string, string>; found: number; created: number;
@@ -58,7 +59,7 @@ async function stop(name: TwitterProviderName, error: TwitterError) {
   const previous = await twitterState<Circuit>(circuitKey(name));
   const failures = (previous?.failures ?? 0) + 1;
   const immediate = ["rate-limit", "authentication", "permission", "configuration", "invalid-response", "timeout", "quota", "unknown"].includes(error.kind);
-  const fallbackWait = error.kind === "quota" ? MINUTE : (config.cooldown * 1000);
+  const fallbackWait = config.cooldown * 1000;
   const until = Math.max(error.retryAt ?? 0, Date.now() + (immediate || failures >= config.threshold ? fallbackWait : MINUTE));
   const state = { failures, until, reason: error.kind, at: new Date().toISOString() };
   await saveTwitterState(sql, circuitKey(name), state);
@@ -97,10 +98,12 @@ function planFor(rows: Awaited<ReturnType<typeof eligibleSources>>, now: Date, l
   const floor = +now - config.windowHours * 3_600_000;
   return { id: randomUUID(), language, until: now.toISOString(), limit, page: 0, cursors: [], newest: {}, found: 0, created: 0,
     members: selected.map(({ source, account }) => {
-      const cursor = source.cursor?.twitter as { checkedThrough?: string; lastTweetId?: string } | undefined;
+      const scope = JSON.stringify([account.handle?.toLowerCase(), account.keywords, language]);
+      const previous = source.cursor?.twitter as Position | undefined;
+      const cursor = previous?.scope === scope ? previous : undefined;
       const checked = Date.parse(cursor?.checkedThrough ?? "");
       const since = Number.isFinite(checked) ? Math.min(+now, Math.max(floor, checked - 10 * MINUTE)) : floor;
-      return { id: source.id, handle: account.handle, keywords: account.keywords, lastId: cursor?.lastTweetId, since: new Date(since).toISOString() };
+      return { id: source.id, handle: account.handle, keywords: account.keywords, lastId: cursor?.lastTweetId, since: new Date(since).toISOString(), scope };
     }),
   };
 }
@@ -141,11 +144,12 @@ async function finish(tx: Tx, plan: Plan, name: TwitterProviderName, now: Date, 
     const account = twitterAccount(source.config)!;
     const interval = account.intervalMinutes ?? Math.max(source.interval_minutes, options.interval * 2 ** (account.priority - 1));
     const pace = budgetTight && account.priority > 1 ? interval * 2 : interval;
-    const previous = source.cursor?.twitter as { checkedThrough?: string; lastTweetId?: string } | undefined;
+    const saved = source.cursor?.twitter as Position | undefined;
+    const previous = saved?.scope === member.scope ? saved : undefined;
     const lastTweetId = [plan.newest[source.id], member.lastId, previous?.lastTweetId].reduce((a, b) => asId(a) >= asId(b) ? a : b);
     const checkedThrough = [plan.until, previous?.checkedThrough ?? ""].sort().at(-1);
     const cursor = problem ? source.cursor : { ...source.cursor, initializedAt: source.cursor?.initializedAt ?? now.toISOString(),
-      lastOkAt: now.toISOString(), twitter: { checkedThrough, lastTweetId } };
+      lastOkAt: now.toISOString(), twitter: { scope: member.scope, checkedThrough, lastTweetId } };
     await tx`UPDATE sources SET cursor = ${cursor ? tx.json(cursor as never) : null}, last_fetch_at = ${now},
       last_ok_at = CASE WHEN ${!!problem} THEN last_ok_at ELSE ${now} END,
       last_error = ${problem ?? null}, fail_count = CASE WHEN ${!!problem} THEN fail_count + 1 ELSE 0 END,

@@ -271,6 +271,12 @@ export async function upsertMaterial(m: MaterialInput, db: Db = sql): Promise<Ma
   return "begin" in db ? (db as typeof sql).begin(run) : run(db);
 }
 
+/** Records a source that linked to already-known material without replacing its original attribution. */
+export async function recordMaterialDiscovery(db: Db, articleId: string, sourceId: string, via: MaterialInput["via"], discoveredAt: Date) {
+  await db`INSERT INTO article_discoveries (article_id, source_id, via, discovered_at)
+    VALUES (${articleId}, ${sourceId}, ${via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
+}
+
 async function lockMaterial(db: Db, identityKey: string) {
   const [existing] = await db<{ id: string; source_id: string; revision: number; content_hash: string | null; backfill: boolean; published_at: Date | null; publication_time: string | null; title: string; body_text: string | null; excerpt: string | null }[]>`
     SELECT id, source_id, revision, content_hash, backfill, published_at, publication_time, title, body_text, excerpt
@@ -308,15 +314,13 @@ async function upsertIn(db: Db, m: MaterialInput): Promise<MaterialResult> {
     if (inserted) {
       await db`INSERT INTO article_revisions (article_id, revision, content_hash, title, body_text)
                VALUES (${newId}, 1, ${hash}, ${title}, ${m.bodyText ?? null})`;
-      await db`INSERT INTO article_discoveries (article_id, source_id, via, discovered_at)
-               VALUES (${newId}, ${m.sourceId}, ${m.via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
+      await recordMaterialDiscovery(db, newId, m.sourceId, m.via, discoveredAt);
       await reconcileMaterialSource(db, newId, { sourceId: m.sourceId, author: m.author });
       return materialResult(newId, "created", t.backfill);
     }
     existing = await lockMaterial(db, identityKey);
   }
-  await db`INSERT INTO article_discoveries (article_id, source_id, via, discovered_at)
-           VALUES (${existing!.id}, ${m.sourceId}, ${m.via}, ${discoveredAt}) ON CONFLICT DO NOTHING`;
+  await recordMaterialDiscovery(db, existing!.id, m.sourceId, m.via, discoveredAt);
   const unchanged = materialResult(existing!.id, "unchanged", existing!.backfill);
   // Configuration may have gained a verified publisher since this same discovery channel last
   // saw the URL. Reconcile before accepting any of that channel's material changes.

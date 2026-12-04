@@ -47,6 +47,11 @@ const api = fakeApi((url, res) => {
   if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
   if (p === "/api/site/timeline") {
     const tag = url.searchParams.get("tag");
+    if (url.searchParams.get("channel") === "x") {
+      const fixture = feedItem({ id: "twitter-example", title: "来自 X 的发布", channel: "x", xSource: { handle: "Example" } });
+      return { filters: { channel: "x", category: null, tag: null }, cards: [{ key: fixture.id, anchorAt: at, item: fixture, group: null }],
+        nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": [Date.parse(at)] } };
+    }
     const cursor = url.searchParams.get("cursor");
     if (tag === "year" || tag === "dst") {
       const fixture = datedCards[tag];
@@ -293,3 +298,15 @@ for (const zone of ["Europe/Dublin", "Asia/Shanghai"]) {
     await expect(autumn.getByRole("link")).toHaveText(["Autumn after", "Autumn before"]);
   });
 }
+
+
+test("the desktop X filter reads that channel and keeps the original account in the card", async (t) => {
+  const page = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
+  t.after(() => page.close());
+  await page.goto(origin + CHINESE_HOME);
+  await page.getByRole("link", { name: "X", exact: true }).filter({ visible: true }).click();
+  await expect(page).toHaveURL(/[?&]channel=x/);
+  await expect(page.getByText("来自 X 的发布", { exact: true })).toBeVisible();
+  await expect(page.getByText("@Example · X", { exact: true })).toBeVisible();
+  await expect(page.getByText("第一页文章甲", { exact: true })).toHaveCount(0);
+});

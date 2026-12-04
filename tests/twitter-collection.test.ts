@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { gate, LOST, Reply, stub } from "./setup.ts";
 import { closeDb, sql } from "@aihot/backend/db";
 import { stopBoss } from "@aihot/backend/jobs/queue";
+import { loadAnalyzeInput } from "@aihot/backend/editorial/input";
+import { loadItemDetail } from "@aihot/backend/publication/detail";
+import { loadPool } from "@aihot/backend/publication/pool";
+import { publishArticle } from "@aihot/backend/publication/publish";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { nextUtcMonth } from "@aihot/backend/providers/twitter/http";
 import { providerConfig } from "@aihot/backend/providers/twitter/config";
@@ -81,6 +85,11 @@ test("Weir batches, paginates, applies filtering and queues one article per Twee
   assert.equal(cursor?.id, ad.id);
   const work = await sql`SELECT data FROM pgboss.job WHERE data->>'articleId' IN (SELECT id FROM articles WHERE source_id = 'x-openai')`;
   assert.equal(work.length, 1);
+  await sql`UPDATE sources SET config = jsonb_set(config, '{query}', '"from:GitHub"'::jsonb) WHERE id = 'x-openai'`;
+  await due();
+  assert.equal((await collectTwitter()).status, "ok");
+  assert.deepEqual((calls[3] as { fromUsers: string[] }).fromUsers, ["GitHub"]);
+  assert.equal((calls[3] as { sinceId?: string }).sinceId, undefined);
 });
 
 test("Weir rate limits switch once to Bright Data, which reuses the saved snapshot and then lets Weir recover", async t => {
@@ -111,6 +120,7 @@ test("Weir rate limits switch once to Bright Data, which reuses the saved snapsh
   assert.equal((await collectTwitter()).status, "submitted");
   assert.equal((await collectTwitter()).status, "pending");
   assert.equal((await twitterStatus()).snapshot?.id, "sd_test");
+  await sql`UPDATE sources SET cursor = NULL WHERE id = 'x-openai'`;
   await readyForPoll();
   assert.equal((await collectTwitter()).status, "ok");
   assert.equal(submissions, 1);
@@ -189,4 +199,75 @@ test("an RSS URL with tracking parameters deduplicates before model work; unauth
   assert.equal((await collectTwitter()).created, 0);
   assert.equal((await sql`SELECT id FROM articles WHERE source_id = 'x-openai'`).length, 0);
   assert.equal((await quotaRows())[0]?.consumed_units, 3);
+});
+
+
+test("summary-only Twitter material keeps editorial classification and X attribution without publishing post text", async t => {
+  const post = sample();
+  const provider = await stub((_hit, req) => req.url === "/v1/usage" ? weirUsage() : { data: [post] });
+  t.after(provider.close);
+  process.env.WEIR_API_BASE_URL = provider.url + "/v1";
+  await source();
+  assert.equal((await collectTwitter()).created, 1);
+  const [article] = await sql<{ id: string }[]>`SELECT id FROM articles WHERE source_id = 'x-openai'`;
+  assert.ok(article);
+  const input = await loadAnalyzeInput(article.id);
+  assert.equal(input?.twitterSummaryOnly, true);
+  assert.equal(input?.bodyText, post.text);
+  await publishArticle(article.id);
+  assert.equal((await loadItemDetail(article.id)).kind, "not_found");
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh)
+    VALUES (${article.id}, 1, 'rule', 'pass', 'ai-models', '推理接口上线', '新接口支持模型推理与基准结果。')`;
+  await publishArticle(article.id);
+  const result = await loadItemDetail(article.id);
+  assert.equal(result.kind, "found");
+  if (result.kind !== "found") return;
+  assert.equal(result.item.category, "ai-models");
+  assert.equal(result.item.links.original, post.url);
+  assert.equal(result.item.xSource?.handle, "OpenAI");
+  assert.equal(result.item.xSource?.likes, undefined);
+  assert.equal(result.item.x, null);
+  assert.equal(result.item.originalTitle, null);
+  assert.doesNotMatch(JSON.stringify(result.item), /ships a new inference API/);
+  const pool = await loadPool({ channel: "x", category: null, tag: null });
+  assert.equal(JSON.stringify(pool).includes(article.id), true);
+});
+
+test("unknown official Bright Data allowance and absent keys stop both routes before triggering", async t => {
+  const bright = await stub((_hit, req) => req.url === "/trials/free_tier" ? { is_enabled: false, included_credits: 0, used_credits: 0, left_credits: 0 } : new Reply(500, {}));
+  t.after(bright.close);
+  delete process.env.WEIR_API_KEY;
+  process.env.BRIGHTDATA_API_BASE_URL = bright.url;
+  await source();
+  const result = await collectTwitter();
+  assert.equal(result.status, "unavailable");
+  assert.deepEqual(result.errors, ["weir: missing-key", "brightdata: quota"]);
+  assert.equal(bright.hits(), 1);
+  assert.equal((await quotaRows()).length, 0);
+});
+
+test("Bright Data URL discovery buys a second capped request only for a new post", async t => {
+  const post = sample();
+  const inputs: unknown[] = [];
+  const bright = await stub((_hit, req) => {
+    if (req.url === "/trials/free_tier") return brightUsage;
+    if (req.url.startsWith("/datasets/v3/trigger")) {
+      inputs.push(JSON.parse(req.body));
+      return { snapshot_id: inputs.length === 1 ? "sd_discovery" : "sd_lookup" };
+    }
+    if (req.url.startsWith("/datasets/v3/progress")) return { status: "ready" };
+    return req.url.includes("sd_discovery") ? [{ url: post.url }] : [brightPost(post)];
+  });
+  t.after(bright.close);
+  process.env.WEIR_ENABLED = "false";
+  process.env.BRIGHTDATA_API_BASE_URL = bright.url;
+  await source();
+  assert.equal((await collectTwitter()).status, "submitted");
+  await readyForPoll();
+  assert.equal((await collectTwitter()).status, "discovered");
+  assert.equal((await collectTwitter()).status, "submitted");
+  assert.deepEqual(inputs[1], [{ url: post.url }]);
+  await readyForPoll();
+  assert.equal((await collectTwitter()).created, 1);
+  assert.deepEqual((await quotaRows()).map(q => [q.reserved_units, q.consumed_units]), [[3, 1], [1, 1]]);
 });
