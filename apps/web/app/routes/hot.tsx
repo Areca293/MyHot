@@ -80,9 +80,8 @@ function Voices({ e }: { e: HotEntryView }) {
   const names = e.sourceNames.slice(0, 2);
   const others = e.sourceCount - names.length;
   return (
-    <span className="min-w-0 text-ui-caption-lg leading-snug text-ink-4">
-      {/* Lines break between the phrases, never inside one. */}
-      <span className="whitespace-nowrap">
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-ui-caption-lg leading-snug text-ink-4">
+      <span className="min-w-0 break-words">
         {t(
           <>
             {names.length > 0 && <span className="text-ink-3">{names.join("、")}</span>}
@@ -97,8 +96,8 @@ function Voices({ e }: { e: HotEntryView }) {
           ),
         )}
       </span>
-      <span className="mx-1.5 text-line-strong">·</span>
       <span className="whitespace-nowrap">
+        <span aria-hidden="true" className="mr-1.5 hidden text-line-strong sm:inline">·</span>
         <span className="num">{num(e.participantCount, locale)}</span>{t(" 位参与者", e.participantCount === 1 ? " participant" : " participants")}
       </span>
     </span>
