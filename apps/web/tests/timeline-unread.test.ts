@@ -300,12 +300,24 @@ for (const zone of ["Europe/Dublin", "Asia/Shanghai"]) {
 }
 
 
-test("the desktop X filter reads that channel and keeps the original account in the card", async (t) => {
-  const page = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
+test("the feed omits the X choice on desktop and phone while existing links still open", async (t) => {
+  const page = await chrome.newPage();
   t.after(() => page.close());
-  await page.goto(origin + CHINESE_HOME);
-  await page.getByRole("link", { name: "X", exact: true }).filter({ visible: true }).click();
-  await expect(page).toHaveURL(/[?&]channel=x/);
+  for (const [home, filterLabel, officialLabel] of [[CHINESE_HOME, "筛选", "一手"], ["/en", "Filter", "Official"]]) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin + home);
+    await expect(page.getByRole("link", { name: officialLabel, exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "X", exact: true })).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: filterLabel, exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: filterLabel, exact: true });
+    await expect(sheet.getByRole("link", { name: officialLabel, exact: true })).toBeVisible();
+    await expect(sheet.getByRole("link", { name: "X", exact: true })).toHaveCount(0);
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}${CHINESE_HOME}?channel=x`);
   await expect(page.getByText("来自 X 的发布", { exact: true })).toBeVisible();
   await expect(page.getByText("@Example · X", { exact: true })).toBeVisible();
   await expect(page.getByText("第一页文章甲", { exact: true })).toHaveCount(0);

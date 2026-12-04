@@ -16,7 +16,7 @@ import { Link, useNavigate } from "../../lib/link";
 import { localizePath, pagePath, useLocale, useT, type Locale } from "../../lib/i18n";
 
 /**
- * The feed's one filter (精选 and 全部动态 alike): all, first-party, X, or a category.
+ * The feed's choices (精选 and 全部动态 alike): all, first-party, or a category.
  */
 function filterOptions(base: string, params: URLSearchParams, noneLabel: string, locale: Locale) {
   const option = (key: string, label: string, patch: Partial<Record<"category" | "channel", string | null>>) => {
@@ -27,7 +27,6 @@ function filterOptions(base: string, params: URLSearchParams, noneLabel: string,
   return [
     option("all", noneLabel, { category: null, channel: null }),
     option("firstParty", channelLabel("firstParty", locale), { category: null, channel: "firstParty" }),
-    option("x", "X", { category: null, channel: "x" }),
     ...CATEGORY_KEYS.map((k) => option(k, categoryLabel(k, locale), { category: k, channel: null })),
   ];
 }
