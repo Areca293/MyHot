@@ -8,7 +8,7 @@ import { localizePath } from "@aihot/contracts/reader-pages";
 // Each answer's overlay runs twice: once to gather the texts it shows, once to put their English in. The worker
 // gathers through the same overlays, so what it translates is what the pages show.
 import type {
-  ChangelogResponse, FeedItemSummary, GroupReportsResponse, HotEntryView, HotParticipant, HotResponse, HotStripEntry, ItemAvailability,
+  ChangelogResponse, FeedItemSummary, GroupReportsResponse, HotCard, HotEntryView, HotResponse, ItemAvailability,
   PoolResponse, SearchSuggestions, SiteItemDetail, SiteStats, SourceRef, StoryDetail, StoryFollowupsResponse, StoryReportView, TimelineResponse,
   TopicGroup, TopicLink, TopicPage, TopicSummary, TopicsResponse,
 } from "@aihot/contracts/site";
@@ -249,7 +249,6 @@ export function sourceName(c: Copy, name: string): string {
 // in English. A post, an original title and an author are shown as written.
 
 const source = <S extends SourceRef>(s: S, c: Copy): S => ({ ...s, name: sourceName(c, s.name) });
-const participant = (p: HotParticipant, c: Copy): HotParticipant => ({ ...p, name: sourceName(c, p.name) });
 const topicLink = <L extends TopicLink>(t: L): L => ({ ...t, name: topicName(t.slug, t.name, "en") });
 const topicGroup = (g: TopicGroup): TopicGroup => ({ ...g, ...(TOPIC_GROUP_EN[g.key] ?? {}) });
 
@@ -274,18 +273,18 @@ export function feedItem(it: FeedItemSummary, c: Copy): FeedItemSummary {
   };
 }
 
-const hotStrip = (h: HotStripEntry, c: Copy): HotStripEntry => ({
-  ...h, title: c.one("headline", h.title), participants: h.participants.map((p) => participant(p, c)),
-});
+function hotCard<H extends HotCard>(h: H, c: Copy): H {
+  const title = c.one("headline", h.story.title);
+  return {
+    ...h, story: { ...h.story, title },
+    participants: h.participants.map((p) => ({ ...p, name: c.one("name", p.name) })),
+  };
+}
 
 export const timeline: Overlay<TimelineResponse> = (r, c) => ({
   ...r,
   cards: r.cards.filter((card) => !c.reader || c.original(card.item.id)).map((card) => ({ ...card, item: feedItem(card.item, c) })),
-  hot: r.hot && (c.reader ? r.hot.flatMap((h) => {
-    const link = h.storyPublicId && storyLink({ publicId: h.storyPublicId, title: h.title }, c);
-    if (!link || (h.itemId && !c.original(h.itemId))) return [];
-    return [{ ...h, title: link.title, participants: [] }];
-  }) : r.hot.map((h) => hotStrip(h, c))),
+  hot: r.hot?.map((h) => hotCard(h, c)) ?? null,
 });
 
 export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.filter((it) => !c.reader || c.original(it.id)).map((it) => feedItem(it, c)) });
@@ -346,23 +345,21 @@ export const followups: Overlay<StoryFollowupsResponse> = (r, c) => ({
   }),
 });
 
-/** A hot card: the event's title and digest and its latest turn go together; English is clipped longer, as it runs longer. */
-const hotEntry = (e: HotEntryView, c: Copy): HotEntryView => {
-  const [title, summary, latest] = c.all([["headline", e.story.title], ["text", e.summary], ["headline", e.latest]]);
+/** Apply available copy field by field; the original editorial copy remains visible while translation is pending. */
+export function hotEntry(e: HotEntryView, c: Copy): HotEntryView {
+  const summary = c.one("text", e.summary);
   return {
-    ...e, story: { ...e.story, title }, summary: cardText(summary, needsEnglish(summary) ? 480 : 1200), latest,
+    ...hotCard(e, c),
+    summary: cardText(summary, needsEnglish(summary) ? 480 : 1200),
+    latest: c.one("headline", e.latest),
     sourceNames: e.sourceNames.map((n) => c.one("name", n)),
-    participants: e.participants.map((p) => participant(p, c)),
   };
-};
+}
 
 /** Over the hot ranking with its texts whole (loadHot without clipping): the clip comes after, in the shown language. */
 export const hot: Overlay<HotResponse> = (r, c) => ({
   ...r,
-  entries: c.reader ? r.entries.flatMap((entry) => {
-    const story = storyLink(entry.story, c);
-    return story ? [{ ...entry, story, summary: null, latest: null, cover: null, participants: [], sourceNames: [] }] : [];
-  }) : r.entries.map((e) => hotEntry(e, c)),
+  entries: r.entries.map((e) => hotEntry(e, c)),
 });
 
 const storyReport = (r: StoryReportView, c: Copy): StoryReportView => {

@@ -117,8 +117,3 @@ export function readerDayLabel(day: string, today: string | null, locale: Locale
 export function formatCount(n: number, locale: Locale = "zh"): string {
   return locale === "en" ? n.toLocaleString("en-US") : String(n);
 }
-
-export function sourceInitial(name: string): string {
-  const s = name.replace(/^[^\p{L}\p{N}]+/u, "");
-  return (s[0] ?? "A").toUpperCase();
-}

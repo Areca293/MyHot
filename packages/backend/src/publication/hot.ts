@@ -1,7 +1,7 @@
 // The latest hot ranking through the public read layer. A stored entry is shown only while its
 // representative is still listed evidence of the story (regrouping or a withdrawal can undo it before
 // the next ranking); the web shows heat values, machine exits only ranks (stories.ts).
-import { HOT_FACE_LIMIT, type HotParticipant, type HotStripEntry } from "@aihot/contracts/site";
+import { HOT_FACE_LIMIT, sourceInitial, type HotCard, type HotParticipant, type HotStripEntry } from "@aihot/contracts/site";
 import { sql } from "../db.ts";
 import { storedHotRanking, tierRank, type HotEntry, type HotRanking } from "../events/hot.ts";
 import { shared } from "../lib/cache.ts";
@@ -82,6 +82,7 @@ async function queryRankingParticipants(ranking: HotRanking) {
     return [...named].map(([name, { p, icon }], i): HotParticipant => {
       const person: HotParticipant = { sourceId: p.sourceId, name, kind: p.kind };
       if (p.kind === "editorial" && i < HOT_FACE_LIMIT) {
+        person.avatarInitial = sourceInitial(name);
         person.iconUrl = proxiedImage(icon, "avatar");
         const srcSet = proxiedImageSet(icon, "avatar");
         if (srcSet) person.iconSrcSet = srcSet;
@@ -96,14 +97,16 @@ export async function loadHotStrip(): Promise<HotStripEntry[] | null> {
   const ranking = await latestHotRanking();
   if (!ranking || ranking.entries.length < 3) return null;
   const participants = await rankingParticipants(ranking);
-  return ranking.entries.slice(0, 5).map((e) => ({
+  return ranking.entries.slice(0, 5).map((e) => hotCard(e, participants(e)));
+}
+
+export function hotCard(e: HotEntry, participants: HotParticipant[]): HotCard {
+  return {
     rank: e.rank,
-    title: e.title,
+    story: { publicId: e.storyPublicId, title: e.title },
     heat: e.heat,
     trend: e.trend,
-    storyPublicId: e.storyPublicId,
-    itemId: e.representativeItemId,
-    participants: participants(e),
+    participants,
     participantCount: e.participantCount,
-  }));
+  };
 }

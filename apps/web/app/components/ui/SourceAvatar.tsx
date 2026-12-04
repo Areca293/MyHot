@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { sourceInitial } from "../../lib/format";
+import { sourceInitial } from "@aihot/contracts/site";
 
 /** Round avatar for X accounts (or a source icon); a tinted initial when there is no image. */
-export function SourceAvatar({ id, name, iconUrl, avatarUrl, iconSrcSet, avatarSrcSet, size = 18 }: { id?: string | null; name: string; iconUrl?: string | null; avatarUrl?: string | null; iconSrcSet?: string; avatarSrcSet?: string; size?: number }) {
+export function SourceAvatar({ id, name, initial, iconUrl, avatarUrl, iconSrcSet, avatarSrcSet, size = 18 }: { id?: string | null; name: string; initial?: string; iconUrl?: string | null; avatarUrl?: string | null; iconSrcSet?: string; avatarSrcSet?: string; size?: number }) {
   const [failed, setFailed] = useState(false);
   const src = avatarUrl ?? iconUrl;
   if (src && !failed) {
@@ -30,7 +30,7 @@ export function SourceAvatar({ id, name, iconUrl, avatarUrl, iconSrcSet, avatarS
       className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white"
       style={{ width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.5)), background: `oklch(0.6 0.07 ${h})` }}
     >
-      {sourceInitial(name)}
+      {initial ?? sourceInitial(name)}
     </span>
   );
 }

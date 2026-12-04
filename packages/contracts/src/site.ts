@@ -115,16 +115,16 @@ export interface TimelineCard {
   group: GroupInfo | null;
 }
 
-export interface HotStripEntry {
+export interface HotCard {
   rank: number;
-  title: string;
+  story: StoryRef;
   heat: number;
   trend: "up" | "down" | "flat" | "new" | "unknown";
-  storyPublicId: string | null;
-  itemId: string | null;
   participants: HotParticipant[];
   participantCount: number;
 }
+
+export type HotStripEntry = HotCard;
 
 export interface TimelineFilters {
   channel: ChannelKey;
@@ -213,27 +213,28 @@ export interface GroupReportsResponse {
 /** Home and hot-ranking faces show the same maximum number of editorial participants. */
 export const HOT_FACE_LIMIT = 6;
 
+export function sourceInitial(name: string): string {
+  const s = name.replace(/^[^\p{L}\p{N}]+/u, "");
+  return (s[0] ?? "A").toUpperCase();
+}
+
 export interface HotParticipant {
   sourceId?: string;
   name: string;
   kind: "editorial" | "signal";
+  /** Initial from the source's public name, shared across languages if the avatar image is absent. */
+  avatarInitial?: string;
   /** Only visible faces carry images: the source's icon or its latest collected X avatar (proxied). */
   iconUrl?: string | null;
   iconSrcSet?: string;
 }
 
 
-export interface HotEntryView {
-  rank: number;
-  story: StoryRef;
-  heat: number;
-  trend: "up" | "down" | "flat" | "new" | "unknown";
+export interface HotEntryView extends HotCard {
   trendPct: number | null;
   badges: Array<"surge" | "new" | "rising">;
-  participantCount: number;
   sourceCount: number;
   sourceNames: string[];
-  participants: HotParticipant[];
   /** Hourly heat over the 24 hours up to the ranking, oldest first; null where no comparable snapshot exists. */
   spark: Array<number | null>;
   /** A card excerpt of the story's AI digest, else its fact statement; full text is on the event page. */
