@@ -5,6 +5,7 @@ import { COMMUNITY_FEEDS } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "../publication/representative.ts";
 import { evidenceCondition, listedCondition } from "../publication/scope.ts";
+import { HACKER_NEWS_ADAPTER } from "../sources/hacker-news.ts";
 
 /** One entry of a stored ranking; the public read layer (publication/hot.ts) re-checks it before showing it. */
 export interface HotEntry {
@@ -28,7 +29,7 @@ export interface HotEntry {
   representativeUrl: string | null;
   representativeSource: string | null;
   /** 精选组 first by tier, then 氛围组. */
-  participants: Array<{ sourceId: string; name: string; kind: "editorial" | "signal"; tier?: string }>;
+  participants: Array<{ sourceId: string; name: string; kind: "editorial" | "signal"; tier?: string; account?: string }>;
 }
 
 /** Participants in the 精选组 order: T1 before T1.5 before T2, then everything else. */
@@ -114,7 +115,9 @@ export function behindSources(clocks: SourceClock[], at: number, grace: boolean)
 export const currentSignals = () => sql`(
   SELECT ss.story_id, ss.article_id, s.id AS source_id, ss.observed_at, s.created_at AS source_since,
     CASE WHEN s.participation_mode = 'editorial' THEN 'editorial' ELSE 'signal' END AS kind,
+    CASE WHEN starts_with(a.identity_key, 'hn:item:') THEN a.author END AS account,
     CASE
+      WHEN starts_with(a.identity_key, 'hn:item:') THEN 'hn:account:' || a.author
       WHEN s.id = ANY(${COMMUNITY_FEEDS.dev}::text[]) THEN coalesce('dev:account:' || lower(substring(a.url from '^https://dev\.to/([A-Za-z0-9_-]{1,64})/[^/?#]+/?$')), 'unresolved:' || s.id)
       WHEN s.id = ANY(${COMMUNITY_FEEDS.hn}::text[]) THEN coalesce('hn:account:' || substring(a.author from '^[A-Za-z0-9_-]{1,64}$'), 'unresolved:' || s.id)
       WHEN s.signal_group_id IS NOT NULL THEN 'group:' || s.signal_group_id
@@ -125,6 +128,24 @@ export const currentSignals = () => sql`(
   LEFT JOIN publications p ON p.article_id = ss.article_id
   WHERE s.participation_mode <> 'isolated' AND coalesce(p.visibility, 'public') <> 'withdrawn'
     AND NOT EXISTS (SELECT 1 FROM grouping_overrides go WHERE go.article_id = ss.article_id AND go.mode = 'standalone')
+    AND (NOT starts_with(a.identity_key, 'hn:item:') OR (
+      s.participation_mode = 'hot_signal' AND s.kind = 'json_list' AND s.config->>'adapter' = ${HACKER_NEWS_ADAPTER}
+      AND a.author ~ '^[A-Za-z0-9_-]{1,64}$'
+      AND EXISTS (
+        SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id
+        JOIN publications p ON p.article_id = fa.article_id JOIN sources editorial ON editorial.id = p.source_id
+        WHERE p.article_id = a.raw->'hackerNews'->>'articleId' AND f.story_id = ss.story_id
+          AND editorial.participation_mode = 'editorial' AND ${evidenceCondition()} AND ${listedCondition(new Date())}
+      )
+    ))
+    AND (a.raw->'twitter'->>'articleId' IS NULL OR (
+      s.participation_mode = 'hot_signal' AND EXISTS (
+        SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id
+        JOIN publications p ON p.article_id = fa.article_id JOIN sources editorial ON editorial.id = p.source_id
+        WHERE p.article_id = a.raw->'twitter'->>'articleId' AND f.story_id = ss.story_id
+          AND editorial.participation_mode = 'editorial' AND ${evidenceCondition()} AND ${listedCondition(new Date())}
+      )
+    ))
     AND (s.participation_mode <> 'editorial' OR EXISTS (SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id
       WHERE fa.article_id = ss.article_id AND f.story_id = ss.story_id AND ${evidenceCondition()}))
 )`;
@@ -208,8 +229,8 @@ export async function computeHotRanking(at = new Date()): Promise<{ id: number; 
     const members = [...byFact.values()].sort((a, b) => sourceCount(b) - sourceCount(a) || firstSeen(a) - firstSeen(b) || a[0]!.fact_id - b[0]!.fact_id)[0]!;
     const selected = members.filter((report) => report.selected);
     const rep = pickRepresentative(selected.length ? selected : members);
-    const participants = await sql<{ source_id: string; name: string; kind: "editorial" | "signal"; tier: string; at: Date }[]>`
-      SELECT DISTINCT ON (cs.participant_key) s.id AS source_id, s.name, cs.kind, s.tier, cs.observed_at AS at
+    const participants = await sql<{ source_id: string; name: string; kind: "editorial" | "signal"; tier: string; account: string | null; at: Date }[]>`
+      SELECT DISTINCT ON (cs.participant_key) s.id AS source_id, s.name, cs.kind, s.tier, cs.account, cs.observed_at AS at
       FROM ${currentSignals()} cs JOIN sources s ON s.id = cs.source_id
       WHERE cs.story_id = ${r.story_id} AND cs.observed_at > ${at}::timestamptz - make_interval(hours => ${HEAT_WINDOW_HOURS}) AND cs.observed_at <= ${at}
       ORDER BY cs.participant_key, (cs.kind = 'editorial') DESC, cs.observed_at DESC`;
@@ -251,7 +272,7 @@ export async function computeHotRanking(at = new Date()): Promise<{ id: number; 
       // Faces go to the 精选组 by tier, the most recently active first within a tier (ordered before the cap).
       participants: participants
         .sort((x, y) => Number(y.kind === "editorial") - Number(x.kind === "editorial") || tierRank(x.tier) - tierRank(y.tier) || y.at.getTime() - x.at.getTime())
-        .slice(0, 40).map(({ source_id, name, kind, tier }) => ({ sourceId: source_id, name, kind, tier })),
+        .slice(0, 40).map(({ source_id, name, kind, tier, account }) => ({ sourceId: source_id, name, kind, tier, ...(account ? { account } : {}) })),
     });
   }
   const [row] = await sql<{ id: number }[]>`

@@ -9,12 +9,17 @@ import { fakeApi, itemDetail, startWebServer, visit, type WebServer } from "./we
 const markdown = "# 复制检查\n\n固定正文";
 
 const path = "/items/article-actions";
+const originalXUrl = "https://x.com/Example/status/1234567891234567890";
 let web: WebServer;
 let chrome: Browser;
 before(async () => {
   web = await startWebServer(fakeApi((url, res) => {
     const en = url.pathname.startsWith("/api/site/en/");
     const route = url.pathname.replace("/api/site/en/", "/api/site/");
+    if (route === "/api/site/items/x-release") return itemDetail({
+      id: "x-release", title: "X 的发布", channel: "x", readingMode: "summary-only", body: null,
+      links: { original: originalXUrl }, xSource: { handle: "Example", likes: 0, reposts: 23 },
+    });
     if (route === "/api/site/items/bilingual-brief") return itemDetail({
       id: "bilingual-brief", title: en ? "An example release" : "发布示例",
       summary: en ? "The release improves coding." : "此次发布改进了编程。",
@@ -145,4 +150,16 @@ test("the same article and issue render their editorial copy in both reader lang
     await page.goto(`${web.origin}${prefix}/daily/2026-10-04`);
     await expect(page.getByText(labels[2], { exact: true })).toBeVisible();
   }
+});
+
+
+test("summary-only X posts show their handle, original link and only metrics actually returned", async (t) => {
+  const page = await chrome.newPage({ viewport: { width: 390, height: 844 } });
+  t.after(() => page.close());
+  await visit(page, web.origin + "/items/x-release");
+  await expect(page.getByText("· @Example · X", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("0 赞", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText("23 转发", { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(page.getByText(/^\d+ 回复$/).filter({ visible: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /原推/ }).filter({ visible: true }).first()).toHaveAttribute("href", originalXUrl);
 });

@@ -52,6 +52,7 @@ const Output = z.object({ t: z.array(z.object({ id: z.number().int(), en: z.stri
 /** A text to translate, with the article it belongs to (its original title and source lend names their spelling). */
 interface Text extends WantedText {
   attempts?: number;
+  story?: string;
 }
 
 /**
@@ -101,11 +102,19 @@ async function items(scope: ReturnType<typeof sql>, limit: number): Promise<Text
   return rows.flatMap(itemTexts);
 }
 
-/** The hot ranking, the hot strip and search suggestions, and the leading events' pages. */
-async function hot(): Promise<Text[]> {
+/** Both hot surfaces use this copy. Keep a story's fields together within the ordinary batch limits. */
+async function hotCards(): Promise<Text[]> {
+  const { entries } = await loadHot((text) => text);
+  const texts = await Promise.all(entries.map(async (entry) =>
+    fromWanted(await wantedIn(entry, english.hotEntry)).map((copy) => ({ ...copy, story: entry.story.publicId }))));
+  return texts.flat();
+}
+
+/** The leading events' pages. */
+async function hotStoryPages(): Promise<Text[]> {
   const ranking = await latestHotRanking();
   if (!ranking) return [];
-  const out = fromWanted(await wantedIn(await loadHot((text) => text, ranking), english.hot));
+  const out: Text[] = [];
   const now = new Date();
   for (const entry of ranking.entries.slice(0, HOT_STORIES)) {
     const story = await loadStoryDetail(entry.storyId, now, entry.rank);
@@ -240,7 +249,7 @@ async function olderIssues(): Promise<Older | null> {
  * (`attempts`). One that waits for its request's release, has usable English or was given up is left.
  */
 async function due(texts: Text[]): Promise<Text[]> {
-  const unique = [...new Map(texts.filter((t) => needsEnglish(t.zh)).map((t) => [t.zh, t])).values()];
+  const unique = [...Map.groupBy(texts.filter((t) => needsEnglish(t.zh)), (t) => t.zh).values()].map((same) => same[0]!);
   if (!unique.length) return [];
   const rows = await sql<{ zh_hash: string; failures: number; not_due: boolean }[]>`
     SELECT c.zh_hash, c.failures, ${NOT_DUE} AS not_due FROM english_copy c WHERE c.zh_hash = ANY(${unique.map((t) => copyKey(t.zh))}::text[])`;
@@ -376,18 +385,20 @@ function batches(texts: Text[]): Text[][] {
   const out: Text[][] = [];
   let current: Text[] = [];
   let chars = 0;
-  for (const t of texts) {
-    if (t.attempts) {
-      out.push([t]);
-      continue;
-    }
-    if (current.length && (chars + t.zh.length > BATCH_CHARS || current.length >= BATCH_TEXTS)) {
+  const append = (group: Text[], length: number) => {
+    if (current.length && (chars + length > BATCH_CHARS || current.length + group.length > BATCH_TEXTS)) {
       out.push(current);
       current = [];
       chars = 0;
     }
-    current.push(t);
-    chars += t.zh.length;
+    current.push(...group);
+    chars += length;
+  };
+  for (const group of Map.groupBy(texts, (t) => t.attempts ? t : t.story ?? t).values()) {
+    const length = group.reduce((n, t) => n + t.zh.length, 0);
+    if (group[0]!.attempts) out.push(group);
+    else if (length <= BATCH_CHARS && group.length <= BATCH_TEXTS) append(group, length);
+    else for (const t of group) append([t], t.zh.length);
   }
   if (current.length) out.push(current);
   return out;
@@ -418,12 +429,13 @@ export async function translateEnglish(opts: { budgetMs?: number; articleIds?: r
   // Source names first: a new source's English is there for the texts that mention it (namesIn).
   const sources: Array<() => Promise<Text[]>> = [
     sourceNames,
+    hotCards,
     () => items(recentArticles(), 200),
     recentStories,
-    hot,
+    hotStoryPages,
     latestIssues,
     topics,
-    () => english.textsIn(loadChangelog(), english.changelog),
+    () => english.textsIn(loadChangelog("en"), english.changelog),
     moduleTexts,
     () => items(reachableArticles(), 100),
   ];
@@ -441,6 +453,7 @@ export async function translateEnglish(opts: { budgetMs?: number; articleIds?: r
     if (rssSince) {
       const since = new Date(rssSince);
       if (!Number.isFinite(since.getTime())) throw new Error("ENGLISH_RSS_COPY_SINCE must be a valid date or timestamp");
+      if (!left() || !(await send(await hotCards()))) return totals;
       // Each kind's latest issue is bounded and stays eligible even if it cites history before the RSS cutoff.
       for (const kind of KINDS) {
         if (!left()) return totals;

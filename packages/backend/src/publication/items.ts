@@ -257,8 +257,18 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     score: row.score === null ? null : Math.round(Number(row.score)),
     selected: row.selected,
     channel: row.channel,
+    ...(row.x_post?.metrics ? { xSource: xSourceMeta(row) } : {}),
     story: row.story_public_id ? { publicId: row.story_public_id, title: row.story_title ?? "" } : null,
   };
+}
+
+/** Metadata for the X source line, independent of the source's full-text license. */
+function xSourceMeta(row: ItemRow) {
+  const post = row.x_post;
+  if (row.channel !== "x" || row.suppress_original || !post?.metrics || typeof post.handle !== "string") return undefined;
+  const { likes, reposts, replies, quotes, views } = post.metrics;
+  const metric = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  return { handle: post.handle, likes: metric(likes), reposts: metric(reposts), replies: metric(replies), quotes: metric(quotes), views: metric(views) };
 }
 
 /** Project the shared public article into the exact fields a site card renders. */
@@ -269,6 +279,7 @@ export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
     id: item.id, title: item.title, summary: item.summary ?? (x?.text || null), reason: item.reason,
     source: item.source, publishedAt: item.publishedAt, timelineAt: item.timelineAt,
     category: item.category, tags: item.tags, score: item.score, selected: item.selected, channel: item.channel,
+    ...(item.xSource ? { xSource: item.xSource } : {}),
     x: x ? {
       authorName: x.authorName, handle: x.handle, avatarUrl: x.avatarUrl,
       ...(x.avatarSrcSet ? { avatarSrcSet: x.avatarSrcSet } : {}), media: x.media, article: x.article,

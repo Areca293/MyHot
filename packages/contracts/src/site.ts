@@ -64,6 +64,15 @@ export interface StoryRef {
 }
 
 /** What every site answer about an article carries; a card and a page each add the X post in their own form. */
+export interface XSourceMeta {
+  handle: string;
+  likes?: number;
+  reposts?: number;
+  replies?: number;
+  quotes?: number;
+  views?: number;
+}
+
 export interface ItemSummary {
   id: string;
   title: string;
@@ -80,11 +89,12 @@ export interface ItemSummary {
   score: number | null;
   selected: boolean;
   channel: "news" | "x";
+  xSource?: XSourceMeta;
   story: StoryRef | null;
 }
 
 /** The fields rendered by a site feed card; full original text lives in the item detail. */
-export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel"> {
+export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "xSource"> {
   x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "media" | "article"> & {
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;
@@ -115,16 +125,16 @@ export interface TimelineCard {
   group: GroupInfo | null;
 }
 
-export interface HotStripEntry {
+export interface HotCard {
   rank: number;
-  title: string;
+  story: StoryRef;
   heat: number;
   trend: "up" | "down" | "flat" | "new" | "unknown";
-  storyPublicId: string | null;
-  itemId: string | null;
   participants: HotParticipant[];
   participantCount: number;
 }
+
+export type HotStripEntry = HotCard;
 
 export interface TimelineFilters {
   channel: ChannelKey;
@@ -213,33 +223,35 @@ export interface GroupReportsResponse {
 /** Home and hot-ranking faces show the same maximum number of editorial participants. */
 export const HOT_FACE_LIMIT = 6;
 
+export function sourceInitial(name: string): string {
+  const s = name.replace(/^[^\p{L}\p{N}]+/u, "");
+  return (s[0] ?? "A").toUpperCase();
+}
+
 export interface HotParticipant {
   sourceId?: string;
   name: string;
   kind: "editorial" | "signal";
+  /** Initial from the source's public name, shared across languages if the avatar image is absent. */
+  avatarInitial?: string;
   /** Only visible faces carry images: the source's icon or its latest collected X avatar (proxied). */
   iconUrl?: string | null;
   iconSrcSet?: string;
 }
 
 
-export interface HotEntryView {
-  rank: number;
-  story: StoryRef;
-  heat: number;
-  trend: "up" | "down" | "flat" | "new" | "unknown";
+export interface HotEntryView extends HotCard {
   trendPct: number | null;
   badges: Array<"surge" | "new" | "rising">;
-  participantCount: number;
   sourceCount: number;
   sourceNames: string[];
-  participants: HotParticipant[];
   /** Hourly heat over the 24 hours up to the ranking, oldest first; null where no comparable snapshot exists. */
   spark: Array<number | null>;
   /** A card excerpt of the story's AI digest, else its fact statement; full text is on the event page. */
   summary: string | null;
   /** The latest development, one line. */
   latest: string | null;
+  latestReport: { id: string } | null;
   /** A picture from the story's public reports (the representative first), for the leading cards. */
   cover: { url: string; srcSet?: string; width: number | null; height: number | null } | null;
 }

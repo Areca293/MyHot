@@ -10,6 +10,8 @@ import { translatePending } from "@aihot/backend/editorial/translate";
 import { translateEnglish } from "@aihot/backend/editorial/english";
 import { ENGLISH } from "@aihot/contracts/english";
 import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/collect";
+import { twitterEnabled } from "@aihot/backend/providers/twitter/config";
+import { collectTwitter } from "@aihot/backend/sources/twitter/collect";
 import { scheduleMpReconcile } from "@aihot/backend/sources/mp";
 import { followXRenames } from "@aihot/backend/sources/x-renames";
 import { dajialaConfigured } from "@aihot/backend/providers/dajiala";
@@ -59,6 +61,10 @@ const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "ops.backup", cron: "10 4 * * *", missed: "once", run: () => runBackup(), when: backupConfigured },
   { name: "reports.source-health", cron: "0 9 * * 1", missed: "once", run: () => sourceHealthWeekly() },
   { name: "sources.schedule", cron: "* * * * *", run: () => scheduleDueSources(), when: collectionEnabled },
+  { name: "sources.twitter", cron: "* * * * *", when: twitterEnabled, run: async () => {
+    const result = await collectTwitter();
+    return { ...result, [skipRun]: ["idle", "busy", "unavailable", "target-reached", "pending"].includes(result.status) };
+  } },
   { name: "sources.adapt-intervals", cron: "20 4 * * *", missed: "once", run: adaptIntervals, when: collectionEnabled },
   // X accounts quiet for a day: a renamed one is followed to its new handle (SocialData, paid per lookup).
   { name: "sources.x-renames", cron: "50 4 * * *", missed: "once", run: () => followXRenames(), when: collectionEnabled },

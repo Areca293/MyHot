@@ -3,6 +3,7 @@
 import { LOST, pointModels, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ENGLISH } from "@aihot/contracts/english";
 import { MCP_TOOL_NAMES } from "@aihot/contracts/mcp";
@@ -57,7 +58,7 @@ const get = async (url: string) => {
 };
 
 /** Where Chinese stays on English pages: filter values, the originals' own words, the site's modules' parts. */
-const AS_WRITTEN = new Set(["tags", "tagTopics", "filters", "originalTitle", "author", "x", "modules"]);
+const AS_WRITTEN = new Set(["tags", "tagTopics", "filters", "originalTitle", "author", "x", "modules", "avatarInitial"]);
 /** v1 in English also keeps a source's stored name, which programs filter and fingerprint by. */
 const AS_STORED = new Set([...AS_WRITTEN, "source", "sourceNames"]);
 function chinese(value: unknown, path = "$", keep = AS_WRITTEN): string[] {
@@ -72,6 +73,27 @@ const text = async (url: string) => {
   assert.equal(res.statusCode, 200, `${url}: ${res.body}`);
   return res.body;
 };
+
+test("authored changelog copy appears in both editions without a translation job", { skip: ENGLISH === null }, async () => {
+  const file = JSON.parse(readFileSync(new URL("../site/changelog.json", import.meta.url), "utf8"));
+  const release = file.releases.find((r: { en?: unknown }) => r.en);
+  assert.ok(release);
+  const before = requests.length;
+  const [zh, en, meta] = await Promise.all([
+    get("/api/site/changelog"), get("/api/site/en/changelog"), get("/api/site/meta"),
+  ]);
+  assert.equal(zh.latestVersion, file.latestVersion);
+  assert.equal(en.latestVersion, zh.latestVersion);
+  assert.equal(meta.changelogVersion, zh.latestVersion);
+  const sameRelease = (r: { date: string; time: string }) => r.date === release.date && r.time === release.time;
+  const chinese = zh.releases.find(sameRelease);
+  const translated = en.releases.find(sameRelease);
+  assert.deepEqual([chinese?.title, chinese?.body], [release.title, release.body]);
+  assert.deepEqual([translated?.title, translated?.body], [release.en.title, release.en.body]);
+  assert.equal(chinese.en, undefined);
+  assert.equal(translated.en, undefined);
+  assert.equal(requests.length, before);
+});
 
 /** An MCP tool's answer (stateless, one request), by its full name. */
 async function tool(name: string, args: Record<string, unknown>) {
@@ -248,12 +270,12 @@ test("once the worker has run, English answers carry no Chinese the site wrote, 
 
   const releases = (await get("/api/site/changelog")).releases;
   const translated = (await get("/api/site/en/changelog")).releases;
-  assert.deepEqual(translated.map((r: { id: string }) => r.id), releases.map((r: { id: string }) => r.id));
+  const identity = (r: { id?: string; date: string; time: string }) => [r.id, r.date, r.time];
+  assert.deepEqual(translated.map(identity), releases.map(identity));
   for (const [i, r] of releases.entries()) {
     assert.equal(translated[i].kind, r.kind);
-    assert.equal(translated[i].title, HAN.test(r.title) ? english(r.title) : r.title);
     assert.equal(translated[i].body.length, r.body.length);
-    assert.deepEqual(hanIn(JSON.stringify([translated[i].body, translated[i].feature])), []);
+    assert.deepEqual(hanIn(JSON.stringify([translated[i].title, translated[i].body, translated[i].feature])), []);
   }
 
   const again = await translateEnglish(RUN);
@@ -792,6 +814,20 @@ test("English reading uses the original language, including mixed feeds and olde
   assert.ok(rss.includes(`/en/items/${eligible}`));
   for (const id of [chinese, mislabelled, french, unlabelledFrench]) assert.ok(!rss.includes(`/items/${id}`));
 
+  const siteSource = `web-en-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, config) VALUES
+    (${siteSource}, 'English newsroom', 'web_list', 'T1', '{"url":"https://example.com/news","originalLanguage":"en"}')`;
+  const listed = await report(siteSource, {
+    ...texts, original: "An update from the official newsroom", language: null,
+    body: "The company has published a report about the new model and its availability.",
+  });
+  const otherLanguage = await report(siteSource, {
+    ...texts, original: "Une présentation des nouveautés", language: null,
+    body: "Cette publication présente les nouveaux services. Les lecteurs peuvent consulter la documentation.",
+  });
+  assert.equal((await get(`/api/site/en/items/${listed}`)).title, "An update from the official newsroom");
+  assert.equal((await app.inject(`/api/site/en/items/${otherLanguage}`)).statusCode, 404);
+
   const [mixed] = await sql<{ id: number; slug: string }[]>`
     INSERT INTO stories (public_id, title, summary) VALUES (gen_random_uuid(), 'A mixed-language story', 'Summary derived from both originals')
     RETURNING id, public_id::text AS slug`;
@@ -835,4 +871,89 @@ test("English reading uses the original language, including mixed feeds and olde
     assert.ok(!issueXml.includes("Overview of both items"));
   }
 
+});
+
+test("the English hot cards preserve a ranking and translate Chinese-only stories together in the worker", { skip: ENGLISH === null }, async () => {
+  const name = `热点媒体${T}`;
+  const sourceId = await source(name, { fulltext: true });
+  const fixtures: Array<{
+    title: string; summary: string; latest: string; story: { id: number; slug: string };
+    item: string; permittedOriginal?: string;
+  }> = [];
+  for (const n of [1, 2, 3]) {
+    const title = `热点事件 ${n} ${T}`;
+    const summary = `热点事件第 ${n} 条的摘要 ${T}。`;
+    const latest = `热点报道 ${n} 的新进展 ${T}`;
+    const [story] = await sql<{ id: number; slug: string }[]>`
+      INSERT INTO stories (public_id, title, summary) VALUES (gen_random_uuid(), ${title}, ${summary}) RETURNING id, public_id::text AS slug`;
+    const [fact] = await sql<{ id: number }[]>`
+      INSERT INTO facts (public_id, story_id, title) VALUES (${`hot-${T}-${n}`}, ${story!.id}, ${latest}) RETURNING id`;
+    const original = n === 1 ? undefined : `Exact English update ${n} ${T}`;
+    const item = await report(sourceId, { title: latest, summary, reason: "为本次回归测试准备的事件。", original, language: original ? "en" : "zh" }, fact!.id);
+    if (n === 3) await sql`UPDATE publications SET suppress_original = true, body_mode = 'summary' WHERE article_id = ${item}`;
+    fixtures.push({ title, summary, latest, story: story!, item, permittedOriginal: n === 2 ? original : undefined });
+  }
+  const at = new Date();
+  const first = fixtures[0]!;
+  await sql`UPDATE articles SET media = ${sql.json([{ kind: "image", url: "https://example.com/hot-cover.png", width: 800, height: 480 }])} WHERE id = ${first.item}`;
+  await sql`UPDATE publications SET body_mode = 'full', story_id = ${first.story.id} WHERE article_id = ${first.item}`;
+  await sql`UPDATE sources SET icon_url = 'https://example.com/face.png' WHERE id = ${sourceId}`;
+  const hour = new Date(Math.floor(+at / 3_600_000) * 3_600_000);
+  await sql`INSERT INTO story_heat_hourly (story_id, hour, heat, participants, complete) VALUES (${first.story.id}, ${hour}, 20, 2, true)`;
+  const entries = fixtures.map(({ title, story, item }, i) => ({
+    rank: i + 1, storyId: story.id, storyPublicId: story.slug, title, heat: 20 - i,
+    trend: i ? "unknown" : "up", trendPct: i ? null : 30, badges: [],
+    participantCount: 2, sourceCount: 1, sourceNames: [name],
+    participants: [{ sourceId, name, kind: "editorial" }],
+    latestAt: at.toISOString(), representativeItemId: item,
+  }));
+  const [ranking] = await sql<{ id: number }[]>`
+    INSERT INTO hot_rankings (computed_at, rule_version, entries, published)
+    VALUES (${at}, 'test', ${sql.json(entries.slice(0, 2))}, true) RETURNING id`;
+  assert.equal((await get("/api/site/timeline")).hot, null);
+  assert.equal((await get("/api/site/en/timeline")).hot, null);
+  await sql`UPDATE hot_rankings SET entries = ${sql.json(entries)} WHERE id = ${ranking!.id}`;
+
+  const count = requests.length;
+  const [zh, pending, homeZh, homeEn] = await Promise.all([
+    get("/api/site/hot"), get("/api/site/en/hot"), get("/api/site/timeline"), get("/api/site/en/timeline"),
+  ]);
+  assert.deepEqual(pending, { ...zh, entries: zh.entries.map((entry: any, i: number) => ({
+    ...entry, latest: fixtures[i]!.permittedOriginal ?? entry.latest,
+  })) });
+  assert.deepEqual(homeEn.hot, homeZh.hot);
+  assert.equal(homeEn.hot.length, 3);
+  assert.deepEqual(pending.entries.map((e: any) => e.story.publicId), fixtures.map((f) => f.story.slug));
+  assert.ok(pending.entries[0].cover?.url && pending.entries[0].spark.includes(20));
+  assert.ok(pending.entries[0].participants[0].iconUrl !== undefined);
+  assert.equal(pending.entries[0].participants[0].avatarInitial, "热");
+  assert.equal(pending.entries[1].cover, null);
+  assert.ok(pending.entries[1].spark.every((v: number | null) => v === null));
+  assert.equal(requests.length, count, "reader requests never call the provider");
+
+  const previous = process.env.ENGLISH_RSS_COPY_SINCE;
+  process.env.ENGLISH_RSS_COPY_SINCE = "2099-01-01T00:00:00Z";
+  try {
+    await translateEnglish(RUN);
+  } finally {
+    if (previous === undefined) delete process.env.ENGLISH_RSS_COPY_SINCE;
+    else process.env.ENGLISH_RSS_COPY_SINCE = previous;
+  }
+  for (const { title, summary, latest } of fixtures) {
+    assert.ok(requests.slice(count).some((call) => [title, summary, latest].every((field) => call.includes(field))));
+  }
+  const [en, strip] = await Promise.all([get("/api/site/en/hot"), get("/api/site/en/timeline")]);
+  assert.equal(en.computedAt, zh.computedAt);
+  for (const [i, fixture] of fixtures.entries()) {
+    const original = zh.entries[i], translated = en.entries[i];
+    assert.deepEqual(translated, {
+      ...original, story: { ...original.story, title: english(fixture.title) },
+      summary: english(fixture.summary),
+      latest: english(fixture.latest) + (fixture.permittedOriginal ? " (named after the original)" : ""),
+      sourceNames: [english(name)],
+      participants: original.participants.map((p: any) => ({ ...p, name: english(name) })),
+    });
+    assert.equal(strip.hot[i].story.title, translated.story.title);
+  }
+  assert.equal((await get("/api/site/en/timeline?channel=firstParty")).hot, null);
 });

@@ -30,6 +30,7 @@ interface ArticleRow {
   body_status: string;
   body_text: string | null;
   x_post: XPostData | null;
+  managed_x: boolean | null;
   x_article: { text?: string } | null;
   grouped_at: Date | null;
   grouping_status: "pending" | "complete" | "failed";
@@ -201,7 +202,7 @@ export async function republishTx(tx: Tx, articleId: string, options: PublishOpt
 export async function publishArticleTx(tx: Tx, articleId: string, options: PublishOptions = {}): Promise<PublishResult | null> {
   const [article] = await tx<ArticleRow[]>`
     SELECT id, revision, source_id, url, title, language, published_at, discovered_at, timeline_at, backfill, body_status,
-           body_text, x_post, x_article, grouped_at, grouping_status, selection_adds_value
+           body_text, x_post, x_article, grouped_at, grouping_status, selection_adds_value, raw ? 'twitter' AS managed_x
     FROM articles WHERE id = ${articleId} FOR UPDATE`;
   if (!article) return null;
   // Explicit imports carry an already-public editorial decision, not a new pending judgement.
@@ -241,8 +242,9 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   // An X post carries its Chinese in the summary and translation; without a Chinese title its own
   // text is the title, where an article would still be a half-finished card.
   const zhTitle = analysis?.title_zh?.trim() ? analysis.title_zh : null;
-  const original = suppressOriginal ? null : originalPostCopy(article.x_post, article.url, article.x_article);
-  const title = pickString(f.title, original?.title ?? zhTitle ?? (!suppressOriginal && (isChineseTitle || article.x_post) ? collapseWhitespace(article.title) : null));
+  const allowOriginal = !suppressOriginal && (!article.managed_x || source.site_fulltext);
+  const original = allowOriginal ? originalPostCopy(article.x_post, article.url, article.x_article) : null;
+  const title = pickString(f.title, original?.title ?? zhTitle ?? (allowOriginal && (isChineseTitle || article.x_post) ? collapseWhitespace(article.title) : null));
   const summary = pickString(f.summary, original ? original.summary : analysis?.summary_zh ?? null);
   const category = pickString(f.category, analysis?.category ?? null);
   const entityTags = (analysis?.subjects ?? []).map((s) => `entity:${s}`);
@@ -255,7 +257,7 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   // Material from an isolated source reaches no public surface at all: not even a detail page.
   const visibility = source.participation_mode === "isolated"
     ? "withdrawn"
-    : (override?.visibility ?? (withdrawnByAnalysis || (suppressOriginal && !title) ? "withdrawn" : "public"));
+    : (override?.visibility ?? (withdrawnByAnalysis || ((suppressOriginal || article.managed_x) && !title) ? "withdrawn" : "public"));
 
   // An undated archive has a readable detail page, but its discovery is not a news timestamp.
   // Explicit imports can retain an editorial decision already published elsewhere.
@@ -274,7 +276,7 @@ export async function publishArticleTx(tx: Tx, articleId: string, options: Publi
   const hasBody = !!article.body_text || !!article.x_post?.text || !!article.x_post?.media?.length || !!article.x_post?.quoted?.text;
   const bodyMode = suppressOriginal ? "summary" : bodyModeOf(source, article.body_status, hasBody);
   const syndicate = suppressOriginal ? false : mayRedistribute(source, bodyMode);
-  const originalTitle = suppressOriginal || (isChineseTitle && title === collapseWhitespace(article.title)) ? null : collapseWhitespace(article.title);
+  const originalTitle = !allowOriginal || (isChineseTitle && title === collapseWhitespace(article.title)) ? null : collapseWhitespace(article.title);
 
   // Waiting candidates are readable in the pool, with no selected seat, sync entry or push.
   // Completion stamps the actual release after lock waits, including across report cutoffs.

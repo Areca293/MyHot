@@ -236,15 +236,27 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
   const isX = item.channel === "x" && !!item.x;
   // A post reads under its author; one that publishes a long X Article reads like an article, under its headline.
   const isPost = isX && !item.x!.article;
-  const byline = isX ? null : bylineOf(item.author, item.source.name);
+  const byline = isX || item.xSource ? null : bylineOf(item.author, item.source.name);
   // Without a reliable date from the original, the time shown is when it was collected, labelled as such.
   const shownAt = item.publishedAt ?? item.discoveredAt;
   const relative = useHydrated() ? timeAgo(shownAt, undefined, locale) : null;
   const timeLabel = item.publishedAt ? t("发布时间", "Published") : t("收录时间", "Added");
   const summaryOnly = item.readingMode === "summary-only";
   const showOutline = item.outline.length >= 3;
-  const originalLabel = isX ? t("在 X 查看原推", "View on X") : t("打开原文", "Open original");
+  const originalLabel = item.channel === "x" ? t("在 X 查看原推", "View on X") : t("打开原文", "Open original");
 
+  const xMetrics = [
+    { label: t("赞", "likes"), value: item.xSource?.likes },
+    { label: t("转发", "reposts"), value: item.xSource?.reposts },
+    { label: t("回复", "replies"), value: item.xSource?.replies },
+    { label: t("引用", "quotes"), value: item.xSource?.quotes },
+    { label: t("浏览", "views"), value: item.xSource?.views },
+  ].filter(metric => metric.value !== undefined);
+  const xMetricLine = xMetrics.length > 0 && (
+    <div className="flex flex-wrap gap-x-3 gap-y-1 text-ui-caption text-ink-3">
+      {xMetrics.map(metric => <span key={metric.label}>{metric.value!.toLocaleString(locale === "en" ? "en-US" : "zh-CN")} {metric.label}</span>)}
+    </div>
+  );
   const related = item.relatedStories.filter((s) => s.publicId !== item.story?.publicId);
   const [summaryRuns] = useMemo(() => linkMentions([item.summary], item.mentions), [item.summary, item.mentions]);
   const daily = item.daily && { to: `/daily/${item.daily.key}`, name: dailyName(item.daily, locale) };
@@ -335,7 +347,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
     <RailSection title={t("来源", "Source")}>
       <div className="text-ui-body-sm font-semibold leading-snug text-ink">{isX ? item.x!.authorName : item.source.name}</div>
       <div className="mt-1 text-ui-caption-lg leading-relaxed text-ink-3">
-        {isX ? `@${item.x!.handle} · X` : byline ?? hostOf(item.links.original)}
+        {item.xSource ? `@${item.xSource.handle} · X` : isX ? `@${item.x!.handle} · X` : byline ?? hostOf(item.links.original)}
       </div>
       <div className="mt-3 text-ui-caption text-ink-4">{timeLabel}</div>
       <time dateTime={shownAt} className="mono mt-0.5 block text-ui-caption-lg text-ink-2">
@@ -344,6 +356,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
       <div className="mt-0.5 text-ui-caption text-ink-4 empty:hidden">
         {relative}
       </div>
+      {xMetricLine && <div className="mt-2">{xMetricLine}</div>}
     </RailSection>
   );
   const outline = showOutline && <ArticleOutline outline={item.outline} />;
@@ -433,7 +446,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
         <article className="pb-6 pt-3 lg:pt-2 2xl:pt-1">
           <div className={`flex flex-wrap items-center gap-x-1.5 gap-y-1 text-ui-label text-ink-3 2xl:hidden ${isPost ? "" : "mb-3"}`}>
             <span className="font-semibold text-ink-2">{isX ? item.x!.authorName : item.source.name}</span>
-            {isX && <span>· @{item.x!.handle} · X</span>}
+            {(item.xSource || isX) && <span>· @{item.xSource?.handle ?? item.x?.handle} · X</span>}
             {byline && <span>· {byline}</span>}
             <span>·</span>
             {!item.publishedAt && <span>{t("收录时间", "Added")}</span>}
@@ -450,6 +463,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
               </span>
             )}
           </div>
+          {xMetricLine && <div className="mb-3 2xl:hidden">{xMetricLine}</div>}
           {isPost ? <h1 className="sr-only">{item.title}</h1> : <h1 data-page-title="" className="text-ui-title-2 font-bold leading-[1.38] tracking-[-0.01em] text-ink lg:text-ui-title-6 lg:leading-[1.34] xl:text-ui-display-2 xl:leading-[1.3]">{item.title}</h1>}
           {!isPost && item.originalTitle && <p className="mt-2.5 text-ui-body-sm leading-relaxed text-ink-4">{item.originalTitle}</p>}
 
@@ -560,7 +574,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
       <ReaderToolbar
         item={item}
         originalUrl={item.links.original}
-        originalLabel={isX ? t("原推", "View on X") : t("原文", "Original")}
+        originalLabel={item.channel === "x" ? t("原推", "View on X") : t("原文", "Original")}
         onOutline={showOutline ? () => setOutlineOpen(true) : undefined}
         onShare={share}
       />

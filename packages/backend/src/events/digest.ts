@@ -59,6 +59,16 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
   const inputsHash = digestInputsHash(reports);
   const [last] = await sql<{ article_ids: string[]; inputs_hash: string | null; digest: string; receipt_id: number | null }[]>`
     SELECT article_ids, inputs_hash, digest, receipt_id FROM story_digests WHERE story_id = ${storyId} ORDER BY version DESC LIMIT 1`;
+  const first = reports[0]!;
+  const summary = first.summary?.trim();
+  if (!opts.rewrite && !last && !story.digest && reports.length === 1 && summary && summary !== first.title.trim()
+    && !first.fact_conditions && !digestFactEvidence(first).extractedConditions.length && DigestSchema.shape.digest.safeParse(summary).success) {
+    // The editorial summary already opens the event. Additional evidence or conditions and explicit
+    // rewrites still use the digest pipeline.
+    const [other] = await sql`SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id
+      WHERE f.story_id = ${storyId} AND f.id <> ${first.fact_id} AND fa.article_id = ${first.id} AND fa.role <> 'mention' LIMIT 1`;
+    if (!other) return { updated: false };
+  }
   const sameReports = !!last && JSON.stringify([...last.article_ids].sort()) === JSON.stringify(ids);
   const sameInputs = !!last && digestInputsHashMatches(reports, last.inputs_hash, story.digest_version);
   if (!opts.rewrite && story.digest !== null && sameReports && sameInputs) return { updated: false };

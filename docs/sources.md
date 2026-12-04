@@ -19,6 +19,8 @@
 
 每种信源认哪些配置项写在 [`config-keys.ts`](../packages/backend/src/sources/config-keys.ts)。填了不认识的配置项，保存会被拒绝、抓取会直接失败并在后台显示原因，不会悄悄退回通用解析。
 
+确认 RSS、网页列表或 JSON 列表直接发布英文原文时，可在采集配置中填写 `"originalLanguage": "en"`。未标注语言的稿件仍要通过原题和正文的英文检查，才能进入英文版。
+
 ## 先预览，再创建
 
 进入 `/admin/sources/new`，填写 ID、名称，选择类型，再把[下一节](#每种信源怎么配置)对应的 JSON 填入“采集配置（JSON）”。这里填的是配置对象，不要包上 `kind` 或 `config`。切换类型会重置配置，先选类型再粘贴。
@@ -126,6 +128,14 @@
 - `summaryIsBody`：确认接口里的摘要就是全文时设为 `true`，把 `summaryPaths` 取到的文字当正文，不再去抓原文页。
 - 日期建议返回带时区的 ISO 字符串；`2026-09-30 17:43:58` 这类不带时区的时间，与网页列表一样按 `publishedAtUtcOffset` 读（默认 `+08:00`）；数字时间戳分别设 `publishedAtUnit: "epoch_s"`（秒）或 `"epoch_ms"`（毫秒），`20261001` 这类日期设 `"yyyymmdd"`。
 - 缺少标题或无法生成链接的条目会跳过。非空数组全部映射失败时，会报 `no items mapped (check title/url paths)`；路径不是数组时，报错会指出配置里的路径、它停在哪一层、那一层有哪些键，响应体带 `message`/`msg`/`error` 字符串时还会附上原话，例如 `items path data.list did not resolve to an array: found nothing at data (keys: total, rows)`。
+
+### Hacker News 讨论
+
+要接入 Hacker News 讨论时，新建 JSON 接口信源，采集配置只填 `{"adapter":"hacker_news"}`，参与方式选「热度信号」。采集间隔使用信源设置的值。后台「预览抓取」列出已精确匹配的报道链接，预览不写入内容。接入使用 [Hacker News 官方公开 API](https://github.com/HackerNews/API)，无需密钥。
+
+每次查看最多 500 条新帖与 100 条热帖。链接按站点已有规则去跟踪参数并规范化，再匹配一篇已公开、已归组的编辑报道。相同链接指向多个事件时跳过。讨论不会创建事件，也不会调用模型。只为命中的主题读取评论，每帖最多 60 条，每次合计最多 240 条，先读主评论，再读回复。
+
+热度沿用榜单的 48 小时窗口。作者以官方 API 的账号为准，提交和评论都可以贡献，同一账号在同一个事件里只计一次，投票仅记作采集统计。首次采集只计信源创建之后的参与记录。后台抓取记录列出匹配、投票、评论读取和截断数量。
 
 ### 本地跑通 HTML/JSON 示例
 

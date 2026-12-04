@@ -16,9 +16,7 @@ import { Link, useNavigate } from "../../lib/link";
 import { localizePath, pagePath, useLocale, useT, type Locale } from "../../lib/i18n";
 
 /**
- * The feed's one filter (精选 and 全部动态 alike): none, 一手, or a category. One choice at a time: picking
- * 一手 clears the category and picking a category clears 一手. Older 资讯 / X links still filter; the
- * choice then shows as none.
+ * The feed's choices (精选 and 全部动态 alike): all, first-party, or a category.
  */
 function filterOptions(base: string, params: URLSearchParams, noneLabel: string, locale: Locale) {
   const option = (key: string, label: string, patch: Partial<Record<"category" | "channel", string | null>>) => {
@@ -34,7 +32,7 @@ function filterOptions(base: string, params: URLSearchParams, noneLabel: string,
 }
 
 function filterKey(category: CategoryKey | null, channel: ChannelKey): string {
-  return channel === "firstParty" ? "firstParty" : (category ?? "all");
+  return channel === "firstParty" || channel === "x" ? channel : (category ?? "all");
 }
 
 /** Desktop: the filter as a row of tabs beside the search field. */
@@ -142,7 +140,7 @@ export function ActiveFilters({ base, category, channel, tag }: { base: string; 
   const [params] = useSearchParams();
   const t = useT();
   const locale = useLocale();
-  const label = channel === "firstParty" ? channelLabel("firstParty", locale) : category ? categoryLabel(category, locale) : null;
+  const label = channel === "firstParty" || channel === "x" ? channelLabel(channel, locale) : category ? categoryLabel(category, locale) : null;
   const shownTag = tag ? displayTagIn(tag, locale) : null;
   if (!label && !tag) return null;
   const chip = "inline-flex min-h-11 max-w-full items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-ui-label font-medium text-accent transition-opacity active:opacity-60";
