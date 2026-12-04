@@ -63,7 +63,7 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
         <SourceLine item={item} className="text-ink-4" />
         {at && (
           <time dateTime={at} className="mono shrink-0 text-ui-caption lg:hidden">
-            · {clock.editionTime(at, locale)}
+            · {clock.time(at)}
           </time>
         )}
         {/* Every pick wears its badge, also in lists made only of picks (精选, a topic): the card looks the same wherever it appears. */}

@@ -28,11 +28,11 @@ const api = fakeApi(async (url, res, req) => {
     const filters = { channel: "all", category: url.searchParams.get("category"), tag: null };
     res.setHeader("X-Accel-Expires", `@${deadline}`);
     res.setHeader("Cache-Control", "public, max-age=30, s-maxage=30");
-    return { filters, cards: [], nextCursor: null, dayCounts: [], hot: null };
+    return { filters, cards: [], nextCursor: null, dayCountAnchors: {}, hot: null };
   }
   if (url.pathname === "/api/site/hot") return { entries: [] };
   if (url.pathname === "/api/site/pool") {
-    return { filters: { channel: "all", category: null, tag: null, q: null, tab: null }, items: [], tagTopics: {}, page: Number(url.searchParams.get("page") ?? 1), pageCount: 3, total: 0, todayCount: 0, freshness: new Date().toISOString() };
+    return { filters: { channel: "all", category: null, tag: null, q: null, tab: null }, items: [], tagTopics: {}, page: Number(url.searchParams.get("page") ?? 1), pageCount: 3, total: 0, todayCountAnchors: [], freshness: new Date().toISOString() };
   }
   if (url.pathname === "/api/site/echo-client") return { forwarded: req.headers["x-forwarded-for"], real: req.headers["x-real-ip"] };
   if (url.pathname === "/api/site/download") {

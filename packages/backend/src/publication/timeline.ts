@@ -1,7 +1,7 @@
 // Selected news timeline: ordinary reports fold by fact; standalone and independent-source articles
 // keep their own cards. Each ordinary fact stays at its first appearance.
 import type { GroupInfo, TimelineCard, TimelineFilters, TimelineResponse } from "@aihot/contracts/site";
-import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
+import { addDays } from "@aihot/contracts/time";
 import { sql } from "../db.ts";
 import { englishOriginalCondition } from "./english-original.ts";
 import { cachedByKey } from "../lib/cache.ts";
@@ -67,8 +67,15 @@ async function queryGroupedAnchors(q: TimelineQuery, now: Date) {
   return rows;
 }
 
-/** Counts requested Beijing days over anchors already sorted newest first. */
-export function countTimelineDays(grouped: readonly { anchor: number }[], days: ReadonlySet<string>): Record<string, number> {
+/** Return complete UTC buckets, including adjacent buckets that can share a local day with a card.
+ * Two days on either side also cover offset changes (a local day can be longer than 24 hours).
+ */
+export function timelineDayAnchors(grouped: readonly { anchor: number }[], page: readonly { anchor_at: Date }[]): Record<string, number[]> {
+  const days = new Set<string>();
+  for (const { anchor_at } of page) {
+    const day = anchor_at.toISOString().slice(0, 10);
+    for (let offset = -2; offset <= 2; offset++) days.add(addDays(day, offset));
+  }
   const firstBelow = (bound: number) => {
     let lo = 0, hi = grouped.length;
     while (lo < hi) {
@@ -78,13 +85,12 @@ export function countTimelineDays(grouped: readonly { anchor: number }[], days: 
     }
     return lo;
   };
-  const counts: Record<string, number> = {};
+  const buckets: Record<string, number[]> = {};
   for (const day of days) {
-    const start = beijingMidnight(day).getTime();
-    const count = firstBelow(start) - firstBelow(start + 86_400_000);
-    if (count) counts[day] = count;
+    const start = Date.parse(`${day}T00:00:00Z`);
+    buckets[day] = grouped.slice(firstBelow(start + 86_400_000), firstBelow(start)).map(({ anchor }) => anchor);
   }
-  return counts;
+  return buckets;
 }
 
 export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineResponse, "hot">> {
@@ -157,11 +163,7 @@ export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineRespo
     return [{ key, anchorAt, item: toFeedItemSummary(row), group }];
   });
 
-  // Day header counts for the days on this page, over the full grouped set.
-  const days = new Set(page.map((g) => beijingDate(g.anchor_at)));
-  const dayCounts = countTimelineDays(grouped, days);
-
   const last = page[page.length - 1];
   const nextCursor = hasMore && last ? encodeCursor("tl2", { a: last.anchor_at.getTime(), g: last.gk, b: bind }) : null;
-  return { filters: { channel: q.channel, category: q.category, tag: q.tag }, cards, nextCursor, dayCounts };
+  return { filters: { channel: q.channel, category: q.category, tag: q.tag }, cards, nextCursor, dayCountAnchors: timelineDayAnchors(grouped, page) };
 }

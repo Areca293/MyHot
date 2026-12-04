@@ -151,3 +151,190 @@ test("429 account refusals stop at the primary while temporary throttling can us
   assert.equal((await chatJson({ ...opts, subject: `${opts.subject}-rate`, user: "rate-limited" })).model, "qwen3.8-flash");
   assert.equal(backup.hits(), calls + 1);
 });
+
+test("managed routes reserve attempts, validate schema, use the configured backup and reuse its answer", async () => {
+  const { modelFor, invalidateModelCache } = await import("@aihot/backend/editorial/models");
+  const { modelQuotaOverview } = await import("@aihot/backend/providers/model-quota");
+  const env = {
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false", AI_MAX_RETRIES: "0",
+    GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key",
+    GROQ_BASE_URL: backup.url, GROQ_API_KEY: "local-test-key",
+    GEMINI_FLASH_LITE_LIMITS: JSON.stringify({ rpd: 2, softRpd: 1 }),
+  };
+  Object.assign(process.env, env);
+  try {
+    invalidateModelCache();
+    const previousDigestModel = process.env.DIGEST_MODEL;
+    process.env.DIGEST_MODEL = "gemini-flash";
+    try {
+      assert.equal(await modelFor("digest"), "gemini-flash-lite", "an old advanced override must not send ordinary digests there");
+    } finally {
+      if (previousDigestModel === undefined) delete process.env.DIGEST_MODEL;
+      else process.env.DIGEST_MODEL = previousDigestModel;
+    }
+    const model = "gemini-flash-lite";
+    const opts = (name: string) => ({ ...request(name), model, fallbackModel: undefined });
+    primaryAnswer = () => ({ ...answer("primary"), usage: { prompt_tokens: 17, completion_tokens: 4, completion_tokens_details: { reasoning_tokens: 2 } } });
+    const first = await chatJson(opts("quota-first"));
+    assert.equal(first.data.value, "primary");
+    const second = await chatJson(opts("quota-soft"));
+    assert.equal(second.model, "groq-routine");
+    const before = [primary.hits(), backup.hits()];
+    assert.equal((await chatJson(opts("quota-soft"))).receiptId, second.receiptId);
+    assert.deepEqual([primary.hits(), backup.hits()], before);
+    assert.equal((await chatJson({ ...opts("quota-priority"), priority: true })).model, "gemini-flash-lite");
+    assert.equal((await chatJson({ ...opts("quota-hard"), priority: true })).model, "groq-routine");
+    const lite = (await modelQuotaOverview()).find((row) => row.role === model);
+    assert.equal(lite!.used.rpd, 2);
+    assert.equal(lite!.used.tpm, 34, "the settled usage replaces the estimate");
+    assert.equal(lite!.remaining.rpd, 0);
+    const [row] = await sql`SELECT usage FROM receipt_attempts WHERE receipt_id = ${first.receiptId}`;
+    assert.equal(row!.usage.completion_tokens_details.reasoning_tokens, 2);
+    assert.ok(row!.usage.estimated_prompt_tokens > 17);
+  } finally {
+    for (const key of Object.keys(env)) delete process.env[key];
+    await sql`DELETE FROM receipt_attempts WHERE service IN ('gemini', 'groq')`;
+  }
+});
+
+test("three Gemini tiers route their own capabilities and never promote routine work to advanced", async (t) => {
+  const { modelSources, invalidateModelCache } = await import("@aihot/backend/editorial/models");
+  const env = {
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false",
+    GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key",
+    GROQ_BASE_URL: backup.url, GROQ_API_KEY: "local-test-key",
+    GEMINI_SMALL_LIMITS: JSON.stringify({ rpd: 1 }),
+    GEMINI_FLASH_LIMITS: JSON.stringify({ softRpd: 1, rpd: 2 }),
+  };
+  const expected = {
+    prefilter: ["PREFILTER_MODEL", "gemini-flash-lite-small"],
+    translateCopy: ["TRANSLATE_COPY_MODEL", "gemini-flash-lite-small"],
+    score: ["SCORE_MODEL", "gemini-flash-lite"],
+    structure: ["STRUCTURE_MODEL", "gemini-flash-lite"],
+    digest: ["DIGEST_MODEL", "gemini-flash-lite"],
+    groupReview: ["GROUP_REVIEW_MODEL", "gemini-flash-lite"],
+    translate: ["TRANSLATE_MODEL", "gemini-flash-lite"],
+    report: ["REPORT_MODEL", "gemini-flash"],
+  };
+  const keys = [...Object.keys(env), ...Object.values(expected).map(([name]) => name!)];
+  const saved = new Map(keys.map(key => [key, process.env[key]]));
+  t.after(async () => {
+    for (const [k, value] of saved) {
+      if (value === undefined) delete process.env[k];
+      else process.env[k] = value;
+    }
+    await sql`DELETE FROM receipt_attempts WHERE service IN ('gemini', 'groq')`;
+  });
+  for (const key of keys) delete process.env[key];
+  Object.assign(process.env, env);
+  invalidateModelCache();
+  const routes = await modelSources();
+  for (const [capability, [, model]] of Object.entries(expected)) assert.equal(routes[capability]?.model, model, capability);
+  const run = (name: string, model: string, purpose: string, priority = false) =>
+    chatJson({ ...request(name), model, purpose, priority, fallbackModel: undefined });
+
+  assert.equal((await run("small", routes.prefilter!.model, "prefilter_article")).model, routes.prefilter!.model);
+  assert.equal((await run("small-limited", routes.prefilter!.model, "prefilter_article")).model, "groq-routine");
+  assert.equal((await run("digest", routes.digest!.model, "story_digest")).model, routes.digest!.model);
+  const before = primary.hits();
+  assert.equal((await run("wrong-tier", "gemini-flash", "story_digest")).model, "groq-advanced");
+  assert.equal(primary.hits(), before, "the advanced provider never sees the regular digest");
+  assert.equal((await run("report", routes.report!.model, "report_weekly")).model, "gemini-flash");
+  assert.equal((await run("report-soft", routes.report!.model, "report_monthly")).model, "groq-advanced");
+  assert.equal((await run("report-headroom", routes.report!.model, "report_weekly", true)).model, "gemini-flash");
+  assert.equal((await run("report-hard", routes.report!.model, "report_monthly", true)).model, "groq-advanced");
+
+  const rows = await sql`SELECT model, count(*)::int AS calls FROM receipt_attempts WHERE service = 'gemini' GROUP BY model ORDER BY model`;
+  assert.deepEqual(rows.map(({ model, calls }) => [model, calls]), [
+    ["gemini-3.1-flash-lite", 1], ["gemini-3.5-flash-lite", 1], ["gemini-3.8-flash", 2],
+  ]);
+});
+
+test("managed quota is atomic across simultaneous callers for RPM, TPM, and shared RPD", async () => {
+  const env = {
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false", AI_FALLBACK_ENABLED: "false",
+    GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key",
+    GEMINI_FLASH_LITE_LIMITS: JSON.stringify({ rpm: 1, tpm: 1000 }), GEMINI_PROJECT_LIMITS: JSON.stringify({ rpd: 1 }),
+  };
+  Object.assign(process.env, env);
+  try {
+    const opts = (name: string, model = "gemini-flash-lite") => ({ ...request(name), model, fallbackModel: undefined });
+    const before = primary.hits();
+    await assert.rejects(chatJson({ ...opts("large"), user: "中".repeat(1500) }), /token quota/);
+    const childOpts = { ...opts("parallel-child"), schema: undefined };
+    const separateWorker = `
+      import { z } from "zod";
+      import { chatJson } from "@aihot/backend/providers/llm";
+      import { closeDb } from "@aihot/backend/db";
+      import { BudgetExceededError } from "@aihot/backend/providers/receipts";
+      try {
+        await chatJson({ ...${JSON.stringify(childOpts)}, schema: z.object({ value: z.string() }) });
+        console.log("sent");
+      } catch (error) {
+        if (!(error instanceof BudgetExceededError)) throw error;
+        console.log("deferred");
+      } finally { await closeDb(); }
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", separateWorker], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let workerOutput = "";
+    child.stdout.on("data", chunk => { workerOutput += chunk; });
+    const childExit = new Promise(resolve => child.on("exit", resolve));
+    const results = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => chatJson(opts(`parallel-${i}`))));
+    assert.equal(await childExit, 0);
+    assert.match(workerOutput, /^(sent|deferred)\s*$/);
+    assert.equal(results.filter(result => result.status === "fulfilled").length + Number(workerOutput.trim() === "sent"), 1);
+    assert.equal(primary.hits(), before + 1);
+    assert.ok(results.some(result => result.status === "rejected" && result.reason instanceof BudgetExceededError));
+    await assert.rejects(chatJson({ ...opts("advanced-shared", "gemini-flash"), purpose: "report_weekly" }), /shared daily hard quota/);
+    assert.equal(primary.hits(), before + 1);
+  } finally {
+    for (const key of Object.keys(env)) delete process.env[key];
+    await sql`DELETE FROM receipt_attempts WHERE service = 'gemini'`;
+  }
+});
+
+test("Gemini quota uses Pacific midnight across daylight-saving transitions", async () => {
+  const { modelQuotaOverview } = await import("@aihot/backend/providers/model-quota");
+  for (const [at, next] of [
+    ["2026-03-08T08:00:00Z", "2026-03-09T07:00:00.000Z"],
+    ["2026-11-01T07:00:00Z", "2026-11-02T08:00:00.000Z"],
+  ]) {
+    const [model] = await modelQuotaOverview(new Date(at));
+    assert.equal(model!.used.dayReset?.toISOString(), next);
+  }
+});
+
+test("managed daily 429 persists a stop, content refusal never falls back, and credentials require free-tier confirmation", async () => {
+  const env = {
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false", AI_MAX_RETRIES: "0",
+    GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key",
+    GROQ_BASE_URL: backup.url, GROQ_API_KEY: "local-test-key",
+  };
+  Object.assign(process.env, env);
+  try {
+    const opts = (name: string) => ({ ...request(name), model: "gemini-flash-lite", fallbackModel: undefined });
+    const initialBackup = backup.hits();
+    primaryAnswer = () => ({ choices: [{ finish_reason: "content_filter", message: { content: null } }] });
+    await assert.rejects(chatJson(opts("safety")), /content_filter/);
+    assert.equal(backup.hits(), initialBackup);
+
+    primaryAnswer = () => new Reply(429, { error: { code: 429, message: "Quota exceeded",
+      details: [{ violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel", quotaDimensions: { model: "test" } }] }] } });
+    assert.equal((await chatJson(opts("429-daily"))).model, "groq-routine");
+    const hits = primary.hits();
+    primaryAnswer = () => answer("primary");
+    assert.equal((await chatJson(opts("429-daily-next"))).model, "groq-routine");
+    assert.equal(primary.hits(), hits);
+    const [stop] = await sql`SELECT value FROM settings WHERE key LIKE 'model.quota.gemini:%'`;
+    assert.equal(stop!.value.reason, "provider daily quota");
+
+    process.env.AI_FREE_TIER_ONLY = "true";
+    const backupHits = backup.hits();
+    await assert.rejects(chatJson(opts("free-unconfirmed")), /eligible endpoint or credential/);
+    assert.deepEqual([primary.hits(), backup.hits()], [hits, backupHits]);
+  } finally {
+    for (const key of Object.keys(env)) delete process.env[key];
+    await sql`DELETE FROM settings WHERE key LIKE 'model.quota.%'`;
+    await sql`DELETE FROM receipt_attempts WHERE service IN ('gemini', 'groq')`;
+  }
+});

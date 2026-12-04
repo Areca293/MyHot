@@ -5,10 +5,11 @@
 // an article wait and retry with backoff; only a permanent refusal or exhausted retries end in
 // "failed", which the admin re-queues in bulk.
 import type { PgBoss } from "pg-boss";
-import { config } from "../config.ts";
+import { config, modelCallsEnabled } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { extractArticleBody, pageFetchable } from "../content/extract.ts";
-import { analyzeArticle } from "../editorial/analyze.ts";
+import { analyzeArticle, awaitsMaterial, loadAnalyzeInput, waitsForPage } from "../editorial/analyze.ts";
+import { prefilterBatchSize, warmPrefilterBatch } from "../editorial/prefilter.ts";
 import { ANALYSIS_PURPOSES } from "../editorial/models.ts";
 import { isHistorical } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
@@ -16,7 +17,7 @@ import { BudgetExceededError, failedReceiptId, failureKind } from "../providers/
 import { editorialPolicy } from "../modules.ts";
 import { readsWhole, sourceFetchesBody } from "../sources/uses.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
-import { articlePriority, enqueue, QUEUES, work } from "./queue.ts";
+import { articlePriority, enqueue, ensureQueue, QUEUES, work } from "./queue.ts";
 
 /** Minutes to wait after the n-th failed attempt; one more failure after the last ends in "failed". */
 const RETRY_MINUTES = [5, 10, 20, 40, 60, 120, 240, 360];
@@ -80,6 +81,9 @@ export async function queueProcessing(articleId: string, opts: { step?: Step; at
     return enqueue(QUEUES.groupSignal, { articleId, signalOnly: true }, { singletonKey: articleId, priority: articlePriority(r) }, opts.db);
   }
   const tagged = !!attemptTag;
+  if (!tagged && modelCallsEnabled() && prefilterBatchSize() > 1) {
+    return enqueue(QUEUES.prefilter, { articleId }, { singletonKey: articleId, priority: articlePriority(r) }, opts.db);
+  }
   return enqueue(QUEUES.analyze, tagged ? { articleId, attemptTag } : { articleId },
     { singletonKey: tagged ? `manual:analyze:${articleId}:${attemptTag}` : articleId, priority: articlePriority({ historical: r.historical }) }, opts.db);
 }
@@ -194,6 +198,23 @@ async function afterFailure(articleId: string, revision: number, error: unknown)
 
 export async function registerContentJobs(boss: PgBoss) {
   await work(boss, QUEUES.analyze, { localConcurrency: config.analysisConcurrency, pollingIntervalSeconds: 2 }, ({ articleId, attemptTag }) => processArticle(articleId, { attemptTag }));
+  await ensureQueue(QUEUES.prefilter);
+  // Drain existing jobs even when an operator turns batching off between deployments.
+  await boss.work<{ articleId: string }>(QUEUES.prefilter, { batchSize: prefilterBatchSize(), pollingIntervalSeconds: 2, perJobResults: true }, async jobs => {
+    const inputs = await Promise.all(jobs.map(job => loadAnalyzeInput(job.data.articleId)));
+    const candidates = inputs.flatMap(input => input && !waitsForPage(input) && !awaitsMaterial(input) ? [input] : []);
+    const failures = modelCallsEnabled() ? await warmPrefilterBatch(candidates) : new Map<string, unknown>();
+    return Promise.all(jobs.map(async job => {
+      const { articleId } = job.data;
+      const row = await processingInput(articleId);
+      const error = failures.get(articleId);
+      const input = inputs.find(value => value?.id === articleId);
+      const output = !row ? { state: "missing" } : error && row.revision === input?.revision
+        ? await afterFailure(articleId, row.revision, error)
+        : { state: "enqueued", jobId: await enqueue(QUEUES.analyze, { articleId }, { singletonKey: articleId, priority: articlePriority(row) }) };
+      return { id: job.id, status: "completed" as const, output };
+    }));
+  });
 }
 
 /**

@@ -137,7 +137,8 @@ export interface TimelineResponse {
   cards: TimelineCard[];
   nextCursor: string | null;
   hot: HotStripEntry[] | null;
-  dayCounts: Record<string, number>;
+  /** Complete UTC-day buckets near this page, with one timestamp per timeline card. */
+  dayCountAnchors: Record<string, number[]>;
 }
 
 export interface PoolResponse {
@@ -148,7 +149,8 @@ export interface PoolResponse {
   page: number;
   pageCount: number;
   total: number;
-  todayCount: number;
+  /** Timeline instants that can belong to today in a reader’s time zone. */
+  todayCountAnchors: number[];
   freshness: string;
 }
 
@@ -168,6 +170,8 @@ export interface SiteItemDetail extends ItemSummary {
   /** Selected, but its fact's seat is held by this report: marked 同事件, without a reason of its own. */
   sameEvent?: { id: string; title: string } | null;
   readingMode: "full" | "summary-only";
+  /** Editorial prose is still waiting for usable English copy. */
+  englishCopyPending?: boolean;
   author: string | null;
   /** Whitelisted HTML of the language shown; the other one is null. */
   body: { zh: string | null; original: string | null; zhKind: "translation" | "original" | null; complete: boolean } | null;

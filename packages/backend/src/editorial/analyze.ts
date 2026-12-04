@@ -19,6 +19,7 @@ import { ITEM_COPY } from "@aihot/site";
 import { sql } from "../db.ts";
 import { editorialPolicy } from "../modules.ts";
 import { chatJson, MODELS, type ContentPart } from "../providers/llm.ts";
+import { MANAGED_MODELS, managedCredentials } from "../providers/model-config.ts";
 import { completeReceipt, failedReceiptId, failureKind, providerContentRefused } from "../providers/receipts.ts";
 import { collapseWhitespace } from "../lib/text.ts";
 import { modelFor, modelRoute, modelSupportsVision } from "./models.ts";
@@ -28,18 +29,19 @@ import { syncArticleEventCopyTx } from "../events/copy.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
   buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
-  needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
+  needsShortTweetTranslation, parseTranslateOutput, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
   type IdentityGuard,
 } from "./writing.ts";
 import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { wordingProblems } from "./wording.ts";
+import { PREFILTER_VERSION, prefilterArticle } from "./prefilter.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
 
 export const PROMPT_VERSIONS = {
-  prefilter: promptVersion("prefilter"),
+  prefilter: PREFILTER_VERSION,
   score: promptVersion("selection-score"),
   understand: promptVersion("understand"),
   summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "identity-context"),
@@ -110,11 +112,6 @@ export function buildScoreInput(a: AnalyzeInputArticle): string {
 }
 
 // Step outputs
-
-const PrefilterSchema = z.object({
-  label: z.preprocess((v) => String(v ?? "").trim().toUpperCase(), z.enum(["PASS", "BLOCK", "UNKNOWN"])),
-  reason: z.string().max(200).catch(""),
-});
 
 const FactSchema = z
   .object({
@@ -250,26 +247,6 @@ const checkAnalysisRunning = () => shutdownSignal.signal.throwIfAborted();
 const subjectOf = (a: AnalyzeInputArticle) => `article:${a.id}@${a.revision}`;
 const tagged = (attemptTag: string | undefined, step: string) => [attemptTag, step].filter(Boolean).join(":") || undefined;
 
-async function runPrefilter(a: AnalyzeInputArticle, opts: StepOpts): Promise<NonNullable<AnalysisRun["prefilter"]>> {
-  const model = await modelFor("prefilter");
-  checkAnalysisRunning();
-  const res = await chatJson({
-    model,
-    purpose: "prefilter_article",
-    subject: subjectOf(a),
-    promptVersion: PROMPT_VERSIONS.prefilter,
-    system: PREFILTER_SYSTEM,
-    user: prefilterUser(a),
-    schema: PrefilterSchema,
-    temperature: 0,
-    maxTokens: 512,
-    attemptTag: opts.attemptTag,
-  });
-  // A BLOCK without text to back it (an original post that is only media or a link) counts as UNKNOWN (which goes on).
-  const label = res.data.label === "BLOCK" && missingEvidence(a) ? "UNKNOWN" : res.data.label;
-  return { label, reason: res.data.reason, model: res.model, receiptId: res.receiptId, reused: res.reused };
-}
-
 /** The production prefilter step, exposed separately so SelectBench can preserve partial receipt evidence. */
 export async function runSelectionPrefilter(
   a: AnalyzeInputArticle,
@@ -277,7 +254,7 @@ export async function runSelectionPrefilter(
   onReceipt?: ReceiptObserver,
 ): Promise<NonNullable<AnalysisRun["prefilter"]>> {
   try {
-    const result = await runPrefilter(a, opts);
+    const result = await prefilterArticle(a, opts.attemptTag);
     onReceipt?.(result.receiptId);
     return result;
   } catch (error) {
@@ -305,7 +282,7 @@ async function runScores(
     try {
       const res = await chatJson({
         model, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
-        schema: ScoreSchema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
+        schema: ScoreSchema, priority: !!opts.attemptTag, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
         // Each call is its own paid request; an explicit re-evaluation gets new ones.
         attemptTag: tagged(opts.attemptTag, `score-${i + 1}`),
       });
@@ -346,6 +323,7 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
     user: buildMaterial(a),
     schema: StructureSchema,
     groqSchema: GroqStructureSchema,
+    priority: !!opts.attemptTag,
     temperature: 0.2,
     maxTokens: 1200,
     attemptTag: tagged(opts.attemptTag, "structure"),
@@ -362,11 +340,12 @@ export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {})
     return chatJson({
       model, purpose: "understand_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.understand, system: UNDERSTAND_SYSTEM,
       user: image ? [{ type: "text", text }, image] : text, schema: UnderstandSchema, temperature: 0.2, maxTokens: 16_384,
-      timeoutMs: 180_000, attemptTag: tagged(opts.attemptTag, "understand"),
+      timeoutMs: 180_000, priority: !!opts.attemptTag, attemptTag: tagged(opts.attemptTag, "understand"),
     });
   };
   // Image input is opt-in: an unspecified capability must not become a paid provider probe.
-  const image = modelSupportsVision(model) ? await firstImagePart(a) : null;
+  const managed = MANAGED_MODELS[model];
+  const image = modelSupportsVision(model) && (!managed || managedCredentials(managed).apiKey) ? await firstImagePart(a) : null;
   let res: Awaited<ReturnType<typeof call>>;
   try {
     res = await call(image);
@@ -415,7 +394,7 @@ async function mendWording(a: AnalyzeInputArticle, w: NonNullable<AnalysisRun["w
         `中文稿：\n${JSON.stringify({ titleZh: w.titleZh, summaryZh: w.summaryZh, reasonZh: w.reasonZh })}`,
         `问题：\n${problems.map((p) => `- ${p}`).join("\n")}`,
       ].join("\n\n"),
-      schema: MendSchema, temperature: 0.1, maxTokens: 2048, attemptTag: tagged(opts.attemptTag, "wording"),
+      schema: MendSchema, priority: !!opts.attemptTag, temperature: 0.1, maxTokens: 2048, attemptTag: tagged(opts.attemptTag, "wording"),
     });
   } catch (error) {
     // An answer that is not the copy asked for, or a refusal the same request would meet again (each provider words
@@ -456,6 +435,7 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
     system: "",
     user: short ? buildShortTweetPrompt(t) : isX ? buildLongTweetPrompt(t) : buildArticlePrompt(t),
     schema: SummarizeSchema,
+    priority: !!opts.attemptTag,
     json: false,
     parse: parseTranslateOutput,
     temperature: 0.2,

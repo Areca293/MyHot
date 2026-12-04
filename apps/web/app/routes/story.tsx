@@ -11,7 +11,7 @@ import { MentionText } from "../components/ui/MentionText";
 import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
 import { breadcrumbLd, pageMeta, storyArticleLd, storyLd, titled, titleCacheSeconds } from "../lib/seo";
-import { byBeijingDay, formatCount, monthDay, useLocalClock } from "../lib/format";
+import { byDay, formatCount, readerDayLabel, useLocalClock, useReaderToday } from "../lib/format";
 import { useCurrentSection, useHeightTween, useSwapped } from "../lib/motion";
 import { HeatChart } from "../features/story/HeatChart";
 import { sessionCache } from "../lib/session-cache";
@@ -106,7 +106,6 @@ function RailCard({ title, right, children, className = "" }: { title: ReactNode
 /** One report on the story timeline: time, source and marks, title, a summary that opens on demand. */
 function TimelineRow({ r }: { r: StoryReportView }) {
   const clock = useLocalClock();
-  const locale = useLocale();
   const t = useT();
   const [open, setOpen] = useState(false);
   const [clamped, setClamped] = useState(false);
@@ -120,7 +119,7 @@ function TimelineRow({ r }: { r: StoryReportView }) {
   return (
     <li className="grid gap-x-3 border-b border-line-soft py-4 last:border-b-0 lg:grid-cols-[48px_minmax(0,1fr)]">
       <time dateTime={r.publishedAt} className="mono text-ui-caption leading-[20px] text-ink-4">
-        {clock.editionTime(r.publishedAt, locale)}
+        {clock.time(r.publishedAt)}
       </time>
       <div className="min-w-0">
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-ui-caption leading-[20px] text-ink-4 lg:mt-0">
@@ -159,6 +158,7 @@ const viewCache = sessionCache<{ savedAt: number; filter: Filter; order: Order }
 
 export default function StoryPage() {
   const clock = useLocalClock();
+  const today = useReaderToday();
   const t = useT();
   const locale = useLocale();
   const { story } = useLoaderData<typeof loader>();
@@ -199,8 +199,8 @@ export default function StoryPage() {
   const days = useMemo(() => {
     const list = story.timeline.filter((r) => (shown === "official" ? r.source.firstParty : shown === "selected" ? r.selected : true));
     const sorted = [...list].sort((a, b) => (order === "desc" ? Date.parse(b.publishedAt) - Date.parse(a.publishedAt) : Date.parse(a.publishedAt) - Date.parse(b.publishedAt)));
-    return byBeijingDay(sorted, (r) => r.publishedAt);
-  }, [story.timeline, shown, order]);
+    return byDay(sorted, (r) => r.publishedAt, clock.date);
+  }, [story.timeline, shown, order, clock]);
   const developments = useMemo(() => [...story.developments].sort((a, b) =>
     order === "desc" ? Date.parse(b.firstReportAt) - Date.parse(a.firstReportAt) : Date.parse(a.firstReportAt) - Date.parse(b.firstReportAt)
   ), [story.developments, order]);
@@ -387,7 +387,7 @@ export default function StoryPage() {
             ) : (
               days.map(({ day, entries: rows }) => (
                 <div key={day}>
-                  <div className="pb-0.5 pt-5 text-ui-body-sm font-semibold text-ink">{monthDay(day, undefined, locale)}</div>
+                  <div className="pb-0.5 pt-5 text-ui-body-sm font-semibold text-ink">{readerDayLabel(day, today, locale)}</div>
                   <ol>
                     {rows.map((r) => (
                       <TimelineRow key={r.id} r={r} />

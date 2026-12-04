@@ -5,6 +5,7 @@
 // windows: once a batch is stored there, its receipt keeps the answer without them, the bulk of a receipt.
 // Recall asks only for texts the table lacks, so a stored batch comes up again only through a concurrent
 // call or texts replaced or aged out and needed again (fillBatch).
+import { managedFreeOnly } from "./model-config.ts";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
@@ -21,7 +22,7 @@ const VECTOR = EMBEDDING_DIMS > 0 ? z.array(z.number()).length(EMBEDDING_DIMS) :
 
 /** Embeddings are paid model calls: MODEL_CALLS_ENABLED=false switches them off like every other call. */
 export function embeddingsAvailable(): boolean {
-  return modelCallsEnabled() && !!(credential("models", "EMBEDDING_API_KEY") ?? credential("models", "DASHSCOPE_API_KEY"));
+  return modelCallsEnabled() && !managedFreeOnly() && !!(credential("models", "EMBEDDING_API_KEY") ?? credential("models", "DASHSCOPE_API_KEY"));
 }
 
 /** Null vectors: the receipt of a batch already stored, which keeps none (see the top of this file). */

@@ -192,6 +192,8 @@ export interface ReceiptRequest {
   attemptTag?: string;
   /** A backup request continues this logical request without resending its unknown primary (marked on the primary). */
   fallbackFor?: string;
+  /** Conservative quota reservation committed before the HTTP request is sent. */
+  estimatedUsage?: { estimated_prompt_tokens: number; estimated_completion_tokens: number };
 }
 
 export interface ReceiptResult {
@@ -289,7 +291,12 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
  * Runs a paid request at most once per logical key and returns its raw response.
  * A caller persisting business results completes the receipt in the same transaction.
  */
-export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallOutcome>, beforeRequest?: (tx: Db) => Promise<void>): Promise<ReceiptResult> {
+export async function paidRequest(
+  req: ReceiptRequest,
+  call: () => Promise<CallOutcome>,
+  beforeRequest?: (tx: Db) => Promise<void>,
+  afterClaim?: (tx: Db, receiptId: number) => Promise<void>,
+): Promise<ReceiptResult> {
   const logicalKey = logicalKeyFor(req);
 
   const claimed = await sql.begin(async (tx) => {
@@ -317,6 +324,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
       const [r] = await tx<{ attempts: number }[]>`
         UPDATE receipts SET status = 'pending', attempts = attempts + 1, error = NULL, updated_at = now() WHERE id = ${existing.id} RETURNING attempts`;
       const attemptId = await startAttempt(tx, existing.id, r!.attempts, req);
+      await afterClaim?.(tx, existing.id);
       return { kind: "call" as const, id: existing.id, attemptId };
     }
     await checkBudget(tx, req.service, req.model);
@@ -331,6 +339,7 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
                WHERE logical_key = ${req.fallbackFor}`;
     }
     const attemptId = await startAttempt(tx, row!.id, 1, req);
+    await afterClaim?.(tx, row!.id);
     return { kind: "call" as const, id: row!.id, attemptId };
   });
 
@@ -378,7 +387,9 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
       WHERE id = ${receiptId}`;
     await tx`
       UPDATE receipt_attempts SET
-        status = 'received', request_id = ${outcome.requestId ?? null}, usage = ${outcome.usage ? tx.json(outcome.usage as never) : null},
+        status = 'received', request_id = ${outcome.requestId ?? null},
+        usage = CASE WHEN usage IS NULL THEN ${outcome.usage ? tx.json(outcome.usage as never) : null}::jsonb
+          ELSE usage || coalesce(${outcome.usage ? tx.json(outcome.usage as never) : null}::jsonb, '{}'::jsonb) END,
         cost = ${outcome.cost?.amount ?? null}, currency = ${outcome.cost?.currency ?? null}, cost_basis = ${outcome.cost?.basis ?? null},
         latency_ms = ${Math.round(performance.now() - started)}, finished_at = now()
       WHERE id = ${attemptId}`;
@@ -390,7 +401,8 @@ export async function paidRequest(req: ReceiptRequest, call: () => Promise<CallO
 
 async function startAttempt(tx: Db, receiptId: number, attempt: number, req: ReceiptRequest): Promise<number> {
   const [row] = await tx<{ id: number }[]>`
-    INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status) VALUES (${receiptId}, ${attempt}, ${req.service}, ${req.model ?? null}, 'pending')
+    INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, usage, started_at)
+    VALUES (${receiptId}, ${attempt}, ${req.service}, ${req.model ?? null}, 'pending', ${req.estimatedUsage ? tx.json(req.estimatedUsage) : null}, clock_timestamp())
     RETURNING id`;
   return row!.id;
 }

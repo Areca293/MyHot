@@ -10,7 +10,7 @@ let web: WebServer;
 const upstreamPaths: string[] = [];
 const api = fakeApi((url, _res, req) => {
   upstreamPaths.push(req.url ?? "");
-  if (/^\/api\/site(?:\/en)?\/timeline$/.test(url.pathname)) return { cards: [], nextCursor: null, dayCounts: {}, hot: [], filters: { category: null, channel: null, tag: null } };
+  if (/^\/api\/site(?:\/en)?\/timeline$/.test(url.pathname)) return { cards: [], nextCursor: null, dayCountAnchors: {}, hot: [], filters: { category: null, channel: null, tag: null } };
 });
 
 before(async () => { web = await startWebServer(api); });

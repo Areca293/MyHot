@@ -4,7 +4,7 @@ import { localizePath } from "@aihot/contracts/reader-pages";
 // paragraphs, source names) replaced by its English. The worker (editorial/english.ts) translates the Chinese
 // readers see and stores it under that whole text (english_copy), so a page read never calls a model, and
 // English never outlives the Chinese it says: an edited text is a new key. Until the worker has a text, the
-// object it belongs to shows its Chinese — all of its texts, never a card half in each language.
+// object it belongs to retains its original copy in the general overlay. The reader edition omits pending prose.
 // Each answer's overlay runs twice: once to gather the texts it shows, once to put their English in. The worker
 // gathers through the same overlays, so what it translates is what the pages show.
 import type {
@@ -65,10 +65,14 @@ class Gather implements Copy {
   readonly articles = new Set<string>();
   readonly stories = new Set<string>();
   readonly reader: boolean;
-  constructor(reader = false) { this.reader = reader; }
-  original(id: string): EnglishOriginal {
+  private readonly originals?: ReadonlyMap<string, EnglishOriginal>;
+  constructor(reader = false, originals?: ReadonlyMap<string, EnglishOriginal>) {
+    this.reader = reader;
+    this.originals = originals;
+  }
+  original(id: string): EnglishOriginal | null {
     this.articles.add(id);
-    return { title: null };
+    return this.originals ? this.originals.get(id) ?? null : { title: null };
   }
   story(publicId: string): EnglishStoryEvidence {
     this.stories.add(publicId);
@@ -300,6 +304,7 @@ export const itemDetail: Overlay<SiteItemDetail | null> = async (d, c) => {
   return {
     ...d, ...rendered,
     ...(c.reader ? {
+      englishCopyPending: (needsEnglish(d.summary) && !rendered.summary) || (needsEnglish(d.reason) && !rendered.reason),
       originalTitle: englishText(d.originalTitle) === rendered.title ? null : englishText(d.originalTitle),
       author: englishText(d.author),
     } : {}),
@@ -446,14 +451,23 @@ function issueTitle(r: ReportDetail, c: Copy): string {
  * which, once a report it named is withdrawn, is composed by rule (reports.ts COMPOSED_OVERVIEW) and said here in
  * English from the titles it names.
  */
-function front(r: ReportDetail, c: Copy): Pick<ReportDetail, "lead" | "overview"> {
+function front(r: ReportDetail, c: Copy, includeOverview = true): Pick<ReportDetail, "lead" | "overview"> {
   if (r.kind === "daily") {
+    if (c.reader) return {
+      lead: r.lead && {
+        title: c.one("headline", r.lead.title, r.leadItemId),
+        leadParagraph: c.one("text", r.lead.leadParagraph, r.leadItemId),
+      },
+      overview: includeOverview ? c.one("text", r.overview) : null,
+    };
     const [title, leadParagraph] = c.all([["headline", r.lead?.title], ["text", r.lead?.leadParagraph]], r.leadItemId);
     return { lead: r.lead && { title: title!, leadParagraph: leadParagraph! }, overview: c.one("text", r.overview) };
   }
   const composed = (r as ReportDetail & { [COMPOSED_OVERVIEW]?: ComposedOverview })[COMPOSED_OVERVIEW];
   if (!composed) {
-    const [title, overview] = c.all([["headline", r.lead?.title], ["text", r.overview]], r.leadItemId);
+    const [title, overview] = c.reader
+      ? [c.one("headline", r.lead?.title, r.leadItemId), c.one("text", r.overview)]
+      : c.all([["headline", r.lead?.title], ["text", r.overview]], r.leadItemId);
     return { lead: r.lead && { title: title!, leadParagraph: overview ?? "" }, overview };
   }
   const [title, ...titles] = c.all([["headline", r.lead?.title, r.leadItemId], ...composed.named.map((n) => ["headline", n.title, n.itemId] as const)]);
@@ -526,29 +540,48 @@ function readerCitation(x: ReportCitation, c: Copy): ReportCitation[] {
   }];
 }
 
+function citationEligible(x: ReportCitation, c: Copy): boolean {
+  return !!(x.available && x.itemId && c.original(x.itemId));
+}
+
+/** In the bounded worker pass, gather only the issue copy the English reader overlay can actually show. */
+export async function wantedInReaderReport(r: ReportDetail): Promise<Map<string, Wanted>> {
+  const ids = new Set<string>();
+  const cite = (x: ReportCitation) => {
+    if (x.itemId && x.available) ids.add(x.itemId);
+    x.related?.forEach(cite);
+  };
+  if (r.leadItemId) ids.add(r.leadItemId);
+  [...r.highlights, ...r.flashes, ...r.sections.flatMap((s) => s.items)].forEach(cite);
+  const c = new Gather(true, await englishOriginals(ids));
+  readerReport(r, c);
+  return c.wanted;
+}
+
 function readerReport(r: ReportDetail, c: Copy): ReportDetail {
   const all = [...r.highlights, ...r.flashes, ...r.sections.flatMap((s) => s.items)];
-  const eligible = all.map((x) => x.available && x.itemId && c.original(x.itemId));
+  const eligible = all.filter((x) => citationEligible(x, c));
   const leadItemId = r.leadItemId && c.original(r.leadItemId) ? r.leadItemId : null;
-  const whole = all.length > 0 && eligible.every(Boolean) && (!r.leadItemId || !!leadItemId);
+  const whole = all.length === eligible.length && (!r.leadItemId || !!leadItemId);
   const composed = (r as ReportDetail & { [COMPOSED_OVERVIEW]?: ComposedOverview })[COMPOSED_OVERVIEW];
   const canCompose = composed && composed.named.length > 0
     && composed.named.every((item) => item.itemId && c.original(item.itemId))
-    && eligible.filter(Boolean).length >= composed.count;
-  const top = whole || canCompose ? front(r, c) : null;
+    && eligible.length >= composed.count;
+  const top = whole || canCompose || (r.kind === "daily" && leadItemId) ? front(r, c, !!(whole || canCompose)) : null;
   const name = r.kind === "daily" ? withSubject(REPORT_NAMES_EN.daily) : `${SITE.name} ${REPORT_NAMES_EN[r.kind]}`;
   const title = (whole && englishText(issueTitle(r, c))) || `${name} · ${r.key}`;
+  const leadParagraph = englishText(top?.lead?.leadParagraph);
   const leadTitle = englishText(top?.lead?.title);
-  const overview = englishText(top?.overview);
+  const overview = whole || canCompose ? englishText(top?.overview) : null;
   const sections = r.sections.map((s) => ({
     ...s,
     label: englishText(r.kind === "daily" ? sectionLabelIn(s.label, "en", s.key) : c.one("headline", s.label)) ?? "Stories",
-    summary: whole ? englishText(c.one("text", s.summary)) : null,
+    summary: s.items.length > 0 && s.items.every((x) => citationEligible(x, c)) ? englishText(c.one("text", s.summary)) : null,
     items: s.items.flatMap((x) => readerCitation(x, c)),
   })).filter((s) => s.items.length > 0);
   return {
     ...r, title, overview, leadItemId,
-    lead: leadTitle ? { title: leadTitle, leadParagraph: englishText(top?.lead?.leadParagraph) ?? "" } : null,
+    lead: leadTitle || leadParagraph ? { title: leadTitle ?? (leadItemId ? englishText(c.original(leadItemId)?.title) : null) ?? title, leadParagraph: leadParagraph ?? "" } : null,
     sections,
     highlights: r.highlights.flatMap((x) => readerCitation(x, c)),
     flashes: r.flashes.flatMap((x) => readerCitation(x, c)),

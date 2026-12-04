@@ -181,7 +181,7 @@ export default function AllPage() {
             </EmptyState>
           </div>
         ) : (
-          <DayList items={data.items} todayCount={f.q ? null : data.todayCount} tagTopics={data.tagTopics} />
+          <DayList items={data.items} todayCountAnchors={f.q ? undefined : data.todayCountAnchors} tagTopics={data.tagTopics} />
         )}
       </div>
       <Pagination page={data.page} pageCount={data.pageCount} href={(p) => pageHref(params, p)} />

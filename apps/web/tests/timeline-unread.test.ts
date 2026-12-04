@@ -25,28 +25,54 @@ let origin: string;
 let chrome: Browser;
 let failNextPage = false;
 
+const datedCards = {
+  year: [
+    card("midnight-top", "Midnight top", "2027-01-01T00:01:00Z"),
+    card("midnight-late", "Midnight late", "2026-12-31T20:59:00Z"),
+    card("midnight-early", "Midnight early", "2026-12-31T15:42:00Z"),
+    card("midnight-older", "Midnight older", "2026-12-30T20:59:00Z"),
+    card("midnight-oldest", "Midnight oldest", "2026-12-29T15:42:00Z"),
+  ],
+  dst: [
+    card("spring-after", "Spring after", "2026-03-29T01:01:00Z"),
+    card("spring-before", "Spring before", "2026-03-29T00:59:00Z"),
+    card("autumn-after", "Autumn after", "2025-10-26T01:30:00Z"),
+    card("autumn-before", "Autumn before", "2025-10-26T00:30:00Z"),
+  ],
+};
+
 const api = fakeApi((url, res) => {
-  const p = url.pathname;
+  const p = url.pathname.replace("/api/site/en/", "/api/site/");
   if (p === "/api/site/topics") return { groups: [], topics: [] };
   if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
   if (p === "/api/site/timeline") {
     const tag = url.searchParams.get("tag");
     const cursor = url.searchParams.get("cursor");
+    if (tag === "year" || tag === "dst") {
+      const fixture = datedCards[tag];
+      const dayCountAnchors: Record<string, number[]> = {};
+      for (const { anchorAt } of fixture) (dayCountAnchors[anchorAt.slice(0, 10)] ??= []).push(Date.parse(anchorAt));
+      return {
+        filters: { channel: "all", category: null, tag },
+        cards: cursor ? fixture.slice(2) : fixture.slice(0, 2),
+        nextCursor: cursor ? null : "dated-2", hot: null, dayCountAnchors,
+      };
+    }
     if (tag === "boundary") {
       const n = cursor ? Number(cursor) : 1;
-      return { filters: { channel: "all", category: null, tag }, cards: [card(`boundary-${n}`, `批次 ${n}`)], nextCursor: n < 5 ? String(n + 1) : null, hot: null, dayCounts: { "2026-10-04": 5 } };
+      return { filters: { channel: "all", category: null, tag }, cards: [card(`boundary-${n}`, `批次 ${n}`)], nextCursor: n < 5 ? String(n + 1) : null, hot: null, dayCountAnchors: { "2026-10-04": Array(5).fill(Date.parse(at)) } };
     }
     if (tag === "group") {
-      return { filters: { channel: "all", category: null, tag: "group" }, cards: [groupCard, readGroupCard], nextCursor: null, hot: null, dayCounts: { "2026-10-04": 2 } };
+      return { filters: { channel: "all", category: null, tag: "group" }, cards: [groupCard, readGroupCard], nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": Array(2).fill(Date.parse(at)) } };
     }
     if (tag === "read") {
-      return { filters: { channel: "all", category: null, tag: "read" }, cards: [card("c1", "第一页文章甲")], nextCursor: null, hot: null, dayCounts: { "2026-10-04": 1 } };
+      return { filters: { channel: "all", category: null, tag: "read" }, cards: [card("c1", "第一页文章甲")], nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": Array(1).fill(Date.parse(at)) } };
     }
     if (cursor === "p2") {
       if (failNextPage) { res.statusCode = 503; return { code: "unavailable" }; }
-      return { filters: { channel: "all", category: null, tag: null }, cards: [card("c3", "第二页文章甲", earlier), card("c4", "第二页文章乙", earlier)], nextCursor: null, hot: null, dayCounts: { "2026-10-03": 2 } };
+      return { filters: { channel: "all", category: null, tag: null }, cards: [card("c3", "第二页文章甲", earlier), card("c4", "第二页文章乙", earlier)], nextCursor: null, hot: null, dayCountAnchors: { "2026-10-03": Array(2).fill(Date.parse(earlier)) } };
     }
-    return { filters: { channel: "all", category: null, tag: null }, cards: [card("c1", "第一页文章甲"), card("c2", "第一页文章乙")], nextCursor: "p2", hot: null, dayCounts: { "2026-10-04": 2 } };
+    return { filters: { channel: "all", category: null, tag: null }, cards: [card("c1", "第一页文章甲"), card("c2", "第一页文章乙")], nextCursor: "p2", hot: null, dayCountAnchors: { "2026-10-04": Array(2).fill(Date.parse(at)) } };
   }
   if (p === "/api/site/groups/f1/reports") {
     const report = (id: string, title: string) => ({ id, title, source: { name: "Fixture" }, timelineAt: at, originalUrl: `https://example.org/${id}` });
@@ -210,3 +236,60 @@ test("all-read pages stop at the automatic bound and can continue manually witho
     assert.equal(await page.evaluate(() => localStorage.getItem("aihot-read-items")), raw);
   } finally { await context.close(); }
 });
+
+
+for (const zone of ["Europe/Dublin", "Asia/Shanghai"]) {
+  const dublin = zone === "Europe/Dublin";
+  test(`timeline calendar and times survive pagination, reload and navigation in ${zone}`, async (t) => {
+    const context = await chrome.newContext({ timezoneId: zone, viewport: { width: 1400, height: 900 } });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.clock.setFixedTime(new Date("2027-01-01T00:05:00Z"));
+    await page.goto(`${origin}${dublin ? "/en" : CHINESE_HOME}?tag=year`);
+    const labels = dublin ? [
+      ["2027-01-01", "Today", "Friday · 1 item", ["00:01"]],
+      ["2026-12-31", "Yesterday", "Thursday · 2 items", ["20:59", "15:42"]],
+      ["2026-12-30", "Dec 30, 2026", "Wednesday · 1 item", ["20:59"]],
+      ["2026-12-29", "Dec 29, 2026", "Tuesday · 1 item", ["15:42"]],
+    ] as const : [
+      ["2027-01-01", "今天", "星期五 · 2 条", ["08:01", "04:59"]],
+      ["2026-12-31", "昨天", "星期四 · 2 条", ["23:42", "04:59"]],
+      ["2026-12-29", "2026年12月29日", "星期二 · 1 条", ["23:42"]],
+    ] as const;
+    const check = async () => {
+      await expect(page.getByRole("link", { name: "Midnight oldest" })).toBeVisible();
+      for (const [day, label, count, times] of labels) {
+        const section = page.getByRole("region", { name: day, exact: true });
+        await expect(section).toHaveCount(1);
+        await expect(section.getByRole("button", { name: label, exact: true })).toBeVisible();
+        await expect(section.getByText(count, { exact: true }).filter({ visible: true })).toBeVisible();
+        await expect(section.locator("time:visible")).toHaveText([...times]);
+      }
+    };
+    await check();
+    await page.reload();
+    await check();
+    await page.getByRole("link", { name: "Midnight top" }).click();
+    await expect(page.getByRole("heading", { name: "文章 midnight-top" })).toBeVisible();
+    await page.goBack();
+    await check();
+    assert.deepEqual(errors, []);
+  });
+
+  test(`timeline uses the offset at each article across DST transitions in ${zone}`, async (t) => {
+    const context = await chrome.newContext({ timezoneId: zone, viewport: { width: 1400, height: 900 } });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    await page.clock.setFixedTime(new Date("2026-03-30T02:05:00Z"));
+    await page.goto(`${origin}${dublin ? "/en" : CHINESE_HOME}?tag=dst`);
+    const spring = page.getByRole("region", { name: "2026-03-29", exact: true });
+    const autumn = page.getByRole("region", { name: "2025-10-26", exact: true });
+    await expect(spring.getByRole("button", { name: dublin ? "Yesterday" : "昨天", exact: true })).toBeVisible();
+    await expect(spring.locator("time:visible")).toHaveText(dublin ? ["02:01", "00:59"] : ["09:01", "08:59"]);
+    // Dublin's two 01:30 timestamps are distinct instants and both rows stay in chronological order.
+    await expect(autumn.locator("time:visible")).toHaveText(dublin ? ["01:30", "01:30"] : ["09:30", "08:30"]);
+    await expect(autumn.getByRole("link")).toHaveText(["Autumn after", "Autumn before"]);
+  });
+}

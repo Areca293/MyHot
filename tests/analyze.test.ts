@@ -575,3 +575,73 @@ test("a failed analysis commit rolls back its judgement and receipt completion; 
   assert.deepEqual({ ...(await sql`SELECT selected, selection_candidate FROM publications WHERE article_id=${articleId}`)[0] },
     { selected: false, selection_candidate: true }, "saved analysis nominates a candidate while news identity is pending");
 });
+
+test("the prefilter queue batches new articles, keeps valid decisions, and retries only unmatched items", async () => {
+  const { registerContentJobs } = await import("@aihot/backend/jobs/content");
+  const { runSelectionPrefilter } = await import("@aihot/backend/editorial/analyze");
+  const valid = await article("BATCH_VALID");
+  const missing = await article("BATCH_MISSING");
+  const mismatched = await article("BATCH_MISMATCHED");
+  const repeated = await article("BATCH_REPEATED");
+  const singletonCalls: string[] = [];
+  let batchCalls = 0;
+  const service = await stub((_hit, { body }) => {
+    const wire = JSON.parse(body);
+    const user = JSON.parse(wire.messages.at(-1).content);
+    const response = (output: unknown) => ({ id: "batch-test-id",
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify(output) } }],
+      usage: { prompt_tokens: 1200, completion_tokens: 160, completion_tokens_details: { reasoning_tokens: 16 } },
+    });
+    if (!user.items) {
+      singletonCalls.push(user);
+      return response({ label: "BLOCK", reason: "单独校验" });
+    }
+    assert.equal(wire.model, "gemini-3.5-flash-lite");
+    assert.equal(wire.response_format.type, "json_schema");
+    assert.equal(wire.reasoning_effort, "minimal");
+    batchCalls += 1;
+    const items = (user.items as Array<{ id: string; anchor: string; material: string }>).flatMap(({ id, anchor, material }) => {
+      if (material.includes("BATCH_MISSING")) return [];
+      const row = { id, anchor, label: "BLOCK", reason: "批次校验", evidence: "a lab released a model" };
+      if (material.includes("BATCH_MISMATCHED")) return [{ ...row, anchor: "different-item" }];
+      if (material.includes("BATCH_REPEATED")) return [row, row];
+      return [row, { ...row, id: "unrequested" }];
+    });
+    return response({ items });
+  });
+  const env = {
+    PREFILTER_MODEL: "gemini-flash-lite", AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false",
+    GEMINI_BASE_URL: service.url, GEMINI_API_KEY: "local-key", AI_BATCH_SIZE: "10",
+  };
+  const old = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  try {
+    const ids = [valid, missing, mismatched, repeated];
+    for (const id of ids) await queueProcessing(id);
+    await registerContentJobs(await getBoss());
+    await pollFor(async () => (await sql`SELECT count(DISTINCT article_id)::int AS n FROM analyses WHERE article_id = ANY(${ids}) AND relevance = 'block'`)[0]!.n === 4,
+      "all articles to reach analysis through the staging queue", 15_000);
+    assert.equal(batchCalls, 1);
+    assert.equal(singletonCalls.length, 3);
+    assert.ok(singletonCalls.every(content => !content.includes("BATCH_VALID")));
+    const [cached] = await sql`SELECT cache_key, receipt_id, label FROM prefilter_cache WHERE label IS NOT NULL`;
+    assert.equal(cached!.label, "BLOCK");
+    const [batchReceipt] = await sql`SELECT status, request, request_id FROM receipts WHERE id = ${cached!.receipt_id}`;
+    assert.equal(batchReceipt!.status, "completed");
+    assert.equal(batchReceipt!.request.batchSize, 4);
+    assert.equal(batchReceipt!.request_id, "batch-test-id");
+
+    // A restart between recording the raw answer and materializing the per-article cache can use the receipt.
+    await sql`UPDATE prefilter_cache SET label = NULL, reason = NULL WHERE cache_key = ${cached!.cache_key}`;
+    const recovered = await runSelectionPrefilter((await loadAnalyzeInput(valid))!);
+    assert.equal(recovered.receiptId, cached!.receipt_id);
+    assert.equal(recovered.reused, true);
+    assert.equal(service.hits(), 4);
+  } finally {
+    for (const [key, value] of Object.entries(old)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await service.close();
+  }
+});

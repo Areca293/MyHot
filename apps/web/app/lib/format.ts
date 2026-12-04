@@ -1,4 +1,5 @@
-import { beijingDate, beijingWeekday, monthDay as engineMonthDay, monthDayEn, weekdayEn } from "@aihot/contracts/time";
+import { useSyncExternalStore } from "react";
+import { addDays, beijingDate, beijingWeekday, monthDay as engineMonthDay, monthDayEn, weekdayEn } from "@aihot/contracts/time";
 import { translator, zh, type Locale } from "./i18n.ts";
 import { useHydrated } from "./hydration.ts";
 
@@ -10,11 +11,11 @@ export function monthDay(date: string, now: number = Date.now(), locale: Locale 
   return locale === "en" ? monthDayEn(date, beijingDate(now)) : engineMonthDay(date, beijingDate(now));
 }
 
-/** A list cut into runs of the same Beijing day, in the list's own order. */
-export function byBeijingDay<T>(list: readonly T[], at: (entry: T) => string): Array<{ day: string; entries: T[] }> {
+/** A chronological list cut into days using the same clock as its times. */
+export function byDay<T>(list: readonly T[], at: (entry: T) => string, date: (at: string) => string): Array<{ day: string; entries: T[] }> {
   const days: Array<{ day: string; entries: T[] }> = [];
   for (const entry of list) {
-    const day = beijingDate(at(entry));
+    const day = date(at(entry));
     const last = days.at(-1);
     if (last?.day === day) last.entries.push(entry);
     else days.push({ day, entries: [entry] });
@@ -71,10 +72,7 @@ function displayClock(local: boolean) {
     relativeTime(at: string, now = Date.now(), locale: Locale = "zh") {
       return timeAgo(at, now, locale) ?? date(at);
     },
-    /** Keep the date explicit when a local time sits under a different edition day. */
-    editionTime(at: Instant, locale: Locale) {
-      return date(at) === beijingDate(at) ? time(at) : monthDayTime(at, locale);
-    },
+
   };
 }
 
@@ -84,6 +82,35 @@ const localClock = displayClock(true);
 /** Render a stable UTC value during SSR, then use the browser's system clock, including daylight saving. */
 export function useLocalClock() {
   return useHydrated() ? localClock : utcClock;
+}
+
+function watchMidnight(refresh: () => void) {
+  let timer: ReturnType<typeof setTimeout>;
+  function schedule() {
+    clearTimeout(timer);
+    refresh();
+    const now = new Date();
+    const next = new Date(now);
+    next.setHours(24, 0, 0, 0);
+    timer = setTimeout(schedule, next.getTime() - now.getTime());
+  }
+  schedule();
+  document.addEventListener("visibilitychange", schedule);
+  return () => {
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", schedule);
+  };
+}
+
+export function useReaderToday() {
+  return useSyncExternalStore(watchMidnight, () => localClock.date(Date.now()), () => null);
+}
+
+export function readerDayLabel(day: string, today: string | null, locale: Locale) {
+  const t = translator(locale);
+  if (day === today) return t("今天", "Today");
+  if (today && day === addDays(today, -1)) return t("昨天", "Yesterday");
+  return t(engineMonthDay(day, today ?? undefined), monthDayEn(day, today ?? undefined));
 }
 
 /** A count as the page's language writes it: 1240 in Chinese, 1,240 in English. */

@@ -19,7 +19,7 @@ import { copyKey, HAN, needsEnglish, originalShown, usableCopy, wantedIn, type W
 import { loadChangelog } from "../site/meta.ts";
 import { serverModules } from "../modules.ts";
 import { latestHotRanking } from "../publication/hot.ts";
-import { listReports, loadReport, type ReportKind } from "../publication/reports.ts";
+import { listReports, loadReport, reportIndexRows, type ReportKind } from "../publication/reports.ts";
 import { publicSourceName } from "../publication/rules.ts";
 import { englishOriginalCondition } from "../publication/english-original.ts";
 import { releasedCondition, storyReportCondition } from "../publication/scope.ts";
@@ -58,7 +58,8 @@ interface Text extends WantedText {
  * A text's row (`c`) asks for no request now: its English is usable, it was tried three times, or the request it went
  * in may have been billed and is not released yet.
  */
-const NOT_DUE: ReturnType<typeof sql> = sql`((c.en IS NOT NULL AND ${usableCopy}) OR c.failures >= ${MAX_FAILURES}
+const USABLE_ENGLISH: ReturnType<typeof sql> = sql`(c.en IS NOT NULL AND (c.kind = 'name' OR c.en !~ ${HAN}) AND ${usableCopy})`;
+const NOT_DUE: ReturnType<typeof sql> = sql`(${USABLE_ENGLISH} OR c.failures >= ${MAX_FAILURES}
   OR EXISTS (SELECT 1 FROM receipts r WHERE r.id = c.held_by AND r.status = 'unknown'))`;
 
 /** A text shown in Chinese that is due: never tried, or failed and due again. */
@@ -125,6 +126,13 @@ async function latestIssues(): Promise<Text[]> {
     if (latest) out.push(...fromWanted(await wantedIn(latest, english.report)));
   }
   return out;
+}
+
+type IssueRef = { kind: ReportKind; key: string };
+
+async function readerIssueTexts({ kind, key }: IssueRef): Promise<Text[]> {
+  const issue = await loadReport(kind, key);
+  return issue ? fromWanted(await english.wantedInReaderReport(issue)) : [];
 }
 
 async function topics(): Promise<Text[]> {
@@ -251,7 +259,7 @@ async function unfinished(texts: Text[]): Promise<boolean> {
   if (!keys.length) return false;
   const [row] = await sql<{ finished: number }[]>`
     SELECT count(*)::int AS finished FROM english_copy c
-    WHERE c.zh_hash = ANY(${keys}::text[]) AND ((c.en IS NOT NULL AND ${usableCopy}) OR c.failures >= ${MAX_FAILURES})`;
+    WHERE c.zh_hash = ANY(${keys}::text[]) AND (${USABLE_ENGLISH} OR c.failures >= ${MAX_FAILURES})`;
   return row!.finished < keys.length;
 }
 
@@ -259,10 +267,7 @@ async function unfinished(texts: Text[]): Promise<boolean> {
 function accepted(text: Text, answer: string | undefined): string | null {
   const en = answer?.trim();
   if (!en || en.length > text.zh.length * 8 + 200) return null;
-  if (text.kind === "name") return en;
-  const han = (en.match(new RegExp(HAN, "g")) ?? []).length;
-  const letters = (en.match(/\p{L}/gu) ?? []).length;
-  return han === 0 || han / Math.max(letters, 1) < 0.1 ? en : null;
+  return text.kind === "name" || !needsEnglish(en) ? en : null;
 }
 
 interface Totals {
@@ -303,13 +308,13 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
   let res;
   try {
     res = await chatJson({
-      model: await modelFor("translate"),
+      model: await modelFor("translateCopy"),
       purpose: "translate_copy_en",
       subject: `english:${copyKey(texts[0]!.zh).slice(0, 16)}${texts.length > 1 ? `+${texts.length - 1}` : ""}`,
       promptVersion: ENGLISH_PROMPT_VERSION,
       system: SYSTEM,
       user: JSON.stringify({ texts: input, ...(names.length ? { names: Object.fromEntries(names) } : {}) }),
-      schema: Output,
+      schema: Output, batchSize: texts.length,
       temperature: 0.2,
       maxTokens: Math.min(8000, chars * 3 + 400),
       timeoutMs: REQUEST_MS,
@@ -325,7 +330,14 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     totals.failed += texts.length;
     return;
   }
-  const answers = new Map(res.data.t.map((a) => [a.id, a.en]));
+  const answers = new Map<number, string>();
+  const repeated = new Set<number>();
+  for (const { id, en } of res.data.t) {
+    if (!Number.isInteger(id) || id < 0 || id >= texts.length) continue;
+    if (answers.has(id)) repeated.add(id);
+    answers.set(id, en);
+  }
+  for (const id of repeated) answers.delete(id);
   await sql.begin(async (tx) => {
     for (const [i, t] of texts.entries()) {
       const en = accepted(t, answers.get(i));
@@ -385,9 +397,9 @@ function batches(texts: Text[]): Text[][] {
  * One run (content.english, every five minutes on a site with an English edition): the sources of texts in order,
  * each translated before the next is read, until the time budget is spent (no request starts that could outlast it).
  * Model calls switched off, a full budget or an outage end the run; the next one carries on.
- * An operator can backfill explicit articles or restrict automatic translation to newly collected RSS articles.
+ * An operator can backfill explicit articles and issues, or restrict automatic work to recent RSS and a few issues.
  */
-export async function translateEnglish(opts: { budgetMs?: number; articleIds?: readonly string[] } = {}): Promise<Totals> {
+export async function translateEnglish(opts: { budgetMs?: number; articleIds?: readonly string[]; issues?: readonly IssueRef[] } = {}): Promise<Totals> {
   const totals: Totals = { stored: 0, failed: 0, calls: 0 };
   if (!ENGLISH) return totals;
   const started = Date.now();
@@ -416,9 +428,12 @@ export async function translateEnglish(opts: { budgetMs?: number; articleIds?: r
     () => items(reachableArticles(), 100),
   ];
   try {
-    if (opts.articleIds) {
-      if (opts.articleIds.length && left()) {
+    if (opts.articleIds || opts.issues) {
+      if (opts.articleIds?.length && left()) {
         await send(await items(sql`p.article_id = ANY(${opts.articleIds}::text[]) AND ${englishArticle()}`, opts.articleIds.length));
+      }
+      for (const issue of opts.issues ?? []) {
+        if (!left() || !(await send(await readerIssueTexts(issue)))) break;
       }
       return totals;
     }
@@ -426,6 +441,12 @@ export async function translateEnglish(opts: { budgetMs?: number; articleIds?: r
     if (rssSince) {
       const since = new Date(rssSince);
       if (!Number.isFinite(since.getTime())) throw new Error("ENGLISH_RSS_COPY_SINCE must be a valid date or timestamp");
+      // Each kind's latest issue is bounded and stays eligible even if it cites history before the RSS cutoff.
+      for (const kind of KINDS) {
+        if (!left()) return totals;
+        const [latest] = await reportIndexRows(kind, 1);
+        if (latest && !(await send(await readerIssueTexts({ kind, key: latest.key })))) return totals;
+      }
       if (left()) await send(await items(sql`s.kind = 'rss' AND p.discovered_at >= ${since} AND ${englishArticle()}`, 100));
       return totals;
     }

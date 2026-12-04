@@ -1,26 +1,28 @@
-// A page of reports grouped by Beijing day with the same rail and rows as the home timeline
+// A page of reports grouped by local day with the same rail and rows as the home timeline
 // (全部动态, topics, search results).
 import { IntentLink } from "../../components/ui/IntentLink";
 import { useMemo } from "react";
 import type { FeedItemSummary } from "@aihot/contracts/site";
 import { IconChevronRight } from "../../components/icons";
-import { beijingDate } from "@aihot/contracts/time";
-import { byBeijingDay } from "../../lib/format";
+import { byDay, useLocalClock, useReaderToday } from "../../lib/format";
 import { markRead, useReadSet } from "../../lib/local-state";
 import { DayHeader, TimelineSlot } from "./Timeline";
 import { FeedItem } from "./FeedItem";
 import { useT } from "../../lib/i18n";
 
-export function DayList({ items, todayCount = null, headerAside, tagTopics, currentTopicSlug }: {
+export function DayList({ items, todayCountAnchors, headerAside, tagTopics, currentTopicSlug }: {
   items: FeedItemSummary[];
-  todayCount?: number | null;
+  todayCountAnchors?: number[];
   headerAside?: React.ReactNode;
   tagTopics?: Record<string, string>;
   currentTopicSlug?: string;
 }) {
   const readSet = useReadSet();
-  const today = beijingDate(Date.now());
-  const days = useMemo(() => byBeijingDay(items, (it) => it.timelineAt), [items]);
+  const clock = useLocalClock();
+  const today = useReaderToday();
+  const days = useMemo(() => byDay(items, (it) => it.timelineAt, clock.date), [items, clock]);
+  const todayCount = useMemo(() => today && todayCountAnchors
+    ? todayCountAnchors.filter((anchor) => clock.date(anchor) === today).length : null, [today, clock, todayCountAnchors]);
   return (
     <div>
       {days.map(({ day, entries: list }, i) => (

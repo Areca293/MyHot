@@ -6,26 +6,45 @@ import { settleNonEditorial } from "./content.ts";
 import { articlePriority, enqueue, ensureQueue, QUEUES, work } from "./queue.ts";
 import { sql } from "../db.ts";
 import { isHistorical, newsCondition } from "../content/materials.ts";
+import { BudgetExceededError } from "../providers/receipts.ts";
+import { managedRouting } from "../providers/model-config.ts";
 
 export async function registerEventJobs(boss: PgBoss) {
   // Serial on purpose: two reports of the same new fact must neither both create it nor double-bill judgement.
+  const defer = async (error: unknown, queue: typeof QUEUES.group | typeof QUEUES.groupSignal, data: { articleId: string; signalOnly?: boolean; regroup?: boolean }) => {
+    if (!managedRouting() || !(error instanceof BudgetExceededError)) throw error;
+    const jobId = await enqueue(queue, data, { singletonKey: data.articleId, startAfter: error.retryAfterSeconds });
+    return { verdict: "waiting", jobId };
+  };
   await work(boss, QUEUES.group, { localConcurrency: 1, pollingIntervalSeconds: 0.5 }, async (data) => {
-    const { articleId, signalOnly, regroup } = data;
-    // Legacy discussion jobs still queued on events.group during deploy drain safely.
-    if (signalOnly && !(await settleNonEditorial(articleId)).group) return { verdict: "skipped" };
-    const result = await groupArticle(articleId, { signalOnly, regroup });
-    if (result.storyId && !result.verdict.startsWith("signal")) {
-      await enqueue(QUEUES.digest, { storyId: result.storyId }, { singletonKey: `story:${result.storyId}`, startAfter: 60 });
+    try {
+      const { articleId, signalOnly, regroup } = data;
+      // Legacy discussion jobs still queued on events.group during deploy drain safely.
+      if (signalOnly && !(await settleNonEditorial(articleId)).group) return { verdict: "skipped" };
+      const result = await groupArticle(articleId, { signalOnly, regroup });
+      if (result.storyId && !result.verdict.startsWith("signal")) {
+        await enqueue(QUEUES.digest, { storyId: result.storyId }, { singletonKey: `story:${result.storyId}`, startAfter: 60 });
+      }
+      return result;
+    } catch (error) {
+      return defer(error, QUEUES.group, data);
     }
-    return result;
   });
   // High-volume hot_signal posts run on their own queue so bursts never delay editorial report selection.
   await work(boss, QUEUES.groupSignal, { localConcurrency: 4, pollingIntervalSeconds: 1 }, async (data) => {
     const { articleId, regroup } = data;
     if (!(await settleNonEditorial(articleId)).group) return { verdict: "skipped" };
-    return groupArticle(articleId, { signalOnly: true, regroup });
+    return groupArticle(articleId, { signalOnly: true, regroup }).catch(error => defer(error, QUEUES.groupSignal, data));
   });
-  await work(boss, QUEUES.digest, { localConcurrency: 3, pollingIntervalSeconds: 5 }, ({ storyId }) => composeStoryDigest(storyId));
+  await work(boss, QUEUES.digest, { localConcurrency: 3, pollingIntervalSeconds: 5 }, async ({ storyId }) => {
+    try {
+      return await composeStoryDigest(storyId);
+    } catch (error) {
+      if (!managedRouting() || !(error instanceof BudgetExceededError)) throw error;
+      const jobId = await enqueue(QUEUES.digest, { storyId }, { singletonKey: `story:${storyId}`, startAfter: error.retryAfterSeconds });
+      return { waiting: true, jobId };
+    }
+  });
 }
 
 /**
