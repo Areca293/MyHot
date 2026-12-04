@@ -30,6 +30,7 @@ export interface XPostData {
   media?: MediaItem[];
   lang?: string | null;
   replyTo?: string | null;
+  metrics?: { likes?: number; reposts?: number; replies?: number; quotes?: number; views?: number };
 }
 
 export interface MaterialInput {

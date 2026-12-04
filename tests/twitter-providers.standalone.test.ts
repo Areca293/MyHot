@@ -14,7 +14,7 @@ const row = { id, url, text: "A new model release with an API and benchmark resu
 const brightRow = { id, url, description: row.text, date_posted: "2026-09-04T18:50:12+01:00", user_posted: "OpenAI", likes: "0" };
 const search = { handles: ["OpenAI", "GitHub"], since: published, until: nextUtcMonth(), limit: 3, sinceId: "123", language: "en" };
 
-type Reply = { data?: unknown; text?: string; status?: number; headers?: Record<string, string>; delay?: number };
+type Reply = { data?: unknown; text?: string; status?: number; headers?: Record<string, string>; hang?: boolean };
 async function server(t: TestContext, queue: Reply[]) {
   const calls: Array<{ url: string; auth: string | undefined; body: any }> = [];
   const http = createServer(async (req, res) => {
@@ -22,12 +22,12 @@ async function server(t: TestContext, queue: Reply[]) {
     for await (const chunk of req) chunks.push(chunk);
     calls.push({ url: req.url!, auth: req.headers.authorization, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null });
     const reply = queue.shift() ?? { status: 500 };
-    if (reply.delay) await new Promise(resolve => setTimeout(resolve, reply.delay));
+    if (reply.hang) return;
     res.writeHead(reply.status ?? 200, reply.headers);
     res.end(reply.text ?? JSON.stringify(reply.data));
   });
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>(resolve => http.close(() => resolve())));
+  t.after(() => new Promise<void>(resolve => { http.close(() => resolve()); http.closeAllConnections(); }));
   return { calls, config: (name: TwitterProviderName, timeout = 1000) => ({
     name, base: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, key: "mock", billingKey: "billing-mock",
     dataset: "gd_lwxkxvnf1cynvib9co", reason: null, modelAllowed: false, timeout, daily: 140, monthly: 4500,
@@ -41,7 +41,7 @@ test("Weir uses the workspace grant, batch filters, exact times, limit and curso
     { data: { data: [], meta: { nextCursor: "page-two" } } },
   ]);
   const provider = weirProvider(config("weir"));
-  assert.equal((await provider.usage()).remaining, 5);
+  assert.equal((await provider.usage()).spendable, 5);
   const page = await provider.search({ ...search, query: "model release" });
   assert.equal(page.units, 4);
   assert.equal(page.posts.length, 2);
@@ -78,7 +78,7 @@ test("Bright Data reads official credits, submits capped account URLs and normal
     { data: { status: "failed" } },
   ]);
   const provider = brightDataProvider(config("brightdata"));
-  assert.equal((await provider.usage()).remaining, 12);
+  assert.equal((await provider.usage()).spendable, 12);
   assert.equal(calls[0]?.auth, "Bearer billing-mock");
   const snapshot = await provider.submit({ handles: search.handles, limit: 2 });
   const target = new URL(calls[1]!.url, "https://api.brightdata.com");
@@ -100,7 +100,7 @@ test("Bright Data reads official credits, submits capped account URLs and normal
 test("HTTP errors, invalid response, and timeouts are typed and provider payloads stay private", async t => {
   const { config } = await server(t, [
     ...[401, 403, 429, 500].map(status => ({ status, data: { secret: "do not log" }, headers: { "retry-after": "120" } })),
-    { text: "{invalid" }, { delay: 120, data: {} }, { status: 500, data: {} },
+    { text: "{invalid" }, { hang: true }, { status: 500, data: {} },
   ]);
   const provider = weirProvider(config("weir"));
   for (const kind of ["authentication", "permission", "rate-limit", "server"]) {

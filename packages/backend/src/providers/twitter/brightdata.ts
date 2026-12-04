@@ -17,7 +17,7 @@ export function brightDataProvider(config: ProviderConfig): SnapshotProvider {
         throw new TwitterError("invalid-response");
       }
       // The API rounds shared credits. Hold one more credit against rounding.
-      return { free, remaining: Math.max(0, left - 1), reserved: 0, resetsAt: nextUtcMonth(), syncedAt: new Date().toISOString() };
+      return { free, remaining: left, spendable: Math.max(0, left - 1), reserved: 0, resetsAt: nextUtcMonth(), syncedAt: new Date().toISOString() };
     },
     async submit(selection) {
       const query = new URLSearchParams({ dataset_id: config.dataset!, format: "json", include_errors: "true" });

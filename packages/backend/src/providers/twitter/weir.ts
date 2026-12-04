@@ -20,7 +20,7 @@ export function weirProvider(config: ProviderConfig): SearchProvider {
         || remaining > free || data.spendingPaused !== false || count(data.balance) === undefined) throw new TwitterError("invalid-response");
       // A prepaid workspace with purchased credits could spend them after another consumer takes the free balance.
       if (count(data.balance) !== remaining) throw new TwitterError("configuration");
-      return { free, remaining: Math.min(available, Math.max(0, remaining - reserved)), reserved, resetsAt, syncedAt: new Date().toISOString() };
+      return { free, remaining, spendable: Math.min(available, Math.max(0, remaining - reserved)), reserved, resetsAt, syncedAt: new Date().toISOString() };
     },
     async search({ handles, query, language, since, until, sinceId, limit, cursor }) {
       const { json, headers } = await request(config, "/x/search", {

@@ -49,6 +49,7 @@ export interface TwitterPost {
 export interface TwitterUsage {
   free: number;
   remaining: number;
+  spendable: number;
   reserved: number;
   resetsAt: string;
   syncedAt: string;

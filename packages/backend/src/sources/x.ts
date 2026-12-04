@@ -382,7 +382,7 @@ const SHARD_MAX_ACCOUNTS = 24;
 
 /** The account a source reads, when it can share a search: a plain query and a watermark already set. */
 export function shardHandle(s: Pick<SourceRow, "kind" | "config" | "cursor">): string | null {
-  if (s.kind !== "x_search" || (s.config.searchType ?? "Latest") !== "Latest" || !s.cursor?.lastTweetId) return null;
+  if (s.kind !== "x_search" || Object.hasOwn(s.config, "twitter") || (s.config.searchType ?? "Latest") !== "Latest" || !s.cursor?.lastTweetId) return null;
   return SHARDABLE.test(String(s.config.query ?? "")) ? xHandle(s.config) : null;
 }
 

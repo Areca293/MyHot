@@ -1,5 +1,4 @@
-import { collectionEnabled } from "../../config.ts";
-import { credential } from "../../config.ts";
+import { collectionEnabled, config, credential } from "../../config.ts";
 import { TWITTER_PROVIDERS, type TwitterProviderName } from "./types.ts";
 
 function integer(name: string, fallback: number, min: number, max: number): number {
@@ -32,31 +31,36 @@ export function twitterConfig() {
 
 export function providerConfig(name: TwitterProviderName) {
   const weir = name === "weir";
-  const prefix = weir ? "WEIR" : "BRIGHTDATA";
-  const unit = weir ? "CREDIT" : "RECORD";
-  const key = credential("collectors", `${prefix}_API_KEY`)?.trim();
+  const names = weir
+    ? { enabled: "WEIR_ENABLED", key: "WEIR_API_KEY", base: "WEIR_API_BASE_URL", data: "WEIR_TWITTER_DATA_ALLOWED", model: "WEIR_TWITTER_MODEL_ALLOWED",
+      timeout: "WEIR_TIMEOUT_SECONDS", monthly: "WEIR_MONTHLY_CREDIT_LIMIT", daily: "WEIR_DAILY_CREDIT_LIMIT" }
+    : { enabled: "BRIGHTDATA_ENABLED", key: "BRIGHTDATA_API_KEY", base: "BRIGHTDATA_API_BASE_URL", data: "BRIGHTDATA_TWITTER_DATA_ALLOWED", model: "BRIGHTDATA_TWITTER_MODEL_ALLOWED",
+      timeout: "BRIGHTDATA_TIMEOUT_SECONDS", monthly: "BRIGHTDATA_MONTHLY_RECORD_LIMIT", daily: "BRIGHTDATA_DAILY_RECORD_LIMIT" };
+  const key = credential("collectors", names.key)?.trim();
   const billingKey = weir ? key : credential("collectors", "BRIGHTDATA_BILLING_API_KEY")?.trim() || key;
   const dataset = process.env.BRIGHTDATA_TWITTER_DATASET_ID?.trim();
   let base: string | null = null;
   try {
-    const url = new URL(process.env[`${prefix}_API_BASE_URL`] ?? (weir ? "https://api.weirapp.io/v1" : "https://api.brightdata.com"));
+    const url = new URL(process.env[names.base] ?? (weir ? "https://api.weirapp.io/v1" : "https://api.brightdata.com"));
     const official = weir ? "https://api.weirapp.io/v1" : "https://api.brightdata.com";
     const address = url.href.replace(/\/$/, "");
-    const loopback = process.env.NODE_TEST_CONTEXT && url.protocol === "http:" && url.hostname === "127.0.0.1";
+    const testDatabase = /_(?:test|ci)$/.test(new URL(config.databaseUrl).pathname);
+    const loopback = testDatabase && url.protocol === "http:" && url.hostname === "127.0.0.1";
     if (!url.username && !url.password && (address === official || loopback)) base = address;
   } catch {
     // Invalid credentials or endpoints disable this route without affecting startup.
   }
-  const enabled = process.env[`${prefix}_ENABLED`] === undefined || process.env[`${prefix}_ENABLED`] === "true";
-  const dataAllowed = process.env[`${prefix}_TWITTER_DATA_ALLOWED`] === "true";
-  const modelAllowed = process.env[`${prefix}_TWITTER_MODEL_ALLOWED`] === "true";
+  const enabled = process.env[names.enabled] === undefined || process.env[names.enabled] === "true";
+  const dataAllowed = process.env[names.data] === "true";
+  const modelAllowed = process.env[names.model] === "true";
   const reason = !enabled ? "disabled" : !key ? "missing-key" : !base ? "invalid-base-url"
     : !dataAllowed ? "data-permission-required"
     : !weir && dataset !== "gd_lwxkxvnf1cynvib9co" ? "verified-posts-dataset-required"
     : !weir && process.env.BRIGHTDATA_FREE_ONLY_CONFIRMED !== "true" ? "billing-protection-required" : null;
+  const cap = (key: string, value: number) => process.env[key] === undefined ? value : integer(key, 0, 0, 5000);
   return { name, base, key, billingKey, dataset, reason, modelAllowed,
-    timeout: integer(`${prefix}_TIMEOUT_SECONDS`, 60, 1, 120) * 1000,
-    monthly: integer(`${prefix}_MONTHLY_${unit}_LIMIT`, 4500, 0, 5000),
-    daily: integer(`${prefix}_DAILY_${unit}_LIMIT`, 140, 0, 5000),
+    timeout: integer(names.timeout, 60, 1, 120) * 1000,
+    monthly: cap(names.monthly, 4500),
+    daily: cap(names.daily, 140),
   };
 }

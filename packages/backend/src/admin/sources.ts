@@ -23,6 +23,7 @@ import { filterPublicationWindow } from "../sources/filters.ts";
 import { FetchError, type Candidate, type SourceRow } from "../sources/types.ts";
 import { fetchWebList } from "../sources/web-list.ts";
 import { fetchXSearch } from "../sources/x.ts";
+import { twitterAccount } from "../sources/twitter/accounts.ts";
 import { xHandle } from "../sources/account.ts";
 import { SourceUses, useLabels } from "../sources/uses.ts";
 
@@ -108,7 +109,10 @@ export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "conf
   if (source.kind === "rss") found = (await fetchRss(source, { force: true })).candidates;
   else if (source.kind === "web_list") found = await fetchWebList(source);
   else if (source.kind === "json_list") found = await fetchJsonList(source);
-  else if (source.kind === "x_search") found = (await fetchXSearch(source)).candidates;
+  else if (source.kind === "x_search") {
+    if (Object.hasOwn(source.config, "twitter")) throw new UnsupportedConfig("此类 X 信源使用共享额度，请用「立即抓取」运行并在后台运行页查看结果");
+    found = (await fetchXSearch(source)).candidates;
+  }
   else throw new Error(`preview is not available for ${source.kind} sources`);
   // The listing and its detail pages as collection reads them, within the fixed publication boundary;
   // the limits of a first import and of later runs depend on the source's runs and are not previewed.
@@ -270,6 +274,8 @@ export function sourceIdentity(kind: string, config: Record<string, unknown>): s
   const raw = (config.feedUrl ?? config.url ?? config.listUrl ?? config.endpoint ?? null) as string | null;
   if (kind === "x_search") {
     const handle = xHandle(config);
+    const account = twitterAccount(config);
+    if (account?.keywords) return `x-search:${handle?.toLowerCase() ?? ""}:${account.language ?? ""}:${account.keywords.toLowerCase()}`;
     return handle ? `x:${handle.toLowerCase()}` : null;
   }
   // A WeChat account is one account whichever id names it.

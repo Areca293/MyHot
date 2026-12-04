@@ -138,6 +138,14 @@ export const currentSignals = () => sql`(
           AND editorial.participation_mode = 'editorial' AND ${evidenceCondition()} AND ${listedCondition(new Date())}
       )
     ))
+    AND (a.raw->'twitter'->>'articleId' IS NULL OR (
+      s.participation_mode = 'hot_signal' AND EXISTS (
+        SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id
+        JOIN publications p ON p.article_id = fa.article_id JOIN sources editorial ON editorial.id = p.source_id
+        WHERE p.article_id = a.raw->'twitter'->>'articleId' AND f.story_id = ss.story_id
+          AND editorial.participation_mode = 'editorial' AND ${evidenceCondition()} AND ${listedCondition(new Date())}
+      )
+    ))
     AND (s.participation_mode <> 'editorial' OR EXISTS (SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id
       WHERE fa.article_id = ss.article_id AND f.story_id = ss.story_id AND ${evidenceCondition()}))
 )`;

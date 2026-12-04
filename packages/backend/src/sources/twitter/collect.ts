@@ -1,0 +1,420 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { sql, type Tx } from "../../db.ts";
+import { shutdownSignal } from "../../lib/shutdown.ts";
+import { tweetIdFromUrl } from "../../lib/url.ts";
+import { completeReceipt, BudgetExceededError, ReceiptBusyError, ReceiptUnknownError, logicalKeyFor } from "../../providers/receipts.ts";
+import { brightDataProvider, isSnapshotId } from "../../providers/twitter/brightdata.ts";
+import { providerConfig, twitterConfig, twitterEnabled } from "../../providers/twitter/config.ts";
+import { chargeTwitter, saveTwitterState, settleTwitterFailure, settleTwitterPage, syncTwitterUsage, twitterBudget, twitterReceipt, twitterState } from "../../providers/twitter/quota.ts";
+import { TWITTER_PROVIDERS, TwitterError, TwitterRejected, type SnapshotProvider, type SearchProvider, type TwitterFailure, type TwitterPage, type TwitterProviderName } from "../../providers/twitter/types.ts";
+import { weirProvider } from "../../providers/twitter/weir.ts";
+import { xIdTimestampMs } from "../x.ts";
+import type { SourceRow } from "../types.ts";
+import { twitterAccount } from "./accounts.ts";
+import { storeTwitterPost, twitterCandidate } from "./material.ts";
+
+const MINUTE = 60_000;
+const PLAN = "twitter.collection";
+const BRIGHT = "twitter.snapshot";
+const ROUTER = "twitter.router";
+const circuitKey = (name: TwitterProviderName) => `twitter.circuit.${name}`;
+const asId = (value: unknown) => typeof value === "string" && /^\d{1,19}$/.test(value) ? BigInt(value) : 0n;
+
+type Member = { id: string; handle: string | null; lastId?: string; keywords?: string; since: string };
+type Plan = {
+  id: string; members: Member[]; language: string; until: string; limit: number;
+  page: number; cursors: string[]; newest: Record<string, string>; found: number; created: number;
+};
+type BrightJob = {
+  plan: Plan; part: "discover" | "lookup"; cap: number; perAccount: number; urls?: string[]; snapshot?: string;
+  receiptId?: number; nextPoll?: number; blocked?: boolean;
+};
+type Circuit = { failures: number; until: number; reason: TwitterFailure; at: string };
+type Router = { current: TwitterProviderName | null; last: string; result: string; switches: Array<{ from: TwitterProviderName | null; to: TwitterProviderName | null; at: string }> };
+type CollectionResult = { status: string; provider?: TwitterProviderName; found?: number; created?: number; errors?: string[]; retryAt?: string };
+
+async function locked<T>(fn: () => Promise<T>): Promise<T | null> {
+  const session = await sql.reserve();
+  try {
+    const [lease] = await session<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtext('twitter-collection')) AS locked`;
+    if (!lease?.locked) return null;
+    try { return await fn(); }
+    finally { await session`SELECT pg_advisory_unlock(hashtext('twitter-collection'))`; }
+  } finally { session.release(); }
+}
+
+function failure(error: unknown): TwitterError {
+  if (error instanceof TwitterError) return error;
+  if (error instanceof TwitterRejected) return new TwitterError(error.kind, error.retryAt);
+  if (error instanceof ReceiptUnknownError && (error.cause instanceof TwitterError || error.cause instanceof TwitterRejected)) return failure(error.cause);
+  if (error instanceof BudgetExceededError) return new TwitterError("quota", Date.now() + (error.retryAfterSeconds ?? 60) * 1000);
+  if (error instanceof ReceiptBusyError || error instanceof ReceiptUnknownError) return new TwitterError("unknown");
+  throw error;
+}
+
+async function stop(name: TwitterProviderName, error: TwitterError) {
+  const config = twitterConfig();
+  const previous = await twitterState<Circuit>(circuitKey(name));
+  const failures = (previous?.failures ?? 0) + 1;
+  const immediate = ["rate-limit", "authentication", "permission", "configuration", "invalid-response", "timeout", "quota", "unknown"].includes(error.kind);
+  const fallbackWait = error.kind === "quota" ? MINUTE : (config.cooldown * 1000);
+  const until = Math.max(error.retryAt ?? 0, Date.now() + (immediate || failures >= config.threshold ? fallbackWait : MINUTE));
+  const state = { failures, until, reason: error.kind, at: new Date().toISOString() };
+  await saveTwitterState(sql, circuitKey(name), state);
+  return state;
+}
+
+async function routeResult(current: TwitterProviderName | null, result: string) {
+  const previous = await twitterState<Router>(ROUTER);
+  const at = new Date().toISOString();
+  const switches = previous?.switches ?? [];
+  if ((previous?.current ?? null) !== current) switches.push({ from: previous?.current ?? null, to: current, at });
+  if (previous?.current === current && previous.result === result && result === "unavailable") return;
+  await saveTwitterState(sql, ROUTER, { current, last: at, result, switches: switches.slice(-20) });
+}
+
+async function eligibleSources(now: Date, sourceId?: string) {
+  const sources = await sql<SourceRow[]>`
+    SELECT id, name, kind, config, tier, participation_mode, uses, interval_minutes, enabled, cursor, fail_count
+    FROM sources WHERE enabled AND kind = 'x_search' AND config ? 'twitter'
+      AND (next_fetch_at IS NULL OR next_fetch_at <= ${now} OR id = ${sourceId ?? null})
+      AND (${sourceId ?? null}::text IS NULL OR id = ${sourceId ?? null})
+    ORDER BY next_fetch_at NULLS FIRST, id`;
+  return sources.flatMap(source => {
+    const account = twitterAccount(source.config);
+    return account ? [{ source, account }] : [];
+  }).sort((a, b) => a.account.priority - b.account.priority);
+}
+
+function planFor(rows: Awaited<ReturnType<typeof eligibleSources>>, now: Date, limit: number, maxAccounts: number): Plan | null {
+  const config = twitterConfig();
+  const [first] = rows;
+  if (!first || limit <= 0 || maxAccounts <= 0) return null;
+  const language = first.account.language ?? config.language;
+  const selected = first.account.keywords ? [first] : rows.filter(row => row.account.handle && !row.account.keywords &&
+    (row.account.language ?? config.language) === language).slice(0, maxAccounts);
+  const floor = +now - config.windowHours * 3_600_000;
+  return { id: randomUUID(), language, until: now.toISOString(), limit, page: 0, cursors: [], newest: {}, found: 0, created: 0,
+    members: selected.map(({ source, account }) => {
+      const cursor = source.cursor?.twitter as { checkedThrough?: string; lastTweetId?: string } | undefined;
+      const checked = Date.parse(cursor?.checkedThrough ?? "");
+      const since = Number.isFinite(checked) ? Math.min(+now, Math.max(floor, checked - 10 * MINUTE)) : floor;
+      return { id: source.id, handle: account.handle, keywords: account.keywords, lastId: cursor?.lastTweetId, since: new Date(since).toISOString() };
+    }),
+  };
+}
+
+function stillMember(source: SourceRow, member: Member | undefined, plan: Plan): member is Member {
+  const account = twitterAccount(source.config);
+  return !!account && !!member && account.handle === member.handle && account.keywords === member.keywords
+    && (account.language ?? twitterConfig().language) === plan.language;
+}
+
+async function applyPage(tx: Tx, plan: Plan, page: TwitterPage, name: TwitterProviderName, now: Date): Promise<Plan> {
+  const rows = await tx<SourceRow[]>`SELECT id, name, kind, config, tier, participation_mode, uses, interval_minutes, enabled, cursor, fail_count
+    FROM sources WHERE enabled AND id = ANY(${plan.members.map(member => member.id)}::text[]) ORDER BY id FOR UPDATE`;
+  const allowModel = providerConfig(name).modelAllowed;
+  const byHandle = new Map(rows.flatMap(source => {
+    const member = plan.members.find(account => account.id === source.id);
+    return stillMember(source, member, plan) ? [[member.handle?.toLowerCase() ?? "", { source, member }] as const] : [];
+  }));
+  const next = { ...plan, newest: { ...plan.newest }, found: plan.found + page.returned };
+  for (const post of page.posts) {
+    const match = byHandle.get(post.handle.toLowerCase()) ?? byHandle.get("");
+    if (!match || (match.source.config.xUserId && post.authorId && match.source.config.xUserId !== post.authorId)
+      || post.createdAt < match.member.since || post.createdAt >= plan.until || asId(post.id) <= asId(match.member.lastId)) continue;
+    if (asId(post.id) > asId(next.newest[match.source.id])) next.newest[match.source.id] = post.id;
+    const candidate = twitterCandidate(post, plan.language, match.source);
+    if (candidate && await storeTwitterPost(tx, match.source, candidate, post, name, allowModel, now)) next.created += 1;
+  }
+  return next;
+}
+
+async function finish(tx: Tx, plan: Plan, name: TwitterProviderName, now: Date, problem?: string, budgetTight = false) {
+  const rows = await tx<SourceRow[]>`SELECT id, name, kind, config, tier, participation_mode, uses, interval_minutes, enabled, cursor, fail_count
+    FROM sources WHERE enabled AND id = ANY(${plan.members.map(member => member.id)}::text[]) ORDER BY id FOR UPDATE`;
+  const options = twitterConfig();
+  for (const source of rows) {
+    const member = plan.members.find(account => account.id === source.id);
+    if (!stillMember(source, member, plan)) continue;
+    const account = twitterAccount(source.config)!;
+    const interval = account.intervalMinutes ?? Math.max(source.interval_minutes, options.interval * 2 ** (account.priority - 1));
+    const pace = budgetTight && account.priority > 1 ? interval * 2 : interval;
+    const previous = source.cursor?.twitter as { checkedThrough?: string; lastTweetId?: string } | undefined;
+    const lastTweetId = [plan.newest[source.id], member.lastId, previous?.lastTweetId].reduce((a, b) => asId(a) >= asId(b) ? a : b);
+    const checkedThrough = [plan.until, previous?.checkedThrough ?? ""].sort().at(-1);
+    const cursor = problem ? source.cursor : { ...source.cursor, initializedAt: source.cursor?.initializedAt ?? now.toISOString(),
+      lastOkAt: now.toISOString(), twitter: { checkedThrough, lastTweetId } };
+    await tx`UPDATE sources SET cursor = ${cursor ? tx.json(cursor as never) : null}, last_fetch_at = ${now},
+      last_ok_at = CASE WHEN ${!!problem} THEN last_ok_at ELSE ${now} END,
+      last_error = ${problem ?? null}, fail_count = CASE WHEN ${!!problem} THEN fail_count + 1 ELSE 0 END,
+      health = CASE WHEN NOT ${!!problem} THEN 'ok' WHEN fail_count >= 4 THEN 'failing' ELSE 'degraded' END,
+      next_fetch_at = ${new Date(+now + Math.min(pace, 1440) * MINUTE)}, updated_at = now() WHERE id = ${source.id}`;
+  }
+  const first = rows.find(row => stillMember(row, plan.members.find(member => member.id === row.id), plan));
+  if (first) await tx`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, found_count, new_count, error, detail)
+    VALUES (${first.id}, ${new Date(plan.until)}, ${now}, ${problem ? "failed" : "ok"}, ${plan.found}, ${plan.created},
+      ${problem ?? null}, ${tx.json({ twitterProvider: name, accounts: rows.length, pages: plan.page + 1 })})`;
+}
+
+async function retry<T>(fn: () => Promise<T>): Promise<T> {
+  const { retries } = twitterConfig();
+  for (let attempt = 0;; attempt += 1) {
+    try { return await fn(); }
+    catch (error) {
+      // Only a definitive refusal can safely be re-sent. Polling retries happen on later cron ticks.
+      if (!(error instanceof TwitterRejected) || error.kind !== "server" || attempt >= retries) throw error;
+      const delay = Math.max(error.retryAt ? error.retryAt - Date.now() : 0, 1000 * 2 ** attempt + Math.random() * 500);
+      if (delay > 5000) throw error;
+      await sleep(delay, undefined, { signal: shutdownSignal.signal });
+    }
+  }
+}
+
+async function weirPage(provider: SearchProvider, plan: Plan, now: Date, usage?: Awaited<ReturnType<SearchProvider["usage"]>>) {
+  const since = plan.members.map(member => member.since).sort()[0]!;
+  const minId = plan.members.map(member => asId(member.lastId)).reduce((a, b) => a < b ? a : b);
+  const sinceId = minId && xIdTimestampMs(String(minId)) >= Date.parse(since) ? String(minId) : undefined;
+  const { answer, receiptId } = await retry(() => chargeTwitter(provider, twitterReceipt(provider.name, plan.id, String(plan.page)), 1 + plan.limit,
+    async () => ({ page: await provider.search({ handles: plan.members.flatMap(member => member.handle ?? []), query: plan.members[0]?.keywords,
+      language: plan.language, since, until: plan.until, sinceId, limit: plan.limit, cursor: plan.cursors.at(-1) }) }), usage));
+  const { page } = answer;
+  const broken = page.paginationError || (page.next && plan.cursors.includes(page.next)) || (page.returned > 0 && page.rejected === page.returned);
+  // A fixed query window/cursor survives restart. Catch-up spans at most three pages per batch.
+  const cursor = !broken && plan.page < 2 ? page.next : undefined;
+  const saved = await sql.begin(async tx => {
+    const next = await applyPage(tx, plan, page, "weir", now);
+    await settleTwitterPage(tx, "weir", receiptId, page);
+    await completeReceipt(tx, receiptId, "payload");
+    if (cursor) await saveTwitterState(tx, PLAN, { ...next, page: next.page + 1, cursors: [...next.cursors, cursor] });
+    else {
+      await saveTwitterState(tx, PLAN, null);
+      await finish(tx, next, "weir", now, broken ? "invalid-response" : undefined, plan.limit < twitterConfig().pageSize);
+    }
+    return next;
+  });
+  return { status: broken ? "invalid-response" : cursor ? "paging" : page.next ? "capped" : "ok", provider: "weir" as const, found: saved.found, created: saved.created };
+}
+
+async function brightStep(provider: SnapshotProvider, job: BrightJob, now: Date, usage?: Awaited<ReturnType<SnapshotProvider["usage"]>>): Promise<CollectionResult> {
+  if (!job.snapshot) {
+    const selection = job.urls ? { urls: job.urls } : { handles: job.plan.members.map(member => member.handle!), limit: job.perAccount };
+    const { answer, receiptId } = await chargeTwitter(provider, twitterReceipt(provider.name, job.plan.id, job.part), job.cap,
+      async () => ({ snapshot: await provider.submit(selection) }), usage);
+    await saveTwitterState(sql, BRIGHT, { ...job, snapshot: answer.snapshot, receiptId, nextPoll: +now + MINUTE });
+    return { status: "submitted", provider: "brightdata" };
+  }
+  const snapshot = job.snapshot;
+  const state = await provider.poll(snapshot);
+  const page = state === "ready" ? await provider.download(snapshot, job.cap) : null;
+  if (state === "pending" || state === "ready" && !page) {
+    await saveTwitterState(sql, BRIGHT, { ...job, nextPoll: +now + MINUTE });
+    return { status: "pending", provider: "brightdata" };
+  }
+  return sql.begin(async tx => {
+    const receiptId = job.receiptId!;
+    await completeReceipt(tx, receiptId, "payload");
+    if (!page) {
+      await settleTwitterFailure(tx, "brightdata", receiptId);
+      await saveTwitterState(tx, BRIGHT, null);
+      return { status: "snapshot-failed", provider: "brightdata" };
+    }
+    const next = await applyPage(tx, job.plan, page, "brightdata", now);
+    await settleTwitterPage(tx, "brightdata", receiptId, page);
+    const urls = job.part === "discover" ? [...new Set(page.urls)].filter(url => {
+      const id = tweetIdFromUrl(url);
+      const handle = url.split("/")[3]?.toLowerCase();
+      const member = job.plan.members.find(member => member.handle?.toLowerCase() === handle);
+      return !!member && !!id && asId(id) > asId(member.lastId) && xIdTimestampMs(id) >= Date.parse(member.since)
+        && xIdTimestampMs(id) < Date.parse(job.plan.until) && !page.posts.some(post => post.id === id);
+    }) : [];
+    const known = urls.length ? await tx<{ identity_key: string }[]>`SELECT identity_key FROM articles
+      WHERE identity_key = ANY(${urls.map(url => `x:${tweetIdFromUrl(url)}`)}::text[])` : [];
+    const pending = urls.filter(url => !known.some(row => row.identity_key === `x:${tweetIdFromUrl(url)}`));
+    if (pending.length) {
+      await saveTwitterState(tx, BRIGHT, { plan: next, part: "lookup", cap: pending.length, perAccount: job.perAccount, urls: pending } satisfies BrightJob);
+      return { status: "discovered", provider: "brightdata", found: next.found, created: next.created };
+    }
+    const broken = page.returned > 0 && page.rejected === page.returned || job.part === "lookup" && page.urls.length > 0;
+    await finish(tx, next, "brightdata", now, broken ? "invalid-response" : undefined);
+    await saveTwitterState(tx, BRIGHT, null);
+    return { status: broken ? "invalid-response" : "ok", provider: "brightdata", found: next.found, created: next.created };
+  });
+}
+
+async function runCollection(sourceId?: string): Promise<CollectionResult> {
+  const now = new Date();
+  const config = twitterConfig();
+  const errors: string[] = [];
+  let retryAt: number | undefined;
+  const note = (name: TwitterProviderName, reason: string, time?: number) => {
+    errors.push(`${name}: ${reason}`);
+    if (time && time > +now) retryAt = Math.min(retryAt ?? time, time);
+  };
+  const brightConfig = providerConfig("brightdata");
+  const waiting = await twitterState<BrightJob>(BRIGHT);
+  if (waiting?.snapshot && !waiting.blocked && waiting.nextPoll && waiting.nextPoll > +now
+    && config.priority.includes("brightdata") && !brightConfig.reason) return { status: "pending", provider: "brightdata" };
+  if (waiting && config.priority.includes("brightdata") && !brightConfig.reason && !waiting.blocked && (waiting.nextPoll ?? 0) <= +now) {
+    try {
+      const result = await brightStep(brightDataProvider(brightConfig), waiting, now);
+      if (result.status === "snapshot-failed" || result.status === "invalid-response") {
+        throw new TwitterError(result.status === "snapshot-failed" ? "server" : "invalid-response");
+      }
+      await saveTwitterState(sql, circuitKey("brightdata"), null);
+      await routeResult("brightdata", result.status);
+      return result;
+    } catch (error) {
+      const problem = failure(error);
+      const state = await stop("brightdata", problem);
+      note("brightdata", problem.kind, state.until);
+      const remaining = await twitterState<BrightJob>(BRIGHT);
+      if (remaining?.snapshot) {
+        // No resubmission while the existing snapshot can still be polled.
+        if (error instanceof TwitterRejected && error.status === 404) {
+          await sql.begin(async tx => {
+            await settleTwitterFailure(tx, "brightdata", remaining.receiptId!);
+            await completeReceipt(tx, remaining.receiptId!, "payload");
+            await saveTwitterState(tx, BRIGHT, null);
+          });
+        } else {
+          await saveTwitterState(sql, BRIGHT, { ...remaining, nextPoll: state.until });
+          await routeResult("brightdata", "poll-deferred");
+          return { status: "poll-deferred", provider: "brightdata", errors, retryAt: new Date(state.until).toISOString() };
+        }
+      } else if (remaining && (error instanceof ReceiptUnknownError || problem.kind === "unknown")) {
+        await saveTwitterState(sql, BRIGHT, { ...remaining, blocked: true });
+      } else if (remaining && remaining.part === "lookup" && problem.kind === "quota") {
+        await saveTwitterState(sql, BRIGHT, { ...remaining, nextPoll: state.until });
+      } else {
+        await saveTwitterState(sql, BRIGHT, null);
+      }
+    }
+  }
+
+  const rows = await eligibleSources(now, sourceId);
+  let weir = await twitterState<Plan>(PLAN);
+  if (weir && Date.parse(weir.until) < +now - config.windowHours * 3_600_000) {
+    await saveTwitterState(sql, PLAN, null);
+    weir = null;
+  }
+  if (!rows.length && !weir) return { status: "idle", ...(errors.length ? { errors } : {}) };
+  const day = new Date(now);
+  day.setUTCHours(0, 0, 0, 0);
+  const [total] = await sql<{ count: number }[]>`SELECT count(*) FROM articles
+    WHERE discovered_at >= ${day} AND raw ? 'twitter'`;
+  if (!weir && (total?.count ?? 0) >= config.target) {
+    await routeResult(null, "target-reached");
+    day.setUTCDate(day.getUTCDate() + 1);
+    return { status: "target-reached", retryAt: day.toISOString() };
+  }
+
+  for (const name of config.priority) {
+    const cfg = providerConfig(name);
+    if (cfg.reason) { note(name, cfg.reason); continue; }
+    const circuit = await twitterState<Circuit>(circuitKey(name));
+    if (circuit && circuit.until > +now) { note(name, circuit.reason, circuit.until); continue; }
+    if (name === "brightdata" && await twitterState<BrightJob>(BRIGHT)) { note(name, "snapshot outstanding"); continue; }
+    let started: Plan | null = null;
+    try {
+      if (name === "weir" && weir) {
+        started = weir;
+        const result = await weirPage(weirProvider(cfg), weir, now);
+        if (result.status === "invalid-response") throw new TwitterError("invalid-response");
+        await saveTwitterState(sql, circuitKey(name), null);
+        await routeResult(name, result.status);
+        return result;
+      }
+      const compatible = name === "weir" ? rows : rows.filter(row => row.account.handle && !row.account.keywords);
+      if (!compatible.length) { note(name, "source capability unavailable"); continue; }
+      const provider = name === "weir" ? weirProvider(cfg) : brightDataProvider(cfg);
+      const usage = await syncTwitterUsage(provider);
+      const budget = await twitterBudget(name, usage);
+      const limit = name === "weir" ? Math.min(config.pageSize, budget.remaining - 1) : Math.min(config.brightPerAccount, budget.remaining);
+      const maxAccounts = name === "weir" ? config.batchSize : Math.min(config.batchSize, Math.floor(budget.remaining / Math.max(1, limit)));
+      const candidates = budget.remaining < config.pageSize ? compatible.filter(row => row.account.priority < 3) : compatible;
+      const plan = planFor(candidates, now, limit, maxAccounts);
+      if (!plan) {
+        const needed = name === "weir" ? 2 : 1;
+        const nextDay = new Date(now);
+        nextDay.setUTCHours(24, 0, 0, 0);
+        const retryAt = budget.retryAt ?? (budget.dailyLeft < needed ? +nextDay
+          : budget.monthlyLeft < needed || budget.officialLeft < needed && !budget.monthly.held ? Date.parse(usage.resetsAt) : undefined);
+        throw new TwitterError("quota", retryAt);
+      }
+      started = plan;
+      let result: CollectionResult;
+      if (provider.name === "weir") {
+        await saveTwitterState(sql, PLAN, plan);
+        result = await weirPage(provider, plan, now, usage);
+        if (result.status === "invalid-response") throw new TwitterError("invalid-response");
+      } else {
+        const job: BrightJob = { plan, part: "discover", cap: plan.members.length * limit, perAccount: limit };
+        await saveTwitterState(sql, BRIGHT, job);
+        result = await brightStep(provider, job, now, usage);
+      }
+      await saveTwitterState(sql, circuitKey(name), null);
+      await routeResult(name, result.status);
+      return result;
+    } catch (error) {
+      const problem = failure(error);
+      const stopped = await stop(name, problem);
+      note(name, problem.kind, stopped.until);
+      if (started && name === "weir") {
+        const interrupted = await twitterState<Plan>(PLAN);
+        if (interrupted?.id === started.id && !(interrupted.page > 0 && problem.kind === "quota")) await saveTwitterState(sql, PLAN, null);
+      }
+      if (started && name === "brightdata") {
+        const pending = await twitterState<BrightJob>(BRIGHT);
+        if (pending && error instanceof ReceiptUnknownError) await saveTwitterState(sql, BRIGHT, { ...pending, blocked: true });
+        else if (pending && !pending.snapshot) await saveTwitterState(sql, BRIGHT, null);
+      }
+    }
+  }
+  await routeResult(null, "unavailable");
+  return { status: "unavailable", errors, ...(retryAt ? { retryAt: new Date(retryAt).toISOString() } : {}) };
+}
+
+export async function collectTwitter(sourceId?: string): Promise<CollectionResult> {
+  if (!twitterEnabled()) return { status: "disabled" };
+  return await locked(() => runCollection(sourceId)) ?? { status: "busy" };
+}
+
+export async function twitterStatus() {
+  const router = await twitterState<Router>(ROUTER);
+  const pending = await twitterState<BrightJob>(BRIGHT);
+  const options = twitterConfig();
+  const providers = await Promise.all(TWITTER_PROVIDERS.map(async name => {
+    const cfg = providerConfig(name);
+    const quota = await twitterBudget(name);
+    const circuit = await twitterState<Circuit>(circuitKey(name));
+    return { name, configuration: cfg.reason ?? (!options.priority.includes(name) ? "omitted" : null), modelAllowed: cfg.modelAllowed,
+      circuit, quota, usageSource: quota.official ? "official" : "unknown" };
+  }));
+  return { enabled: twitterEnabled(), router, snapshot: pending ? { status: pending.blocked ? "acknowledgement-unknown" : pending.snapshot ? "running" : "waiting",
+    id: pending.snapshot ?? null, nextPoll: pending.nextPoll ?? null } : null, providers };
+}
+
+export async function recoverTwitterSnapshot(resolution: string) {
+  return locked(async () => {
+    const job = await twitterState<BrightJob>(BRIGHT);
+    if (!job?.blocked) throw new Error("No Bright Data submission awaiting reconciliation");
+    const req = twitterReceipt("brightdata", job.plan.id, job.part);
+    const [receipt] = await sql<{ id: number }[]>`SELECT id FROM receipts WHERE logical_key = ${logicalKeyFor(req)}`;
+    if (!receipt) throw new Error("Missing Bright Data receipt");
+    if (resolution === "confirmed-no-active-job") {
+      await sql.begin(async tx => {
+        await settleTwitterFailure(tx, "brightdata", receipt.id);
+        await completeReceipt(tx, receipt.id, "payload");
+        await saveTwitterState(tx, BRIGHT, null);
+      });
+    } else {
+      if (!isSnapshotId(resolution) || !twitterEnabled() || providerConfig("brightdata").reason) throw new Error("Provide an eligible Bright Data configuration and a valid snapshot ID");
+      await brightDataProvider(providerConfig("brightdata")).poll(resolution);
+      await saveTwitterState(sql, BRIGHT, { ...job, blocked: false, snapshot: resolution, receiptId: receipt.id, nextPoll: Date.now() });
+    }
+    await saveTwitterState(sql, circuitKey("brightdata"), null);
+    return { status: "reconciled" };
+  });
+}
