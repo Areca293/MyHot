@@ -1,0 +1,46 @@
+{
+  "sources": [
+    {
+      "id": "x-openai",
+      "name": "OpenAI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": { "query": "from:OpenAI -filter:replies", "publisherRole": "organization", "twitter": { "priority": 1, "intervalMinutes": 60 } }
+    },
+    {
+      "id": "x-anthropic",
+      "name": "Anthropic",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": { "query": "from:AnthropicAI -filter:replies", "publisherRole": "organization", "twitter": { "priority": 1, "intervalMinutes": 60 } }
+    },
+    {
+      "id": "x-huggingface",
+      "name": "Hugging Face",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": { "query": "from:huggingface -filter:replies", "publisherRole": "organization", "twitter": { "priority": 2, "intervalMinutes": 120 } }
+    },
+    {
+      "id": "x-ollama",
+      "name": "Ollama",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": { "query": "from:ollama -filter:replies", "publisherRole": "organization", "twitter": { "priority": 2, "intervalMinutes": 120 } }
+    },
+    {
+      "id": "x-vllm",
+      "name": "vLLM",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": { "query": "from:vllm_project -filter:replies", "publisherRole": "organization", "twitter": { "priority": 2, "intervalMinutes": 120 } }
+    },
+    {
+      "id": "x-github",
+      "name": "GitHub",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": { "query": "from:GitHub -filter:replies", "publisherRole": "organization", "twitter": { "priority": 3, "intervalMinutes": 240, "includeTerms": ["copilot", "agents", "agent", "model", "models", "AI", "inference"] } }
+    }
+  ]
+}
