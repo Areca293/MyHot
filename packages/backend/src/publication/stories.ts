@@ -287,7 +287,7 @@ export async function loadHot(clip: (text: string | null) => string | null = car
         sourceCount: e.sourceCount,
         sourceNames: [...new Set(e.sourceNames.map(publicSourceName))],
         spark: sparks.get(e.storyId) ?? [],
-        summary: clip(text?.digest ?? text?.summary ?? null),
+        summary: clip(text?.digest ?? text?.summary ?? text?.singleReportSummary ?? null),
         latest: text?.latest?.title ?? null,
         cover: picture && coverUrl ? { url: coverUrl, srcSet: proxiedImageSet(picture.url, "hero") ?? undefined, width: picture.width, height: picture.height } : null,
       };

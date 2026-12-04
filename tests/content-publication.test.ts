@@ -464,3 +464,26 @@ for (const change of ["correction", "withdrawal", "detach", "addition"] as const
     }
   });
 }
+
+test("a single plain report opens its story without synthesis and a second development still uses the model", async () => {
+  const s = await source("single-report-excerpt", "T1");
+  const g = await story();
+  const first = await report(s, g, { title: "Dots 现已开放", hours: 2 });
+  const summary = "Dots 现已向全部现有用户开放，并可直接从工作台访问。";
+  await sql`UPDATE facts SET conditions = NULL WHERE id = ${g.factId}`;
+  await sql`UPDATE analyses SET output = '{}'::jsonb WHERE article_id = ${first}`;
+  await sql`UPDATE publications SET summary = ${summary} WHERE article_id = ${first}`;
+  const calls = provider.hits();
+  assert.deepEqual(await composeStoryDigest(g.storyId), { updated: false });
+  assert.equal(provider.hits(), calls);
+  assert.equal((await loadStoryDetail(g.storyId))?.excerpt?.text, summary);
+  assert.equal((await storyTexts([g.storyId])).get(g.storyId)?.singleReportSummary, summary);
+
+  const [next] = await sql<{ id: number; slug: string }[]>`
+    INSERT INTO facts (public_id,story_id,title) VALUES (${`f-${randomUUID()}`},${g.storyId},'Dots 后续正式发布')
+    RETURNING id, public_id AS slug`;
+  await report(s, { ...g, factId: next!.id, factPublicId: next!.slug }, { title: "Dots 后续正式发布", hours: 1 });
+  assert.equal((await composeStoryDigest(g.storyId)).updated, true);
+  assert.equal(provider.hits(), calls + 1);
+  assert.ok((await loadStoryDetail(g.storyId))?.digest);
+});

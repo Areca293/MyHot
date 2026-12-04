@@ -280,7 +280,8 @@ export async function groupArticle(articleId: string, opts: GroupOptions = {}): 
 async function runGroupArticle(articleId: string, opts: GroupOptions): Promise<GroupResult> {
   const input = await sql.begin(async tx => {
     const [current] = await tx<{ revision: number; grouping_status: string; selection_adds_value: boolean | null }[]>`
-      SELECT revision, grouping_status, selection_adds_value FROM articles WHERE id = ${articleId} FOR UPDATE`;
+      SELECT revision, grouping_status, selection_adds_value FROM articles
+      WHERE id = ${articleId} AND NOT starts_with(identity_key, 'hn:item:') FOR UPDATE`;
     if (!current) return null;
     await tx`UPDATE articles SET grouping_status = 'pending', grouped_at = NULL, grouping_error = NULL, grouping_receipt_id = NULL WHERE id = ${articleId}`;
     // An unfinished decision (new material, a failure, an explicit regroup) must withdraw its old public
@@ -615,6 +616,7 @@ const WAIT_HOURS = 48;
 /** Discussion posts attached to no story now: no heat evidence, latest decision found nothing (a post a person placed or detached is left alone). */
 const unattachedSignal = sql`
   s.participation_mode = 'hot_signal' AND a.processing_state = 'skipped' AND ${newsCondition}
+  AND NOT starts_with(a.identity_key, 'hn:item:')
   AND NOT EXISTS (SELECT 1 FROM story_signals ss WHERE ss.article_id = a.id)
   AND coalesce((SELECT d.verdict FROM grouping_decisions d WHERE d.article_id = a.id ORDER BY d.id DESC LIMIT 1), 'signal-unmatched') = 'signal-unmatched'
   AND NOT EXISTS (SELECT 1 FROM grouping_overrides o WHERE o.article_id = a.id)`;

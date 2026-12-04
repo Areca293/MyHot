@@ -10,7 +10,8 @@ import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { mergeStories, moveToFact, requestRegroup } from "@aihot/backend/events/corrections";
 import { groupArticle } from "@aihot/backend/events/group";
-import { heatRows } from "@aihot/backend/events/hot";
+import { collectHackerNews } from "@aihot/backend/events/hacker-news";
+import { computeHotRanking, storedHotRanking, heatRows } from "@aihot/backend/events/hot";
 import { queueProcessing, settleNonEditorial } from "@aihot/backend/jobs/content";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { publishArticle } from "@aihot/backend/publication/publish";
@@ -369,4 +370,69 @@ test("an editor's regroup asks the judge again about a fact it said no to; group
   assert.equal(queued?.data.regroup, true);
   assert.equal((await groupArticle(takeId, { regroup: queued!.data.regroup })).verdict, "signal-unmatched");
   assert.deepEqual(await offered(), [launch.factId], "the editor's regroup offers the launch again");
+});
+
+test("Hacker News matches exact report identities and counts verified authors across submissions and comments", async () => {
+  const at = new Date();
+  const when = (hours: number) => new Date(+at - hours * 3_600_000);
+  const ts = (hours: number) => Math.floor(+when(hours) / 1000);
+  const sourceId = `hn-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, config, created_at, last_ok_at, next_fetch_at)
+    VALUES (${sourceId}, 'Hacker News', 'json_list', 'EXCLUDE_MP', 'hot_signal', '{"adapter":"hacker_news"}', ${when(47)}, ${at}, '2100-01-01')`;
+  const reportId = await report("hn-publisher", { title: `An independently reported release ${T}`, publishedAt: when(2) });
+  const [story] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title) VALUES (gen_random_uuid(),'Release') RETURNING id`;
+  const [fact] = await sql<{ id: number }[]>`INSERT INTO facts (public_id,story_id,title) VALUES (${`hn-${T}`},${story!.id},'Release') RETURNING id`;
+  await sql`INSERT INTO fact_articles (fact_id,article_id,role) VALUES (${fact!.id},${reportId},'primary')`;
+  await sql`INSERT INTO story_signals (story_id,article_id,participant_key,source_id,kind,observed_at)
+    VALUES (${story!.id},${reportId},${EDITORIAL},${EDITORIAL},'editorial',${when(2)})`;
+  const link = `https://example.com/sig-${T}-hn-publisher`;
+  // A second source discovering the same article is not another editorial or HN participant.
+  const syndication = await upsertMaterial({ sourceId: SIGNAL, url: link + "?utm_medium=feed", title: "Syndicated", via: "fetch", publishedAt: when(1) });
+  assert.equal(syndication.articleId, reportId);
+  const root = { type: "story", title: "Release thread", by: "author-one", time: ts(1) };
+  const comment = { type: "comment", parent: 101, time: ts(0.5) };
+  const items = new Map<number, object>([
+    [101, { ...root, id: 101, url: link.replace("https://", "http://www.") + "?utm_source=hn#thread", score: 300, kids: [201, 202, 203, 204, 205, 206] }],
+    [102, { ...root, id: 102, url: link, score: 1 }],
+    [103, { ...root, id: 103, url: link + "-other", score: 1000, kids: [208] }],
+    [104, { ...root, id: 104, url: link, time: ts(49), by: "outside-window" }],
+    [105, { ...root, id: 105, url: link, time: ts(47.5), by: "before-activation" }],
+    [201, { ...comment, id: 201, by: "author-one", kids: [207] }],
+    [202, { ...comment, id: 202, by: "author-two" }],
+    [203, { ...comment, id: 203, by: "deleted-user", deleted: true }],
+    [204, { ...comment, id: 204, by: "outside-window", time: ts(48) }],
+    [205, { ...comment, id: 205, by: "wrong-parent", parent: 999 }],
+    [206, { ...comment, id: 206 }],
+    [207, { ...comment, id: 207, by: "author-two", parent: 201 }],
+  ]);
+  const paths: string[] = [];
+  const read = async (path: string) => {
+    paths.push(path);
+    if (path === "newstories") return [101, 102, 103, 104, 105];
+    if (path === "topstories") return [101, 103];
+    return items.get(Number(path.split("/").at(-1))) ?? null;
+  };
+  const calls = provider.hits();
+  const result = await collectHackerNews(sourceId, { read, at });
+  assert.deepEqual([result.matched, result.votes, result.observations, result.created], [4, 301, 5, 5]);
+  assert.equal(paths.filter((p) => p === "item/101").length, 1, "same submission on two listings is read once");
+  assert.ok(!paths.includes("item/208"), "same domain with different path cannot match");
+  assert.equal((await collectHackerNews(sourceId, { read, at })).created, 0);
+  const row = () => heatRows(at, [], [story!.id]).then((rows) => rows[0]);
+  assert.equal((await row())?.editorial_participants, 1);
+  assert.equal((await row())?.signal_participants, 2, "repeat comments and submissions from one user count once");
+  await computeHotRanking(at);
+  const ranked = (await storedHotRanking())?.entries.find((entry) => entry.storyId === story!.id);
+  assert.ok(ranked);
+  assert.deepEqual(ranked.participants.flatMap((p) => p.account ?? []).sort(), ["author-one", "author-two"]);
+  assert.equal(ranked.participantCount, 3);
+
+  const [post] = await sql<{ id: string }[]>`SELECT id FROM articles WHERE identity_key = 'hn:item:101'`;
+  assert.equal((await groupArticle(post!.id, { signalOnly: true })).verdict, "skipped");
+  items.set(101, { ...root, id: 101, dead: true });
+  await collectHackerNews(sourceId, { read, at });
+  assert.equal((await row())?.signal_participants, 1, "an observed removed thread stops contributing its authors");
+  await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${reportId}`;
+  assert.equal(await row(), undefined, "a withdrawn exact match cannot keep the attached heat");
+  assert.equal(provider.hits(), calls);
 });

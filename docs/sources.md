@@ -127,6 +127,14 @@
 - 日期建议返回带时区的 ISO 字符串；`2026-09-30 17:43:58` 这类不带时区的时间，与网页列表一样按 `publishedAtUtcOffset` 读（默认 `+08:00`）；数字时间戳分别设 `publishedAtUnit: "epoch_s"`（秒）或 `"epoch_ms"`（毫秒），`20261001` 这类日期设 `"yyyymmdd"`。
 - 缺少标题或无法生成链接的条目会跳过。非空数组全部映射失败时，会报 `no items mapped (check title/url paths)`；路径不是数组时，报错会指出配置里的路径、它停在哪一层、那一层有哪些键，响应体带 `message`/`msg`/`error` 字符串时还会附上原话，例如 `items path data.list did not resolve to an array: found nothing at data (keys: total, rows)`。
 
+### Hacker News 讨论
+
+要接入 Hacker News 讨论时，新建 JSON 接口信源，采集配置只填 `{"adapter":"hacker_news"}`，参与方式选「热度信号」。采集间隔使用信源设置的值。后台「预览抓取」列出已精确匹配的报道链接，预览不写入内容。接入使用 [Hacker News 官方公开 API](https://github.com/HackerNews/API)，无需密钥。
+
+每次查看最多 500 条新帖与 100 条热帖。链接按站点已有规则去跟踪参数并规范化，再匹配一篇已公开、已归组的编辑报道。相同链接指向多个事件时跳过。讨论不会创建事件，也不会调用模型。只为命中的主题读取评论，每帖最多 60 条，每次合计最多 240 条，先读主评论，再读回复。
+
+热度沿用榜单的 48 小时窗口。作者以官方 API 的账号为准，提交和评论都可以贡献，同一账号在同一个事件里只计一次，投票仅记作采集统计。首次采集只计信源创建之后的参与记录。后台抓取记录列出匹配、投票、评论读取和截断数量。
+
 ### 本地跑通 HTML/JSON 示例
 
 仓库提供两份虚构示例：[news.html](examples/sources/news.html) 和 [news.json](examples/sources/news.json)，各有两条新闻。它们用于核对选择器和字段映射，不是运营信源；示例文章链接不提供正文。

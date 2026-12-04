@@ -16,6 +16,8 @@ import { JINA_PREFIX, stripJinaPrefix } from "../providers/jina.ts";
 import { fetchJsonList } from "../sources/json-list.ts";
 import { fetchRss } from "../sources/rss.ts";
 import { assertSupportedConfig, UnsupportedConfig } from "../sources/config-keys.ts";
+import { HACKER_NEWS_ADAPTER } from "../sources/hacker-news.ts";
+import { matchHackerNews } from "../events/hacker-news.ts";
 import { applyUsePace, enrichDetails, listingEntries, PAID_LISTING_FLOOR, storedDetails } from "../sources/collect.ts";
 import { filterPublicationWindow } from "../sources/filters.ts";
 import { FetchError, type Candidate, type SourceRow } from "../sources/types.ts";
@@ -93,6 +95,15 @@ export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "conf
   const source = { name: draft.id, enabled: true, cursor: null, tier: "T2", participation_mode: "editorial", ...draft } as SourceRow;
   assertSupportedConfig(source.kind, source.config);
   const started = performance.now();
+  if (source.kind === "json_list" && source.config.adapter === HACKER_NEWS_ADAPTER) {
+    const { matches } = await matchHackerNews();
+    return {
+      ms: Math.round(performance.now() - started), count: matches.length,
+      items: matches.slice(0, 20).map(({ item }) => ({
+        title: item.title, url: item.url, publishedAt: new Date(item.time * 1000).toISOString(), excerpt: "",
+      })),
+    };
+  }
   let found;
   if (source.kind === "rss") found = (await fetchRss(source, { force: true })).candidates;
   else if (source.kind === "web_list") found = await fetchWebList(source);
@@ -180,6 +191,7 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
       if (dup) throw new Conflict(`与已有信源重复：${dup.name}（${dup.id}）`);
     }
     const nextConfig = (patch.config ?? before.config) as Record<string, unknown>;
+    assertSourceParticipation(patch.kind ?? String(before.kind), nextConfig, patch.participation_mode ?? String(before.participation_mode));
     if (String(nextConfig?.url ?? "").startsWith(JINA_PREFIX)) {
       const currentFloor = patch.interval_minutes ?? Number(before.interval_minutes);
       if (currentFloor < PAID_LISTING_FLOOR) patch.interval_minutes = PAID_LISTING_FLOOR;
@@ -226,6 +238,7 @@ const PUBLICATION_FIELDS: string[] = ["kind", "participation_mode", "site_fullte
 
 /** Replacing a working collector requires the fields its replacement needs to produce articles. */
 function assertReplacementConfig(kind: string, config: Record<string, unknown>): void {
+  if (kind === "json_list" && config.adapter === HACKER_NEWS_ADAPTER) return;
   const address = kind === "rss" ? config.feedUrl : config.url;
   try {
     const url = new URL(String(address ?? ""));
@@ -253,6 +266,7 @@ const CreateSchema = z
 
 /** The address a source collects from, used to find duplicates before creating one. */
 export function sourceIdentity(kind: string, config: Record<string, unknown>): string | null {
+  if (kind === "json_list" && config.adapter === HACKER_NEWS_ADAPTER) return "hacker-news:official";
   const raw = (config.feedUrl ?? config.url ?? config.listUrl ?? config.endpoint ?? null) as string | null;
   if (kind === "x_search") {
     const handle = xHandle(config);
@@ -283,6 +297,7 @@ export async function createSource(input: unknown, actor: string): Promise<Befor
   const rawInterval = parsed.interval_minutes ?? (paidListing ? PAID_LISTING_FLOOR : firstPartyFast ? 10 : 30);
   const s = { ...parsed, interval_minutes: paidListing ? Math.max(PAID_LISTING_FLOOR, rawInterval) : rawInterval };
   assertSupportedConfig(s.kind, s.config);
+  assertSourceParticipation(s.kind, s.config, s.participation_mode);
   const result = await sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('admin-source-identity'))`;
     const dup = await findDuplicateSource(s.kind, s.config, undefined, tx);
@@ -301,6 +316,12 @@ export async function createSource(input: unknown, actor: string): Promise<Befor
   await applyUsePace(s.id);
   const [source] = await sql<BeforeJson<AdminSource>[]>`SELECT * FROM sources WHERE id = ${s.id}`;
   return { created: true as const, source: source! };
+}
+
+function assertSourceParticipation(kind: string, config: Record<string, unknown>, participation: string) {
+  if (kind === "json_list" && config.adapter === HACKER_NEWS_ADAPTER && participation === "editorial") {
+    throw new UnsupportedConfig("Hacker News 讨论只可用于热度或隔离");
+  }
 }
 
 export async function fetchNow(id: string, actor: string) {

@@ -10,13 +10,15 @@ export interface StoryText {
   digestUpdatedAt: Date | null;
   /** A saved event summary still supported verbatim by a current public report. */
   summary: string | null;
+  /** Existing editorial copy for a card whose event has only one listed report. */
+  singleReportSummary: string | null;
   /** Its title, link and time come from the one report. */
   latest: { id: string; title: string; at: Date } | null;
 }
 
 export async function storyTexts(storyIds: number[], now = new Date()): Promise<Map<number, StoryText>> {
   if (storyIds.length === 0) return new Map();
-  const rows = await sql<{ id: number; digest: string | null; digest_updated_at: Date | null; digest_version: number | null; article_ids: string[] | null; inputs_hash: string | null; current: boolean; summary: string | null; latest_id: string | null; latest_title: string; latest_at: Date }[]>`
+  const rows = await sql<{ id: number; digest: string | null; digest_updated_at: Date | null; digest_version: number | null; article_ids: string[] | null; inputs_hash: string | null; current: boolean; summary: string | null; single_report_summary: string | null; latest_id: string | null; latest_title: string; latest_at: Date }[]>`
     SELECT st.id, st.digest, st.digest_updated_at, st.digest_version, saved.article_ids, saved.inputs_hash,
       CASE WHEN EXISTS (
         SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
@@ -27,15 +29,17 @@ export async function storyTexts(storyIds: number[], now = new Date()): Promise<
         WHERE NOT EXISTS (SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
           WHERE f.story_id = st.id AND p.article_id = input.article_id AND ${evidenceCondition()} AND ${listedCondition(now)})
       ) AS current,
-      latest.id AS latest_id, latest.title AS latest_title, latest.at AS latest_at
+      latest.id AS latest_id, latest.title AS latest_title, latest.at AS latest_at, latest.single_report_summary
     FROM stories st LEFT JOIN LATERAL (
       SELECT article_ids, inputs_hash, digest FROM story_digests
       WHERE story_id = st.id AND (st.digest_version IS NULL OR version = st.digest_version)
       ORDER BY version DESC LIMIT 1
     ) saved ON true LEFT JOIN LATERAL (
-      SELECT p.article_id AS id, p.title, coalesce(p.published_at, p.discovered_at) AS at
+      SELECT p.article_id AS id, p.title, coalesce(p.published_at, p.discovered_at) AS at,
+        CASE WHEN count(*) OVER () = 1 AND trim(p.summary) <> trim(p.title) THEN p.summary END AS single_report_summary
       FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
       WHERE f.story_id = st.id AND ${evidenceCondition()} AND ${listedCondition(now)}
+      GROUP BY p.article_id
       ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id LIMIT 1
     ) latest ON true
     WHERE st.id = ANY(${storyIds}::bigint[])`;
@@ -50,6 +54,7 @@ export async function storyTexts(storyIds: number[], now = new Date()): Promise<
       digest: current ? r.digest : null,
       digestUpdatedAt: current ? r.digest_updated_at : null,
       summary: r.summary,
+      singleReportSummary: r.single_report_summary,
       latest: r.latest_id ? { id: r.latest_id, title: r.latest_title, at: r.latest_at } : null,
     }];
   }));

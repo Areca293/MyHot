@@ -69,18 +69,19 @@ async function queryRankingParticipants(ranking: HotRanking) {
     const people = e.participants
       .map((p, i) => {
         const live = facesById.get(p.sourceId);
-        return { p, i, name: live?.name ?? p.name, icon: live?.icon ?? null };
+        return { p, i, name: p.account ?? live?.name ?? p.name, icon: live?.icon ?? null };
       })
       .sort((x, y) => Number(y.p.kind === "editorial") - Number(x.p.kind === "editorial") || tierRank(x.p.tier) - tierRank(y.p.tier) || Number(!!y.icon) - Number(!!x.icon) || x.i - y.i);
     // A publisher's blog and its X account share a public name: listed once, with the first face.
     const named = new Map<string, (typeof people)[number]>();
     for (const person of people) {
       const name = publicSourceName(person.name);
-      if (!named.has(name)) named.set(name, person);
+      const key = person.p.account ? `hn:${person.p.account}` : name;
+      if (!named.has(key)) named.set(key, { ...person, name });
     }
     // Every name stays for the tooltip; only visible faces carry image URLs.
-    return [...named].map(([name, { p, icon }], i): HotParticipant => {
-      const person: HotParticipant = { sourceId: p.sourceId, name, kind: p.kind };
+    return [...named.values()].map(({ p, icon, name }, i): HotParticipant => {
+      const person: HotParticipant = { sourceId: p.account ? `${p.sourceId}:${p.account}` : p.sourceId, name, kind: p.kind };
       if (p.kind === "editorial" && i < HOT_FACE_LIMIT) {
         person.avatarInitial = sourceInitial(name);
         person.iconUrl = proxiedImage(icon, "avatar");

@@ -24,6 +24,8 @@ import { FetchError, type Candidate, type SourceRow } from "./types.ts";
 import { readsWhole, usePace } from "./uses.ts";
 import { pageFetchable } from "../content/extract.ts";
 import { fetchArticleCover, hasPicture, type Cover } from "../content/cover.ts";
+import { collectHackerNews } from "../events/hacker-news.ts";
+import { HACKER_NEWS_ADAPTER } from "./hacker-news.ts";
 
 export interface CollectResult {
   sourceId: string;
@@ -352,6 +354,9 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     // WeChat accounts are reconciled by the mp job; external sources only receive reports.
     return { sourceId, status: "skipped", found: 0, created: 0, revised: 0 };
   }
+  if (source.kind === "json_list" && source.config.adapter === HACKER_NEWS_ADAPTER && source.participation_mode !== "hot_signal") {
+    return { sourceId, status: "skipped", found: 0, created: 0, revised: 0 };
+  }
 
   const [run] = await sql<{ id: number }[]>`INSERT INTO fetch_runs (source_id, detail) VALUES (${sourceId}, ${sql.json({ owner: await runOwner() })}) RETURNING id`;
   const firstImport = !source.cursor?.initializedAt;
@@ -362,6 +367,12 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     // A config entry this kind does not implement fails the run, visibly, instead of being ignored.
     const unsupported = unsupportedConfig(source.kind, source.config);
     if (unsupported.length) throw new FetchError(`unsupported config: ${unsupported.join(", ")}`);
+    if (source.kind === "json_list" && source.config.adapter === HACKER_NEWS_ADAPTER) {
+      const { created, ...detail } = await collectHackerNews(sourceId);
+      const cursor = { ...source.cursor, lastOkAt: new Date().toISOString() };
+      await sql.begin((tx) => recordFetch(tx, sourceId, run!.id, { found: detail.matched, created, detail, cursor }));
+      return { sourceId, status: "ok", found: detail.matched, created, revised: 0 };
+    }
     let candidates: CollectionCandidate[];
     let paidReceiptIds: number[] = [];
     let learnedXUserId: string | null = null;
@@ -618,7 +629,8 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
   const rows = await sql<Array<Pick<SourceRow, "id" | "tier" | "participation_mode" | "uses" | "kind" | "config" | "cursor"> & { paid_listing: boolean; per_day: number }>>`
     SELECT s.id, s.tier, s.participation_mode, s.uses, s.kind, s.config, s.cursor, ${paidListing} AS paid_listing,
       (SELECT count(*) FROM articles a WHERE a.source_id = s.id AND a.discovered_at > now() - interval '7 days' AND NOT a.backfill) / 7.0 AS per_day
-    FROM sources s WHERE s.enabled AND s.kind IN ('rss', 'web_list', 'json_list', 'x_search')`;
+    FROM sources s WHERE s.enabled AND s.kind IN ('rss', 'web_list', 'json_list', 'x_search')
+      AND s.config->>'adapter' IS DISTINCT FROM ${HACKER_NEWS_ADAPTER}`;
   let updated = 0;
   for (const r of rows) {
     const perDay = Number(r.per_day);
