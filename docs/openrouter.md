@@ -1,4 +1,4 @@
-# OpenRouter ERNIE 免费路线
+# OpenRouter 免费模型路线
 
 ## 当前状态
 
@@ -6,22 +6,34 @@
 
 设置 `AI_ROUTING_ENABLED=true`、`OPENROUTER_ENABLED=true` 和 `AI_PRIMARY_PROVIDER=openrouter`。完成下文的工作区检查后设置 `OPENROUTER_WORKSPACE_CONFIRMED=true`，Worker 会在模型调用已启用时使用配置的 Key。
 
-OpenRouter 说明官方免费目录内的模型推理用量不计费，Baidu 免费端点的输入和输出均为零。目录和端点省略了可选的 `pricing.request`，路由文档说明固定请求费适用于部分供应商。只对这一条精确固定的免费路线接受该字段缺省，出现任何已列出的非零费用都会封锁请求。端点公布 1,024,000 总上下文与 921,600 最大输出 Tokens。`provider.max_price` 使用小于等于上限的过滤规则，`prompt` 和 `completion` 以美元／百万 Tokens 计，`request` 以美元／次计。发送时保留三项数值零。 [官方免费模型目录](https://openrouter.ai/collections/free-models) · [Baidu 免费端点](https://openrouter.ai/api/v1/models/baidu/ernie-5.5-flash-preview:free/endpoints) · [价格过滤](https://openrouter.ai/docs/guides/routing/provider-selection#max-price)
+OpenRouter 的免费目录和端点 API 确认以下模型的输入和输出均为零。对清单内的精确 ID 和固定免费端点，允许省略官方标为可选的 `pricing.request`。只要出现已列出的非零费用，应用就拒绝调用。发送时固定三项 `provider.max_price` 为零，`prompt` 和 `completion` 以美元／百万 Tokens 计，`request` 以美元／次计。 [官方免费模型目录](https://openrouter.ai/collections/free-models) · [价格过滤](https://openrouter.ai/docs/guides/routing/provider-selection#max-price)
 
-端点元数据公布了 `temperature`、`max_tokens`、`reasoning`、`response_format`、结构化输出与工具调用。适配器使用 JSON Schema 和本地 Zod 校验，纯文本翻译仍使用原有解析校验。Baidu 实际接受各个站点 Schema 的情况、中英文翻译、摘要事实、分类标签、归组以及多项批次完整性需要在安全条件满足后用真实样本评测。 [结构化输出](https://openrouter.ai/docs/guides/features/structured-outputs) · [Baidu 免费端点](https://openrouter.ai/api/v1/models/baidu/ernie-5.5-flash-preview:free/endpoints)
+| 精确模型 ID | 固定上游 | 上下文／最大输出 Tokens | 结构化输出 |
+| --- | --- | --- | --- |
+| `baidu/ernie-5.5-flash-preview:free` | Baidu | 1,024,000／921,600 | 原生 JSON Schema 加本地校验 |
+| `nvidia/nemotron-3-ultra-550b-a55b:free` | Nvidia | 1,000,000／65,536 | 在提示词声明 JSON Schema，本地校验 |
+| `google/gemma-4-31b-it:free` | Google AI Studio | 262,144／32,768 | 在提示词声明 JSON Schema，本地校验 |
+
+备用端点没有公布严格 JSON Schema 能力。后端对三款模型使用相同的业务 Zod 校验，纯文本翻译继续走原有解析流程。 [Baidu 端点](https://openrouter.ai/api/v1/models/baidu/ernie-5.5-flash-preview:free/endpoints) · [Nvidia 端点](https://openrouter.ai/api/v1/models/nvidia/nemotron-3-ultra-550b-a55b:free/endpoints) · [Google AI Studio 端点](https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints)
 
 ## 路由与额度
 
-`AI_PRIMARY_PROVIDER=openrouter` 将文本常规任务优先交给 ERNIE，再按 Gemini 3.5 Flash-Lite、Groq、Gemini 3.1 Flash-Lite 尝试。周报和月报优先走 Gemini 3.8 Flash，备选包括 ERNIE 和 Groq。图片仍走支持图片的路线。既有每步骤配置可选择不同的已登记模型。Gemini 和 Groq 仍需要官方 HTTPS 地址、受支持的免费模型 ID 和对应账户的免费档确认。各路可用额度用完时按现有任务队列延期或给出可控错误。 [Gemini 与 Groq 路由](ai-routing.md)
+`AI_PRIMARY_PROVIDER=openrouter` 将常规文本任务优先交给 ERNIE，再尝试已启用的 Nemotron 与 Gemma，随后是 Gemini 3.5 Flash-Lite、Groq、Gemini 3.1 Flash-Lite。`OPENROUTER_FALLBACK_MODELS` 填写逗号分隔的精确备用 ID，只启用已在本部署完成费用与输出验证的路线。周月报优先走 Gemini 3.8 Flash，图片继续走支持图片的路线。Gemini 与 Groq 仍要求官方 HTTPS 地址和账号免费档确认。 [Gemini 与 Groq 路由](ai-routing.md)
 
-`OPENROUTER_LIMITS` 复用额度 JSON 格式。默认滚动一分钟 18/20、UTC 自然日 990/1,000，计入失败及重试。普通任务达到 800 次后让出额度给周月报和人工任务。周月报的首次尝试可用到日软上限 990，已有手动与瞬时故障重试机制可用软硬限额间的余量。多个 Worker 共享同一个 PostgreSQL 配额、价格缓存和熔断状态。跨部署使用同一账户时应共用这套计数，否则以供应商返回的账户级 429 为准。本地统计无法看到其他应用的请求。连续可重试的已审计失败最多即时重试一次，429 则按 `Retry-After` 和已知重置窗口冷却并选择备用路线。 [免费模型限额](https://openrouter.ai/collections/free-models) · [账户级限流与 UTC 重置](https://openrouter.ai/blog/tutorials/llm-api-rate-limits/)
+`OPENROUTER_LIMITS` 复用额度 JSON 格式。三个模型和所有 Worker 共享滚动一分钟 18/20、UTC 自然日 990/1,000，计入失败及重试，配置只能下调这两个硬限制。普通任务达到 800 次后给周月报和人工任务留额度。多个独立部署若共用账户，应共用 PostgreSQL 配额。本地统计只包含本站请求，供应商的账户级 429 仍具权威性。 [免费模型限额](https://openrouter.ai/collections/free-models) · [账户级限流与 UTC 重置](https://openrouter.ai/blog/tutorials/llm-api-rate-limits/)
+
+### HTTP 429
+
+- `upstream_provider_shared_pool` 只暂停命中的供应商及模型。单模型限流只暂停该模型。前两次尊重 `Retry-After`、重置头或错误元数据中的等待时间。连续第三次上游 429 至少暂停 15 分钟。期满由共享费用审计占位放行一笔探测，失败后冷却递增为 30、60、120 分钟。核实的成功响应恢复该模型与供应商。
+- `openrouter_free_tier_daily` 和 `openrouter_free_tier_per_minute` 暂停所有 OpenRouter 模型，直接转 Gemini 或 Groq。无法归类的 429 走短账户级冷却或官方 `Retry-After`，诊断保留来源未知的状态。
+- HTTP 使用原生 `fetch`。429 不做内联重试，经过零费用审计的可重试 5xx 沿用最多一次的业务重试。回执保存 `limit_source`、已识别的供应商、限流与重置头和 `raw` 的分类信号。上游原始错误可能回显输入或凭据，因此只在内存中分类。
 
 ## 发请求和记账
 
-- 共享缓存最多 300 秒。每次发送前要求模型和固定 Baidu 端点仍存在，输入、输出明确为零，所有列出的费用（含固定请求费）都必须为零。缓存过期又无法刷新、价格不明、模型下架和端点校验失败时拒绝请求。
+- 每个模型有独立的共享价格缓存，最多 300 秒。每次发送前要求模型和固定上游仍存在，输入、输出和所有列出的费用均为零。缓存过期又无法刷新、价格不明、模型下架和端点校验失败时拒绝请求。
 - 出站仅允许固定模型和文本消息，显式关闭流式传输、推理与供应商回退，保留 `require_parameters:true` 和三项 `max_price:0`。禁止模型列表、预设、插件、联网、文件、图像、音频、服务端工具与缓存配置。模型和端点都从后端固定，OpenRouter 地址或 Key 无法通过旧模型预设或向量客户端使用。
 - 发出请求前，同一事务保存额度尝试与待审计状态，同账户每次只有一个未审计的 OpenRouter 请求，可以同时使用其他合格免费供应商。返回后优先使用账户 `usage.cost`，必要时查 `/generation` 的 `total_cost`，按原始十进制精度判断。上游报告的内部成本不进入账户支出汇总。
-- 每次尝试保存实际模型、Generation ID、已报告的输入、输出、推理和缓存 Tokens、账户费用、价格核对时间以及审计状态。实际扣费、BYOK、意外模型、拒绝零价格配置或费用无法核实会跨重启停止 OpenRouter，并记录错误日志。定时的旧回执自动放行机制不会放行 OpenRouter。 [用量字段](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [Generation API](https://openrouter.ai/docs/api/api-reference/generations/get-generation)
+- 每次尝试保存实际模型、Generation ID、已报告的输入、输出、推理和缓存 Tokens、账户费用、价格核对时间以及审计状态。Generation API 的版本化 `:free` ID 仅在精确匹配登记版本和固定上游时用于核账。实际扣费、BYOK、意外模型、拒绝零价格配置或费用无法核实会跨重启停止 OpenRouter，并记录错误日志。定时的旧回执自动放行机制不会放行 OpenRouter。 [用量字段](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [Generation API](https://openrouter.ai/docs/api/api-reference/generations/get-generation)
 
 ## 诊断、暂停与解除
 
@@ -30,7 +42,7 @@ node --env-file=.env scripts/ai-usage.ts --openrouter-price --openrouter-key
 docker compose exec -T worker node scripts/ai-usage.ts --openrouter-price --openrouter-key
 ```
 
-诊断检查官方价格与 Key 用量，输出模型路线、本地 RPM/RPD、价格缓存状态、UTC 当日和累计已核实账户费用、未核实请求与当前熔断。诊断的 Key 用量包括该 Key 的其他活动。官方免费请求余额仍以供应商侧为准。查看逐次账单用 Dashboard 的 Activity，按专用 Key 和 Generation ID 筛选。 [当前 Key API](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key) · [Activity](https://openrouter.ai/activity)
+诊断检查官方价格与 Key 用量，输出模型路线、最近的 429、各范围冷却、本地 RPM/RPD、价格缓存、已核实账户费用、待核实请求与计费熔断。Key 用量包括该 Key 的其他活动。查看逐次账单用 Dashboard 的 Activity，按专用 Key 和 Generation ID 筛选。 [当前 Key API](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key) · [Activity](https://openrouter.ai/activity)
 
 紧急暂停时设置 `OPENROUTER_KILL_SWITCH=true`，重新加载所有 Worker 和其他运行模型脚本的进程。Docker 部署用 `docker compose up -d --force-recreate api worker`。进行中的请求会走既有审计流程。解除持久熔断前，核对 Activity 的异常请求与账单，修正触发原因，确保工作区限制生效，然后用诊断里 `billing.attemptId` 执行：
 
@@ -42,7 +54,14 @@ node --env-file=.env scripts/openrouter-billing.ts reset <attempt-id> --reviewed
 
 ## Dashboard 设置
 
-- 为该站使用专用 Key，并在专用 Workspace 配置 Guardrail，将模型限制到上述完整免费 ID、供应商限制到 Baidu。确认工作区和账户的继承设置均无 BYOK、默认插件或预设。完成配置并核查后才可设 `OPENROUTER_WORKSPACE_CONFIRMED=true`。 [工作区](https://openrouter.ai/docs/guides/features/workspaces/overview) · [Dashboard](https://openrouter.ai/)
+- 为该站使用专用 Key，并在专用 Workspace 配置 Guardrail，将模型限制到已启用的完整免费 ID，并允许上表对应的固定上游。确认工作区和账户的继承设置均无 BYOK、默认插件或预设。完成配置并核查后才可设 `OPENROUTER_WORKSPACE_CONFIRMED=true`。 [工作区](https://openrouter.ai/docs/guides/features/workspaces/overview) · [Dashboard](https://openrouter.ai/)
 - 在 Credits 页面关闭自动充值。OpenRouter 支持 Key 消费限额及每日、每周、每月与不重置模式。零美元限额是否可保留该免费路线的可用性尚未验证。若平台以 402 拒绝，保持关闭并联系 OpenRouter 核实，余额与限额由账户持有人管理。 [Credits](https://openrouter.ai/settings/credits) · [Key 限额](https://openrouter.ai/docs/api/api-reference/api-keys/create-keys) · [限额语义](https://learn.openrouter.ai/courses/first-request/create-an-api-key)
 
-应用层保护依赖第三方按其规则路由和计费。事后审计可以冻结后续使用，已经发生的扣费需要通过供应商处理。2026 年 12 月 5 日，通过完整保护链发送的免费请求到达 OpenRouter 并收到 429，Key 的账户用量保持不变。此结果尚未验证零价上限下的成功推理、结构化输出质量或平台对非零报价的拦截行为。
+应用层保护依赖第三方按其规则路由和计费。事后审计可以冻结后续使用，已经发生的扣费需要通过供应商处理。真实成功请求验证了固定免费端点与三项零价限制可以同时使用。拒绝非零报价的行为由本地策略测试覆盖，真实测试只发送免费模型请求。
+
+## 2026 年 12 月 5 日实测
+
+- ERNIE 在受控请求中返回合法结构化响应，实际费用为 `$0`。生产评分请求也捕获到 Baidu 的 `upstream_provider_shared_pool`，`raw` 指向上游暂时限流。本次 429 没有 `retry_after_seconds`、`Retry-After` 或额度重置头。
+- Nemotron 通过三篇双语合成稿件的事实、分类、标签及批量完整性检查，返回的实际模型 ID 精确匹配，账户费用为 `$0`。常驻 Worker 的实际筛选和评分任务已成功走这条备用路线。
+- Gemma 的端点价格已核验。Google AI Studio 共享池连续返回 429，触发 15 分钟冷却。取得有效输出并通过质量检查后才加入自动回退。
+- 另一次 ERNIE 请求在 120 秒后超时，本地没有取得 Generation ID，账户总用量保持不变。上游日志中的候选请求当时没有可查询的 Generation API 账单。持久化计费熔断保持开启，Gemma 的复验等逐笔费用核实后再继续。
