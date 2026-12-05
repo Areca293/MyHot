@@ -6,9 +6,18 @@ export const OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1";
 export const OPENROUTER_MODEL = "baidu/ernie-5.5-flash-preview:free";
 export const OPENROUTER_ROLE = "openrouter-ernie-free";
 export const OPENROUTER_ROUTES = [
-  { role: OPENROUTER_ROLE, id: OPENROUTER_MODEL, provider: "baidu", schema: true, context: 1_024_000, output: 921_600 },
-  { role: "openrouter-nemotron-free", id: "nvidia/nemotron-3-ultra-550b-a55b:free", provider: "nvidia", schema: false, context: 1_000_000, output: 65_536 },
-  { role: "openrouter-gemma-free", id: "google/gemma-4-31b-it:free", provider: "google-ai-studio", schema: false, context: 262_144, output: 32_768 },
+  {
+    role: OPENROUTER_ROLE, id: OPENROUTER_MODEL, provider: "baidu", schema: true, context: 1_024_000, output: 921_600,
+    ledger: { id: "baidu/ernie-5.5-flash-preview-20261110:free", provider: "Baidu" },
+  },
+  {
+    role: "openrouter-nemotron-free", id: "nvidia/nemotron-3-ultra-550b-a55b:free", provider: "nvidia", schema: false, context: 1_000_000, output: 65_536,
+    ledger: { id: "nvidia/nemotron-3-ultra-550b-a55b-20260604:free", provider: "Nvidia" },
+  },
+  {
+    role: "openrouter-gemma-free", id: "google/gemma-4-31b-it:free", provider: "google-ai-studio", schema: false, context: 262_144, output: 32_768,
+    ledger: { id: "google/gemma-4-31b-it-20260402:free", provider: "Google AI Studio" },
+  },
 ] as const;
 export type OpenRouterRoute = (typeof OPENROUTER_ROUTES)[number];
 

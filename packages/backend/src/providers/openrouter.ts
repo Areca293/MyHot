@@ -22,6 +22,8 @@ type Audit = {
   actualCost: string | null;
   source: "usage" | "generation" | null;
   byok: boolean | null;
+  ledgerModel?: string | null;
+  ledgerProvider?: string | null;
 };
 type Billing = Audit & { attemptId: number };
 
@@ -123,9 +125,13 @@ const modelId = (id: unknown): string | null =>
 
 function accountAudit(audit: Audit, route: OpenRouterRoute): Audit {
   const cost = audit.actualCost;
+  const providerMismatch = audit.ledgerProvider != null && audit.ledgerProvider !== route.ledger.provider;
+  const ledgerAlias = audit.actualModel === route.ledger.id && audit.ledgerModel === route.ledger.id
+    && audit.ledgerProvider === route.ledger.provider;
+  const exact = audit.actualModel === route.id || ledgerAlias;
   const status = cost !== null && !isZero(cost) ? "charged"
-    : audit.byok === true || (audit.actualModel !== null && audit.actualModel !== route.id) ? "violation"
-    : audit.generationId && audit.actualModel === route.id && cost !== null && audit.byok === false ? "free" : "unverified";
+    : audit.byok === true || providerMismatch || (audit.actualModel !== null && !exact) ? "violation"
+    : audit.generationId && exact && cost !== null && audit.byok === false ? "free" : "unverified";
   return { ...audit, status };
 }
 
@@ -134,8 +140,10 @@ async function fromGeneration(id: string, key: string, route: OpenRouterRoute): 
     const data = record(record(await metadata("/generation?" + new URLSearchParams({ id }), key))?.data);
     if (!data || data.id !== id) return null;
     const cost = money(data.total_cost);
+    const actualModel = modelId(data.model);
     return accountAudit({
-      ...blank("unverified"), generationId: id, actualModel: modelId(data.model), actualCost: cost,
+      ...blank("unverified"), generationId: id, actualModel, actualCost: cost, ledgerModel: actualModel,
+      ledgerProvider: typeof data.provider_name !== "string" ? null : data.provider_name === route.ledger.provider ? route.ledger.provider : "unexpected",
       source: cost !== null ? "generation" : null, byok: typeof data.is_byok === "boolean" ? data.is_byok : null,
     }, route);
   } catch {

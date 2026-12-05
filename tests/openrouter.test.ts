@@ -117,6 +117,7 @@ test("OpenRouter pins the exact free model and builds an allowlisted non-streami
   for (const model of [OPENROUTER_MODEL.replace(":free", ""), OPENROUTER_MODEL + ":online", "openrouter/auto", "openrouter/free", "other/free:free"]) {
     assert.throws(() => openRouterWire({ ...body, model }), ModelUnavailableError);
   }
+  assert.throws(() => openRouterWire({ ...body, model: nemotron.ledger.id }), ModelUnavailableError);
   for (const override of [{ tools: [] }, { plugins: [] }, { cache_control: {} }, { preset: "unsafe" }, { models: ["paid"] },
     { provider: { allow_fallbacks: true } }, { stream: true }, { messages: [{ role: "user", content: [{ type: "image_url" }] }] }]) {
     assert.throws(() => openRouterWire({ ...body, ...override }), ModelUnavailableError);
@@ -448,6 +449,24 @@ test("missing costs can be reconciled via the Generation API, otherwise reconcil
   await resetOpenRouterBilling(billing!.attemptId);
   assert.equal((await openRouterStatus()).billing, null);
   assert.equal(hits.lookup, 4);
+});
+
+test("Generation API can confirm the exact free ledger version for the pinned upstream only", async t => {
+  configure(t, { OPENROUTER_FALLBACK_MODELS: backupIds, AI_FALLBACK_ENABLED: "false" });
+  const { mock, hits } = transport(t);
+  const reply = result("confirmed", 0, nemotron.id);
+  delete (reply.usage as { cost?: number }).cost;
+  mock.complete = () => Response.json(reply);
+  const ledger = { id: generation, model: nemotron.ledger.id, provider_name: "Nvidia", total_cost: 0, is_byok: false };
+  mock.generation = () => Response.json({ data: ledger });
+  const valid = await chatJson({ ...opts("versioned-ledger"), model: nemotron.role });
+  const [attempt] = await sql`SELECT usage->'openrouter' AS audit FROM receipt_attempts WHERE receipt_id = ${valid.receiptId}`;
+  assert.equal(attempt?.audit.status, "free");
+  assert.equal(attempt?.audit.ledgerModel, nemotron.ledger.id);
+  mock.generation = () => Response.json({ data: { ...ledger, provider_name: "unlisted" } });
+  await assert.rejects(chatJson({ ...opts("wrong-upstream-ledger"), model: nemotron.role }), /billing audit violation/);
+  assert.equal((await openRouterStatus()).billing?.status, "violation");
+  assert.equal(hits.posts.length, 2);
 });
 
 test("validated zero-fee failures get bounded retry and invalid output preserves local validation", async t => {
