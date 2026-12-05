@@ -30,6 +30,10 @@ function readLimits(name: string): Limits {
   if (name === "OPENROUTER_LIMITS" && (!hard.rpm || !hard.rpd || !overrideSoft(override.softRpm) || !overrideSoft(override.softRpd))) {
     throw new Error("OpenRouter request limits must be positive");
   }
+  if (name === "OPENROUTER_LIMITS") {
+    hard.rpm = Math.min(hard.rpm, rpm);
+    hard.rpd = Math.min(hard.rpd, rpd);
+  }
   const soft = (key: "softRpm" | "softTpm" | "softRpd", limit: number, fallback: number) => {
     const requested = override[key] ?? fallback;
     return limit ? Math.min(requested, limit) : override[key] ?? 0;
@@ -92,7 +96,8 @@ export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Rese
   const { now, exact } = clock!;
   const [paused] = await tx<{ until: number }[]>`
     SELECT max((value->>'until')::bigint)::float8 AS until FROM settings
-    WHERE key IN (${coolKey(model)}, ${coolKey(model, true)})`;
+    WHERE key IN (${coolKey(model)}, ${coolKey(model, true)})
+      AND (${model.service !== "openrouter"} OR value->>'reason' = 'provider configuration')`;
   if (paused?.until > now.getTime()) throw deferred(model, "provider cooldown", new Date(paused.until), now);
   const tokens = usage.estimated_prompt_tokens + (model.service === "groq" ? usage.estimated_completion_tokens : 0);
   const sharedScope = { label: "shared", shared: true, limits: [readLimits(sharedEnv(model))] };
@@ -104,10 +109,13 @@ export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Rese
     for (const { rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd } of limits) {
       if ((tpm && tokens > tpm) || (tpd && tokens > tpd)) throw new ModelCapacityError(`${model.service} input exceeds ${label} token quota per request`);
       if ((rpd && used.rpd >= rpd) || (tpd && used.tpd + tokens > tpd)) throw deferred(model, `${label} daily hard quota`, used.dayReset, now);
+      const dailySoft = model.service === "openrouter" && !report ? Math.min(800, softRpd) : softRpd;
+      if (model.service === "openrouter" && !priority && dailySoft && used.rpd >= dailySoft) {
+        throw deferred(model, `${label} daily soft quota`, used.dayReset, now);
+      }
       if ((rpm && used.rpm >= rpm) || (tpm && used.tpm + tokens > tpm)) throw deferred(model, `${label} minute hard quota`, used.minuteReset, now);
       if (priority) continue;
-      const dailySoft = model.service === "openrouter" && !report ? Math.min(800, softRpd) : softRpd;
-      if (dailySoft && used.rpd >= dailySoft) throw deferred(model, `${label} daily soft quota`, used.dayReset, now);
+      if (model.service !== "openrouter" && dailySoft && used.rpd >= dailySoft) throw deferred(model, `${label} daily soft quota`, used.dayReset, now);
       // A single valid input over the soft TPM can use the hard headroom in an empty window.
       if ((softRpm && used.rpm >= softRpm) || (softTpm && used.tpm > 0 && used.tpm + tokens > softTpm)) {
         throw deferred(model, `${label} minute soft quota`, used.minuteReset, now);
@@ -147,14 +155,16 @@ export async function modelQuotaOverview(now = new Date()) {
     const [used, shared, cooldown] = await Promise.all([
       windowUsage(sql, model, false, now), windowUsage(sql, model, true, now),
       sql<{ key: string; value: { until: number; reason: string } }[]>`SELECT key, value FROM settings
-        WHERE key IN (${coolKey(model)}, ${coolKey(model, true)}) AND (value->>'until')::bigint > ${now.getTime()}`,
+        WHERE key IN (${coolKey(model)}, ${coolKey(model, true)}) AND (value->>'until')::bigint > ${now.getTime()}
+          AND (${model.service !== "openrouter"} OR value->>'reason' = 'provider configuration')`,
     ]);
     const limits = readLimits(model.limitsEnv);
     const sharedLimits = readLimits(sharedEnv(model));
     const remaining = (c: Limits, u: Window) => Object.fromEntries((["rpm", "tpm", "rpd", "tpd"] as const)
       .map(key => [key, c[key] ? Math.max(0, c[key] - u[key]) : null]));
     return {
-      role, provider: model.service, model: model.model, used, limits, remaining: remaining(limits, used),
+      role, provider: model.service, model: model.model, used, limits,
+      remaining: model.service === "openrouter" ? remaining(sharedLimits, shared) : remaining(limits, used),
       shared: { used: shared, limits: sharedLimits, remaining: remaining(sharedLimits, shared) },
       cooldown: cooldown.map(row => row.value),
     };

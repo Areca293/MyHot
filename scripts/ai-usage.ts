@@ -2,6 +2,7 @@ import { closeDb, sql } from "@aihot/backend/db";
 import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
 import { MANAGED_MODELS, managedCredentials, managedFallback, managedRouting } from "@aihot/backend/providers/model-config";
 import { checkOpenRouterPrice, openRouterStatus } from "@aihot/backend/providers/openrouter";
+import { enabledOpenRouterBackups } from "@aihot/backend/providers/openrouter-policy";
 import { modelSources } from "@aihot/backend/editorial/models";
 
 try {
@@ -10,9 +11,14 @@ try {
     throw new Error("Usage: node scripts/ai-usage.ts [--openrouter-price] [--openrouter-key]");
   }
   let openRouterPriceCheck: string | null = null;
+  const backupPriceChecks: Record<string, string> = {};
   if (args.includes("--openrouter-price")) {
     try { await checkOpenRouterPrice(); openRouterPriceCheck = "verified"; }
     catch { openRouterPriceCheck = "unverified"; process.exitCode = 1; }
+    for (const route of enabledOpenRouterBackups()) {
+      try { await checkOpenRouterPrice(route); backupPriceChecks[route.id] = "verified"; }
+      catch { backupPriceChecks[route.id] = "unverified"; process.exitCode = 1; }
+    }
   }
   const [quotas, attempts, openRouter, route] = await Promise.all([
     modelQuotaOverview(),
@@ -41,7 +47,7 @@ try {
   const providers = Object.fromEntries(Object.entries(MANAGED_MODELS).map(([role, model]) =>
     [role, { provider: model.service, eligible: managedRouting() && Boolean(managedCredentials(model).apiKey) }]));
   console.log(JSON.stringify({ asOf: new Date(), quotasAreLocalEstimates: true, quotas, attemptsLast24Hours: attempts,
-    openRouter: { ...openRouter, priceCheck: openRouterPriceCheck }, route: configuredRoutes, providers }, null, 2));
+    openRouter: { ...openRouter, priceCheck: openRouterPriceCheck, backupPriceChecks }, route: configuredRoutes, providers }, null, 2));
 } finally {
   await closeDb();
 }

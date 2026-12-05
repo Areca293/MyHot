@@ -16,8 +16,9 @@ import { CircuitOpenError, enterModelCircuit, recordModelHealth, type CircuitPer
 import { aiInt, MANAGED_MODELS, managedCredentials, managedFallback, managedFreeOnly, managedPurposeAllowed, managedRouting, openRouterFallbacks, usesAdvancedGemini } from "./model-config.ts";
 import { estimateModelInput, ModelCapacityError, reserveModelQuota } from "./model-quota.ts";
 import { ManagedHttpError, managedRejection, managedUsage } from "./managed-transport.ts";
-import { isOpenRouterUrl, openRouterKey, openRouterWire, parseOpenRouterJson, record, requireOpenRouter } from "./openrouter-policy.ts";
+import { isOpenRouterUrl, openRouterKey, openRouterRoute, openRouterWire, parseOpenRouterJson, record, requireOpenRouter } from "./openrouter-policy.ts";
 import { admitOpenRouter, auditOpenRouter, checkOpenRouterDispatch, claimOpenRouter, recordOpenRouterTransportLoss } from "./openrouter.ts";
+import { OpenRouterRouteLimitError } from "./openrouter-throttle.ts";
 
 export interface ModelSpec extends ModelPreset {
   key: string;
@@ -141,6 +142,7 @@ function formatFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpe
   if (!spec.jsonMode || opts.json === false) return undefined;
   const gemini = MANAGED_MODELS[spec.key]?.service === "gemini";
   const openRouter = MANAGED_MODELS[spec.key]?.service === "openrouter";
+  if (openRouter && !openRouterRoute(spec.model)?.schema) return undefined;
   const strictGroq = groq && /^openai\/gpt-oss-(20|120)b$/.test(spec.model);
   const wireSchema = gemini || openRouter ? opts.wireSchema ?? opts.groqSchema ?? opts.schema
     : strictGroq ? (MANAGED_MODELS[spec.key] ? opts.wireSchema ?? opts.groqSchema : opts.groqSchema) : undefined;
@@ -161,15 +163,20 @@ function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSp
   const managed = MANAGED_MODELS[spec.key];
   const wireFormat = managed ? formatFor(opts, spec, managed.service === "groq") ?? null : undefined;
   const validatedSchema = managed ? z.toJSONSchema(opts.schema, { io: "input", unrepresentable: "any" }) : undefined;
+  const promptSchema = managed?.service === "openrouter" && openRouterRoute(spec.model)?.schema === false && opts.json !== false
+    ? z.toJSONSchema(opts.wireSchema ?? opts.groqSchema ?? opts.schema, { target: "draft-7", io: "input", unrepresentable: "any" }) : null;
+  const system = promptSchema
+    ? `${opts.system}\n\nReturn only JSON without markdown fences, matching this JSON Schema:\n${JSON.stringify(promptSchema)}`.trimStart()
+    : opts.system;
   const request: ReceiptRequest = {
     service: spec.service, model: spec.model, purpose: opts.purpose, subject: opts.subject,
-    identity: { model: spec.model, promptVersion: opts.promptVersion, system: sha256(opts.system), user: sha256(userText), temperature, maxTokens, extra: spec.extra ?? null,
+    identity: { model: spec.model, promptVersion: opts.promptVersion, system: sha256(system), user: sha256(userText), temperature, maxTokens, extra: spec.extra ?? null,
       ...(managed ? { wireFormat, validatedSchema, adapter: 1 } : {}) },
-    requestSummary: { promptVersion: opts.promptVersion, systemHash: sha256(opts.system), userHash: sha256(userText), userChars: userText.length, temperature, maxTokens,
+    requestSummary: { promptVersion: opts.promptVersion, systemHash: sha256(system), userHash: sha256(userText), userChars: userText.length, temperature, maxTokens,
       ...(opts.batchSize ? { batchSize: opts.batchSize } : {}) },
     attemptTag: opts.attemptTag,
   };
-  return { request, temperature, maxTokens, userText, wireFormat };
+  return { request, temperature, maxTokens, userText, wireFormat, system };
 }
 
 /** A call without a backup waits this long for its answer. */
@@ -232,7 +239,9 @@ async function chatManagedRoutes<S extends z.ZodType>(
   let possiblyBilled: ReceiptUnknownError | ModelOutputError | undefined;
   let last: unknown;
   let fallbackReason: string | undefined;
+  let openRouterAccountBlocked = false;
   for (const role of [...saved, opts.model, ...remaining]) {
+    if (openRouterAccountBlocked && MANAGED_MODELS[role]?.service === "openrouter") continue;
     try {
       return await managedChat({ ...opts, model: role, fallbackReason }, role === opts.model ? undefined : fallbackFor);
     } catch (error) {
@@ -243,6 +252,7 @@ async function chatManagedRoutes<S extends z.ZodType>(
         if (possiblyBilled) throw error;
         possiblyBilled = error;
       } else if (error instanceof BudgetExceededError) {
+        if (error.service === "openrouter" && !(error instanceof OpenRouterRouteLimitError)) openRouterAccountBlocked = true;
         if (!deferred || error.retryAfterSeconds < deferred.retryAfterSeconds) deferred = error;
       } else if (!(error instanceof ModelCapacityError) && !["off", "outage"].includes(kind)
         && !(error instanceof ManagedHttpError && error.message.endsWith("context_limit"))) {
@@ -263,7 +273,7 @@ async function managedChat<S extends z.ZodType>(opts: ChatJsonOptions<S> & { fal
     try {
       return await chatOnce(attempt ? { ...opts, priority: true } : opts, true, fallbackFor, opts.fallbackReason);
     } catch (error) {
-      // Unknown outcomes are handled by durable receipt recovery. A 429 already set a shared cooldown.
+      // Fetch has no SDK retry. The adapter handles 429 with durable scoped cooldowns, never inline.
       const transient = error instanceof ProviderRejectedError && error.retryable
         && (error.status === null || [500, 502, 503, 504].includes(error.status));
       if (!transient || attempt >= maxRetries || error instanceof CircuitOpenError) throw error;
@@ -359,12 +369,11 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
   if (!modelCallsEnabled()) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");
   const managed = MANAGED_MODELS[opts.model];
-  const openRouter = managed?.service === "openrouter";
   if (managed && !managedRouting()) throw new ModelUnavailableError("Managed model routing is disabled");
   if (managedFreeOnly() && !managed) throw new ModelUnavailableError(`Model ${opts.model} is outside the managed free-tier routes`);
   if (!managedPurposeAllowed(spec, opts.purpose)) throw new ModelUnavailableError("The advanced Gemini model is reserved for weekly and monthly reports");
   if (managed && opts.purpose === "judge_feedback") throw new ModelUnavailableError("Free-tier AI does not process reader feedback");
-  if (openRouter) requireOpenRouter();
+  const openRouter = managed?.service === "openrouter" ? requireOpenRouter(spec.model) : null;
   const { baseUrl, apiKey } = managed ? managedCredentials(managed) : {
     baseUrl: credential("models", spec.baseUrlEnv), apiKey: credential("models", spec.apiKeyEnv),
   };
@@ -373,7 +382,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     throw new ModelUnavailableError("OpenRouter credentials and endpoints require the guarded ERNIE preset");
   }
 
-  const { request, temperature, maxTokens, userText, wireFormat } = requestFor(opts, spec);
+  const { request, temperature, maxTokens, userText, wireFormat, system } = requestFor(opts, spec);
   if (fallbackReason) request.requestSummary!.fallbackReason = fallbackReason;
   if (fallbackFor) request.requestSummary!.fallback = true;
   const timeout = opts.timeoutMs ?? (circuit && !managed ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
@@ -386,7 +395,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     model: spec.model,
     messages: [
       // A prompt given as one user message (the title/summary prompts) has no system message.
-      ...(opts.system ? [{ role: "system", content: opts.system }] : []),
+      ...(system ? [{ role: "system", content: system }] : []),
       // Multimodal parts go through as parts; plain objects are sent as JSON text.
       { role: "user", content: typeof opts.user === "string" || Array.isArray(opts.user) ? opts.user : userText },
     ],
@@ -401,7 +410,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     // Image tokens follow tiling rules, not the number of characters in the base64 transport.
     const parts = Array.isArray(opts.user) ? opts.user : [{ type: "text" as const, text: opts.user }];
     const imageTokens = parts.filter(part => part.type === "image_url").length * 4096;
-    const estimatedInput = imageTokens + estimateModelInput(JSON.stringify({ system: opts.system,
+    const estimatedInput = imageTokens + estimateModelInput(JSON.stringify({ system,
       text: parts.flatMap(part => part.type === "text" ? [part.text] : []), responseFormat }));
     if (estimatedInput > managed.inputLimit || maxTokens > managed.outputLimit
       || (managed.service === "groq" && estimatedInput + maxTokens > managed.inputLimit)) {
@@ -420,7 +429,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       const started = performance.now();
       let res: Response;
       let text: string;
-      if (openRouter) await checkOpenRouterDispatch(attemptId, priceVerifiedAt);
+      if (openRouter) await checkOpenRouterDispatch(attemptId, openRouter, priceVerifiedAt);
       try {
         res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
           method: "POST",
@@ -431,7 +440,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         });
         text = await res.text();
       } catch (error) {
-        if (openRouter) await recordOpenRouterTransportLoss(attemptId);
+        if (openRouter) await recordOpenRouterTransportLoss(attemptId, openRouter);
         const failure = !openRouter && isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
         if (circuit) await recordModelHealth(circuitKey, permit!, true);
         if (openRouter) throw new Error("OpenRouter transport outcome could not be verified");
@@ -440,7 +449,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       let billing: Awaited<ReturnType<typeof auditOpenRouter>> | undefined;
       try {
         observe?.(res, text);
-        if (openRouter) {
+        if (openRouter && managed) {
           let reply: Record<string, unknown> | null = null;
           try { reply = record(parseOpenRouterJson(text)); } catch { /* Missing billing evidence is handled below. */ }
           const error = record(reply?.error);
@@ -448,14 +457,11 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
             ? error.code : res.status;
           const rejection = effectiveStatus !== res.status ? new Response(null, { status: effectiveStatus, headers: res.headers }) : res;
           const rejected = res.ok && !error ? null : new ManagedHttpError(managed, rejection, text);
-          // Persist cooldown before releasing the account's pending audit slot.
-          if (rejected?.quota) {
-            const cooldown = await managedRejection(managed, rejected);
-            if (cooldown instanceof BudgetExceededError) openRouterCooldown = cooldown;
-          }
           const policyRejected = effectiveStatus === 400 && /max_price|allow_fallbacks|require_parameters/i.test(rejectionDetail(text).message);
-          billing = await auditOpenRouter(attemptId, reply, apiKey, managedUsage(reply?.usage),
-            error && [400, 401, 402, 403, 404, 429].includes(effectiveStatus) ? policyRejected ? "policy" : "rejected" : null);
+          billing = await auditOpenRouter(attemptId, openRouter, reply, apiKey, managedUsage(reply?.usage), {
+            status: effectiveStatus, headers: res.headers, rejected: Boolean(rejected), policyRejected,
+          });
+          openRouterCooldown = billing.cooldown;
           if (rejected) throw rejected;
         }
         if (groq && res.status === 400 && rejectionDetail(text).code === "json_validate_failed") {
@@ -503,7 +509,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     circuit || openRouter ? async tx => {
       if (managed) await reserveModelQuota(tx, managed, request.estimatedUsage!, opts.priority ?? false,
         opts.purpose === "report_weekly" || opts.purpose === "report_monthly");
-      if (openRouter) priceVerifiedAt = await admitOpenRouter(tx, request.estimatedUsage!.estimated_prompt_tokens, maxTokens);
+      if (openRouter) priceVerifiedAt = await admitOpenRouter(tx, openRouter, request.estimatedUsage!.estimated_prompt_tokens, maxTokens);
       permit = await enterModelCircuit(tx, circuitKey, timeoutMs);
     } : undefined,
     openRouter || opts.onClaim ? async (tx, receiptId, attemptId) => {

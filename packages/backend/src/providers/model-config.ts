@@ -1,6 +1,6 @@
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { credential } from "../config.ts";
-import { OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, openRouterBlockReason, openRouterKey } from "./openrouter-policy.ts";
+import { enabledOpenRouterBackups, OPENROUTER_ENDPOINT, OPENROUTER_ROLE, OPENROUTER_ROUTES, openRouterBlockReason, openRouterKey } from "./openrouter-policy.ts";
 
 export type ManagedProvider = "gemini" | "groq" | "openrouter";
 export type ManagedModel = ModelPreset & {
@@ -51,12 +51,12 @@ export const MANAGED_MODELS: Record<string, ManagedModel> = {
     "openai/gpt-oss-120b", { effort: "low", tokens: 1024 }),
   [GROQ_ADVANCED]: model("groq", ["GROQ_ADVANCED_MODEL", "GROQ_ADVANCED_LIMITS", "GROQ_ADVANCED_INPUT_LIMIT", "GROQ_ADVANCED_OUTPUT_LIMIT"],
     "openai/gpt-oss-120b", { effort: "medium", tokens: 2048 }),
-  [OPENROUTER_ROLE]: {
-    service: "openrouter", model: OPENROUTER_MODEL, limitsEnv: "OPENROUTER_LIMITS",
+  ...Object.fromEntries(OPENROUTER_ROUTES.map(route => [route.role, {
+    service: "openrouter", model: route.id, limitsEnv: "OPENROUTER_LIMITS",
     baseUrlEnv: "OPENROUTER_BASE_URL", apiKeyEnv: "OPENROUTER_API_KEY", jsonMode: true, vision: false,
-    get inputLimit() { return aiInt("OPENROUTER_INPUT_LIMIT", 1_024_000); },
-    get outputLimit() { return aiInt("OPENROUTER_OUTPUT_LIMIT", 921_600); },
-  },
+    get inputLimit() { return Math.min(aiInt("OPENROUTER_INPUT_LIMIT", route.context), route.context); },
+    get outputLimit() { return Math.min(aiInt("OPENROUTER_OUTPUT_LIMIT", route.output), route.output); },
+  } satisfies ManagedModel])),
 };
 
 export function aiInt(name: string, fallback: number, min = 1): number {
@@ -69,7 +69,8 @@ export function aiInt(name: string, fallback: number, min = 1): number {
 
 export function managedCredentials(model: ManagedModel): { baseUrl: string; apiKey: string | null } {
   if (model.service === "openrouter") {
-    return { baseUrl: OPENROUTER_ENDPOINT, apiKey: openRouterBlockReason() ? null : openRouterKey() };
+    const enabled = OPENROUTER_ROUTES[0].id === model.model || enabledOpenRouterBackups().some(route => route.id === model.model);
+    return { baseUrl: OPENROUTER_ENDPOINT, apiKey: enabled && !openRouterBlockReason() ? openRouterKey() : null };
   }
   const { endpoint: official, confirmation } = providers[model.service];
   const baseUrl = (credential("models", model.baseUrlEnv) ?? official).replace(/\/+$/, "");
@@ -111,9 +112,10 @@ function prefersOpenRouter(): boolean {
 
 /** Leave the existing provider order alone for routes that do not involve OpenRouter. */
 export function openRouterFallbacks(primary: string, preferred?: string): string[] | undefined {
-  const defaults = primary === OPENROUTER_ROLE ? [GEMINI_LITE, GROQ_ROUTINE, GEMINI_SMALL]
-    : primary === GEMINI_ADVANCED && prefersOpenRouter() ? [OPENROUTER_ROLE, GROQ_ADVANCED, GEMINI_LITE, GEMINI_SMALL]
-    : preferred === OPENROUTER_ROLE ? [OPENROUTER_ROLE] : undefined;
+  const backups = enabledOpenRouterBackups().map(route => route.role);
+  const defaults = MANAGED_MODELS[primary]?.service === "openrouter" ? [...backups, GEMINI_LITE, GROQ_ROUTINE, GEMINI_SMALL]
+    : primary === GEMINI_ADVANCED && prefersOpenRouter() ? [OPENROUTER_ROLE, ...backups, GROQ_ADVANCED, GEMINI_LITE, GEMINI_SMALL]
+    : preferred && MANAGED_MODELS[preferred]?.service === "openrouter" ? [preferred, ...backups, GROQ_ROUTINE, GEMINI_LITE, GEMINI_SMALL] : undefined;
   if (!defaults || process.env.AI_FALLBACK_ENABLED === "false") return defaults && [];
   return preferred && Object.hasOwn(MANAGED_MODELS, preferred) ? [...new Set([preferred, ...defaults])] : defaults;
 }
