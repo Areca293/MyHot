@@ -151,9 +151,12 @@ test("unverified gateway and kill switch fail closed, including an alternate ERN
 
 test("legacy chat presets cannot reach OpenRouter even when managed routing is disabled", async t => {
   configure(t, { AI_ROUTING_ENABLED: "false", LLM_BASE_URL: "https://eu.openrouter.ai/api/v1",
-    LLM_API_KEY: "local-legacy-test-key", LLM_MODEL: "openrouter/auto" });
+    LLM_API_KEY: "local-legacy-test-key", LLM_MODEL: "openrouter/auto", OPENROUTER_ENABLED: "false" });
   const spy = t.mock.method(globalThis, "fetch", () => { throw new Error("No fetch expected"); });
   await assert.rejects(chatJson({ ...opts("legacy"), model: "default" }), /guarded ERNIE preset/);
+  process.env.OPENROUTER_ENABLED = "true";
+  process.env.LLM_BASE_URL = "https://paid.example.test/api";
+  await assert.rejects(chatJson({ ...opts("legacy-paid"), model: "default" }), /outside the managed free-tier routes/);
   assert.equal(spy.mock.callCount(), 0);
 });
 

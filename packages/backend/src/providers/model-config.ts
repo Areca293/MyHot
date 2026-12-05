@@ -24,8 +24,8 @@ const providers = {
 };
 
 export const managedRouting = () => process.env.AI_ROUTING_ENABLED === "true";
-export const managedFreeOnly = () => managedRouting()
-  && (process.env.AI_FREE_TIER_ONLY !== "false" || process.env.OPENROUTER_ENABLED === "true");
+export const managedFreeOnly = () => process.env.OPENROUTER_ENABLED === "true"
+  || (managedRouting() && process.env.AI_FREE_TIER_ONLY !== "false");
 
 function model(service: Exclude<ManagedProvider, "openrouter">, env: [model: string, quota: string, input: string, output: string], defaultId: string,
   reasoning: { effort: string; tokens: number }): ManagedModel {
