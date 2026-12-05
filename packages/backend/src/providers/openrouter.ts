@@ -1,7 +1,7 @@
 import { sql, type Db } from "../db.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
-  isZero, money, openRouterBlockReason, openRouterConfigured, openRouterEvidence, openRouterKey, openRouterPrice,
+  isZero, money, openRouterBlockReason, openRouterConfigured, openRouterKey, openRouterPrice,
   OPENROUTER_ENDPOINT, OPENROUTER_MODEL, parseOpenRouterJson, record, requireOpenRouter,
 } from "./openrouter-policy.ts";
 import { ModelCapacityError } from "./model-quota.ts";
@@ -255,7 +255,7 @@ export async function openRouterStatus(fetchKey = false) {
   }
   return {
     model: OPENROUTER_MODEL, configured: openRouterConfigured(), killSwitch: process.env.OPENROUTER_KILL_SWITCH === "true",
-    keyConfigured: Boolean(key), zeroCeilingsVerified: openRouterEvidence.zeroCeilingsVerified(),
+    keyConfigured: Boolean(key),
     blocked: openRouterBlockReason(), billing, price,
     priceCacheRemainingSeconds: price ? Math.max(0, Math.floor((price.verifiedAt + ttl() - Date.now()) / 1000)) : 0,
     costs, keyUsage,

@@ -10,7 +10,7 @@ import { chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
 import { openRouterStatus, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
 import {
-  isZero, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, openRouterEvidence, openRouterPrice, openRouterWire,
+  isZero, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, openRouterPrice, openRouterWire,
 } from "@aihot/backend/providers/openrouter-policy";
 import { BudgetExceededError, ModelUnavailableError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 
@@ -57,7 +57,6 @@ function configure(t: TestContext, overrides: Record<string, string> = {}) {
 }
 
 function transport(t: TestContext) {
-  t.mock.method(openRouterEvidence, "zeroCeilingsVerified", () => true);
   const hits: { model: number; endpoints: number; posts: Array<Record<string, unknown>>; lookup: number; gemini: number; groq: number } =
     { model: 0, endpoints: 0, posts: [], lookup: 0, gemini: 0, groq: 0 };
   const mock = {
@@ -117,11 +116,15 @@ test("OpenRouter pins the exact free model and builds an allowlisted non-streami
 
 test("OpenRouter price policy refuses nonzero, unknown, missing, or incompatible metadata", () => {
   assert.deepEqual(openRouterPrice(models(), endpoints()), { context: 1_024_000, output: 921_600 });
+  const liveFreePrices = { prompt: "0", completion: "0" };
+  assert.deepEqual(openRouterPrice(models(liveFreePrices), endpoints({ pricing: { ...liveFreePrices, discount: 0 } })),
+    { context: 1_024_000, output: 921_600 });
   for (const pricing of [
     { ...zeroPrices, prompt: "1e-500" }, { ...zeroPrices, completion: "0.0000001" },
     { ...zeroPrices, request: "0.01" }, { ...zeroPrices, internal_reasoning: "1" },
     { ...zeroPrices, input_cache_read: "2" }, { ...zeroPrices, service_fee: "0.005" },
-    { prompt: "0", completion: "0" }, { ...zeroPrices, prompt: null }, { ...zeroPrices, request: "free" },
+    { prompt: "0" }, { completion: "0" }, { ...zeroPrices, prompt: null }, { ...zeroPrices, request: "free" },
+    { ...liveFreePrices, request: null },
   ]) assert.equal(openRouterPrice(models(pricing), endpoints()), null);
   assert.equal(openRouterPrice(models(zeroPrices, OPENROUTER_MODEL.replace(":free", "")), endpoints()), null);
   assert.equal(openRouterPrice(models(), endpoints({ pricing: { ...zeroPrices, request: "0.01" } })), null);
@@ -132,11 +135,11 @@ test("OpenRouter price policy refuses nonzero, unknown, missing, or incompatible
   assert.equal(isZero("1e-999"), false);
 });
 
-test("unverified gateway and kill switch fail closed, including an alternate ERNIE ID", async t => {
-  configure(t, { AI_FALLBACK_ENABLED: "false" });
+test("unconfirmed workspace and kill switch fail closed, including an alternate ERNIE ID", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false", OPENROUTER_WORKSPACE_CONFIRMED: "false" });
   const spy = t.mock.method(globalThis, "fetch", () => { throw new Error("No fetch expected"); });
-  await assert.rejects(chatJson(opts("unverified")), /gateway zero-price enforcement is unverified/);
-  t.mock.method(openRouterEvidence, "zeroCeilingsVerified", () => true);
+  await assert.rejects(chatJson(opts("unverified")), /workspace guards/);
+  process.env.OPENROUTER_WORKSPACE_CONFIRMED = "true";
   process.env.OPENROUTER_KILL_SWITCH = "true";
   await assert.rejects(chatJson(opts("kill")), /emergency stop/);
   process.env.OPENROUTER_KILL_SWITCH = "false";

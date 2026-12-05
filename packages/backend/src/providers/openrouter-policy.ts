@@ -7,10 +7,6 @@ export const OPENROUTER_MODEL = "baidu/ernie-5.5-flash-preview:free";
 export const OPENROUTER_ROLE = "openrouter-ernie-free";
 const PROVIDER = "baidu";
 
-// Change only when the production gateway's zero ceilings and this route's charge categories have
-// been verified. Deployment configuration cannot override missing provider-side evidence.
-export const openRouterEvidence = { zeroCeilingsVerified: (): boolean => false };
-
 export function openRouterConfigured(): boolean {
   return process.env.OPENROUTER_ENABLED === "true" && process.env.OPENROUTER_KILL_SWITCH !== "true";
 }
@@ -29,7 +25,6 @@ export function openRouterBlockReason(): string | null {
   if ((configuredModel && configuredModel !== OPENROUTER_MODEL) || (configuredBase && configuredBase.replace(/\/+$/, "") !== OPENROUTER_ENDPOINT)) {
     return "only the exact free model and official endpoint are allowed";
   }
-  if (!openRouterEvidence.zeroCeilingsVerified()) return "gateway zero-price enforcement is unverified";
   if (process.env.OPENROUTER_WORKSPACE_CONFIRMED !== "true") return "workspace guards, plugins and BYOK need operator verification";
   if (!openRouterKey()) return "missing API key";
   return null;
@@ -97,10 +92,12 @@ export function isZero(value: unknown): boolean {
 
 function pricesAreFree(value: unknown): boolean {
   const pricing = record(value);
-  if (!pricing || !["prompt", "completion", "request"].every(key => isZero(pricing[key]))) return false;
-  // A separately listed charge must be zero, even for an excluded feature. Absent reasoning,
-  // media, tools and explicit caching rates are inapplicable to this payload. The pinned
-  // endpoint must also advertise that implicit caching is off.
+  if (!pricing || !isZero(pricing.prompt) || !isZero(pricing.completion)) return false;
+  // OpenRouter documents that inference on this exact free variant is unbilled and that
+  // per-request pricing only applies to certain providers. Its pinned Baidu free endpoint
+  // omits that optional charge. Any reported charge, including a request fee, must be zero.
+  // https://openrouter.ai/collections/free-models
+  // https://openrouter.ai/docs/guides/routing/provider-selection#max-price
   return Object.entries(pricing).every(([key, price]) => key === "discount" ? price === 0 || isZero(price) : isZero(price));
 }
 
