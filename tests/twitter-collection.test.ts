@@ -10,6 +10,7 @@ import { publishArticle } from "@aihot/backend/publication/publish";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { nextUtcMonth } from "@aihot/backend/providers/twitter/http";
 import { providerConfig } from "@aihot/backend/providers/twitter/config";
+import { inspectBrightData } from "@aihot/backend/providers/twitter/brightdata";
 import { weirProvider } from "@aihot/backend/providers/twitter/weir";
 import { chargeTwitter, saveTwitterState, settleTwitterPage, twitterBudget, twitterReceipt } from "@aihot/backend/providers/twitter/quota";
 import { collectTwitter, recoverTwitterSnapshot, twitterStatus } from "@aihot/backend/sources/twitter/collect";
@@ -54,6 +55,28 @@ beforeEach(async () => {
   await sql`DELETE FROM sources WHERE id IN ('x-openai', 'fixture-rss')`;
 });
 after(async () => { await stopBoss(); await closeDb(); });
+
+test("Bright Data diagnostics distinguish data permission from API billing permission and never submit a job", async t => {
+  const paths: string[] = [];
+  const api = await stub((_n, req) => {
+    paths.push(req.url!);
+    assert.equal(req.body, "");
+    if (req.url === "/status") return { can_make_requests: true, internal: "private-user" };
+    return new Reply(403, { message: "private-permission-detail" });
+  });
+  t.after(api.close);
+  Object.assign(process.env, { BRIGHTDATA_API_BASE_URL: api.url, BRIGHTDATA_TWITTER_DATA_ALLOWED: "false",
+    BRIGHTDATA_TWITTER_MODEL_ALLOWED: "false", BRIGHTDATA_FREE_ONLY_CONFIRMED: "false", WEIR_ENABLED: "false" });
+  const result = await inspectBrightData();
+  assert.deepEqual(result.configurationIssues, ["data-permission-required", "billing-protection-required"]);
+  assert.deepEqual(result.account, { ok: true, data: { canMakeRequests: true } });
+  assert.deepEqual(result.freeTier, { ok: false, reason: "permission", status: 403 });
+  assert.deepEqual(result.autoRecharge, { ok: false, reason: "permission", status: 403 });
+  assert.doesNotMatch(JSON.stringify(result), /private-/);
+  await source();
+  assert.equal((await collectTwitter()).status, "unavailable");
+  assert.deepEqual(paths.sort(), ["/billing/autorecharge", "/status", "/trials/free_tier"]);
+});
 
 test("Weir batches, paginates, applies filtering and queues one article per Tweet ID", async t => {
   const first = sample();

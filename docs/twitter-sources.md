@@ -23,11 +23,14 @@ npm run dev:web
 
 ```bash
 node --env-file=.env scripts/twitter.ts --status
+node --env-file=.env scripts/twitter.ts --check-brightdata
 node --env-file=.env scripts/twitter.ts x-openai
 node --env-file=.env scripts/twitter.ts
 ```
 
 不加参数执行一次到期检查。指定 ID 可提前检查该启用的信源，仍受预算、正在运行的批次和恢复窗口控制。后台「立即抓取」走同一入口。Bright Data 提交后由后续运行或定时任务继续查询。若控制台显示任务已提交但本地未收到 Snapshot ID，核对是同一账户及批次后运行 `scripts/twitter.ts --snapshot sd_…`。确认平台无活动任务后，才可用 `--snapshot confirmed-no-active-job` 结束这次待核对状态，本地按最大额度结算。
+
+`--check-brightdata` 只读取账号状态、免费额度和自动充值状态，可在采集暂停时运行。Docker 部署用 `docker compose exec -T worker node scripts/twitter.ts --check-brightdata`。`data-permission-required` 表示站点尚未确认内容使用授权。额度查询的 `HTTP 403` 表示当前额度 Key 无法访问 `billing.read` 接口，可在本地为 `BRIGHTDATA_BILLING_API_KEY` 配置单独的 Finance Key。账号状态里的 `zone_not_found` 是 Zone 检查结果，Scraper 权限需在控制台单独核对。采集仍要求明确的数据使用授权与已核实的免费硬上限。 [Bright Data 权限](https://docs.brightdata.com/api-reference/account-management-api/Get_free_tier_credits) · [账号状态](https://docs.brightdata.com/api-reference/account-management-api/Get_account_status) · [免费层](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
 
 ## 账号与内容
 

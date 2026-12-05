@@ -1,8 +1,41 @@
 import { count, nextUtcMonth, object, request, type ProviderConfig } from "./http.ts";
 import { normalizeBright, postAddress } from "./normalize.ts";
-import { TwitterError, type SnapshotProvider } from "./types.ts";
+import { providerConfig } from "./config.ts";
+import { TwitterError, TwitterRejected, type SnapshotProvider } from "./types.ts";
 
 export const isSnapshotId = (id: unknown): id is string => typeof id === "string" && /^sd_[a-z0-9]+$/i.test(id);
+
+/** Probe only fixed account endpoints. The collector still requires every local configuration check. */
+export async function inspectBrightData() {
+  const cfg = providerConfig("brightdata");
+  const readOnly = { ...cfg, reason: null };
+  const check = async <T>(read: () => Promise<T>) => {
+    try { return { ok: true as const, data: await read() }; }
+    catch (error) {
+      if (error instanceof TwitterRejected) return { ok: false as const, reason: error.kind, status: error.status };
+      if (error instanceof TwitterError) return { ok: false as const, reason: error.kind };
+      throw error;
+    }
+  };
+  const [account, freeTier, autoRecharge] = await Promise.all([
+    check(async () => {
+      const { json } = await request(readOnly, "/status");
+      const { can_make_requests: canMakeRequests, auth_fail_reason: reason } = object(json);
+      if (typeof canMakeRequests !== "boolean") throw new TwitterError("invalid-response");
+      return { canMakeRequests, ...(!canMakeRequests && reason === "zone_not_found" ? { reason } : {}) };
+    }),
+    check(() => brightDataProvider(readOnly).usage()),
+    check(async () => {
+      const { json } = await request(readOnly, "/billing/autorecharge", undefined, true);
+      const data = object(json);
+      const regular = object(data.regular).enabled;
+      const dataset = object(data.dataset).enabled;
+      if (typeof regular !== "boolean" || typeof dataset !== "boolean") throw new TwitterError("invalid-response");
+      return { regular, dataset };
+    }),
+  ]);
+  return { configurationIssues: cfg.issues, modelAllowed: cfg.modelAllowed, account, freeTier, autoRecharge };
+}
 
 export function brightDataProvider(config: ProviderConfig): SnapshotProvider {
   return {
