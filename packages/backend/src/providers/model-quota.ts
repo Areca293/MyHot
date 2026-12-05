@@ -41,7 +41,7 @@ const overrideSoft = (value: number | undefined) => value === undefined || value
 const sharedEnv = (model: ManagedModel) => ({ gemini: "GEMINI_PROJECT_LIMITS", groq: "GROQ_ORG_LIMITS", openrouter: "OPENROUTER_LIMITS" })[model.service];
 const coolKey = (model: ManagedModel, shared = false) => `model.quota.${model.service}${shared ? "" : ":" + encodeURIComponent(model.model)}`;
 
-function windows(model: ManagedModel, now: Date) {
+function windows(model: ManagedModel, now: Date | string) {
   const minute = sql`${now}::timestamptz - interval '1 minute'`;
   const zone = model.service === "gemini" ? "America/Los_Angeles" : "UTC";
   const day = sql`date_trunc('day', ${now}::timestamptz AT TIME ZONE ${zone})`;
@@ -52,7 +52,7 @@ function windows(model: ManagedModel, now: Date) {
   };
 }
 
-async function windowUsage(db: Db, model: ManagedModel, shared: boolean, now: Date): Promise<Window> {
+async function windowUsage(db: Db, model: ManagedModel, shared: boolean, now: Date | string): Promise<Window> {
   const { minute, day, dayReset } = windows(model, now);
   const input = sql`coalesce((usage->>'prompt_tokens')::bigint, (usage->>'estimated_prompt_tokens')::bigint, 0)`;
   const tokens = model.service === "gemini" ? input
@@ -87,8 +87,9 @@ export class ModelCapacityError extends Error {}
 
 /** Called under the receipt transaction's provider lock, immediately before inserting the attempt. */
 export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean, report = false): Promise<void> {
-  const [clock] = await tx<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
-  const now = clock!.now;
+  // Keep the database's microseconds for comparisons against attempts inserted in the same millisecond.
+  const [clock] = await tx<{ now: Date; exact: string }[]>`SELECT now, now::text AS exact FROM (SELECT clock_timestamp() AS now) clock`;
+  const { now, exact } = clock!;
   const [paused] = await tx<{ until: number }[]>`
     SELECT max((value->>'until')::bigint)::float8 AS until FROM settings
     WHERE key IN (${coolKey(model)}, ${coolKey(model, true)})`;
@@ -99,7 +100,7 @@ export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Rese
     : [{ label: "model", shared: false, limits: modelLimits(model) }, sharedScope];
   for (const { label, shared, limits } of scopes) {
     if (shared && !limits.some(limit => Object.values(limit).some(Boolean))) continue;
-    const used = await windowUsage(tx, model, shared, now);
+    const used = await windowUsage(tx, model, shared, exact);
     for (const { rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd } of limits) {
       if ((tpm && tokens > tpm) || (tpd && tokens > tpd)) throw new ModelCapacityError(`${model.service} input exceeds ${label} token quota per request`);
       if ((rpd && used.rpd >= rpd) || (tpd && used.tpd + tokens > tpd)) throw deferred(model, `${label} daily hard quota`, used.dayReset, now);
