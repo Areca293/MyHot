@@ -77,6 +77,8 @@ export interface ChatJsonOptions<S extends z.ZodType> {
   groqSchema?: z.ZodType;
   /** A provider-neutral wire schema when application parsing uses transforms or defaults. */
   wireSchema?: z.ZodType;
+  /** Prompt for this wire schema and enforce it locally when a managed Groq route is used. */
+  groqPromptJson?: boolean;
   priority?: boolean;
   batchSize?: number;
   /** Persist batch membership alongside the receipt claim, without storing the prompt. */
@@ -161,10 +163,12 @@ function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSp
   const maxTokens = Math.max(opts.maxTokens ?? 1500, 512) + (spec.reasoningTokens ?? 0);
   const userText = typeof opts.user === "string" ? opts.user : JSON.stringify(opts.user);
   const managed = MANAGED_MODELS[spec.key];
-  const wireFormat = managed ? formatFor(opts, spec, managed.service === "groq") ?? null : undefined;
+  const localGroqSchema = managed?.service === "groq" && opts.groqPromptJson && opts.json !== false ? opts.wireSchema : undefined;
+  const wireFormat = managed ? localGroqSchema ? null : formatFor(opts, spec, managed.service === "groq") ?? null : undefined;
   const validatedSchema = managed ? z.toJSONSchema(opts.schema, { io: "input", unrepresentable: "any" }) : undefined;
-  const promptSchema = managed?.service === "openrouter" && openRouterRoute(spec.model)?.schema === false && opts.json !== false
-    ? z.toJSONSchema(opts.wireSchema ?? opts.groqSchema ?? opts.schema, { target: "draft-7", io: "input", unrepresentable: "any" }) : null;
+  const prompted = localGroqSchema ?? (managed?.service === "openrouter" && openRouterRoute(spec.model)?.schema === false && opts.json !== false
+    ? opts.wireSchema ?? opts.groqSchema ?? opts.schema : undefined);
+  const promptSchema = prompted && z.toJSONSchema(prompted, { target: "draft-7", io: "input", unrepresentable: "any" });
   const system = promptSchema
     ? `${opts.system}\n\nReturn only JSON without markdown fences, matching this JSON Schema:\n${JSON.stringify(promptSchema)}`.trimStart()
     : opts.system;
@@ -176,7 +180,7 @@ function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSp
       ...(opts.batchSize ? { batchSize: opts.batchSize } : {}) },
     attemptTag: opts.attemptTag,
   };
-  return { request, temperature, maxTokens, userText, wireFormat, system };
+  return { request, temperature, maxTokens, userText, wireFormat, system, localGroqSchema };
 }
 
 /** A call without a backup waits this long for its answer. */
@@ -382,7 +386,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     throw new ModelUnavailableError("OpenRouter credentials and endpoints require the guarded ERNIE preset");
   }
 
-  const { request, temperature, maxTokens, userText, wireFormat, system } = requestFor(opts, spec);
+  const { request, temperature, maxTokens, userText, wireFormat, system, localGroqSchema } = requestFor(opts, spec);
   if (fallbackReason) request.requestSummary!.fallbackReason = fallbackReason;
   if (fallbackFor) request.requestSummary!.fallback = true;
   const timeout = opts.timeoutMs ?? (circuit && !managed ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
@@ -468,11 +472,12 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
           // A generation occurred, so keep its attempt and apply the existing output retry policy.
           // Groq may include the invalid generation in its error body. Store only its error code.
           if (circuit) await recordModelHealth(circuitKey, permit!, false);
-          const usage = JSON.parse(text).usage as Record<string, unknown> | undefined;
+          const errorBody = JSON.parse(text) as { usage?: Record<string, unknown>; request_id?: unknown };
+          const requestId = typeof errorBody.request_id === "string" && /^req_[a-z0-9]{1,80}$/i.test(errorBody.request_id) ? errorBody.request_id : null;
           return {
             response: { _groqInvalidJson: true },
-            requestId: res.headers.get("x-request-id"),
-            usage: managed ? managedUsage(usage) : usage ?? null,
+            requestId: res.headers.get("x-request-id") ?? requestId,
+            usage: managed ? managedUsage(errorBody.usage) : errorBody.usage ?? null,
           };
         }
         if (managed && !res.ok) throw new ManagedHttpError(managed, res, text);
@@ -538,11 +543,12 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   try {
     if (response._groqInvalidJson) throw new Error("Groq HTTP 400: json_validate_failed");
     if (managed && response.choices?.[0]?.finish_reason === "length") throw new Error("Incomplete model response");
-    parsed = opts.schema.parse(opts.parse ? opts.parse(content) : managed ? JSON.parse(content) : extractJson(content));
+    const output = opts.parse ? opts.parse(content) : managed ? JSON.parse(content) : extractJson(content);
+    parsed = opts.schema.parse(localGroqSchema ? localGroqSchema.parse(output) : output);
   } catch (error) {
     // Unusable output: record it and let a later attempt pay for a fresh answer. A reasoning model that
     // reasoned up to the output limit leaves an empty or cut-off answer; say so, and where to give it room.
-    const explanation = managed ? error instanceof z.ZodError
+    const explanation = response._groqInvalidJson ? "Groq HTTP 400: json_validate_failed" : managed ? error instanceof z.ZodError
       ? error.issues.map(issue => issue.code).join(", ").slice(0, 200) : "invalid or incomplete response" : String(error);
     const detail = response.choices?.[0]?.finish_reason === "length"
       ? `output token limit reached (finish_reason=length): a reasoning model may have spent it reasoning; give it room with ${spec.key === "default" ? "LLM_REASONING_TOKENS" : `reasoningTokens on preset ${spec.key}`}. ${explanation}`
