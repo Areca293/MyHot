@@ -233,7 +233,8 @@ test("RPD/RPM count across roles and attempts, with UTC midnight and soft headro
 });
 
 test("default account windows reserve routine headroom at 800 and hold at 990, 1000 and 20", async t => {
-  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  // Isolate the daily cap even if this test starts during the first UTC minute.
+  configure(t, { AI_FALLBACK_ENABLED: "false", OPENROUTER_LIMITS: '{"rpm":1001,"softRpm":1001}' });
   const { hits } = transport(t);
   const { receiptId } = await chatJson(opts("quota-defaults"));
   const { reserveModelQuota } = await import("@aihot/backend/providers/model-quota");
@@ -254,6 +255,7 @@ test("default account windows reserve routine headroom at 800 and hold at 990, 1
     SELECT ${receiptId}, i, 'openrouter', 'another/free:free', 'failed', date_trunc('day', clock_timestamp(), 'UTC')
     FROM generate_series(991, 1000) i`;
   await assert.rejects(admit(true, true), /daily hard quota/);
+  delete process.env.OPENROUTER_LIMITS;
   await sql`DELETE FROM receipt_attempts WHERE receipt_id = ${receiptId} AND attempt > 20`;
   await sql`UPDATE receipt_attempts SET started_at = clock_timestamp() WHERE receipt_id = ${receiptId}`;
   await assert.rejects(admit(true, true), /minute hard quota/);
@@ -356,4 +358,17 @@ test("BYOK and mismatched actual models are blocked even when the gateway report
   await assert.rejects(chatJson(opts("wrong-actual-model")), ReceiptUnknownError);
   assert.equal((await openRouterStatus()).billing?.status, "violation");
   assert.equal(hits.posts.length, 2);
+});
+
+test("a lost response without a generation ID blocks retries and cannot be manually treated as free", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false", AI_MAX_RETRIES: "5" });
+  const { mock, hits } = transport(t);
+  mock.complete = () => { throw new Error("local transport lost its response"); };
+  await assert.rejects(chatJson(opts("response-lost")), ReceiptUnknownError);
+  const { billing } = await openRouterStatus();
+  assert.equal(billing?.status, "unverified");
+  assert.equal(billing?.generationId, null);
+  await assert.rejects(resetOpenRouterBilling(billing!.attemptId), /still cannot verify/);
+  await assert.rejects(chatJson(opts("after-loss")), /billing circuit/);
+  assert.equal(hits.posts.length, 1);
 });
