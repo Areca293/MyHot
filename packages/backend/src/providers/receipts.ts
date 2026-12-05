@@ -293,9 +293,9 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
  */
 export async function paidRequest(
   req: ReceiptRequest,
-  call: () => Promise<CallOutcome>,
+  call: (attemptId: number) => Promise<CallOutcome>,
   beforeRequest?: (tx: Db) => Promise<void>,
-  afterClaim?: (tx: Db, receiptId: number) => Promise<void>,
+  afterClaim?: (tx: Db, receiptId: number, attemptId: number) => Promise<void>,
 ): Promise<ReceiptResult> {
   const logicalKey = logicalKeyFor(req);
 
@@ -324,7 +324,7 @@ export async function paidRequest(
       const [r] = await tx<{ attempts: number }[]>`
         UPDATE receipts SET status = 'pending', attempts = attempts + 1, error = NULL, updated_at = now() WHERE id = ${existing.id} RETURNING attempts`;
       const attemptId = await startAttempt(tx, existing.id, r!.attempts, req);
-      await afterClaim?.(tx, existing.id);
+      await afterClaim?.(tx, existing.id, attemptId);
       return { kind: "call" as const, id: existing.id, attemptId };
     }
     await checkBudget(tx, req.service, req.model);
@@ -339,7 +339,7 @@ export async function paidRequest(
                WHERE logical_key = ${req.fallbackFor}`;
     }
     const attemptId = await startAttempt(tx, row!.id, 1, req);
-    await afterClaim?.(tx, row!.id);
+    await afterClaim?.(tx, row!.id, attemptId);
     return { kind: "call" as const, id: row!.id, attemptId };
   });
 
@@ -354,7 +354,7 @@ export async function paidRequest(
   const started = performance.now();
   let outcome: CallOutcome;
   try {
-    outcome = await call();
+    outcome = await call(attemptId);
   } catch (error) {
     // The same classification the alert layer uses, narrowed to what no later request can avoid: an
     // account/spending refusal (not a throttle or a private resource) also stops new calls to the service.
@@ -407,6 +407,19 @@ async function startAttempt(tx: Db, receiptId: number, attempt: number, req: Rec
   return row!.id;
 }
 
+/** Add redacted admission or audit evidence without replacing quota reservations or token usage. */
+export async function annotateReceiptAttempt(
+  tx: Db, attemptId: number, usage: Record<string, unknown>, billing?: { requestId: string | null; cost: string | null },
+): Promise<void> {
+  const cost = billing?.cost ?? null;
+  await tx`
+    UPDATE receipt_attempts
+    SET usage = coalesce(usage, '{}'::jsonb) || ${tx.json(usage as never)}
+      ${billing ? tx`, request_id = ${billing.requestId}, cost = ${cost},
+        currency = ${cost === null ? null : "USD"}, cost_basis = ${cost === null ? null : "actual"}` : tx``}
+    WHERE id = ${attemptId}`;
+}
+
 async function markUnknown(tx: Db, receiptId: number, reason: string) {
   await tx`UPDATE receipts SET status = 'unknown', error = ${reason}, updated_at = now() WHERE id = ${receiptId}`;
   await tx`UPDATE receipt_attempts SET status = 'unknown', error = ${reason}, finished_at = now() WHERE receipt_id = ${receiptId} AND status = 'pending'`;
@@ -445,7 +458,13 @@ export function awaitingRelease(receipt: ReturnType<typeof sql> = sql`receipts`)
  */
 export async function releaseUnknownReceipt(db: Db, id: number, error: string, opts: { autoReleased?: boolean } = {}): Promise<{ subject: string | null; purpose: string } | null> {
   const [released] = await db<{ subject: string | null; purpose: string }[]>`
-    UPDATE receipts SET status = 'failed', error = ${error}, updated_at = now() WHERE id = ${id} AND status = 'unknown' RETURNING subject, purpose`;
+    UPDATE receipts SET status = 'failed', error = ${error}, updated_at = now()
+    WHERE id = ${id} AND status = 'unknown' AND (
+      service <> 'openrouter' OR EXISTS (
+        SELECT 1 FROM receipt_attempts a WHERE a.receipt_id = receipts.id AND a.attempt = receipts.attempts
+          AND (a.usage->>'openrouterReviewedAt' IS NOT NULL OR a.usage#>>'{openrouter,status}' IN ('free', 'rejected'))
+      )
+    ) RETURNING subject, purpose`;
   if (released) {
     await db`UPDATE receipt_attempts SET status = 'failed', error = ${error}, auto_released = ${opts.autoReleased === true}
              WHERE receipt_id = ${id} AND status = 'unknown'`;

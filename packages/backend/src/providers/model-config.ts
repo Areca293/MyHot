@@ -1,7 +1,8 @@
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { credential } from "../config.ts";
+import { OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, openRouterBlockReason, openRouterKey } from "./openrouter-policy.ts";
 
-export type ManagedProvider = "gemini" | "groq";
+export type ManagedProvider = "gemini" | "groq" | "openrouter";
 export type ManagedModel = ModelPreset & {
   service: ManagedProvider;
   limitsEnv: string;
@@ -23,9 +24,10 @@ const providers = {
 };
 
 export const managedRouting = () => process.env.AI_ROUTING_ENABLED === "true";
-export const managedFreeOnly = () => managedRouting() && process.env.AI_FREE_TIER_ONLY !== "false";
+export const managedFreeOnly = () => managedRouting()
+  && (process.env.AI_FREE_TIER_ONLY !== "false" || process.env.OPENROUTER_ENABLED === "true");
 
-function model(service: ManagedProvider, env: [model: string, quota: string, input: string, output: string], defaultId: string,
+function model(service: Exclude<ManagedProvider, "openrouter">, env: [model: string, quota: string, input: string, output: string], defaultId: string,
   reasoning: { effort: string; tokens: number }): ManagedModel {
   const { baseUrlEnv, apiKeyEnv } = providers[service];
   const [modelEnv, limitsEnv, inputEnv, outputEnv] = env;
@@ -49,6 +51,12 @@ export const MANAGED_MODELS: Record<string, ManagedModel> = {
     "openai/gpt-oss-120b", { effort: "low", tokens: 1024 }),
   [GROQ_ADVANCED]: model("groq", ["GROQ_ADVANCED_MODEL", "GROQ_ADVANCED_LIMITS", "GROQ_ADVANCED_INPUT_LIMIT", "GROQ_ADVANCED_OUTPUT_LIMIT"],
     "openai/gpt-oss-120b", { effort: "medium", tokens: 2048 }),
+  [OPENROUTER_ROLE]: {
+    service: "openrouter", model: OPENROUTER_MODEL, limitsEnv: "OPENROUTER_LIMITS",
+    baseUrlEnv: "OPENROUTER_BASE_URL", apiKeyEnv: "OPENROUTER_API_KEY", jsonMode: true, vision: false,
+    get inputLimit() { return aiInt("OPENROUTER_INPUT_LIMIT", 1_024_000); },
+    get outputLimit() { return aiInt("OPENROUTER_OUTPUT_LIMIT", 921_600); },
+  },
 };
 
 export function aiInt(name: string, fallback: number, min = 1): number {
@@ -60,10 +68,15 @@ export function aiInt(name: string, fallback: number, min = 1): number {
 }
 
 export function managedCredentials(model: ManagedModel): { baseUrl: string; apiKey: string | null } {
+  if (model.service === "openrouter") {
+    return { baseUrl: OPENROUTER_ENDPOINT, apiKey: openRouterBlockReason() ? null : openRouterKey() };
+  }
   const { endpoint: official, confirmation } = providers[model.service];
   const baseUrl = (credential("models", model.baseUrlEnv) ?? official).replace(/\/+$/, "");
   // Billing can only be verified in the provider console. Never send a managed key to a proxy in free-only mode.
-  if (managedFreeOnly() && (process.env[confirmation] !== "true" || baseUrl !== official)) {
+  const freeModels = model.service === "gemini" ? ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    : ["openai/gpt-oss-20b", "openai/gpt-oss-120b"];
+  if (managedFreeOnly() && (process.env[confirmation] !== "true" || baseUrl !== official || !freeModels.includes(model.model))) {
     return { baseUrl, apiKey: null };
   }
   const legacyGroq = model.service === "groq" && credential("models", "LLM_BASE_URL")?.replace(/\/+$/, "") === official && baseUrl === official;
@@ -88,10 +101,26 @@ export function managedDefault(capability: string, original: string): string {
   if (original !== "default" && original !== GEMINI_ADVANCED) return original;
   if (INELIGIBLE_STEPS.has(capability)) return original;
   if (capability === "report") return GEMINI_ADVANCED;
+  if (prefersOpenRouter()) return OPENROUTER_ROLE;
   return SMALL_STEPS.has(capability) ? GEMINI_SMALL : GEMINI_LITE;
 }
 
+function prefersOpenRouter(): boolean {
+  return process.env.AI_PRIMARY_PROVIDER === "openrouter" && !openRouterBlockReason();
+}
+
+/** Leave the existing provider order alone for routes that do not involve OpenRouter. */
+export function openRouterFallbacks(primary: string, preferred?: string): string[] | undefined {
+  const defaults = primary === OPENROUTER_ROLE ? [GEMINI_LITE, GROQ_ROUTINE, GEMINI_SMALL]
+    : primary === GEMINI_ADVANCED && prefersOpenRouter() ? [OPENROUTER_ROLE, GROQ_ADVANCED, GEMINI_LITE, GEMINI_SMALL]
+    : preferred === OPENROUTER_ROLE ? [OPENROUTER_ROLE] : undefined;
+  if (!defaults || process.env.AI_FALLBACK_ENABLED === "false") return defaults && [];
+  return preferred && Object.hasOwn(MANAGED_MODELS, preferred) ? [...new Set([preferred, ...defaults])] : defaults;
+}
+
 export function managedFallback(primary: string): string | undefined {
+  const openRouter = openRouterFallbacks(primary);
+  if (openRouter) return openRouter[0];
   if (process.env.AI_FALLBACK_ENABLED === "false") return undefined;
   if (primary === GEMINI_ADVANCED) return GROQ_ADVANCED;
   if (primary === GEMINI_LITE || primary === GEMINI_SMALL) return GROQ_ROUTINE;

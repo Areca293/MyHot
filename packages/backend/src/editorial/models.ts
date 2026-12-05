@@ -7,7 +7,7 @@ import { DEFAULTS } from "@aihot/site/models";
 import { sql } from "../db.ts";
 import { serverModules } from "../modules.ts";
 import { MODELS, type ModelSpec } from "../providers/llm.ts";
-import { MANAGED_MODELS, managedDefault, managedFallback, managedPurposeAllowed, managedRouting } from "../providers/model-config.ts";
+import { MANAGED_MODELS, managedDefault, managedFallback, managedFreeOnly, managedPurposeAllowed, managedRouting } from "../providers/model-config.ts";
 
 export interface Capability {
   /** The step's name on the admin page, with an explanation in full-width brackets if it needs one; alerts use the name alone. */
@@ -110,7 +110,8 @@ export function capabilityAcceptsModel(capability: Capability, model: ModelSpec)
 }
 
 function activeModel(role: string, capability: Capability): boolean {
-  return Object.hasOwn(MODELS, role) && (managedRouting() || !Object.hasOwn(MANAGED_MODELS, role))
+  const managed = Object.hasOwn(MANAGED_MODELS, role);
+  return Object.hasOwn(MODELS, role) && (managed ? managedRouting() : !managedFreeOnly())
     && capabilityAcceptsModel(capability, MODELS[role]!);
 }
 

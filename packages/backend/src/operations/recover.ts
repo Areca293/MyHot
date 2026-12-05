@@ -45,7 +45,7 @@ export async function releaseReceipt(id: number, input: { billed: boolean | null
 export async function autoReleaseUnknownReceipts(now = Date.now()) {
   const rows = await sql<{ id: number }[]>`
     SELECT r.id FROM receipts r
-    WHERE ${awaitingRelease(sql`r`)} AND r.updated_at < ${new Date(now - AUTO_RELEASE_AFTER_MS)}
+    WHERE r.service <> 'openrouter' AND ${awaitingRelease(sql`r`)} AND r.updated_at < ${new Date(now - AUTO_RELEASE_AFTER_MS)}
       AND NOT ${alreadyAutoReleased}
     ORDER BY r.id LIMIT 200`;
   let released = 0;

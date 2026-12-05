@@ -1,0 +1,359 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { after, test, type TestContext } from "node:test";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { closeDb, sql } from "@aihot/backend/db";
+import { modelRoute } from "@aihot/backend/editorial/models";
+import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
+import { chatJson, MODELS } from "@aihot/backend/providers/llm";
+import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
+import { openRouterStatus, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
+import {
+  isZero, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, openRouterEvidence, openRouterPrice, openRouterWire,
+} from "@aihot/backend/providers/openrouter-policy";
+import { BudgetExceededError, ModelUnavailableError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
+
+after(closeDb);
+
+const zeroPrices = { prompt: "0", completion: "0.000", request: "0e-1000" };
+const models = (pricing: unknown = zeroPrices, id = OPENROUTER_MODEL) => ({ data: [{ id, pricing }] });
+const endpoints = (override: Record<string, unknown> = {}) => ({ data: { id: OPENROUTER_MODEL, endpoints: [{
+  tag: "baidu", model_id: OPENROUTER_MODEL, status: 0, supports_implicit_caching: false,
+  pricing: zeroPrices, context_length: 1_024_000, max_completion_tokens: 921_600,
+  supported_parameters: ["reasoning", "temperature", "max_tokens", "response_format", "structured_outputs"],
+  ...override,
+}] } });
+const generation = "gen-fixture-123";
+const result = (value: string, cost: number | undefined = 0) => ({
+  id: generation, model: OPENROUTER_MODEL, choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ value }) } }],
+  usage: {
+    cost, is_byok: false, prompt_tokens: 19, completion_tokens: 5, cost_details: { upstream_inference_cost: 0.125 },
+    prompt_tokens_details: { cached_tokens: 3 }, completion_tokens_details: { reasoning_tokens: 1 },
+  },
+});
+const opts = (name: string) => ({
+  model: OPENROUTER_ROLE, purpose: "test_openrouter", subject: name, promptVersion: "openrouter-test",
+  system: "Use the supplied text.", user: name, schema: z.strictObject({ value: z.string() }),
+});
+
+function configure(t: TestContext, overrides: Record<string, string> = {}) {
+  const values = {
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "true", AI_FALLBACK_ENABLED: "true", AI_MAX_RETRIES: "0", AI_PRIMARY_PROVIDER: "openrouter",
+    OPENROUTER_ENABLED: "true", OPENROUTER_API_KEY: "local-openrouter-test-key", OPENROUTER_KILL_SWITCH: "false",
+    OPENROUTER_WORKSPACE_CONFIRMED: "true", GEMINI_API_KEY: "", GROQ_API_KEY: "", LLM_API_KEY: "",
+    ...overrides,
+  };
+  const old = Object.entries(values).map(([name]) => [name, process.env[name]] as const);
+  Object.assign(process.env, values);
+  t.after(async () => {
+    for (const [name, value] of old) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await sql`DELETE FROM settings WHERE key LIKE 'model.openrouter.%' OR key LIKE 'model.quota.%' OR key LIKE 'model.circuit.%'`;
+    await sql`DELETE FROM receipts WHERE service IN ('openrouter', 'gemini', 'groq')`;
+  });
+}
+
+function transport(t: TestContext) {
+  t.mock.method(openRouterEvidence, "zeroCeilingsVerified", () => true);
+  const hits: { model: number; endpoints: number; posts: Array<Record<string, unknown>>; lookup: number; gemini: number; groq: number } =
+    { model: 0, endpoints: 0, posts: [], lookup: 0, gemini: 0, groq: 0 };
+  const mock = {
+    models: () => Response.json(models()),
+    endpoints: () => Response.json(endpoints()),
+    complete: (_payload: Record<string, unknown>): Response | Promise<Response> => Response.json(result("ernie")),
+    generation: () => new Response(null, { status: 404 }),
+  };
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    if (input === OPENROUTER_ENDPOINT + "/models") {
+      hits.model++;
+      assert.equal(init?.headers, undefined, "public metadata must not receive the API key");
+      return mock.models();
+    }
+    if (input === OPENROUTER_ENDPOINT + `/models/${OPENROUTER_MODEL}/endpoints`) {
+      hits.endpoints++;
+      return mock.endpoints();
+    }
+    if (input === OPENROUTER_ENDPOINT + "/generation?id=" + generation) {
+      hits.lookup++;
+      return mock.generation();
+    }
+    if (input === OPENROUTER_ENDPOINT + "/chat/completions") {
+      assert.equal(init?.method, "POST");
+      assert.equal(init?.redirect, "error");
+      const payload = JSON.parse(String(init?.body));
+      hits.posts.push(payload);
+      return mock.complete(payload);
+    }
+    if (input === "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions") {
+      hits.gemini++;
+      return Response.json(result("gemini"));
+    }
+    if (input === "https://api.groq.com/openai/v1/chat/completions") {
+      hits.groq++;
+      return Response.json(result("groq"));
+    }
+    assert.fail(`Unexpected outbound URL ${input}`);
+  });
+  return { hits, mock };
+}
+
+test("OpenRouter pins the exact free model and builds an allowlisted non-streaming request", () => {
+  const body = { model: OPENROUTER_MODEL, messages: [{ role: "user", content: "text" }], temperature: 0, max_tokens: 512 };
+  const sent = JSON.parse(openRouterWire(body));
+  assert.deepEqual(sent.provider, { only: ["baidu"], allow_fallbacks: false, require_parameters: true, max_price: { prompt: 0, completion: 0, request: 0 } });
+  assert.equal(sent.stream, false);
+  assert.deepEqual(sent.reasoning, { enabled: false });
+  for (const model of [OPENROUTER_MODEL.replace(":free", ""), OPENROUTER_MODEL + ":online", "openrouter/auto", "openrouter/free", "other/free:free"]) {
+    assert.throws(() => openRouterWire({ ...body, model }), ModelUnavailableError);
+  }
+  for (const override of [{ tools: [] }, { plugins: [] }, { cache_control: {} }, { preset: "unsafe" }, { models: ["paid"] },
+    { provider: { allow_fallbacks: true } }, { stream: true }, { messages: [{ role: "user", content: [{ type: "image_url" }] }] }]) {
+    assert.throws(() => openRouterWire({ ...body, ...override }), ModelUnavailableError);
+  }
+});
+
+test("OpenRouter price policy refuses nonzero, unknown, missing, or incompatible metadata", () => {
+  assert.deepEqual(openRouterPrice(models(), endpoints()), { context: 1_024_000, output: 921_600 });
+  for (const pricing of [
+    { ...zeroPrices, prompt: "1e-500" }, { ...zeroPrices, completion: "0.0000001" },
+    { ...zeroPrices, request: "0.01" }, { ...zeroPrices, internal_reasoning: "1" },
+    { ...zeroPrices, input_cache_read: "2" }, { ...zeroPrices, service_fee: "0.005" },
+    { prompt: "0", completion: "0" }, { ...zeroPrices, prompt: null }, { ...zeroPrices, request: "free" },
+  ]) assert.equal(openRouterPrice(models(pricing), endpoints()), null);
+  assert.equal(openRouterPrice(models(zeroPrices, OPENROUTER_MODEL.replace(":free", "")), endpoints()), null);
+  assert.equal(openRouterPrice(models(), endpoints({ pricing: { ...zeroPrices, request: "0.01" } })), null);
+  assert.equal(openRouterPrice(models(), endpoints({ supports_implicit_caching: true })), null);
+  assert.equal(openRouterPrice(models(), endpoints({ status: 1 })), null);
+  assert.equal(openRouterPrice(models(), endpoints({ supported_parameters: ["temperature", "max_tokens"] })), null);
+  assert.equal(isZero("0.000e-999"), true);
+  assert.equal(isZero("1e-999"), false);
+});
+
+test("unverified gateway and kill switch fail closed, including an alternate ERNIE ID", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const spy = t.mock.method(globalThis, "fetch", () => { throw new Error("No fetch expected"); });
+  await assert.rejects(chatJson(opts("unverified")), /gateway zero-price enforcement is unverified/);
+  t.mock.method(openRouterEvidence, "zeroCeilingsVerified", () => true);
+  process.env.OPENROUTER_KILL_SWITCH = "true";
+  await assert.rejects(chatJson(opts("kill")), /emergency stop/);
+  process.env.OPENROUTER_KILL_SWITCH = "false";
+  process.env.OPENROUTER_MODEL = OPENROUTER_MODEL.replace(":free", "");
+  t.after(() => { delete process.env.OPENROUTER_MODEL; });
+  await assert.rejects(chatJson(opts("paid-model")), /exact free model/);
+  process.env.OPENROUTER_MODEL = OPENROUTER_MODEL;
+  t.mock.getter(MODELS[OPENROUTER_ROLE]!, "model", () => "openrouter/auto");
+  await assert.rejects(chatJson(opts("forged-model")), /violates the free text-only policy/);
+  assert.equal(spy.mock.callCount(), 0);
+});
+
+test("legacy chat presets cannot reach OpenRouter even when managed routing is disabled", async t => {
+  configure(t, { AI_ROUTING_ENABLED: "false", LLM_BASE_URL: "https://eu.openrouter.ai/api/v1",
+    LLM_API_KEY: "local-legacy-test-key", LLM_MODEL: "openrouter/auto" });
+  const spy = t.mock.method(globalThis, "fetch", () => { throw new Error("No fetch expected"); });
+  await assert.rejects(chatJson({ ...opts("legacy"), model: "default" }), /guarded ERNIE preset/);
+  assert.equal(spy.mock.callCount(), 0);
+});
+
+test("OpenRouter shares verified prices and receipts while preserving the original schema and tokens", async t => {
+  configure(t);
+  const { hits } = transport(t);
+  assert.equal((await modelRoute("score")).model, OPENROUTER_ROLE);
+  assert.deepEqual(await modelRoute("report"), { model: "gemini-flash", fallbackModel: OPENROUTER_ROLE });
+  const first = await chatJson(opts("first"));
+  assert.equal(first.data.value, "ernie");
+  assert.equal(first.usage?.prompt_tokens, 19);
+  assert.deepEqual(first.usage?.completion_tokens_details, { reasoning_tokens: 1 });
+  assert.equal((await chatJson(opts("first"))).reused, true);
+  await chatJson(opts("second"));
+  assert.equal(hits.model, 1);
+  assert.equal(hits.endpoints, 1);
+  assert.equal(hits.posts.length, 2);
+  assert.deepEqual(hits.posts[0]?.messages, [{ role: "system", content: "Use the supplied text." }, { role: "user", content: "first" }]);
+  assert.equal((hits.posts[0]?.response_format as { type: string }).type, "json_schema");
+  const [audit] = await sql`SELECT usage->'openrouter' AS billing, cost, request_id, latency_ms FROM receipt_attempts WHERE receipt_id = ${first.receiptId}`;
+  assert.equal(audit?.billing.status, "free");
+  assert.equal(audit?.billing.actualCost, "0");
+  assert.equal(audit?.request_id, generation);
+  assert.equal(audit?.cost, 0, "upstream cost is separate from the bill to the account");
+  assert.ok(audit?.latency_ms >= 0);
+});
+
+test("expired or unavailable price metadata never falls back to stale pricing", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { hits, mock } = transport(t);
+  mock.models = () => new Response(null, { status: 503 });
+  await assert.rejects(chatJson(opts("cold")), /metadata unavailable/);
+  mock.models = () => Response.json(models());
+  await chatJson(opts("warm"));
+  mock.models = () => new Response(null, { status: 503 });
+  await chatJson(opts("valid-cache"));
+  await sql`UPDATE settings SET value = value || '{"verifiedAt":0}' WHERE key = 'model.openrouter.pricing'`;
+  await assert.rejects(chatJson(opts("expired")), /metadata unavailable/);
+  mock.models = () => Response.json(models({ ...zeroPrices, completion: "0.1" }));
+  await assert.rejects(chatJson(opts("new-price")), /pricing or endpoint capabilities/);
+  assert.equal(hits.posts.length, 2);
+});
+
+test("no subsequent request is dispatched while another worker is awaiting a billing audit", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { mock, hits } = transport(t);
+  const entered = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<Response>();
+  mock.complete = () => { entered.resolve(); return response.promise; };
+  const first = chatJson(opts("held"));
+  await entered.promise;
+  try {
+    await Promise.all(Array.from({ length: 8 }, (_, index) =>
+      assert.rejects(chatJson(opts(`parallel-${index}`)), /waiting for request cost audit/)));
+    assert.equal(hits.model, 1);
+    assert.equal(hits.posts.length, 1);
+  } finally { response.resolve(Response.json(result("ernie"))); await first; }
+});
+
+test("RPD/RPM count across roles and attempts, with UTC midnight and soft headroom", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false", OPENROUTER_LIMITS: '{"rpm":2,"rpd":3,"softRpm":1,"softRpd":2}' });
+  const { hits } = transport(t);
+  const one = await chatJson(opts("quota-one"));
+  await assert.rejects(chatJson(opts("soft-minute")), /minute soft quota/);
+  await chatJson({ ...opts("quota-two"), priority: true });
+  await assert.rejects(chatJson({ ...opts("hard-minute"), priority: true }), /minute hard quota/);
+  process.env.OPENROUTER_LIMITS = '{"rpm":20,"rpd":3,"softRpd":2}';
+  await assert.rejects(chatJson(opts("soft-day")), /daily soft quota/);
+  await chatJson({ ...opts("quota-three"), priority: true });
+  await assert.rejects(chatJson({ ...opts("hard-day"), priority: true }), /daily hard quota/);
+  assert.equal(hits.posts.length, 3);
+  const overview = (await modelQuotaOverview()).find(row => row.provider === "openrouter");
+  assert.equal(overview?.shared.used.rpd, 3);
+  assert.equal(overview?.shared.used.dayReset?.toISOString().slice(11), "00:00:00.000Z");
+  await sql`UPDATE receipt_attempts SET started_at = date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second' WHERE receipt_id = ${one.receiptId}`;
+  assert.equal((await modelQuotaOverview()).find(row => row.provider === "openrouter")?.shared.used.rpd, 2);
+});
+
+test("default account windows reserve routine headroom at 800 and hold at 990, 1000 and 20", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { hits } = transport(t);
+  const { receiptId } = await chatJson(opts("quota-defaults"));
+  const { reserveModelQuota } = await import("@aihot/backend/providers/model-quota");
+  const { MANAGED_MODELS } = await import("@aihot/backend/providers/model-config");
+  const model = MANAGED_MODELS[OPENROUTER_ROLE]!;
+  const admit = (priority: boolean, report: boolean) => reserveModelQuota(sql, model,
+    { estimated_prompt_tokens: 4, estimated_completion_tokens: 4 }, priority, report);
+  // Spread these successful/upstream-rejected historical attempts across the provider account.
+  await sql`INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
+    SELECT ${receiptId}, i, 'openrouter', 'another/free:free', 'failed', date_trunc('day', clock_timestamp(), 'UTC')
+    FROM generate_series(2, 800) i`;
+  await assert.rejects(admit(false, false), /daily soft quota/);
+  await sql`INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
+    SELECT ${receiptId}, i, 'openrouter', 'another/free:free', 'failed', date_trunc('day', clock_timestamp(), 'UTC')
+    FROM generate_series(801, 990) i`;
+  await assert.rejects(admit(false, true), /daily soft quota/);
+  await sql`INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
+    SELECT ${receiptId}, i, 'openrouter', 'another/free:free', 'failed', date_trunc('day', clock_timestamp(), 'UTC')
+    FROM generate_series(991, 1000) i`;
+  await assert.rejects(admit(true, true), /daily hard quota/);
+  await sql`DELETE FROM receipt_attempts WHERE receipt_id = ${receiptId} AND attempt > 20`;
+  await sql`UPDATE receipt_attempts SET started_at = clock_timestamp() WHERE receipt_id = ${receiptId}`;
+  await assert.rejects(admit(true, true), /minute hard quota/);
+  assert.equal(hits.posts.length, 1);
+});
+
+test("shared daily 429 honors Retry-After and switches only to confirmed free models", async t => {
+  configure(t, { GEMINI_API_KEY: "local-gemini", GEMINI_FREE_TIER_CONFIRMED: "true",
+    GROQ_API_KEY: "local-groq", GROQ_FREE_TIER_CONFIRMED: "true" });
+  const { hits, mock } = transport(t);
+  mock.complete = () => Response.json({ error: { code: 429, message: "rate limited", metadata: { limit_source: "openrouter_free_tier_daily" } } },
+    { status: 429, headers: { "Retry-After": "120" } });
+  assert.equal((await chatJson(opts("429"))).model, "gemini-flash-lite");
+  process.env.GEMINI_FLASH_LITE_MODEL = "paid-gemini";
+  t.after(() => { delete process.env.GEMINI_FLASH_LITE_MODEL; });
+  assert.equal((await chatJson(opts("429-groq"))).model, "groq-routine");
+  const status = (await modelQuotaOverview()).find(row => row.provider === "openrouter");
+  assert.ok(status?.cooldown.some(cool => cool.until >= Date.now() + 110_000));
+  assert.equal(hits.posts.length, 1);
+  assert.equal(hits.gemini, 1);
+  assert.equal(hits.groq, 1);
+  process.env.GROQ_FREE_TIER_CONFIRMED = "false";
+  process.env.GEMINI_FREE_TIER_CONFIRMED = "false";
+  await assert.rejects(chatJson(opts("all-deferred")), BudgetExceededError);
+  assert.equal(hits.posts.length, 1);
+});
+
+test("unsupported price policy and fractional charges open a persistent billing circuit", async t => {
+  configure(t);
+  const { mock, hits } = transport(t);
+  mock.complete = () => Response.json({ error: { code: 400, message: "Unsupported provider.max_price" } }, { status: 400 });
+  await assert.rejects(chatJson(opts("provider-no-ceiling")), ReceiptUnknownError);
+  const stopped = await openRouterStatus();
+  assert.equal(stopped.billing?.status, "violation");
+  await assert.rejects(chatJson(opts("paused-first")), /billing circuit/);
+  await resetOpenRouterBilling(stopped.billing!.attemptId);
+  mock.complete = () => new Response(JSON.stringify(result("charged", 9)).replace('"cost":9', '"cost":1e-500'));
+  await assert.rejects(chatJson(opts("actual-charge")), ReceiptUnknownError);
+  const charged = await openRouterStatus();
+  assert.equal(charged.billing?.status, "charged");
+  assert.equal(charged.billing?.actualCost, "1e-500");
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+    import { openRouterStatus } from "@aihot/backend/providers/openrouter";
+    import { closeDb } from "@aihot/backend/db";
+    console.log(JSON.stringify((await openRouterStatus()).billing));
+    await closeDb();
+  `]);
+  assert.equal(JSON.parse(stdout).status, "charged");
+  assert.equal((await autoReleaseUnknownReceipts(Date.now() + 3_600_000)).released, 0);
+  await assert.rejects(chatJson(opts("paused-after-charge")), /billing circuit/);
+  assert.equal(hits.posts.length, 2);
+});
+
+test("missing costs can be reconciled via the Generation API, otherwise reconciliation is manual", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { mock, hits } = transport(t);
+  const withoutCost = result("generation");
+  delete (withoutCost.usage as { cost?: number }).cost;
+  mock.complete = () => Response.json(withoutCost);
+  const ledger = () => Response.json({ data: { id: generation, model: OPENROUTER_MODEL, total_cost: 0, is_byok: false } });
+  mock.generation = ledger;
+  assert.equal((await chatJson(opts("reconciled"))).data.value, "generation");
+  mock.generation = () => new Response(null, { status: 404 });
+  await assert.rejects(chatJson(opts("unverified-cost")), ReceiptUnknownError);
+  const { billing } = await openRouterStatus();
+  assert.equal(billing?.status, "unverified");
+  assert.equal(billing?.actualCost, null);
+  await assert.rejects(resetOpenRouterBilling(billing!.attemptId), /still cannot verify/);
+  assert.equal(hits.posts.length, 2);
+  mock.generation = ledger;
+  await resetOpenRouterBilling(billing!.attemptId);
+  assert.equal((await openRouterStatus()).billing, null);
+  assert.equal(hits.lookup, 4);
+});
+
+test("validated zero-fee failures get bounded retry and invalid output preserves local validation", async t => {
+  configure(t, { GEMINI_API_KEY: "local-gemini", GEMINI_FREE_TIER_CONFIRMED: "true", AI_MAX_RETRIES: "5" });
+  const { mock, hits } = transport(t);
+  mock.complete = () => Response.json(result("temporarily unavailable"), { status: 503 });
+  assert.equal((await chatJson(opts("temporarily-down"))).model, "gemini-flash-lite");
+  assert.equal(hits.posts.length, 2);
+  const wrong = result("wrong");
+  wrong.choices[0]!.message.content = '{"value":42}';
+  mock.complete = () => Response.json(wrong);
+  assert.equal((await chatJson(opts("invalid-schema"))).data.value, "gemini");
+  assert.equal(hits.posts.length, 3);
+});
+
+test("BYOK and mismatched actual models are blocked even when the gateway reports zero cost", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { mock, hits } = transport(t);
+  const byok = result("byok");
+  byok.usage.is_byok = true;
+  mock.complete = () => Response.json(byok);
+  await assert.rejects(chatJson(opts("byok")), ReceiptUnknownError);
+  const { billing } = await openRouterStatus();
+  assert.equal(billing?.status, "violation");
+  await resetOpenRouterBilling(billing!.attemptId);
+  mock.complete = () => Response.json({ ...result("wrong-actual-model"), model: OPENROUTER_MODEL.replace(":free", "") });
+  await assert.rejects(chatJson(opts("wrong-actual-model")), ReceiptUnknownError);
+  assert.equal((await openRouterStatus()).billing?.status, "violation");
+  assert.equal(hits.posts.length, 2);
+});

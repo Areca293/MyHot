@@ -6,6 +6,7 @@
 // Recall asks only for texts the table lacks, so a stored batch comes up again only through a concurrent
 // call or texts replaced or aged out and needed again (fillBatch).
 import { managedFreeOnly } from "./model-config.ts";
+import { isOpenRouterUrl, openRouterKey } from "./openrouter-policy.ts";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
@@ -28,15 +29,18 @@ export function embeddingsAvailable(): boolean {
 /** Null vectors: the receipt of a batch already stored, which keeps none (see the top of this file). */
 async function embedBatch(texts: string[], subject: string, attemptTag?: string): Promise<{ vectors: number[][] | null; receiptId: number }> {
   if (!modelCallsEnabled()) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");
+  if (managedFreeOnly()) throw new ModelUnavailableError("Embeddings are unavailable in free-only routing");
   const base = own ? credential("models", "EMBEDDING_BASE_URL") ?? "https://api.openai.com/v1" : credential("models", "DASHSCOPE_BASE_URL") ?? "https://dashscope.aliyuncs.com/compatible-mode/v1";
   const key = own ? credential("models", "EMBEDDING_API_KEY") : credential("models", "DASHSCOPE_API_KEY");
   if (!key) throw new ModelUnavailableError("EMBEDDING_API_KEY (or DASHSCOPE_API_KEY) missing");
+  if (isOpenRouterUrl(base) || key === openRouterKey()) throw new ModelUnavailableError("OpenRouter embeddings are outside the guarded ERNIE route");
   const request = { service: SERVICE, model: EMBEDDING_MODEL, purpose: "embedding", subject, identity: { model: EMBEDDING_MODEL, dims: EMBEDDING_DIMS, texts: texts.map((t) => sha256(t)) }, requestSummary: { count: texts.length }, attemptTag };
   const call = async () => {
     const res = await fetch(`${base.replace(/\/$/, "")}/embeddings`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({ model: EMBEDDING_MODEL, input: texts, ...(EMBEDDING_DIMS > 0 ? { dimensions: EMBEDDING_DIMS } : {}), encoding_format: "float" }),
+      redirect: "error",
       signal: AbortSignal.timeout(60_000),
     });
     const text = await res.text();
