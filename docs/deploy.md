@@ -66,6 +66,8 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 可选的免费档路由、账户配置、限额诊断和升级步骤见 [Gemini 与 Groq 免费档路由](ai-routing.md)。升级会新建预筛结果表；既有站点可在准备好密钥与套餐配置后单独启用。
 
+OpenRouter ERNIE 的 Key、只读诊断、当前启用条件与应急操作见 [OpenRouter 免费路线](openrouter.md)。
+
 #### 英文导读与推荐理由
 
 英文页按原文语言和公开范围显示后台已译的导读与推荐理由。设置 `ENGLISH_RSS_COPY_SINCE` 时，自动任务处理截止日期后的英文 RSS 文章，并检查日报、周报、月报各自的最新一期。旧文章和更早刊期缺少译文时，可由操作员在 Worker 环境内调用 `translateEnglish({ articleIds: [...], issues: [{ kind, key }] })`，一次指定少量公开条目。已有可用译文会被复用，请求继续经过模型预算和回执。
