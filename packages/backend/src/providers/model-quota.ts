@@ -46,18 +46,20 @@ const sharedEnv = (model: ManagedModel) => ({ gemini: "GEMINI_PROJECT_LIMITS", g
 const coolKey = (model: ManagedModel, shared = false) => `model.quota.${model.service}${shared ? "" : ":" + encodeURIComponent(model.model)}`;
 
 function windows(model: ManagedModel, now: Date | string) {
-  const minute = sql`${now}::timestamptz - interval '1 minute'`;
+  // Keep the text parameter as text through the driver to preserve PostgreSQL microseconds.
+  const timestamp = sql`${typeof now === "string" ? now : now.toISOString()}::text::timestamptz`;
+  const minute = sql`${timestamp} - interval '1 minute'`;
   const zone = model.service === "gemini" ? "America/Los_Angeles" : "UTC";
-  const day = sql`date_trunc('day', ${now}::timestamptz AT TIME ZONE ${zone})`;
+  const day = sql`date_trunc('day', ${timestamp} AT TIME ZONE ${zone})`;
   return {
-    minute,
-    day: model.service !== "groq" ? sql`${day} AT TIME ZONE ${zone}` : sql`${now}::timestamptz - interval '24 hours'`,
+    timestamp, minute,
+    day: model.service !== "groq" ? sql`${day} AT TIME ZONE ${zone}` : sql`${timestamp} - interval '24 hours'`,
     dayReset: sql`(${day} + interval '1 day') AT TIME ZONE ${zone}`,
   };
 }
 
 async function windowUsage(db: Db, model: ManagedModel, shared: boolean, now: Date | string): Promise<Window> {
-  const { minute, day, dayReset } = windows(model, now);
+  const { timestamp, minute, day, dayReset } = windows(model, now);
   const input = sql`coalesce((usage->>'prompt_tokens')::bigint, (usage->>'estimated_prompt_tokens')::bigint, 0)`;
   const tokens = model.service === "gemini" ? input
     : sql`${input} + coalesce((usage->>'completion_tokens')::bigint, (usage->>'estimated_completion_tokens')::bigint, 0)`;
@@ -74,7 +76,7 @@ async function windowUsage(db: Db, model: ManagedModel, shared: boolean, now: Da
            ${model.service !== "groq" ? dayReset : sql`min(started_at) + interval '24 hours'`} AS "dayReset"
     FROM receipt_attempts
     WHERE origin = 'live' AND (service = ${model.service} ${legacy}) ${modelFilter}
-      AND started_at >= least(${day}, ${minute}) AND started_at <= ${now}`;
+      AND started_at >= least(${day}, ${minute}) AND started_at <= ${timestamp}`;
   return used!;
 }
 
