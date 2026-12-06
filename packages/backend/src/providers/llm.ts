@@ -520,8 +520,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       };
     },
     circuit || openRouter ? async tx => {
-      if (managed) await reserveModelQuota(tx, managed, request.estimatedUsage!, opts.priority ?? false,
-        opts.purpose === "report_weekly" || opts.purpose === "report_monthly");
+      if (managed) await reserveModelQuota(tx, managed, request.estimatedUsage!, opts.priority ?? false);
       if (openRouter) priceVerifiedAt = await admitOpenRouter(tx, openRouter, request.estimatedUsage!.estimated_prompt_tokens, maxTokens);
       permit = await enterModelCircuit(tx, circuitKey, timeoutMs);
     } : undefined,

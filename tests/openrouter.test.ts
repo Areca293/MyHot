@@ -287,31 +287,35 @@ test("a fresh article deferred by the minute quota stays queued for its actual r
   assert.ok(delayed?.start_after.getTime() > Date.now());
 });
 
-test("default account windows reserve routine headroom at 800 and hold at 990, 1000 and 20", async t => {
+test("ordinary OpenRouter calls can reach 990 account attempts while priority calls still obey hard caps", async t => {
   configure(t, { AI_FALLBACK_ENABLED: "false", OPENROUTER_LIMITS: '{"rpm":1001,"rpd":2000}' });
   const { hits } = transport(t);
   const { receiptId } = await chatJson(opts("quota-defaults"));
   const { reserveModelQuota } = await import("@aihot/backend/providers/model-quota");
   const { MANAGED_MODELS } = await import("@aihot/backend/providers/model-config");
   const model = MANAGED_MODELS[OPENROUTER_ROLE]!;
-  const admit = (priority: boolean, report: boolean) => reserveModelQuota(sql, model,
-    { estimated_prompt_tokens: 4, estimated_completion_tokens: 4 }, priority, report);
+  const admit = (priority: boolean) => sql.begin(tx => reserveModelQuota(tx, model,
+    { estimated_prompt_tokens: 4, estimated_completion_tokens: 4 }, priority));
   // Spread these successful/upstream-rejected historical attempts across the provider account.
   await sql`INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
     SELECT ${receiptId}, i, 'openrouter', 'another/free:free', 'failed', date_trunc('day', clock_timestamp(), 'UTC')
     FROM generate_series(2, 800) i`;
-  await assert.rejects(admit(false, false), /daily soft quota/);
+  await admit(false);
   await sql`INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
     SELECT ${receiptId}, i, 'openrouter', 'another/free:free', 'failed', date_trunc('day', clock_timestamp(), 'UTC')
-    FROM generate_series(801, 990) i`;
-  await assert.rejects(admit(false, true), /daily soft quota/);
+    FROM generate_series(801, 989) i`;
+  await admit(false);
+  await sql`INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
+    VALUES (${receiptId}, 990, 'openrouter', 'another/free:free', 'failed', date_trunc('day', clock_timestamp(), 'UTC'))`;
+  await assert.rejects(admit(false), /daily soft quota/);
+  await admit(true);
   await sql`INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
     SELECT ${receiptId}, i, 'openrouter', 'another/free:free', 'failed', date_trunc('day', clock_timestamp(), 'UTC')
     FROM generate_series(991, 1000) i`;
-  await assert.rejects(admit(true, true), /daily hard quota/);
+  await assert.rejects(admit(true), /daily hard quota/);
   await sql`DELETE FROM receipt_attempts WHERE receipt_id = ${receiptId} AND attempt > 20`;
   await sql`UPDATE receipt_attempts SET started_at = clock_timestamp() WHERE receipt_id = ${receiptId}`;
-  await assert.rejects(admit(true, true), /minute hard quota/);
+  await assert.rejects(admit(true), /minute hard quota/);
   assert.equal(hits.posts.length, 1);
 });
 

@@ -20,7 +20,7 @@ OpenRouter 的免费目录和端点 API 确认以下模型的输入和输出均�
 
 `AI_PRIMARY_PROVIDER=openrouter` 将常规文本任务优先交给 ERNIE，再尝试已启用的 Nemotron 与 Gemma，随后是 Gemini 3.5 Flash-Lite、Groq、Gemini 3.1 Flash-Lite。`OPENROUTER_FALLBACK_MODELS` 填写逗号分隔的精确备用 ID，只启用已在本部署完成费用与输出验证的路线。周月报优先走 Gemini 3.8 Flash，图片继续走支持图片的路线。Gemini 与 Groq 仍要求官方 HTTPS 地址和账号免费档确认。 [Gemini 与 Groq 路由](ai-routing.md)
 
-`OPENROUTER_LIMITS` 复用额度 JSON 格式。三个模型和所有 Worker 共享滚动一分钟 18/20、UTC 自然日 990/1,000，计入失败及重试，配置只能下调这两个硬限制。普通任务达到 800 次后给周月报和人工任务留额度。多个独立部署若共用账户，应共用 PostgreSQL 配额。本地统计只包含本站请求，供应商的账户级 429 仍具权威性。 [免费模型限额](https://openrouter.ai/collections/free-models) · [账户级限流与 UTC 重置](https://openrouter.ai/blog/tutorials/llm-api-rate-limits/)
+`OPENROUTER_LIMITS` 复用额度 JSON 格式。三个模型和所有 Worker 共享滚动一分钟 18/20、UTC 自然日 990/1,000，计入失败及重试，配置只能下调这两个硬限制。普通任务在账户计数达到 `softRpd`（默认 990 次）后让出额度。标记为高优先级的任务可用剩余次数，并受 1,000 次日硬上限约束。多个独立部署若共用账户，应共用 PostgreSQL 配额。本地统计只包含本站请求，供应商的账户级 429 仍具权威性。 [免费模型限额](https://openrouter.ai/collections/free-models) · [账户级限流与 UTC 重置](https://openrouter.ai/blog/tutorials/llm-api-rate-limits/)
 
 ### HTTP 429
 

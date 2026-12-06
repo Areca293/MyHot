@@ -100,7 +100,7 @@ export function modelRetrySeconds(error: BudgetExceededError): number {
 }
 
 /** Called under the receipt transaction's provider lock, immediately before inserting the attempt. */
-export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean, report = false): Promise<void> {
+export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean): Promise<void> {
   // Keep the database's microseconds for comparisons against attempts inserted in the same millisecond.
   const [clock] = await tx<{ now: Date; exact: string }[]>`SELECT now, now::text AS exact FROM (SELECT clock_timestamp() AS now) clock`;
   const { now, exact } = clock!;
@@ -119,13 +119,12 @@ export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Rese
     for (const { rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd } of limits) {
       if ((tpm && tokens > tpm) || (tpd && tokens > tpd)) throw new ModelCapacityError(`${model.service} input exceeds ${label} token quota per request`);
       if ((rpd && used.rpd >= rpd) || (tpd && used.tpd + tokens > tpd)) throw deferred(model, `${label} daily hard quota`, used.dayReset, now);
-      const dailySoft = model.service === "openrouter" && !report ? Math.min(800, softRpd) : softRpd;
-      if (model.service === "openrouter" && !priority && dailySoft && used.rpd >= dailySoft) {
+      if (model.service === "openrouter" && !priority && softRpd && used.rpd >= softRpd) {
         throw deferred(model, `${label} daily soft quota`, used.dayReset, now);
       }
       if ((rpm && used.rpm >= rpm) || (tpm && used.tpm + tokens > tpm)) throw deferred(model, `${label} minute hard quota`, used.minuteReset, now);
       if (priority) continue;
-      if (model.service !== "openrouter" && dailySoft && used.rpd >= dailySoft) throw deferred(model, `${label} daily soft quota`, used.dayReset, now);
+      if (model.service !== "openrouter" && softRpd && used.rpd >= softRpd) throw deferred(model, `${label} daily soft quota`, used.dayReset, now);
       // A single valid input over the soft TPM can use the hard headroom in an empty window.
       if ((softRpm && used.rpm >= softRpm) || (softTpm && used.tpm > 0 && used.tpm + tokens > softTpm)) {
         throw deferred(model, `${label} minute soft quota`, used.minuteReset, now);
