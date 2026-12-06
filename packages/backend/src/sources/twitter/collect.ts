@@ -85,9 +85,15 @@ async function eligibleSources(now: Date, sourceId?: string) {
     ORDER BY next_fetch_at NULLS FIRST, id`;
   return sources.flatMap(source => {
     const account = twitterAccount(source.config);
-    return account ? [{ source, account }] : [];
+    return account && (!account.startAfter || Date.parse(account.startAfter) < +now) ? [{ source, account }] : [];
   }).sort((a, b) => Number(a.source.last_fetch_at !== null) - Number(b.source.last_fetch_at !== null)
     || a.account.priority - b.account.priority);
+}
+
+function accountScope(account: NonNullable<ReturnType<typeof twitterAccount>>, language: string) {
+  const identity = [account.handle?.toLowerCase(), account.keywords, language];
+  if (account.startAfter) identity.push(account.startAfter);
+  return JSON.stringify(identity);
 }
 
 function planFor(rows: Awaited<ReturnType<typeof eligibleSources>>, now: Date, limit: number, maxAccounts: number): Plan | null {
@@ -100,11 +106,12 @@ function planFor(rows: Awaited<ReturnType<typeof eligibleSources>>, now: Date, l
   const floor = +now - config.windowHours * 3_600_000;
   return { id: randomUUID(), language, until: now.toISOString(), limit, page: 0, cursors: [], newest: {}, found: 0, created: 0, counts: {},
     members: selected.map(({ source, account }) => {
-      const scope = JSON.stringify([account.handle?.toLowerCase(), account.keywords, language]);
+      const scope = accountScope(account, language);
       const previous = source.cursor?.twitter as Position | undefined;
       const cursor = previous?.scope === scope ? previous : undefined;
       const checked = Date.parse(cursor?.checkedThrough ?? "");
-      const since = Number.isFinite(checked) ? Math.min(+now, Math.max(floor, checked - 10 * MINUTE)) : floor;
+      const boundary = account.startAfter ? Math.max(floor, Date.parse(account.startAfter)) : floor;
+      const since = Number.isFinite(checked) ? Math.min(+now, Math.max(boundary, checked - 10 * MINUTE)) : boundary;
       return { id: source.id, handle: account.handle, keywords: account.keywords, lastId: cursor?.lastTweetId, since: new Date(since).toISOString(), scope };
     }),
   };
@@ -112,7 +119,7 @@ function planFor(rows: Awaited<ReturnType<typeof eligibleSources>>, now: Date, l
 
 function stillMember(source: SourceRow, member: Member | undefined, plan: Plan): member is Member {
   const account = twitterAccount(source.config);
-  return !!account && !!member && account.handle === member.handle && account.keywords === member.keywords
+  return !!account && !!member && accountScope(account, account.language ?? twitterConfig().language) === member.scope
     && (account.language ?? twitterConfig().language) === plan.language;
 }
 

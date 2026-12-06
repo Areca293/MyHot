@@ -315,7 +315,7 @@ function failureCause(error: unknown): FailureCause {
 /**
  * The end of a fetch run, on the run and on its source. Success marks the source healthy and due again
  * one interval later. A failure counts toward "failing" (5 in a row); the source's own failure waits longer
- * after each one, up to six hours, the provider's waits one interval; a full budget waits 15 minutes and
+ * after each one, up to six hours or the normal interval when longer; the provider's waits one interval. A full budget waits 15 minutes and
  * counts nothing.
  */
 async function recordFetch(db: Db, sourceId: string, runId: number, run: { found: number; created: number; detail: object | null } & ({ cursor: Record<string, unknown> } | { error: string; cause: FailureCause })): Promise<void> {
@@ -341,7 +341,7 @@ async function recordFetch(db: Db, sourceId: string, runId: number, run: { found
       last_error = ${run.error},
       health = CASE WHEN NOT enabled THEN 'paused' WHEN ${budget} THEN health WHEN fail_count + 1 >= 5 THEN 'failing' ELSE 'degraded' END,
       next_fetch_at = now() + make_interval(mins => CASE WHEN ${budget} THEN 15 WHEN ${run.cause === "provider"} THEN interval_minutes
-        ELSE LEAST(interval_minutes * (fail_count + 2), 360) END),
+        ELSE GREATEST(interval_minutes, LEAST(interval_minutes * (fail_count + 2), 360)) END),
       updated_at = now()
     WHERE id = ${sourceId}`;
 }
@@ -627,6 +627,12 @@ const paidListing = sql`coalesce(config->>'url', '') LIKE ${JINA_URL_PATTERN}`;
 /** They are not looked at more than hourly: busy ones would outrun Jina's daily budget. */
 export const PAID_LISTING_FLOOR = 60;
 
+export function listingIntervalFloor(config: Record<string, unknown>, paidListing: boolean): number {
+  const minutes = config.minIntervalMinutes;
+  const configured = typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : 1;
+  return Math.max(configured, paidListing ? PAID_LISTING_FLOOR : 1);
+}
+
 /**
  * Daily: adapt each source's interval to its recent output (active 15 min … quiet 120 min).
  * hot_signal sources are allowed to be slower; the source's other uses may ask for it sooner.
@@ -649,7 +655,7 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
     // X accounts read by shard follow the shard's pace, whatever their own volume.
     const own = shardHandle(r) ? shardMinutes(r.participation_mode, r.uses) : perDay <= 0.15 ? max : Math.round(Math.min(max, Math.max(min, (24 * 60) / (perDay * 3))));
     // Another use may want the source sooner, never later, and a paid listing still waits its hour.
-    const target = Math.max(r.paid_listing ? PAID_LISTING_FLOOR : 1, Math.min(own, usePace(r.uses)));
+    const target = Math.max(listingIntervalFloor(r.config, r.paid_listing), Math.min(own, usePace(r.uses)));
     const res = await sql`UPDATE sources SET interval_minutes = ${target} WHERE id = ${r.id} AND interval_minutes <> ${target}`;
     updated += res.count;
   }
@@ -662,11 +668,11 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
  * weighs its output as usual. Kinds read on another trigger (WeChat accounts, outside reports) keep theirs.
  */
 export async function applyUsePace(id: string): Promise<void> {
-  const [s] = await sql<{ uses: string[]; interval_minutes: number; paid_listing: boolean }[]>`
-    SELECT uses, interval_minutes, ${paidListing} AS paid_listing FROM sources WHERE id = ${id} AND kind IN ('rss', 'web_list', 'json_list', 'x_search')`;
+  const [s] = await sql<{ uses: string[]; interval_minutes: number; config: Record<string, unknown>; paid_listing: boolean }[]>`
+    SELECT uses, interval_minutes, config, ${paidListing} AS paid_listing FROM sources WHERE id = ${id} AND kind IN ('rss', 'web_list', 'json_list', 'x_search')`;
   if (!s) return;
   const capped = Math.min(s.interval_minutes, usePace(s.uses));
-  const target = s.paid_listing ? Math.max(PAID_LISTING_FLOOR, capped) : capped;
+  const target = Math.max(listingIntervalFloor(s.config, s.paid_listing), capped);
   await sql`UPDATE sources SET interval_minutes = ${target}, next_fetch_at = LEAST(coalesce(next_fetch_at, now()), now() + make_interval(mins => ${target}))
     WHERE id = ${id}`;
 }

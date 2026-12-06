@@ -1,0 +1,1603 @@
+{
+  "sites": [
+    {
+      "id": "rss-404media-ai",
+      "name": "404 Media · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.404media.co/tag/ai/rss/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-actu-ia",
+      "name": "ActuIA",
+      "kind": "rss",
+      "config": {
+        "acceptLanguage": "fr",
+        "feedUrl": "https://www.actuia.com/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-ai-alliance",
+      "name": "AI Alliance Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://thealliance.ai/blog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-ai-snake-oil",
+      "name": "AI Snake Oil",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.aisnakeoil.com/feed",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-aihub",
+      "name": "AIhub",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://aihub.org/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-airbnb-ml",
+      "name": "Airbnb Engineering · Machine Learning",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://medium.com/feed/airbnb-engineering/tagged/machine-learning",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-amazon-science",
+      "name": "Amazon Science",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.amazon.science/index.rss",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "signal_group_id": "amazon",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-amd-rocm",
+      "name": "AMD ROCm Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://rocm.blogs.amd.com/blog/atom.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "amd",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "web-anthropic-research",
+      "name": "Anthropic Research",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.anthropic.com/research",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "publishedAtUtcOffset": "+00:00",
+        "itemSelector": "article:has(time):has(a[href^=\"/research/\"]:not([href^=\"/research/team/\"]))",
+        "linkSelector": "a[href^=\"/research/\"]:not([href^=\"/research/team/\"])",
+        "titleSelector": "h2, h3, h4",
+        "publishedAtSelector": "time",
+        "allowUrlPrefixes": [
+          "https://www.anthropic.com/research/"
+        ],
+        "minIntervalMinutes": 60
+      },
+      "tier": "T1",
+      "owner_entity_id": "anthropic",
+      "interval_minutes": 60,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-apple-ml",
+      "name": "Apple Machine Learning Research",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://machinelearning.apple.com/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "signal_group_id": "apple",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-arc-prize",
+      "name": "ARC Prize Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://arcprize.org/feed.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-arize-blog",
+      "name": "Arize AI Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://arize.com/blog/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "arize-ai",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-aws-cn-ai",
+      "name": "AWS 中国 · 人工智能",
+      "kind": "rss",
+      "config": {
+        "publisherRole": "organization",
+        "acceptLanguage": "zh",
+        "feedUrl": "https://aws.amazon.com/cn/blogs/china/category/artificial-intelligence/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "amazon",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-aws-genai",
+      "name": "AWS Big Data · AI/ML",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://aws.amazon.com/blogs/big-data/category/artificial-intelligence/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "amazon",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-azure-ai",
+      "name": "Microsoft Azure · AI + Machine Learning",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://azure.microsoft.com/en-us/blog/category/ai-machine-learning/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "microsoft",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "web-berkeley-rdi",
+      "name": "Berkeley RDI Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://rdi.berkeley.edu/blog",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "publishedAtUtcOffset": "+00:00",
+        "itemSelector": "a.group[href^=\"/blog/\"]:has(h3)",
+        "titleSelector": "h3",
+        "publishedAtSelector": "p.text-gray-500",
+        "allowUrlPrefixes": [
+          "https://rdi.berkeley.edu/blog/"
+        ],
+        "minIntervalMinutes": 60
+      },
+      "tier": "T1",
+      "signal_group_id": "berkeley",
+      "interval_minutes": 60,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-blog-google-ai",
+      "name": "Google · AI & Advances",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://blog.google/innovation-and-ai/rss/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "owner_entity_id": "google",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-cisco-ai",
+      "name": "Cisco · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://blogs.cisco.com/tag/artificial-intelligence/feed",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-cmu-ml",
+      "name": "CMU Machine Learning Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://blog.ml.cmu.edu/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "web-cognition",
+      "name": "Cognition Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://cognition.com/blog",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "publishedAtUtcOffset": "+00:00",
+        "itemSelector": "a[href^=\"/blog/\"]:has(time):has(h2)",
+        "titleSelector": "h2",
+        "publishedAtSelector": "time",
+        "allowUrlPrefixes": [
+          "https://cognition.com/blog/"
+        ],
+        "minIntervalMinutes": 60
+      },
+      "tier": "T1",
+      "interval_minutes": 60,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-conductor",
+      "name": "Conductor Changelog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.conductor.build/changelog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-cset",
+      "name": "Georgetown CSET",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://cset.georgetown.edu/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-databricks",
+      "name": "Databricks Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.databricks.com/feed",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-duckdb-ai",
+      "name": "DuckDB Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://duckdb.org/feed.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "duckdb",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-engadget-ai",
+      "name": "Engadget · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.engadget.com/category/ai/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-eugene-yan",
+      "name": "Eugene Yan",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://eugeneyan.com/rss.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-fast-ai",
+      "name": "fast.ai Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.fast.ai/index.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "web-grok-news",
+      "name": "Grok News",
+      "kind": "web_list",
+      "config": {
+        "url": "https://grok.com/news",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "publishedAtUtcOffset": "+00:00",
+        "itemSelector": "a[href^=\"/news/\"]:has(h1, h2, h3, h4)",
+        "titleSelector": "h1, h2, h3, h4",
+        "publishedAtRegex": "(\\d{1,2} [A-Z][a-z]{2} 20\\d{2})",
+        "allowUrlPrefixes": [
+          "https://grok.com/news/"
+        ],
+        "minIntervalMinutes": 60
+      },
+      "tier": "T1",
+      "owner_entity_id": "xai",
+      "interval_minutes": 60,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-hamel",
+      "name": "Hamel Husain",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://hamel.dev/index.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-heise-ai",
+      "name": "heise online · KI",
+      "kind": "rss",
+      "config": {
+        "acceptLanguage": "de",
+        "feedUrl": "https://www.heise.de/thema/Kuenstliche-Intelligenz.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-ibm-research-ai",
+      "name": "IBM Research · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://research.ibm.com/rss",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "signal_group_id": "ibm",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-instacart-ml",
+      "name": "Instacart Tech · Machine Learning",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://tech.instacart.com/feed/tagged/machine-learning",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-kdnuggets",
+      "name": "KDnuggets",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.kdnuggets.com/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-lancedb-blog",
+      "name": "LanceDB Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://lancedb.com/blog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "lancedb",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-langchain-changelog",
+      "name": "LangChain Changelog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://docs.langchain.com/langsmith/changelog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "langchain-ai",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-last-week-in-ai",
+      "name": "Last Week in AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://lastweekin.ai/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-lede-jp-ai",
+      "name": "ITmedia AI＋",
+      "kind": "rss",
+      "config": {
+        "acceptLanguage": "ja",
+        "feedUrl": "https://rss.itmedia.co.jp/rss/2.0/aiplus.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-lf-ai-data",
+      "name": "LF AI & Data Foundation",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://lfaidata.foundation/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-lilian-weng",
+      "name": "Lilian Weng",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://lilianweng.github.io/index.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-machinelearningmastery",
+      "name": "Machine Learning Mastery",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://machinelearningmastery.com/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-microsoft-devblogs-ai",
+      "name": "Microsoft DevBlogs · Semantic Kernel",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://devblogs.microsoft.com/semantic-kernel/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "microsoft",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-microsoft-dotnet-ai",
+      "name": "Microsoft .NET Blog · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://devblogs.microsoft.com/dotnet/category/ai/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "microsoft",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-microsoft-foundry",
+      "name": "Microsoft Foundry Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://devblogs.microsoft.com/foundry/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "owner_entity_id": "microsoft",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-mit-ai-news",
+      "name": "MIT News · Artificial Intelligence",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://news.mit.edu/rss/topic/artificial-intelligence2",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-mlflow-blog",
+      "name": "MLflow Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://mlflow.org/blog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "mlflow",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-n8n-blog",
+      "name": "n8n Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://blog.n8n.io/rss/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "n8n-io",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-netflix-tech-ai",
+      "name": "Netflix TechBlog · Machine Learning",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://netflixtechblog.com/feed/tagged/machine-learning",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-next-platform",
+      "name": "The Next Platform",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.nextplatform.com/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-one-useful-thing",
+      "name": "One Useful Thing · Ethan Mollick",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.oneusefulthing.org/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-onevcat",
+      "name": "OneV’s Den 王巍博客",
+      "kind": "rss",
+      "config": {
+        "acceptLanguage": "zh",
+        "feedUrl": "https://onevcat.com/feed.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-oreilly-radar",
+      "name": "O’Reilly Radar · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.oreilly.com/radar/topics/ai-ml/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-partnershiponai",
+      "name": "Partnership on AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://partnershiponai.org/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-pinecone-blog",
+      "name": "Pinecone Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.pinecone.io/blog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-pinterest-ml",
+      "name": "Pinterest Engineering · Machine Learning",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://medium.com/feed/pinterest-engineering/tagged/machine-learning",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-princeton-citp",
+      "name": "Princeton Center for Information Technology Policy",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://blog.citp.princeton.edu/feed/",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-pyimagesearch",
+      "name": "PyImageSearch",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://pyimagesearch.com/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-qbitai",
+      "name": "量子位",
+      "kind": "rss",
+      "config": {
+        "acceptLanguage": "zh",
+        "feedUrl": "https://www.qbitai.com/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-qdrant-blog",
+      "name": "Qdrant Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://qdrant.tech/blog/index.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "qdrant",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-qwen",
+      "name": "Qwen Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://qwen.ai/research/rss",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "owner_entity_id": "qwen",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "web-recraft",
+      "name": "Recraft Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.recraft.ai/blog-announcements",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "publishedAtUtcOffset": "+00:00",
+        "itemSelector": ".collection-item a[href^=\"/blog/\"]:has(h2)",
+        "titleSelector": "h2",
+        "publishedAtSelector": "p.grey",
+        "allowUrlPrefixes": [
+          "https://www.recraft.ai/blog/"
+        ],
+        "minIntervalMinutes": 60
+      },
+      "tier": "T1",
+      "interval_minutes": 60,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-redhat-ai",
+      "name": "Red Hat · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.redhat.com/en/rss/blog/channel/artificial-intelligence",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "redhat",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-replicate",
+      "name": "Replicate Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://replicate.com/blog/rss",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-runpod",
+      "name": "Runpod Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.runpod.io/blog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "runpod",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-seba-ml",
+      "name": "The AiEdge",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://newsletter.theaiedge.io/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-semi-analysis",
+      "name": "SemiAnalysis",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://newsletter.semianalysis.com/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-shitao",
+      "name": "苏剑林 · 科学空间",
+      "kind": "rss",
+      "config": {
+        "acceptLanguage": "zh",
+        "feedUrl": "https://kexue.fm/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-siliconangle-ai",
+      "name": "SiliconANGLE · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://siliconangle.com/category/ai/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-stability",
+      "name": "Stability AI News",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://stability.ai/news-updates?format=rss",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "signal_group_id": "stability-ai",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-stanford-crfm",
+      "name": "Stanford Center for Research on Foundation Models",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://crfm.stanford.edu/feed.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "signal_group_id": "stanford",
+      "interval_minutes": 45,
+      "tags": [
+        "研究"
+      ]
+    },
+    {
+      "id": "rss-techdirt-ai",
+      "name": "Techdirt · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.techdirt.com/tag/ai/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-the-algorithmic-bridge",
+      "name": "The Algorithmic Bridge",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://thealgorithmicbridge.substack.com/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-thenewstack-ai",
+      "name": "The New Stack · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://thenewstack.io/category/ai/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-towardsdatascience",
+      "name": "Towards Data Science",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://towardsdatascience.com/feed/",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-turing-post",
+      "name": "Turing Post",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.turingpost.com/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-understanding-ai",
+      "name": "Understanding AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.understandingai.org/feed",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    },
+    {
+      "id": "rss-vespa-blog",
+      "name": "Vespa Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://blog.vespa.ai/feed.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "vespa-engine",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-weaviate-blog",
+      "name": "Weaviate Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://weaviate.io/blog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "weaviate",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-weights-biases",
+      "name": "Weights & Biases Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://wandb.ai/fully-connected/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "wandb",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-xataka-ai",
+      "name": "Xataka · Inteligencia artificial",
+      "kind": "rss",
+      "config": {
+        "acceptLanguage": "es",
+        "feedUrl": "https://www.xataka.com/tag/inteligencia-artificial/rss2.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-zdnet-ai",
+      "name": "ZDNET · AI",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "feedUrl": "https://www.zdnet.com/topic/artificial-intelligence/rss.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-zenml-blog",
+      "name": "ZenML Blog",
+      "kind": "rss",
+      "config": {
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "feedUrl": "https://www.zenml.io/blog/rss.xml",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "signal_group_id": "zenml-io",
+      "interval_minutes": 45,
+      "tags": [
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-zhuan-ai",
+      "name": "宝玉的分享",
+      "kind": "rss",
+      "config": {
+        "acceptLanguage": "zh",
+        "feedUrl": "https://baoyu.io/feed.xml",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "个人博客"
+      ]
+    }
+  ],
+  "githubReleases": [
+    {"repository":"aaif-goose/goose","signal_group_id":"aaif-goose"},
+    {"repository":"abetlen/llama-cpp-python","signal_group_id":"abetlen"},
+    {"repository":"ag-ui-protocol/ag-ui","signal_group_id":"ag-ui-protocol"},
+    {"repository":"agno-agi/agno","signal_group_id":"agno-agi"},
+    {"repository":"AI-Hypercomputer/maxtext","signal_group_id":"ai-hypercomputer"},
+    {"repository":"anomalyco/opencode","name":"OpenCode","signal_group_id":"anomalyco"},
+    {"repository":"anthropics/anthropic-sdk-go","owner_entity_id":"anthropic"},
+    {"repository":"anthropics/anthropic-sdk-java","owner_entity_id":"anthropic"},
+    {"repository":"anthropics/anthropic-sdk-python","owner_entity_id":"anthropic"},
+    {"repository":"anthropics/anthropic-sdk-typescript","owner_entity_id":"anthropic"},
+    {"repository":"anthropics/claude-agent-sdk-python","owner_entity_id":"anthropic"},
+    {"repository":"anthropics/claude-agent-sdk-typescript","owner_entity_id":"anthropic"},
+    {"repository":"anthropics/claude-code","name":"Claude Code","owner_entity_id":"anthropic"},
+    {"repository":"Arize-ai/openinference","signal_group_id":"arize-ai"},
+    {"repository":"Arize-ai/phoenix","signal_group_id":"arize-ai"},
+    {"repository":"assistant-ui/assistant-ui","signal_group_id":"assistant-ui"},
+    {"repository":"augmentcode/auggie","signal_group_id":"augmentcode"},
+    {"repository":"awslabs/mcp","signal_group_id":"amazon"},
+    {"repository":"BerriAI/litellm","signal_group_id":"berriai"},
+    {"repository":"bootphon/phonemizer","signal_group_id":"bootphon"},
+    {"repository":"braintrustdata/braintrust-sdk-javascript","signal_group_id":"braintrustdata"},
+    {"repository":"browser-use/browser-use","name":"Browser Use","signal_group_id":"browser-use"},
+    {"repository":"browserbase/stagehand","signal_group_id":"browserbase"},
+    {"repository":"charmbracelet/crush","signal_group_id":"charmbracelet"},
+    {"repository":"chatboxai/chatbox","signal_group_id":"chatboxai"},
+    {"repository":"CherryHQ/cherry-studio","signal_group_id":"cherryhq"},
+    {"repository":"clearml/clearml","signal_group_id":"clearml"},
+    {"repository":"cline/cline","signal_group_id":"cline"},
+    {"repository":"code-yeongyu/oh-my-openagent","signal_group_id":"code-yeongyu"},
+    {"repository":"comet-ml/opik","signal_group_id":"comet-ml"},
+    {"repository":"Comfy-Org/ComfyUI","name":"ComfyUI","signal_group_id":"comfy-org"},
+    {"repository":"Comfy-Org/ComfyUI_frontend","signal_group_id":"comfy-org"},
+    {"repository":"CopilotKit/CopilotKit","signal_group_id":"copilotkit"},
+    {"repository":"crewAIInc/crewAI","signal_group_id":"crewaiinc"},
+    {"repository":"Dao-AILab/flash-attention","signal_group_id":"dao-ailab"},
+    {"repository":"datachain-ai/datachain","signal_group_id":"datachain-ai"},
+    {"repository":"datalab-to/marker","signal_group_id":"datalab-to"},
+    {"repository":"deepset-ai/haystack","signal_group_id":"deepset-ai"},
+    {"repository":"deepspeedai/DeepSpeed","signal_group_id":"deepspeedai"},
+    {"repository":"docling-project/docling","signal_group_id":"docling-project"},
+    {"repository":"docling-project/docling-core","signal_group_id":"docling-project"},
+    {"repository":"duckdb/duckdb","signal_group_id":"duckdb"},
+    {"repository":"espnet/espnet","signal_group_id":"espnet"},
+    {"repository":"explosion/spaCy","signal_group_id":"explosion"},
+    {"repository":"explosion/thinc","signal_group_id":"explosion"},
+    {"repository":"Farama-Foundation/PettingZoo","signal_group_id":"farama-foundation"},
+    {"repository":"feast-dev/feast","signal_group_id":"feast-dev"},
+    {"repository":"flashinfer-ai/flashinfer","signal_group_id":"flashinfer-ai"},
+    {"repository":"flyteorg/flyte","signal_group_id":"flyteorg"},
+    {"repository":"flyteorg/flytekit","signal_group_id":"flyteorg"},
+    {"repository":"Genesis-Embodied-AI/genesis-world","signal_group_id":"genesis-embodied-ai"},
+    {"repository":"getzep/graphiti","signal_group_id":"getzep"},
+    {"repository":"ggml-org/ggml","signal_group_id":"ggml-org"},
+    {"repository":"ggml-org/llama.cpp","name":"llama.cpp","signal_group_id":"ggml-org"},
+    {"repository":"ggml-org/whisper.cpp","name":"whisper.cpp","signal_group_id":"ggml-org"},
+    {"repository":"Giskard-AI/giskard-oss","signal_group_id":"giskard-ai"},
+    {"repository":"google-deepmind/dm_control","owner_entity_id":"google"},
+    {"repository":"google-deepmind/mujoco","owner_entity_id":"google"},
+    {"repository":"google-gemini/gemini-cli","name":"Gemini CLI","owner_entity_id":"google"},
+    {"repository":"google/adk-python","owner_entity_id":"google"},
+    {"repository":"gradio-app/gradio","signal_group_id":"gradio-app"},
+    {"repository":"HKUDS/LightRAG","signal_group_id":"hkuds"},
+    {"repository":"huggingface/accelerate","owner_entity_id":"hugging-face"},
+    {"repository":"huggingface/huggingface_hub","owner_entity_id":"hugging-face"},
+    {"repository":"huggingface/kernels","owner_entity_id":"hugging-face"},
+    {"repository":"huggingface/optimum","owner_entity_id":"hugging-face"},
+    {"repository":"huggingface/optimum-intel","owner_entity_id":"hugging-face"},
+    {"repository":"huggingface/peft","owner_entity_id":"hugging-face"},
+    {"repository":"huggingface/text-embeddings-inference","owner_entity_id":"hugging-face"},
+    {"repository":"huggingface/trl","owner_entity_id":"hugging-face"},
+    {"repository":"infiniflow/ragflow","signal_group_id":"infiniflow"},
+    {"repository":"invoke-ai/InvokeAI","signal_group_id":"invoke-ai"},
+    {"repository":"janhq/jan","signal_group_id":"janhq"},
+    {"repository":"jax-ml/jax","name":"JAX","signal_group_id":"jax-ml"},
+    {"repository":"k2-fsa/sherpa-onnx","signal_group_id":"k2-fsa"},
+    {"repository":"katanaml/sparrow","signal_group_id":"katanaml"},
+    {"repository":"keras-team/keras","owner_entity_id":"google"},
+    {"repository":"keras-team/keras-hub","owner_entity_id":"google"},
+    {"repository":"kornia/kornia","signal_group_id":"kornia"},
+    {"repository":"kubeflow/pipelines","signal_group_id":"kubeflow"},
+    {"repository":"kubeflow/spark-operator","signal_group_id":"kubeflow"},
+    {"repository":"kubeflow/trainer","signal_group_id":"kubeflow"},
+    {"repository":"kubernetes-sigs/kueue","signal_group_id":"kubernetes-sigs"},
+    {"repository":"lance-format/lance","signal_group_id":"lance-format"},
+    {"repository":"lancedb/lancedb","name":"LanceDB","signal_group_id":"lancedb"},
+    {"repository":"langchain-ai/deepagents","signal_group_id":"langchain-ai"},
+    {"repository":"langchain-ai/langchain","name":"LangChain","signal_group_id":"langchain-ai"},
+    {"repository":"langchain-ai/langchainjs","signal_group_id":"langchain-ai"},
+    {"repository":"langflow-ai/langflow","signal_group_id":"langflow-ai"},
+    {"repository":"langfuse/langfuse","name":"Langfuse","signal_group_id":"langfuse"},
+    {"repository":"langgenius/dify","name":"Dify","signal_group_id":"langgenius"},
+    {"repository":"letta-ai/letta-code","signal_group_id":"letta-ai"},
+    {"repository":"LibreChat-AI/LibreChat","signal_group_id":"librechat-ai"},
+    {"repository":"librosa/librosa","signal_group_id":"librosa"},
+    {"repository":"Lightning-AI/litgpt","signal_group_id":"lightning-ai"},
+    {"repository":"Lightricks/LTX-2","signal_group_id":"lightricks"},
+    {"repository":"livekit/agents","signal_group_id":"livekit"},
+    {"repository":"livekit/agents-js","signal_group_id":"livekit"},
+    {"repository":"livekit/python-sdks","signal_group_id":"livekit"},
+    {"repository":"lobehub/lobehub","signal_group_id":"lobehub"},
+    {"repository":"mastra-ai/mastra","signal_group_id":"mastra-ai"},
+    {"repository":"meilisearch/meilisearch","signal_group_id":"meilisearch"},
+    {"repository":"meta-pytorch/torchcodec","signal_group_id":"meta-pytorch"},
+    {"repository":"microsoft/agent-framework","name":"Microsoft Agent Framework","owner_entity_id":"microsoft"},
+    {"repository":"microsoft/markitdown","owner_entity_id":"microsoft"},
+    {"repository":"microsoft/semantic-kernel","owner_entity_id":"microsoft"},
+    {"repository":"milvus-io/milvus","name":"Milvus","signal_group_id":"milvus-io"},
+    {"repository":"milvus-io/pymilvus","signal_group_id":"milvus-io"},
+    {"repository":"Mintplex-Labs/anything-llm","signal_group_id":"mintplex-labs"},
+    {"repository":"mistralai/client-python","signal_group_id":"mistralai"},
+    {"repository":"mistralai/client-ts","signal_group_id":"mistralai"},
+    {"repository":"mlc-ai/web-llm","signal_group_id":"mlc-ai"},
+    {"repository":"mlflow/mlflow","signal_group_id":"mlflow"},
+    {"repository":"modelcontextprotocol/csharp-sdk","signal_group_id":"modelcontextprotocol"},
+    {"repository":"modelcontextprotocol/go-sdk","signal_group_id":"modelcontextprotocol"},
+    {"repository":"modelcontextprotocol/inspector","signal_group_id":"modelcontextprotocol"},
+    {"repository":"modelcontextprotocol/java-sdk","signal_group_id":"modelcontextprotocol"},
+    {"repository":"modelcontextprotocol/modelcontextprotocol","name":"Model Context Protocol","signal_group_id":"modelcontextprotocol"},
+    {"repository":"modelcontextprotocol/registry","signal_group_id":"modelcontextprotocol"},
+    {"repository":"modelcontextprotocol/rust-sdk","signal_group_id":"modelcontextprotocol"},
+    {"repository":"modelscope/FunASR","owner_entity_id":"qwen"},
+    {"repository":"modelscope/modelscope","owner_entity_id":"qwen"},
+    {"repository":"modelscope/ms-swift","owner_entity_id":"qwen"},
+    {"repository":"mozilla-ai/llamafile","signal_group_id":"mozilla-ai"},
+    {"repository":"mudler/LocalAI","signal_group_id":"mudler"},
+    {"repository":"n8n-io/n8n","name":"n8n","signal_group_id":"n8n-io"},
+    {"repository":"Neywa-Labs/mlx-audio","signal_group_id":"neywa-labs"},
+    {"repository":"Neywa-Labs/mlx-vlm","signal_group_id":"neywa-labs"},
+    {"repository":"numba/numba","signal_group_id":"numba"},
+    {"repository":"NVIDIA-NeMo/Guardrails","signal_group_id":"nvidia-nemo"},
+    {"repository":"NVIDIA-NeMo/RL","signal_group_id":"nvidia-nemo"},
+    {"repository":"NVIDIA-NeMo/Run","signal_group_id":"nvidia-nemo"},
+    {"repository":"NVIDIA-Omniverse/PhysX","owner_entity_id":"nvidia"},
+    {"repository":"NVIDIA/cutlass","owner_entity_id":"nvidia"},
+    {"repository":"NVIDIA/garak","owner_entity_id":"nvidia"},
+    {"repository":"NVIDIA/Model-Optimizer","owner_entity_id":"nvidia"},
+    {"repository":"NVIDIA/nccl","owner_entity_id":"nvidia"},
+    {"repository":"NVIDIA/TensorRT-LLM","name":"NVIDIA TensorRT-LLM","owner_entity_id":"nvidia"},
+    {"repository":"NVIDIA/warp","owner_entity_id":"nvidia"},
+    {"repository":"ogx-ai/ogx","signal_group_id":"ogx-ai"},
+    {"repository":"OHF-Voice/piper1-gpl","signal_group_id":"ohf-voice"},
+    {"repository":"ollama/ollama-python","signal_group_id":"ollama"},
+    {"repository":"open-compass/opencompass","signal_group_id":"shanghai-ai-lab"},
+    {"repository":"open-edge-platform/anomalib","signal_group_id":"open-edge-platform"},
+    {"repository":"open-webui/open-webui","name":"Open WebUI","signal_group_id":"open-webui"},
+    {"repository":"openai/openai-agents-js","name":"OpenAI Agents SDK for TypeScript","owner_entity_id":"openai"},
+    {"repository":"openai/openai-agents-python","name":"OpenAI Agents SDK for Python","owner_entity_id":"openai"},
+    {"repository":"openai/openai-dotnet","owner_entity_id":"openai"},
+    {"repository":"openai/openai-go","owner_entity_id":"openai"},
+    {"repository":"openai/openai-java","owner_entity_id":"openai"},
+    {"repository":"openai/openai-node","owner_entity_id":"openai"},
+    {"repository":"openai/openai-python","owner_entity_id":"openai"},
+    {"repository":"openclaw/openclaw","name":"OpenClaw","signal_group_id":"openclaw"},
+    {"repository":"opencv/opencv","signal_group_id":"opencv"},
+    {"repository":"opencv/opencv-python","signal_group_id":"opencv"},
+    {"repository":"opendatalab/MinerU","signal_group_id":"shanghai-ai-lab"},
+    {"repository":"OpenHands/OpenHands","signal_group_id":"openhands"},
+    {"repository":"OpenHands/software-agent-sdk","signal_group_id":"openhands"},
+    {"repository":"openinterpreter/openinterpreter","signal_group_id":"openinterpreter"},
+    {"repository":"OpenRLHF/OpenRLHF","signal_group_id":"openrlhf"},
+    {"repository":"openvinotoolkit/nncf","signal_group_id":"intel"},
+    {"repository":"openvinotoolkit/openvino","signal_group_id":"intel"},
+    {"repository":"openvinotoolkit/openvino.genai","signal_group_id":"intel"},
+    {"repository":"optuna/optuna","signal_group_id":"optuna"},
+    {"repository":"PaddlePaddle/Paddle","name":"PaddlePaddle","signal_group_id":"paddlepaddle"},
+    {"repository":"PaddlePaddle/PaddleOCR","name":"PaddleOCR","signal_group_id":"paddlepaddle"},
+    {"repository":"PaddlePaddle/PaddleX","signal_group_id":"paddlepaddle"},
+    {"repository":"pandas-dev/pandas","signal_group_id":"pandas-dev"},
+    {"repository":"ParadevAI/Paradev","signal_group_id":"paradevai"},
+    {"repository":"pipecat-ai/pipecat","signal_group_id":"pipecat-ai"},
+    {"repository":"pola-rs/polars","signal_group_id":"pola-rs"},
+    {"repository":"PrefectHQ/fastmcp","signal_group_id":"prefecthq"},
+    {"repository":"PrefectHQ/prefect","signal_group_id":"prefecthq"},
+    {"repository":"promptfoo/promptfoo","name":"Promptfoo","signal_group_id":"promptfoo"},
+    {"repository":"pyannote/pyannote-audio","signal_group_id":"pyannote"},
+    {"repository":"pydantic/logfire","signal_group_id":"pydantic"},
+    {"repository":"pydantic/pydantic-ai","name":"Pydantic AI","signal_group_id":"pydantic"},
+    {"repository":"pytorch/executorch","signal_group_id":"pytorch"},
+    {"repository":"pytorch/FBGEMM","signal_group_id":"pytorch"},
+    {"repository":"pytorch/pytorch","name":"PyTorch","signal_group_id":"pytorch"},
+    {"repository":"pytorch/rl","signal_group_id":"pytorch"},
+    {"repository":"pytorch/tensordict","signal_group_id":"pytorch"},
+    {"repository":"qdrant/qdrant","name":"Qdrant","signal_group_id":"qdrant"},
+    {"repository":"ray-project/ray","signal_group_id":"ray-project"},
+    {"repository":"roboflow/inference","signal_group_id":"roboflow"},
+    {"repository":"roboflow/supervision","name":"Roboflow Supervision","signal_group_id":"roboflow"},
+    {"repository":"ROCm/aiter","owner_entity_id":"amd"},
+    {"repository":"ROCm/rocm-libraries","owner_entity_id":"amd"},
+    {"repository":"ROCm/rocm-systems","owner_entity_id":"amd"},
+    {"repository":"run-llama/llama_index","name":"LlamaIndex","signal_group_id":"run-llama"},
+    {"repository":"runpod/runpod-python","signal_group_id":"runpod"},
+    {"repository":"scikit-learn/scikit-learn","name":"scikit-learn","signal_group_id":"scikit-learn"},
+    {"repository":"sgl-project/sglang","name":"SGLang","signal_group_id":"sgl-project"},
+    {"repository":"SillyTavern/SillyTavern","signal_group_id":"sillytavern"},
+    {"repository":"Skyvern-AI/skyvern","signal_group_id":"skyvern-ai"},
+    {"repository":"snakers4/silero-vad","signal_group_id":"snakers4"},
+    {"repository":"stanfordnlp/dspy","signal_group_id":"stanfordnlp"},
+    {"repository":"strands-agents/harness-sdk","signal_group_id":"amazon"},
+    {"repository":"strands-agents/tools","signal_group_id":"amazon"},
+    {"repository":"streamlit/streamlit","signal_group_id":"streamlit"},
+    {"repository":"supercorp-ai/supergateway","signal_group_id":"supercorp-ai"},
+    {"repository":"tensorflow/tensorboard","owner_entity_id":"google"},
+    {"repository":"tensorflow/tensorflow","name":"TensorFlow","owner_entity_id":"google"},
+    {"repository":"traceloop/openllmetry","signal_group_id":"traceloop"},
+    {"repository":"triton-inference-server/server","name":"NVIDIA Triton Inference Server","owner_entity_id":"nvidia"},
+    {"repository":"triton-lang/triton","signal_group_id":"triton-lang"},
+    {"repository":"ultralytics/ultralytics","signal_group_id":"ultralytics"},
+    {"repository":"Unstructured-IO/unstructured","signal_group_id":"unstructured-io"},
+    {"repository":"vercel/ai","signal_group_id":"vercel"},
+    {"repository":"verl-project/verl","signal_group_id":"verl-project"},
+    {"repository":"vespa-engine/vespa","signal_group_id":"vespa-engine"},
+    {"repository":"vibrantlabsai/ragas","signal_group_id":"vibrantlabsai"},
+    {"repository":"vllm-project/production-stack","signal_group_id":"vllm-project"},
+    {"repository":"VoltAgent/voltagent","signal_group_id":"voltagent"},
+    {"repository":"wandb/wandb","signal_group_id":"wandb"},
+    {"repository":"wandb/weave","signal_group_id":"wandb"},
+    {"repository":"weaviate/weaviate","name":"Weaviate","signal_group_id":"weaviate"},
+    {"repository":"weaviate/weaviate-python-client","signal_group_id":"weaviate"},
+    {"repository":"zed-industries/zed","signal_group_id":"zed-industries"},
+    {"repository":"zenml-io/zenml","signal_group_id":"zenml-io"}
+  ]
+}

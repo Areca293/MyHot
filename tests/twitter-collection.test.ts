@@ -167,6 +167,28 @@ test("Weir batches, paginates, applies filtering and queues one article per Twee
   assert.equal((calls[3] as { sinceId?: string }).sinceId, undefined);
 });
 
+test("a newly enabled account only stores posts from its start time through later overlap scans", async t => {
+  const earlier = sample();
+  const later = sample(10_000);
+  const startAfter = new Date(Date.parse(earlier.createdAt) + 5000).toISOString();
+  const bounds: string[] = [];
+  const stubbed = await stub((_n, req) => {
+    if (req.url === "/v1/usage") return weirUsage();
+    bounds.push(JSON.parse(req.body).since);
+    return { data: [earlier, later], meta: {} };
+  });
+  t.after(stubbed.close);
+  process.env.WEIR_API_BASE_URL = stubbed.url + "/v1";
+  const account = { priority: 1, startAfter };
+  await source(account);
+  assert.equal((await collectTwitter()).created, 1);
+  await due();
+  assert.equal((await collectTwitter()).created, 0);
+  assert.deepEqual(bounds, [startAfter, startAfter]);
+  const rows = await sql<{ identity_key: string }[]>`SELECT identity_key FROM articles WHERE source_id = 'x-openai'`;
+  assert.deepEqual(rows.map(row => row.identity_key), [`x:${later.id}`]);
+});
+
 test("Weir rate limits switch once to Bright Data, which reuses the saved snapshot and then lets Weir recover", async t => {
   const first = sample();
   let weirCalls = 0;
@@ -279,7 +301,10 @@ test("an RSS URL with tracking parameters deduplicates before model work; unauth
 
 test("summary-only Twitter material keeps editorial classification and X attribution without publishing post text", async t => {
   const post = sample();
-  const provider = await stub((_hit, req) => req.url === "/v1/usage" ? weirUsage() : { data: [post] });
+  const avatar = "https://pbs.twimg.com/profile_images/123/fixture.jpg";
+  const provider = await stub((_hit, req) => req.url === "/v1/usage" ? weirUsage() : {
+    data: [{ ...post, author: { ...post.author, profileImageUrl: avatar } }],
+  });
   t.after(provider.close);
   process.env.WEIR_API_BASE_URL = provider.url + "/v1";
   await source();
@@ -305,7 +330,11 @@ test("summary-only Twitter material keeps editorial classification and X attribu
   assert.equal(result.item.originalTitle, null);
   assert.doesNotMatch(JSON.stringify(result.item), /ships a new inference API/);
   const pool = await loadPool({ channel: "x", category: null, tag: null });
-  assert.equal(JSON.stringify(pool).includes(article.id), true);
+  const card = pool.items.find((item) => item.id === article.id);
+  assert.ok(card);
+  assert.equal(card.x, null);
+  assert.equal(new URL(card.xSource!.avatarUrl!, "https://example.com").searchParams.get("u"), avatar);
+  assert.match(card.xSource!.avatarSrcSet!, /mode=avatar/);
 });
 
 test("unknown official Bright Data allowance and absent keys stop both routes before triggering", async t => {

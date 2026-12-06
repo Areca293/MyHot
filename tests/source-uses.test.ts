@@ -169,3 +169,21 @@ test("free T1 editorial HTTP sources default to and adapt to 10-minute intervals
   assert.equal(rows[freeT1.source.id], 10, "adaptIntervals tightens quiet free T1 editorial HTTP sources to 10 minutes");
   assert.equal(rows[paidT1.source.id], 60, "active paid Jina listings never drop below the 60-minute floor");
 });
+
+test("a listing's minimum poll interval applies at creation, editing and daily adaptation", async () => {
+  const draft = feed("paced", ["watch"]);
+  const created = await createSource({
+    ...draft, tier: "T1", interval_minutes: 15, config: { ...draft.config, minIntervalMinutes: 240 },
+  }, "test");
+  assert.ok(created.created);
+  assert.equal(created.source.interval_minutes, 240);
+  const edited = await updateSource(draft.id, {
+    patch: { interval_minutes: 30, config: { ...draft.config, minIntervalMinutes: 180 } },
+    version: new Date(created.source.updated_at).toISOString(),
+  }, "test");
+  assert.equal(edited!.interval_minutes, 180);
+  await adaptIntervals();
+  const [adapted] = await sql<{ interval_minutes: number }[]>`SELECT interval_minutes FROM sources WHERE id = ${draft.id}`;
+  assert.equal(adapted!.interval_minutes, 180);
+  await assert.rejects(createSource({ ...draft, config: { ...draft.config, minIntervalMinutes: 1441 } }, "test"), /minIntervalMinutes/);
+});
