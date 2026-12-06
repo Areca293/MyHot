@@ -32,8 +32,9 @@ OpenRouter 的免费目录和端点 API 确认以下模型的输入和输出均�
 
 - 每个模型有独立的共享价格缓存，最多 300 秒。每次发送前要求模型和固定上游仍存在，输入、输出和所有列出的费用均为零。缓存过期又无法刷新、价格不明、模型下架和端点校验失败时拒绝请求。
 - 出站仅允许固定模型和文本消息，显式关闭流式传输、推理与供应商回退，保留 `require_parameters:true` 和三项 `max_price:0`。禁止模型列表、预设、插件、联网、文件、图像、音频、服务端工具与缓存配置。模型和端点都从后端固定，OpenRouter 地址或 Key 无法通过旧模型预设或向量客户端使用。
-- 发出请求前，同一事务保存额度尝试与待审计状态，同账户每次只有一个未审计的 OpenRouter 请求，可以同时使用其他合格免费供应商。返回后优先使用账户 `usage.cost`，必要时查 `/generation` 的 `total_cost`，按原始十进制精度判断。上游报告的内部成本不进入账户支出汇总。
-- 每次尝试保存实际模型、Generation ID、已报告的输入、输出、推理和缓存 Tokens、账户费用、价格核对时间以及审计状态。Generation API 的版本化 `:free` ID 仅在精确匹配登记版本和固定上游时用于核账。实际扣费、BYOK、意外模型、拒绝零价格配置或费用无法核实会跨重启停止 OpenRouter，并记录错误日志。定时的旧回执自动放行机制不会放行 OpenRouter。 [用量字段](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [Generation API](https://openrouter.ai/docs/api/api-reference/generations/get-generation)
+- 发出请求前，同一事务保存额度尝试并占用该账号的单请求槽位。调用时仍要求有效的官方零价报价。模型目录或固定上游显示非零价格、缺少必要价格字段，或价格缓存过期又无法刷新时，阻止该路线，按现有顺序尝试其他合格免费路线。
+- 记录响应中的模型、Generation ID、Tokens、账户费用和价格核对时间。费用字段缺失或响应超时时保留为未核实，正常业务无需逐笔查询 `/generation`。超时只为当前模型启动冷却，其他免费路线仍可用。`ops.recover` 每十分钟处理退出 Worker 留下的请求槽位，并在价格验证通过后清理旧版按未知费用设置的停用状态。未知结果回执保留原状态，避免复发原请求。
+- 实际扣费、BYOK、意外模型或服务端拒绝零价格配置时仍触发跨重启的计费熔断。上游报告的内部成本不进入账户支出汇总。手动核账时，Generation API 的版本化 `:free` ID 须精确匹配登记版本和固定上游。 [用量字段](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [Generation API](https://openrouter.ai/docs/api/api-reference/generations/get-generation)
 
 ## 诊断、暂停与解除
 
@@ -50,7 +51,7 @@ docker compose exec -T worker node scripts/ai-usage.ts --openrouter-price --open
 node --env-file=.env scripts/openrouter-billing.ts reset <attempt-id> --reviewed-openrouter-activity
 ```
 
-命令重新验证运行配置与实时价格。未知费用的尝试须能从 Generation API 核实模型、账户费用为零且未走 BYOK。没有可核对 Generation ID 时该尝试继续阻止自动调用。已核实的非零费用及策略异常由操作员在查明原因后复位，历史记录保留。
+该命令用于人工复位已核实的非零费用或策略异常。它会重新验证运行配置与实时价格，历史记录保留。日常的未知费用由现行免费报价策略处理，故障时可查询 `openRouter.cooldowns` 和未核实请求数。
 
 ## Dashboard 设置
 
@@ -64,4 +65,4 @@ node --env-file=.env scripts/openrouter-billing.ts reset <attempt-id> --reviewed
 - ERNIE 在受控请求中返回合法结构化响应，实际费用为 `$0`。生产评分请求也捕获到 Baidu 的 `upstream_provider_shared_pool`，`raw` 指向上游暂时限流。本次 429 没有 `retry_after_seconds`、`Retry-After` 或额度重置头。
 - Nemotron 通过三篇双语合成稿件的事实、分类、标签及批量完整性检查，返回的实际模型 ID 精确匹配，账户费用为 `$0`。常驻 Worker 的实际筛选和评分任务已成功走这条备用路线。
 - Gemma 的端点价格已核验。Google AI Studio 共享池连续返回 429，触发 15 分钟冷却。取得有效输出并通过质量检查后才加入自动回退。
-- 另一次 ERNIE 请求在 120 秒后超时，本地没有取得 Generation ID，账户总用量保持不变。上游日志中的候选请求当时没有可查询的 Generation API 账单。持久化计费熔断保持开启，Gemma 的复验等逐笔费用核实后再继续。
+- 本地回执 `5385` 的 ERNIE 请求在 120 秒后超时，逐笔费用仍未核实。现行策略在重新验证免费报价后可恢复新请求，并保持该笔历史账务状态。

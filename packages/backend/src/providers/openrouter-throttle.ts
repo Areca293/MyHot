@@ -61,13 +61,13 @@ export function openRouterRateLimit(body: unknown, headers: Headers, now = Date.
 }
 
 export class OpenRouterRouteLimitError extends BudgetExceededError {
-  constructor(scope: "provider" | "model", until: number, now: number) {
-    super("openrouter", `${scope} upstream cooldown`, Math.max(1, Math.ceil((until - now) / 1000)));
+  constructor(scope: "provider" | "model", until: number, now: number, source: string | null) {
+    super("openrouter", source === "transport_loss" ? "model transport cooldown" : `${scope} upstream cooldown`, Math.max(1, Math.ceil((until - now) / 1000)));
   }
 }
 
 function limited(state: Cooldown, now: number): BudgetExceededError {
-  if (state.scope !== "account") return new OpenRouterRouteLimitError(state.scope, state.until, now);
+  if (state.scope !== "account") return new OpenRouterRouteLimitError(state.scope, state.until, now, state.source);
   const reason = state.source === "openrouter_free_tier_daily" ? "provider daily quota"
     : state.source === "openrouter_free_tier_per_minute" ? "account minute quota" : "account cooldown after 429";
   return new BudgetExceededError("openrouter", reason, Math.max(1, Math.ceil((state.until - now) / 1000)));
@@ -99,7 +99,7 @@ function upstreamCooldown(scope: "provider" | "model", previous: Cooldown | unde
 }
 
 /** Admission and settlement share the existing account lock and billing claim. The claim is the half-open probe permit. */
-export async function settleOpenRouterThrottle(tx: Db, route: OpenRouterRoute, event: RateLimit | boolean) {
+export async function settleOpenRouterThrottle(tx: Db, route: OpenRouterRoute, event: Pick<RateLimit, "scope" | "source" | "daily" | "delayMs"> | boolean) {
   const now = Date.now();
   if (typeof event !== "boolean" && event.scope === "account") {
     const [existing] = await states(tx, [ACCOUNT]);

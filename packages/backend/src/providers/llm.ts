@@ -433,6 +433,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       const started = performance.now();
       let res: Response;
       let text: string;
+      let headerGenerationId: string | null = null;
       if (openRouter) await checkOpenRouterDispatch(attemptId, openRouter, priceVerifiedAt);
       try {
         res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
@@ -442,9 +443,10 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
           redirect: "error",
           signal: AbortSignal.timeout(timeoutMs),
         });
+        if (openRouter) headerGenerationId = res.headers.get("x-generation-id");
         text = await res.text();
       } catch (error) {
-        if (openRouter) await recordOpenRouterTransportLoss(attemptId, openRouter);
+        if (openRouter) await recordOpenRouterTransportLoss(attemptId, openRouter, headerGenerationId);
         const failure = !openRouter && isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
         if (circuit) await recordModelHealth(circuitKey, permit!, true);
         if (openRouter) throw new Error("OpenRouter transport outcome could not be verified");
@@ -462,7 +464,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
           const rejection = effectiveStatus !== res.status ? new Response(null, { status: effectiveStatus, headers: res.headers }) : res;
           const rejected = res.ok && !error ? null : new ManagedHttpError(managed, rejection, text);
           const policyRejected = effectiveStatus === 400 && /max_price|allow_fallbacks|require_parameters/i.test(rejectionDetail(text).message);
-          billing = await auditOpenRouter(attemptId, openRouter, reply, apiKey, managedUsage(reply?.usage), {
+          billing = await auditOpenRouter(attemptId, openRouter, reply, managedUsage(reply?.usage), {
             status: effectiveStatus, headers: res.headers, rejected: Boolean(rejected), policyRejected,
           });
           openRouterCooldown = billing.cooldown;

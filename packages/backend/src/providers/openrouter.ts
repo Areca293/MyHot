@@ -79,7 +79,10 @@ export async function checkOpenRouterPrice(route: OpenRouterRoute = OPENROUTER_R
     // Older releases stored upstream 429s as account cooldowns with no source evidence.
     await tx`DELETE FROM settings WHERE key = 'model.quota.openrouter'
       AND value->>'reason' IN ('provider rate limit', 'provider daily quota')`;
-    return verifyPrice(tx, route);
+    const price = await verifyPrice(tx, route);
+    const state = await billingState(tx);
+    if (state && await mayReleasePriceHold(tx, state)) await releasePriceHold(tx, state);
+    return price;
   });
 }
 
@@ -88,15 +91,51 @@ async function billingState(db: Db): Promise<Billing | null> {
   return row?.value ?? null;
 }
 
+async function mayReleasePriceHold(tx: Db, state: Billing): Promise<boolean> {
+  if (state.status === "unverified") return true; // Persisted by versions that required a ledger record for every request.
+  if (state.status !== "pending") return false;
+  const [attempt] = await tx<{ status: string }[]>`SELECT status FROM receipt_attempts WHERE id = ${state.attemptId} AND service = 'openrouter'`;
+  return Boolean(attempt && attempt.status !== "pending");
+}
+
+/** Release only an old uncertainty hold or a finished request's dispatch slot, after verifying a free quote. */
+async function releasePriceHold(tx: Db, state: Billing) {
+  if (state.status === "pending") {
+    const { attemptId: _attemptId, ...audit } = state;
+    await saveAttemptAudit(tx, state.attemptId, { ...audit, status: "unverified" });
+  }
+  await annotateReceiptAttempt(tx, state.attemptId, { openrouterPriceHoldReleasedAt: new Date().toISOString() });
+  await tx`DELETE FROM settings WHERE key = ${BILLING_KEY}`;
+}
+
+export async function recoverOpenRouterAvailability() {
+  if (openRouterBlockReason()) return { status: "disabled" };
+  return sql.begin(async tx => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK}))`;
+    const state = await billingState(tx);
+    if (!state) return { status: "clear" };
+    if (!await mayReleasePriceHold(tx, state)) return { status: state.status, attemptId: state.attemptId };
+    let verified = false;
+    for (const route of [OPENROUTER_ROUTES[0], ...enabledOpenRouterBackups()]) {
+      try { await verifyPrice(tx, route); verified = true; break; }
+      catch (error) { if (!(error instanceof ModelUnavailableError)) throw error; }
+    }
+    if (!verified) return { status: "price-unverified", attemptId: state.attemptId };
+    await releasePriceHold(tx, state);
+    return { status: "recovered", attemptId: state.attemptId };
+  });
+}
+
 export async function admitOpenRouter(tx: Db, route: OpenRouterRoute, input: number, output: number): Promise<number> {
   requireOpenRouter(route.id);
   const billing = await billingState(tx);
-  if (billing) {
+  if (billing && !await mayReleasePriceHold(tx, billing)) {
     const pending = billing.status === "pending";
     throw new BudgetExceededError("openrouter", pending ? "waiting for request cost audit" : "billing circuit", pending ? 15 : 300);
   }
   await assertOpenRouterAvailable(tx, route);
   const price = await verifyPrice(tx, route);
+  if (billing) await releasePriceHold(tx, billing);
   if (input + output > price.context || output > price.output) throw new ModelCapacityError("OpenRouter request exceeds the verified endpoint limits");
   return price.verifiedAt;
 }
@@ -159,18 +198,18 @@ async function saveAttemptAudit(tx: Db, attemptId: number, audit: Audit, usage: 
 }
 
 async function writeAudit(attemptId: number, route: OpenRouterRoute, audit: Audit, usage?: Record<string, unknown> | null,
-  event?: ReturnType<typeof openRouterRateLimit> | boolean) {
+  event?: Parameters<typeof settleOpenRouterThrottle>[2]) {
   const cooldown = await sql.begin(async tx => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK}))`;
     const state = await billingState(tx);
     if (state?.attemptId !== attemptId || state.status !== "pending") throw new Error("OpenRouter billing claim changed unexpectedly");
     await saveAttemptAudit(tx, attemptId, audit, usage);
     const limited = event === undefined ? undefined : await settleOpenRouterThrottle(tx, route, event);
-    if (audit.status === "free" || audit.status === "rejected") await tx`DELETE FROM settings WHERE key = ${BILLING_KEY}`;
+    if (audit.status === "free" || audit.status === "rejected" || audit.status === "unverified") await tx`DELETE FROM settings WHERE key = ${BILLING_KEY}`;
     else await saveBilling(tx, { ...audit, attemptId });
     return limited;
   });
-  if (audit.status === "unverified" || audit.status === "charged" || audit.status === "violation") {
+  if (audit.status === "charged" || audit.status === "violation") {
     console.error(JSON.stringify({
       level: "error", event: "ai.openrouter_billing_stop", at: new Date().toISOString(),
       requestedModel: route.id, attemptId, ...audit,
@@ -192,17 +231,20 @@ export async function checkOpenRouterDispatch(attemptId: number, route: OpenRout
   }
 }
 
-export async function recordOpenRouterTransportLoss(attemptId: number, route: OpenRouterRoute): Promise<void> {
-  await writeAudit(attemptId, route, blank("unverified"));
+export async function recordOpenRouterTransportLoss(attemptId: number, route: OpenRouterRoute, headerId: string | null): Promise<void> {
+  await writeAudit(attemptId, route, { ...blank("unverified"), generationId: generationId(headerId) }, undefined,
+    { scope: "model", source: "transport_loss", delayMs: 60_000, daily: false });
 }
 
 export async function auditOpenRouter(
-  attemptId: number, route: OpenRouterRoute, body: unknown, key: string, usage: Record<string, unknown> | null,
+  attemptId: number, route: OpenRouterRoute, body: unknown, usage: Record<string, unknown> | null,
   response: { status: number; headers: Headers; rejected: boolean; policyRejected: boolean },
 ) {
   const reply = record(body);
   const wireUsage = record(reply?.usage);
-  const id = generationId(reply?.id);
+  const bodyId = generationId(reply?.id);
+  const headerId = generationId(response.headers.get("x-generation-id"));
+  const id = bodyId ?? headerId;
   const actualCost = money(wireUsage?.cost);
   const byok = wireUsage?.is_byok ?? reply?.is_byok;
   let audit = accountAudit({
@@ -212,21 +254,13 @@ export async function auditOpenRouter(
   if (response.rejected && record(reply?.error) && [400, 401, 402, 403, 404, 429].includes(response.status)
     && !reply?.id && !reply?.usage && !Array.isArray(reply?.choices)) {
     audit = blank(response.policyRejected ? "violation" : "rejected");
-  } else if (audit.status === "unverified" && id) {
-    // Persist the generation ID before lookup, so a crash leaves enough evidence to reconcile it.
-    await writeAudit(attemptId, route, { ...audit, status: "pending" }, usage);
-    const lookup = await fromGeneration(id, key, route);
-    if (lookup) audit = accountAudit({
-      ...lookup, actualModel: audit.actualModel ?? lookup.actualModel,
-      actualCost: lookup.actualCost ?? audit.actualCost, source: lookup.source ?? audit.source,
-      byok: lookup.byok ?? audit.byok,
-      ...(lookup.status === "violation" ? { actualModel: lookup.actualModel, byok: lookup.byok } : {}),
-    }, route);
+  } else if (bodyId && headerId && bodyId !== headerId && audit.status !== "charged") {
+    audit = { ...audit, status: "violation" };
   }
   const limit = response.status === 429 ? openRouterRateLimit(body, response.headers) : null;
   const cooldown = await writeAudit(attemptId, route, audit, limit ? { ...usage, openrouterRateLimit: limit } : usage,
-    limit ?? (!response.rejected && audit.status === "free"));
-  if (audit.status !== "free" && audit.status !== "rejected") {
+    limit ?? (!response.rejected && (audit.status === "free" || audit.status === "unverified")));
+  if (audit.status === "charged" || audit.status === "violation") {
     throw new ModelUnavailableError(`OpenRouter billing audit ${audit.status}`);
   }
   return {

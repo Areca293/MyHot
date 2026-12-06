@@ -8,7 +8,7 @@ import { modelRoute } from "@aihot/backend/editorial/models";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 import { chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
-import { openRouterStatus, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
+import { openRouterStatus, recoverOpenRouterAvailability, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
 import {
   isZero, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, OPENROUTER_ROUTES, openRouterPrice, openRouterWire,
 } from "@aihot/backend/providers/openrouter-policy";
@@ -429,44 +429,42 @@ test("unsupported price policy and fractional charges open a persistent billing 
   assert.equal(hits.posts.length, 2);
 });
 
-test("missing costs can be reconciled via the Generation API, otherwise reconciliation is manual", async t => {
+test("missing costs stay unknown without delaying later requests or calling the ledger", async t => {
   configure(t, { AI_FALLBACK_ENABLED: "false" });
   const { mock, hits } = transport(t);
   const withoutCost = result("generation");
   delete (withoutCost.usage as { cost?: number }).cost;
   mock.complete = () => Response.json(withoutCost);
-  const ledger = () => Response.json({ data: { id: generation, model: OPENROUTER_MODEL, total_cost: 0, is_byok: false } });
-  mock.generation = ledger;
-  assert.equal((await chatJson(opts("reconciled"))).data.value, "generation");
-  mock.generation = () => new Response(null, { status: 404 });
-  await assert.rejects(chatJson(opts("unverified-cost")), ReceiptUnknownError);
-  const { billing } = await openRouterStatus();
-  assert.equal(billing?.status, "unverified");
-  assert.equal(billing?.actualCost, null);
-  await assert.rejects(resetOpenRouterBilling(billing!.attemptId), /still cannot verify/);
-  assert.equal(hits.posts.length, 2);
-  mock.generation = ledger;
-  await resetOpenRouterBilling(billing!.attemptId);
+  const first = await chatJson(opts("unverified-cost"));
+  assert.equal(first.data.value, "generation");
+  const [attempt] = await sql`SELECT usage->'openrouter' AS audit, cost FROM receipt_attempts WHERE receipt_id = ${first.receiptId}`;
+  assert.equal(attempt?.audit.status, "unverified");
+  assert.equal(attempt?.audit.actualCost, null);
+  assert.equal(attempt?.cost, null);
   assert.equal((await openRouterStatus()).billing, null);
-  assert.equal(hits.lookup, 4);
+  assert.equal((await chatJson(opts("next-after-missing-cost"))).data.value, "generation");
+  assert.equal(hits.posts.length, 2);
+  assert.equal(hits.lookup, 0);
 });
 
-test("Generation API can confirm the exact free ledger version for the pinned upstream only", async t => {
+test("manual review can still verify an exact free ledger version for the pinned upstream", async t => {
   configure(t, { OPENROUTER_FALLBACK_MODELS: backupIds, AI_FALLBACK_ENABLED: "false" });
   const { mock, hits } = transport(t);
   const reply = result("confirmed", 0, nemotron.id);
   delete (reply.usage as { cost?: number }).cost;
   mock.complete = () => Response.json(reply);
   const ledger = { id: generation, model: nemotron.ledger.id, provider_name: "Nvidia", total_cost: 0, is_byok: false };
-  mock.generation = () => Response.json({ data: ledger });
   const valid = await chatJson({ ...opts("versioned-ledger"), model: nemotron.role });
-  const [attempt] = await sql`SELECT usage->'openrouter' AS audit FROM receipt_attempts WHERE receipt_id = ${valid.receiptId}`;
+  const [historical] = await sql`SELECT id, usage->'openrouter' AS audit FROM receipt_attempts WHERE receipt_id = ${valid.receiptId}`;
+  await sql`INSERT INTO settings (key, value, updated_by) VALUES ('model.openrouter.billing', ${sql.json({ ...historical!.audit, attemptId: historical!.id })}, 'fixture')`;
+  mock.generation = () => Response.json({ data: { ...ledger, provider_name: "unlisted" } });
+  await assert.rejects(resetOpenRouterBilling(historical!.id), /still cannot verify/);
+  mock.generation = () => Response.json({ data: ledger });
+  await resetOpenRouterBilling(historical!.id);
+  const [attempt] = await sql`SELECT usage->'openrouter' AS audit FROM receipt_attempts WHERE id = ${historical!.id}`;
   assert.equal(attempt?.audit.status, "free");
   assert.equal(attempt?.audit.ledgerModel, nemotron.ledger.id);
-  mock.generation = () => Response.json({ data: { ...ledger, provider_name: "unlisted" } });
-  await assert.rejects(chatJson({ ...opts("wrong-upstream-ledger"), model: nemotron.role }), /billing audit violation/);
-  assert.equal((await openRouterStatus()).billing?.status, "violation");
-  assert.equal(hits.posts.length, 2);
+  assert.equal(hits.posts.length, 1);
 });
 
 test("validated zero-fee failures get bounded retry and invalid output preserves local validation", async t => {
@@ -498,15 +496,48 @@ test("BYOK and mismatched actual models are blocked even when the gateway report
   assert.equal(hits.posts.length, 2);
 });
 
-test("a lost response without a generation ID blocks retries and cannot be manually treated as free", async t => {
-  configure(t, { AI_FALLBACK_ENABLED: "false", AI_MAX_RETRIES: "5" });
+test("a lost response cools only that model and leaves the original attempt's cost unknown", async t => {
+  configure(t, { OPENROUTER_FALLBACK_MODELS: backupIds, AI_MAX_RETRIES: "5" });
   const { mock, hits } = transport(t);
-  mock.complete = () => { throw new Error("local transport lost its response"); };
-  await assert.rejects(chatJson(opts("response-lost")), ReceiptUnknownError);
-  const { billing } = await openRouterStatus();
-  assert.equal(billing?.status, "unverified");
-  assert.equal(billing?.generationId, null);
-  await assert.rejects(resetOpenRouterBilling(billing!.attemptId), /still cannot verify/);
-  await assert.rejects(chatJson(opts("after-loss")), /billing circuit/);
+  mock.complete = payload => {
+    if (payload.model === OPENROUTER_MODEL) throw new Error("local transport lost its response");
+    return Response.json(result("fallback", 0, String(payload.model)));
+  };
+  assert.equal((await chatJson(opts("response-lost"))).model, nemotron.role);
+  assert.equal((await chatJson(opts("after-loss"))).model, nemotron.role);
+  const [lost] = await sql`SELECT status, cost, usage->'openrouter' AS audit FROM receipt_attempts WHERE model = ${OPENROUTER_MODEL}`;
+  assert.equal(lost?.status, "unknown");
+  assert.equal(lost?.cost, null);
+  assert.equal(lost?.audit.status, "unverified");
+  assert.equal((await openRouterStatus()).billing, null);
+  assert.deepEqual(hits.posts.map(x => x.model), [OPENROUTER_MODEL, nemotron.id, nemotron.id]);
+  assert.equal(hits.lookup, 0);
+});
+
+test("legacy uncertainty and finished dispatch slots recover automatically only on a verified free quote", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { hits, mock } = transport(t);
+  const result = await chatJson(opts("old-request"));
+  const [old] = await sql`SELECT id FROM receipt_attempts WHERE receipt_id = ${result.receiptId}`;
+  const placeHold = (status: string) => sql`INSERT INTO settings (key, value, updated_by)
+    VALUES ('model.openrouter.billing', ${sql.json({ attemptId: old!.id, status, generationId: null, actualCost: null })}, 'fixture')`;
+  await sql`UPDATE receipt_attempts SET status = 'unknown', cost = NULL, usage = usage || '{"openrouter":{"status":"unverified","actualCost":null}}' WHERE id = ${old!.id}`;
+  await placeHold("unverified");
+  await sql`UPDATE settings SET value = value || '{"verifiedAt":0}' WHERE key = 'model.openrouter.pricing'`;
+  mock.models = () => Response.json(models({ ...zeroPrices, prompt: "0.01" }));
+  assert.equal((await recoverOpenRouterAvailability()).status, "price-unverified");
+  await assert.rejects(chatJson(opts("pricing-changed")), /pricing or endpoint capabilities/);
   assert.equal(hits.posts.length, 1);
+  mock.models = () => Response.json(models());
+  assert.equal((await recoverOpenRouterAvailability()).status, "recovered");
+  const [audit] = await sql`SELECT cost, usage->'openrouter' AS audit FROM receipt_attempts WHERE id = ${old!.id}`;
+  assert.equal(audit?.cost, null);
+  assert.equal(audit?.audit.status, "unverified");
+  await placeHold("pending");
+  await sql`UPDATE receipt_attempts SET status = 'pending' WHERE id = ${old!.id}`;
+  assert.equal((await recoverOpenRouterAvailability()).status, "pending");
+  await sql`UPDATE receipt_attempts SET status = 'unknown' WHERE id = ${old!.id}`;
+  assert.equal((await recoverOpenRouterAvailability()).status, "recovered");
+  assert.equal((await chatJson(opts("after-recovery"))).data.value, "ernie");
+  assert.equal(hits.lookup, 0);
 });
