@@ -8,10 +8,10 @@ import { Picture } from "../../components/ui/Picture";
 import { toggleStar, useIsStarred } from "../../lib/local-state";
 import { useT } from "../../lib/i18n";
 
-/** The source's name, or, for X, avatar + display name + @handle. */
 /** The text colour of a report: grey once this browser has opened it, so the unread ones stand out. */
 export const readTone = (read: boolean, unread: string) => (read ? "text-ink-4" : unread);
 
+/** A publisher's icon or the post author's avatar, even on a summary-only card. */
 export function SourceLine({ item, className = "" }: { item: Pick<FeedItemSummary, "source" | "x" | "channel" | "xSource">; className?: string }) {
   if (item.channel === "x" && item.x) {
     return (
@@ -22,10 +22,15 @@ export function SourceLine({ item, className = "" }: { item: Pick<FeedItemSummar
       </span>
     );
   }
-  if (item.xSource) {
-    return <span className={`min-w-0 truncate ${className}`}>@{item.xSource.handle} · X</span>;
-  }
-  return <span className={`min-w-0 truncate ${className}`}>{item.source.name}</span>;
+  const name = item.xSource ? `@${item.xSource.handle} · X` : item.source.name;
+  const avatar = item.xSource?.avatarUrl;
+  const icon = item.xSource ? null : item.source.iconUrl;
+  return (
+    <span className={`flex min-w-0 items-center gap-1.5 ${className}`}>
+      {(avatar || icon) && <SourceAvatar id={item.source.id} name={name} avatarUrl={avatar} avatarSrcSet={item.xSource?.avatarSrcSet} iconUrl={icon} iconSrcSet={item.source.iconSrcSet} size={16} />}
+      <span className="truncate">{name}</span>
+    </span>
+  );
 }
 
 /** Up to four media thumbnails, kept small in lists (the detail page shows them larger). Videos are stills. */

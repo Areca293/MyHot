@@ -2,7 +2,6 @@ import type { HotStripEntry } from "@aihot/contracts/site";
 import { IconArrowRight } from "../../components/icons";
 import { Faces } from "../hot/Faces";
 import { Delta } from "../hot/Delta";
-import { HotCopy, HotTranslationNotice } from "../hot/HotCopy";
 import { formatCount } from "../../lib/format";
 import { Link } from "../../lib/link";
 import { useLocale, useT } from "../../lib/i18n";
@@ -34,7 +33,7 @@ export function HotTopics({ entries }: { entries: HotStripEntry[] }) {
           {t("完整榜单", "Full list")} <IconArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
         </Link>
       </div>
-      <HotTranslationNotice texts={entries.map((e) => e.story.title)} />
+
       <ol>
         {entries.slice(0, 5).map((e, i) => (
           <li key={e.story.publicId} className={i >= 3 ? "max-sm:hidden" : undefined}>
@@ -42,8 +41,8 @@ export function HotTopics({ entries }: { entries: HotStripEntry[] }) {
               to={`/story/${e.story.publicId}`}
               className="group -mx-2 grid min-h-11 sm:min-h-0 touch:min-h-11 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3 rounded-tile px-2 py-1.5 transition-colors hover:bg-bg-sunk/70 active:bg-bg-sunk sm:grid-cols-[20px_minmax(0,1fr)_120px_64px_20px] sm:gap-x-4 sm:py-2 dark:hover:bg-bg-muted/40"
             >
-              <span className={`num text-center leading-none ${RANK_COLOR[i] ?? "text-ui-body-sm font-bold text-rank-rest"}`}>{e.rank}</span>
-              <span className="line-clamp-1 min-w-0 text-ui-body-sm-plus font-semibold leading-[1.5] text-ink transition-colors group-hover:text-accent lg:text-ui-body-sm"><HotCopy text={e.story.title} /></span>
+              <span className={`num text-center leading-none ${RANK_COLOR[e.rank - 1] ?? "text-ui-body-sm font-bold text-rank-rest"}`}>{e.rank}</span>
+              <span className="line-clamp-1 min-w-0 text-ui-body-sm-plus font-semibold leading-[1.5] text-ink transition-colors group-hover:text-accent lg:text-ui-body-sm">{e.story.title}</span>
               <span className="hidden justify-end sm:flex">
                 <Faces participants={e.participants} total={e.participantCount} size={20} interactive={false} />
               </span>

@@ -20,6 +20,7 @@ import type { ReportDetail } from "@aihot/contracts/reports";
 import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const item = feedItem({id:'navigation-fixture',title:'性能检查文章'});
+const sourceIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='teal'/%3E%3C/svg%3E";
 const detail = itemDetail({id:item.id,title:item.title,originalTitle:'Fixture article'});
 const codeSource='import json\n\nwith open("data.json") as file:\n    data = json.load(file)\n\nfor record in data:\n    print(record["title"])\n';
 const readerBody=Array.from({length:30},(_,i)=>`<p>阅读段落 ${i}：先阅读文章，再查看后面的代码和图片。正文保持可读，图片和代码在需要时增强。</p>`).join('')
@@ -40,7 +41,12 @@ const api=fakeApi((url,res,req)=>{
   const p=url.pathname;
   if (p === "/api/site/en/timeline") return {
     filters: { channel: "all", category: url.searchParams.get("category"), tag: null },
-    cards: [{ key: item.id, anchorAt: at, item: { ...item, title: "English fixture headline", summary: "English fixture summary", reason: null }, group: null }],
+    cards: [
+      { key: item.id, anchorAt: at, item: { ...item, title: "English fixture headline", summary: "English fixture summary", reason: null,
+        source: { name: "Fixture", iconUrl: sourceIcon } }, group: null },
+      { key: "x-avatar", anchorAt: at, item: feedItem({ id: "x-avatar", title: "X fixture headline", summary: "X fixture summary", reason: null,
+        channel: "x", xSource: { handle: "FixtureAuthor", avatarUrl: sourceIcon } }), group: null },
+    ],
     nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": Array(1).fill(Date.parse(at)) },
   };
   if (p === "/api/site/en/pool") {
@@ -455,6 +461,11 @@ test("English search, report links and missing content stay in English", async (
   page.setDefaultTimeout(8_000);
   try {
     await visit(page, origin + "/en");
+    for (const [id, summary] of [[item.id, "English fixture summary"], ["x-avatar", "X fixture summary"]]) {
+      const card = page.locator(`[data-item-id="${id}"]`);
+      await expect(card).toContainText(summary!);
+      await expect.poll(() => card.locator("header img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    }
     const search = page.getByLabel("Search titles and summaries", { exact: true }).filter({ visible: true });
     await search.fill("fixture");
     await search.press("Enter");

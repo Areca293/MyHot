@@ -272,11 +272,20 @@ async function unfinished(texts: Text[]): Promise<boolean> {
   return row!.finished < keys.length;
 }
 
+/** Preserve identifiers such as Qwen4-35B-A3B and GPT-OSS-120B across translations. */
+function versionedIdentifiers(text: string): string[] {
+  return (text.match(/\b[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)+\b/g) ?? [])
+    .filter(identifier => /-\d/.test(identifier)).map(identifier => identifier.toLowerCase());
+}
+
 /** An answer kept: a name may stay as written; anything else must read as English. */
 function accepted(text: Text, answer: string | undefined): string | null {
   const en = answer?.trim();
   if (!en || en.length > text.zh.length * 8 + 200) return null;
-  return text.kind === "name" || !needsEnglish(en) ? en : null;
+  if (text.kind === "name") return en;
+  if (needsEnglish(en)) return null;
+  const translatedIds = new Set(versionedIdentifiers(en));
+  return versionedIdentifiers(text.zh).every(identifier => translatedIds.has(identifier)) ? en : null;
 }
 
 interface Totals {
@@ -408,7 +417,7 @@ function batches(texts: Text[]): Text[][] {
  * One run (content.english, every five minutes on a site with an English edition): the sources of texts in order,
  * each translated before the next is read, until the time budget is spent (no request starts that could outlast it).
  * Model calls switched off, a full budget or an outage end the run; the next one carries on.
- * An operator can backfill explicit articles and issues, or restrict automatic work to recent RSS and a few issues.
+ * An operator can backfill explicit articles and issues, or restrict automatic work to English originals after a cutoff.
  */
 export async function translateEnglish(opts: { budgetMs?: number; articleIds?: readonly string[]; issues?: readonly IssueRef[] } = {}): Promise<Totals> {
   const totals: Totals = { stored: 0, failed: 0, calls: 0 };
@@ -449,10 +458,12 @@ export async function translateEnglish(opts: { budgetMs?: number; articleIds?: r
       }
       return totals;
     }
-    const rssSince = process.env.ENGLISH_RSS_COPY_SINCE?.trim();
-    if (rssSince) {
-      const since = new Date(rssSince);
+    const copySince = process.env.ENGLISH_RSS_COPY_SINCE?.trim();
+    if (copySince) {
+      const since = new Date(copySince);
       if (!Number.isFinite(since.getTime())) throw new Error("ENGLISH_RSS_COPY_SINCE must be a valid date or timestamp");
+      const current = sql`p.discovered_at >= ${since} AND ${englishArticle()}`;
+      if (!left() || !(await send(await items(sql`p.selected AND ${current}`, 100)))) return totals;
       if (!left() || !(await send(await hotCards()))) return totals;
       // Each kind's latest issue is bounded and stays eligible even if it cites history before the RSS cutoff.
       for (const kind of KINDS) {
@@ -460,7 +471,7 @@ export async function translateEnglish(opts: { budgetMs?: number; articleIds?: r
         const [latest] = await reportIndexRows(kind, 1);
         if (latest && !(await send(await readerIssueTexts({ kind, key: latest.key })))) return totals;
       }
-      if (left()) await send(await items(sql`s.kind = 'rss' AND p.discovered_at >= ${since} AND ${englishArticle()}`, 100));
+      if (left()) await send(await items(sql`NOT p.selected AND ${current}`, 100));
       return totals;
     }
     for (const read of sources) {

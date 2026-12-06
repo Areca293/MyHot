@@ -8,6 +8,8 @@ export interface SourceRef {
   id?: string;
   /** The name readers see (publication/rules.ts publicSourceName), as is every source name here. */
   name: string;
+  iconUrl?: string;
+  iconSrcSet?: string;
 }
 
 export interface MediaView {
@@ -66,6 +68,8 @@ export interface StoryRef {
 /** What every site answer about an article carries; a card and a page each add the X post in their own form. */
 export interface XSourceMeta {
   handle: string;
+  avatarUrl?: string;
+  avatarSrcSet?: string;
   likes?: number;
   reposts?: number;
   replies?: number;

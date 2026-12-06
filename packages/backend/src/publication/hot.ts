@@ -55,15 +55,20 @@ export const rankingParticipants = shared((ranking: HotRanking) => String(rankin
 
 async function queryRankingParticipants(ranking: HotRanking) {
   const ids = ranking.entries.map((e) => e.storyId);
-  // A participant's face: the source's icon, else the avatar on that account's latest post in the story.
-  // A null lookup key skips the article read; an ON guard can still fetch it before filtering.
+  const sources = [...new Set(ranking.entries.flatMap((e) => e.participants.map((p) => p.sourceId)))];
+  // Cached publisher icons belong to the source even when it has no current signal in these stories.
   const faces = await sql<{ id: string; name: string; icon_url: string | null; avatar: string | null }[]>`
-    SELECT DISTINCT ON (s.id) s.id, s.name, s.icon_url, a.x_post->>'avatarUrl' AS avatar
-    FROM story_signals ss JOIN sources s ON s.id = ss.source_id
-    LEFT JOIN articles a ON a.id = CASE WHEN s.icon_url IS NULL THEN ss.article_id END AND a.x_post ? 'avatarUrl'
-      AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.article_id = a.id AND (p.suppress_original OR p.visibility <> 'public'))
-    WHERE ss.story_id = ANY(${ids}::bigint[])
-    ORDER BY s.id, (a.id IS NULL), a.discovered_at DESC, a.id DESC`;
+    SELECT s.id, s.name, s.icon_url, post.avatar
+    FROM sources s
+    LEFT JOIN LATERAL (
+      SELECT a.x_post->>'avatarUrl' AS avatar
+      FROM story_signals ss JOIN articles a ON a.id = ss.article_id
+      WHERE s.kind = 'x_search' AND s.icon_url IS NULL AND ss.source_id = s.id AND ss.story_id = ANY(${ids}::bigint[])
+        AND nullif(a.x_post->>'avatarUrl', '') IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.article_id = a.id AND (p.suppress_original OR p.visibility <> 'public'))
+      ORDER BY a.discovered_at DESC, a.id DESC LIMIT 1
+    ) post ON true
+    WHERE s.id = ANY(${sources}::text[])`;
   const facesById = new Map(faces.map((f) => [f.id, { name: f.name, icon: f.icon_url ?? f.avatar }]));
   return (e: HotEntry): HotParticipant[] => {
     const people = e.participants

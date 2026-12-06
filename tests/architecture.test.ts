@@ -341,7 +341,7 @@ const CONVERTS_BEIJING_TIME: Record<string, string> = {
 };
 
 test("Beijing time is converted only in contracts/time.ts", () => {
-  const code = ["*.ts", "*.tsx", "*.mjs", "*.js"].flatMap(tracked).filter((file) => !/(^|\/)tests\/|\.test\.ts$|^reference\//.test(file));
+  const code = sourceFiles("*.ts", "*.tsx", "*.mjs", "*.js").filter((file) => !/(^|\/)tests\/|\.test\.ts$|^reference\//.test(file));
   const lines = (file: string) => readFileSync(path.join(ROOT, file), "utf8").split("\n")
     .map((line, i) => ({ at: `${file}:${i + 1}`, line: line.replace(/\s\/\/.*$/, "") }))
     .filter(({ line }) => !/^\s*(\/\/|\/\*|\*)/.test(line));

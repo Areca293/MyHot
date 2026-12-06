@@ -33,12 +33,17 @@ const RUN = { budgetMs: 10 * 60_000 };
 // always lost; each request's texts are kept, and the source names that went with them.
 const requests: string[][] = [];
 const namesSent: Array<Record<string, string> | undefined> = [];
+let wrongModelName = false;
 const provider = await stub(async (_hit, req) => {
   const { texts, names } = JSON.parse(JSON.parse(req.body).messages[1].content) as { texts: Array<{ id: number; zh: string; original?: string }>; names?: Record<string, string> };
   requests.push(texts.map((x) => x.zh));
   namesSent.push(names);
   if (texts.some((x) => x.zh.includes("回答总丢"))) return LOST;
-  const t = texts.filter((x) => !x.zh.includes("总被漏掉")).map((x) => ({ id: x.id, en: `${english(x.zh)}${x.original ? " (named after the original)" : ""}` }));
+  const t = texts.filter((x) => !x.zh.includes("总被漏掉")).map((x) => ({ id: x.id,
+    en: x.zh.includes("Qwen4-35B-A3B")
+      ? `Support for ${wrongModelName ? "Qwen2.5-VL-72B" : "Qwen4-35B-A3B"} is available.`
+      : `${english(x.zh)}${x.original ? " (named after the original)" : ""}`,
+  }));
   return { id: "stub", choices: [{ message: { content: JSON.stringify({ t }) } }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
 });
 pointModels(provider.url, ["deepseek-flash"]);
@@ -111,10 +116,10 @@ async function tool(name: string, args: Record<string, unknown>) {
 }
 
 let n = 0;
-async function source(name: string, opts: { tier?: string; fulltext?: boolean } = {}) {
+async function source(name: string, opts: { tier?: string; fulltext?: boolean; kind?: "rss" | "x_search" | "web_list" } = {}) {
   const id = `en-${T}-${++n}`;
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, site_fulltext, next_fetch_at)
-            VALUES (${id}, ${name}, 'rss', ${opts.tier ?? "T2"}, 'editorial', ${opts.fulltext ?? false}, '2100-01-01')`;
+            VALUES (${id}, ${name}, ${opts.kind ?? "rss"}, ${opts.tier ?? "T2"}, 'editorial', ${opts.fulltext ?? false}, '2100-01-01')`;
   return id;
 }
 
@@ -409,26 +414,60 @@ test("scoped English backfill translates the brief and reason only for requested
   assert.equal((await app.inject(`/api/site/en/items/${chineseOriginal}`)).statusCode, 404);
 });
 
-test("RSS-only automatic translation processes newly collected public English originals", async () => {
+test("bounded automatic translation includes recent English RSS, web and X entries", async () => {
   const wire = await source(`Example scheduled wire ${T}`);
+  const account = await source(`Example X account ${T}`, { kind: "x_search" });
+  const blog = await source(`Example newsroom ${T}`, { kind: "web_list" });
   const summary = `新 RSS 导读${tag()}`;
   const reason = `新 RSS 理由${tag()}`;
+  const xSummary = `新 X 导读${tag()}`;
+  const xReason = `新 X 推荐理由${tag()}`;
+  const webSummary = `新网页导读${tag()}`;
+  const webReason = `新网页推荐理由${tag()}`;
   const current = await report(wire, { title: `新 RSS 标题${tag()}`, summary, reason });
+  const post = await report(account, { title: `新 X 标题${tag()}`, summary: xSummary, reason: xReason, body: "This text is licensed for summaries only." });
+  const page = await report(blog, { title: `新网页标题${tag()}`, summary: webSummary, reason: webReason });
   const historical = await report(wire, { title: `旧 RSS 标题${tag()}`, summary: "旧 RSS 摘要", reason: "旧 RSS 理由" });
+  const chinesePage = await report(blog, { title: `中文网页标题${tag()}`, summary: "中文网页摘要", reason: "中文网页理由", language: "zh" });
   const cutoff = new Date(Date.now() + 60_000);
-  await sql`UPDATE publications SET discovered_at = ${cutoff} WHERE article_id = ${current}`;
+  await sql`UPDATE publications SET discovered_at = ${cutoff} WHERE article_id IN (${current}, ${post}, ${page}, ${chinesePage})`;
+  await sql`UPDATE sources SET icon_url = 'https://example.com/newsroom.png' WHERE id = ${blog}`;
   const saved = process.env.ENGLISH_RSS_COPY_SINCE;
   process.env.ENGLISH_RSS_COPY_SINCE = cutoff.toISOString();
   try {
-    assert.equal((await translateEnglish(RUN)).stored, 3);
+    assert.equal((await translateEnglish(RUN)).stored, 9);
     const article = await get(`/api/site/en/items/${current}`);
     assert.equal(article.summary, english(summary));
     assert.equal(article.reason, english(reason));
+    const x = await get(`/api/site/en/items/${post}`);
+    assert.equal(x.summary, english(xSummary));
+    assert.equal(x.reason, english(xReason));
+    assert.equal(x.body?.original ?? null, null);
+    const web = await get(`/api/site/en/items/${page}`);
+    assert.equal(web.summary, english(webSummary));
+    assert.equal(web.reason, english(webReason));
+    assert.match(web.source.iconUrl, /^\/api\/img-proxy\?/);
+    assert.match(web.source.iconSrcSet, /mode=avatar/);
     assert.equal((await get(`/api/site/en/items/${historical}`)).summary, null);
+    assert.equal((await app.inject(`/api/site/en/items/${chinesePage}`)).statusCode, 404);
   } finally {
     if (saved === undefined) delete process.env.ENGLISH_RSS_COPY_SINCE;
     else process.env.ENGLISH_RSS_COPY_SINCE = saved;
   }
+});
+
+test("the English X brief retries a translation that substitutes a different model", async () => {
+  const account = await source(`Example model announcement ${T}`, { kind: "x_search" });
+  const post = await report(account, { title: `发布更新${tag()}`, summary: "现已支持 Qwen4-35B-A3B。", reason: `入选理由${tag()}` });
+  wrongModelName = true;
+  try {
+    assert.equal((await translateEnglish({ ...RUN, articleIds: [post] })).failed, 1);
+    assert.equal((await get(`/api/site/en/items/${post}`)).summary, null);
+  } finally {
+    wrongModelName = false;
+  }
+  assert.equal((await translateEnglish({ ...RUN, articleIds: [post] })).stored, 1);
+  assert.equal((await get(`/api/site/en/items/${post}`)).summary, "Support for Qwen4-35B-A3B is available.");
 });
 
 test("the bounded worker fills the current issue and can backfill a specific historical issue", async () => {
@@ -918,17 +957,20 @@ test("the English hot cards preserve a ranking and translate Chinese-only storie
   const [zh, pending, homeZh, homeEn] = await Promise.all([
     get("/api/site/hot"), get("/api/site/en/hot"), get("/api/site/timeline"), get("/api/site/en/timeline"),
   ]);
-  assert.deepEqual(pending, { ...zh, entries: zh.entries.map((entry: any, i: number) => ({
-    ...entry, latest: fixtures[i]!.permittedOriginal ?? entry.latest,
-  })) });
-  assert.deepEqual(homeEn.hot, homeZh.hot);
-  assert.equal(homeEn.hot.length, 3);
-  assert.deepEqual(pending.entries.map((e: any) => e.story.publicId), fixtures.map((f) => f.story.slug));
-  assert.ok(pending.entries[0].cover?.url && pending.entries[0].spark.includes(20));
-  assert.ok(pending.entries[0].participants[0].iconUrl !== undefined);
-  assert.equal(pending.entries[0].participants[0].avatarInitial, "热");
-  assert.equal(pending.entries[1].cover, null);
-  assert.ok(pending.entries[1].spark.every((v: number | null) => v === null));
+  assert.equal(homeZh.hot.length, 3);
+  assert.deepEqual(homeEn.hot.map((e: any) => e.story.publicId), [fixtures[1]!.story.slug]);
+  assert.deepEqual(pending.entries.map((e: any) => e.story.publicId), [fixtures[1]!.story.slug]);
+  const entry = pending.entries[0];
+  assert.deepEqual([entry.rank, entry.story.title, entry.summary, entry.latest], [2, fixtures[1]!.permittedOriginal, null, fixtures[1]!.permittedOriginal]);
+  assert.equal(entry.participants[0].name, "Source");
+  assert.equal(entry.participants[0].avatarInitial, "S");
+  assert.match(entry.participants[0].iconUrl, /^\/api\/img-proxy\?/);
+  assert.equal(zh.entries[0].participants[0].avatarInitial, "热");
+  assert.ok(zh.entries[0].cover?.url && zh.entries[0].spark.includes(20));
+  assert.equal(entry.cover, null);
+  assert.ok(entry.spark.every((v: number | null) => v === null));
+  assert.deepEqual(hanIn(JSON.stringify(pending)), []);
+  assert.deepEqual(hanIn(JSON.stringify(homeEn.hot)), []);
   assert.equal(requests.length, count, "reader requests never call the provider");
 
   const previous = process.env.ENGLISH_RSS_COPY_SINCE;
@@ -951,7 +993,7 @@ test("the English hot cards preserve a ranking and translate Chinese-only storie
       summary: english(fixture.summary),
       latest: english(fixture.latest) + (fixture.permittedOriginal ? " (named after the original)" : ""),
       sourceNames: [english(name)],
-      participants: original.participants.map((p: any) => ({ ...p, name: english(name) })),
+      participants: original.participants.map((p: any) => ({ ...p, name: english(name), avatarInitial: "E" })),
     });
     assert.equal(strip.hot[i].story.title, translated.story.title);
   }

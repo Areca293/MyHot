@@ -12,6 +12,7 @@ import type {
   PoolResponse, SearchSuggestions, SiteItemDetail, SiteStats, SourceRef, StoryDetail, StoryFollowupsResponse, StoryReportView, TimelineResponse,
   TopicGroup, TopicLink, TopicPage, TopicSummary, TopicsResponse,
 } from "@aihot/contracts/site";
+import { sourceInitial } from "@aihot/contracts/site";
 import {
   REPORT_NAMES_EN, type ReportCitation, type ReportDetail, type ReportIndexResponse, type ReportKind, type ReportLatestPage, type ReportNavigationResponse,
 } from "@aihot/contracts/reports";
@@ -275,16 +276,20 @@ export function feedItem(it: FeedItemSummary, c: Copy): FeedItemSummary {
 
 function hotCard<H extends HotCard>(h: H, c: Copy): H {
   const title = c.one("headline", h.story.title);
+  const original = c.reader && !englishText(title) ? c.story(h.story.publicId)?.originalTitle : null;
   return {
-    ...h, story: { ...h.story, title },
-    participants: h.participants.map((p) => ({ ...p, name: c.one("name", p.name) })),
+    ...h, story: { ...h.story, title: englishText(original) ?? title },
+    participants: h.participants.map((p) => {
+      const name = sourceName(c, p.name);
+      return { ...p, name, ...(c.reader && p.avatarInitial ? { avatarInitial: sourceInitial(name) } : {}) };
+    }),
   };
 }
 
 export const timeline: Overlay<TimelineResponse> = (r, c) => ({
   ...r,
   cards: r.cards.filter((card) => !c.reader || c.original(card.item.id)).map((card) => ({ ...card, item: feedItem(card.item, c) })),
-  hot: r.hot?.map((h) => hotCard(h, c)) ?? null,
+  hot: r.hot?.map((h) => hotCard(h, c)).filter((h) => !c.reader || englishText(h.story.title)) ?? null,
 });
 
 export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.filter((it) => !c.reader || c.original(it.id)).map((it) => feedItem(it, c)) });
@@ -345,7 +350,7 @@ export const followups: Overlay<StoryFollowupsResponse> = (r, c) => ({
   }),
 });
 
-/** Apply available copy field by field; the original editorial copy remains visible while translation is pending. */
+/** Publish the available English fields independently, including an exact report title where permitted. */
 export function hotEntry(e: HotEntryView, c: Copy): HotEntryView {
   const summary = c.one("text", e.summary);
   const reportId = e.latestReport?.id;
@@ -354,16 +359,16 @@ export function hotEntry(e: HotEntryView, c: Copy): HotEntryView {
   const original = c.reader && reportId && needsEnglish(latest) ? c.original(reportId)?.title : null;
   return {
     ...hotCard(e, c),
-    summary: cardText(summary, needsEnglish(summary) ? 480 : 1200),
-    latest: englishText(original) ?? latest,
-    sourceNames: e.sourceNames.map((n) => c.one("name", n)),
+    summary: c.reader ? cardText(englishText(summary), 1200) : cardText(summary, needsEnglish(summary) ? 480 : 1200),
+    latest: englishText(original) ?? (c.reader ? englishText(latest) : latest),
+    sourceNames: e.sourceNames.map((n) => sourceName(c, n)),
   };
 }
 
 /** Over the hot ranking with its texts whole (loadHot without clipping): the clip comes after, in the shown language. */
 export const hot: Overlay<HotResponse> = (r, c) => ({
   ...r,
-  entries: r.entries.map((e) => hotEntry(e, c)),
+  entries: r.entries.map((e) => hotEntry(e, c)).filter((e) => !c.reader || englishText(e.story.title)),
 });
 
 const storyReport = (r: StoryReportView, c: Copy): StoryReportView => {
@@ -372,9 +377,12 @@ const storyReport = (r: StoryReportView, c: Copy): StoryReportView => {
   return { ...r, title: text.title, summary: text.summary, source: source(r.source, c) };
 };
 
-/** The story headline and its opening copy switch language together on the page and its share image. */
+/** The reader can show a translated digest or summary while its headline is still pending. */
 export function storyHeading<S extends Pick<StoryDetail, "title" | "digest" | "summary" | "excerpt" | "latest" | "latestReport">>(s: S, c: Copy): S {
-  const [title, digest, summary, excerptText] = c.all([["headline", s.title], ["text", s.digest], ["text", s.summary], ["text", s.excerpt?.text]], s.excerpt?.itemId);
+  const item = s.excerpt?.itemId;
+  const [title, digest, summary, excerptText] = c.reader
+    ? [c.one("headline", s.title, item), c.one("text", s.digest, item), c.one("text", s.summary, item), c.one("text", s.excerpt?.text, item)] as const
+    : c.all([["headline", s.title], ["text", s.digest], ["text", s.summary], ["text", s.excerpt?.text]], item);
   const excerpt = s.excerpt && { ...s.excerpt, text: excerptText!, sourceName: c.one("name", s.excerpt.sourceName) };
   return {
     ...s, title, digest, summary, excerpt,

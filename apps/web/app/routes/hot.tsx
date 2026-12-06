@@ -16,7 +16,6 @@ import { IconChevronDown, IconInfo } from "../components/icons";
 import { Sparkline } from "../features/hot/Sparkline";
 import { Faces } from "../features/hot/Faces";
 import { Delta } from "../features/hot/Delta";
-import { HotCopy, HotTranslationNotice } from "../features/hot/HotCopy";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { Picture } from "../components/ui/Picture";
 import { navUp } from "../components/shell/nav";
@@ -117,7 +116,7 @@ function Badges({ e }: { e: HotEntryView }) {
 function StoryLink({ e, className }: { e: HotEntryView; className: string }) {
   return (
     <IntentLink viewTransition to={`/story/${e.story.publicId}`} className={`transition-colors after:absolute after:inset-0 after:content-[''] ${className}`}>
-      <HotCopy text={e.story.title} />
+      {e.story.title}
     </IntentLink>
   );
 }
@@ -167,7 +166,7 @@ function Lead({ e }: { e: HotEntryView }) {
           <h2 className="text-ui-heading-plus font-bold leading-[1.4] tracking-[-0.01em] text-ink sm:text-ui-heading-lg-md lg:text-ui-title-1 lg:leading-[1.38]">
             <StoryLink e={e} className="group-hover:text-accent" />
           </h2>
-          {e.summary && <p className="mt-3 line-clamp-3 text-ui-body-sm leading-[1.75] text-ink-3"><HotCopy text={shortAddresses(e.summary)} /></p>}
+          {e.summary && <p className="mt-3 line-clamp-3 text-ui-body-sm leading-[1.75] text-ink-3">{shortAddresses(e.summary)}</p>}
         </div>
         {e.cover ? (
           <div className="order-first overflow-hidden well rounded-panel xl:order-none">
@@ -184,7 +183,7 @@ function Lead({ e }: { e: HotEntryView }) {
           {e.latest && (
             <p className="line-clamp-2 text-ui-label leading-[1.7] text-ink-2">
               <span className="mr-2 text-ui-caption font-semibold text-accent">{t("最新进展", "Latest update")}</span>
-              <HotCopy text={e.latest} />
+              {e.latest}
             </p>
           )}
           {/* The voices drop under the faces when the card is too narrow for both (small phones). */}
@@ -219,7 +218,7 @@ function Runner({ e }: { e: HotEntryView }) {
       <h2 className="mt-2.5 line-clamp-2 text-ui-body-lg font-[650] leading-[1.5] text-ink">
         <StoryLink e={e} className="group-hover:text-accent" />
       </h2>
-      {e.summary && <p className="mt-1.5 line-clamp-2 text-ui-label leading-[1.7] text-ink-3 lg:line-clamp-1"><HotCopy text={shortAddresses(e.summary)} /></p>}
+      {e.summary && <p className="mt-1.5 line-clamp-2 text-ui-label leading-[1.7] text-ink-3 lg:line-clamp-1">{shortAddresses(e.summary)}</p>}
       <div className="mt-auto flex flex-wrap items-end justify-between gap-x-4 gap-y-2 pt-3">
         <div className="flex min-w-0 flex-col gap-1.5">
           <Faces participants={e.participants} total={e.participantCount} size={20} />
@@ -255,7 +254,7 @@ function Row({ e }: { e: HotEntryView }) {
             </span>
           )}
         </h3>
-        {e.summary && <p className="mt-0.5 line-clamp-2 text-ui-label leading-[1.65] text-ink-4 wide:line-clamp-1"><HotCopy text={shortAddresses(e.summary)} /></p>}
+        {e.summary && <p className="mt-0.5 line-clamp-2 text-ui-label leading-[1.65] text-ink-4 wide:line-clamp-1">{shortAddresses(e.summary)}</p>}
         <div className="mt-2 flex items-center gap-2.5 wide:hidden">
           <Faces participants={e.participants} total={e.participantCount} size={20} />
           <span className="text-ui-caption text-ink-4">
@@ -332,7 +331,6 @@ export default function HotPage() {
         )}
       </header>
 
-      <HotTranslationNotice className="mb-2" texts={hot.entries.flatMap((e) => [e.story.title, e.summary, e.latest])} />
       {!lead ? (
         <div className="card rounded-sheet">
           <EmptyState title={t("暂时没有热点", "Nothing trending right now")}>{t("还没有足够多来源共同讨论的事件。", "No story is being discussed by enough sources yet.")}</EmptyState>
