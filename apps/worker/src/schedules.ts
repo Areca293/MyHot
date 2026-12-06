@@ -7,6 +7,7 @@ import { ensureQueue, recordRun, skipRun } from "@aihot/backend/jobs/queue";
 import { serverModules, type Scheduled } from "@aihot/backend/modules";
 import { sweepUnprocessed } from "@aihot/backend/jobs/content";
 import { translatePending } from "@aihot/backend/editorial/translate";
+import { freshAnalysisPending, translateChineseCopy } from "@aihot/backend/editorial/chinese";
 import { translateEnglish } from "@aihot/backend/editorial/english";
 import { ENGLISH } from "@aihot/contracts/english";
 import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/collect";
@@ -32,9 +33,15 @@ import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
 const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "content.sweep", cron: "*/5 * * * *", run: sweepUnprocessed },
   // Full-text translations of newly selected items (model calls; off with MODEL_CALLS_ENABLED=false).
-  { name: "content.translate", cron: "*/5 * * * *", run: () => translatePending() },
-  // English for what the site shows in Chinese, on a site with an English edition (model calls, as above).
-  { name: "content.english", cron: "2-59/5 * * * *", run: () => translateEnglish(), when: () => ENGLISH !== null },
+  { name: "content.translate", cron: "*/5 * * * *", run: async () => ENGLISH && await freshAnalysisPending() ? { [skipRun]: true } : translatePending() },
+  // Current Chinese copy first, then old missing English and historical Chinese copy.
+  { name: "content.english", cron: "2-59/5 * * * *", when: () => ENGLISH !== null, run: async () => {
+    const current = await translateChineseCopy();
+    if (current.deferred || current.stored) return { current, [skipRun]: current.deferred };
+    const legacy = await translateEnglish({ yieldToAnalysis: true });
+    const history = await translateChineseCopy("history");
+    return { current, legacy, history };
+  } },
   { name: "hot.rank", cron: "*/5 * * * *", run: () => computeHotRanking() },
   { name: "hot.snapshot", cron: "2 * * * *", run: () => snapshotHeat() },
   { name: "stories.links", cron: "12 * * * *", run: linkRelatedStories },

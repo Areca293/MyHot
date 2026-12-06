@@ -4,13 +4,13 @@ import { pollFor } from "./poll.ts";
 // understanding and the rest by the title/summary translation, a structure step gives the category,
 // subjects and fact. Material with only a feed summary has its page fetched first.
 import { gate, pointModels, Reply, stub, tag } from "./setup.ts";
-import { analysisStep, SELECTING_SCORE, type AnalysisStep } from "./analysis-steps.ts";
+import { analysisStep, englishCopy, wantsEnglishCopy, SELECTING_SCORE, type AnalysisStep } from "./analysis-steps.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
-import { analyzeArticle, buildMaterial, loadAnalyzeInput, normalizeAnalysis, normalizeStructure, runAnalysis, selectionThreshold, StructureSchema, type AnalyzeInputArticle, UNDERSTAND_FLOOR } from "@aihot/backend/editorial/analyze";
+import { analyzeArticle as analyze, buildMaterial, loadAnalyzeInput, normalizeAnalysis, normalizeStructure, runAnalysis, selectionThreshold, StructureSchema, type AnalyzeInputArticle, UNDERSTAND_FLOOR } from "@aihot/backend/editorial/analyze";
 import { createSource, updateSource } from "@aihot/backend/admin/sources";
 import { processArticle, queueProcessing } from "@aihot/backend/jobs/content";
 import { isPoolEligible } from "@aihot/backend/publication/rules";
@@ -19,6 +19,8 @@ import { compactAnswerFirstSummary, enforceIdentity, MAX_BODY_CHARS, parseTransl
 import { READER_WORDING } from "@aihot/industry/wording";
 import { SELECTION } from "@aihot/industry/selection";
 import { ITEM_TYPES } from "@aihot/industry/taxonomy";
+
+const analyzeArticle = (id: string) => analyze(id, { copyLocale: "zh" });
 
 const T = tag();
 const SOURCE = `test-analyze-${T}`;
@@ -71,6 +73,7 @@ const provider = await stub(async (_hit, req) => {
     const unmended = marker === "UNMENDED" ? "有禁用词" : "换了说法";
     return answer({ titleZh: `标题里${unmended} ${marker}`, summaryZh: `${marker} 的摘要。第二句补充 ${marker === "RENUMBER" ? 4 : 3} 个数字。`, reasonZh: `理由里${unmended} ${marker}` });
   }
+  if (wantsEnglishCopy(req.body)) return answer(englishCopy("A lab releases a model"));
   if (step === "understand") {
     if (marker === "SENSITIVE") return new Reply(400, { contentFilter: [{ level: 1, role: "user" }], error: { code: "1301", message: "系统检测到输入或生成内容可能包含不安全或敏感内容" } });
     return answer({ itemType: "model_release", authorRole: "principal", tags: ["模型发布", "开源", "Agent", "不存在的标签"], editorialJudgment: `理由 ${marker}`, titleZh: `理解标题 ${marker}`, summaryZh: `理解摘要 ${marker}。第二句补充一个关键数字。` });
@@ -337,7 +340,7 @@ const shutdownProvider = await stub(async (_hit, request) => {
     : step === "score" ? { attentionScore: SELECTING_SCORE }
       : step === "structure" ? { category: "ai-models", tags: ["模型发布"], subjects: [], fact: { title: "新模型发布" } }
         : { itemType: "model_release", authorRole: "principal", tags: ["模型发布"], editorialJudgment: "模型有明确的能力提升", titleZh: `新模型发布 ${T}`, summaryZh: "模型发布并提供了评测和价格。" };
-  return { id: `stub-${active.calls.length}`, choices: [{ message: { content: JSON.stringify(content) } }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
+  return { id: `stub-${active.calls.length}`, choices: [{ message: { content: JSON.stringify(wantsEnglishCopy(request.body) ? englishCopy("A lab released a new model") : content) } }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
 });
 const children = new Set<ReturnType<typeof spawn>>();
 
@@ -464,7 +467,7 @@ const missingArticle = (changes: Partial<AnalyzeInputArticle> = {}): AnalyzeInpu
   excerpt: null, media: [], xPost: null,
   source: { name: "Fixture", kind: "rss", tier: "T1", firstParty: true }, ...changes,
 });
-const runFresh = (input: AnalyzeInputArticle) => runAnalysis(input, { attemptTag: tag() });
+const runFresh = (input: AnalyzeInputArticle) => runAnalysis(input, { attemptTag: tag(), copyLocale: "zh" });
 
 test("title-only articles wait for evidence without a model call (no prefilter label could count)", async () => {
   const beforeLen = requests.length;

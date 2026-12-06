@@ -19,6 +19,7 @@ export interface AnalyzeInputArticle {
   title: string;
   url: string;
   author: string | null;
+  language?: string | null;
   publishedAt: Date | null;
   publicationTime?: string | null;
   /** When the site first saw it; never evidence of when the source published it. */
@@ -46,6 +47,7 @@ export interface AnalyzeInputArticle {
     ownerEntityId?: string | null;
     /** The source asks for the article page (fetchPublicContent, detail pages, web listings). */
     fetchesBody?: boolean;
+    language?: string | null;
   };
   /** Stored Chinese translation of the body (e.g. a full post whose original was truncated). */
   translationZh?: string | null;
@@ -54,12 +56,12 @@ export interface AnalyzeInputArticle {
 export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputArticle | null> {
   const review = Boolean(editorialPolicy().reviewAnalysis);
   const [row] = await sql<{
-    id: string; revision: number; title: string; url: string; author: string | null; published_at: Date | null; publication_time: string | null; discovered_at: Date;
+    id: string; revision: number; title: string; url: string; author: string | null; language: string | null; published_at: Date | null; publication_time: string | null; discovered_at: Date;
     body_text: string | null; body_html: string | null; excerpt: string | null; body_status: string; x_post: Record<string, any> | null; x_article: { title?: string; text?: string; html?: string } | null;
     cover: Record<string, any> | null; media: Array<Record<string, any>>; source_name: string; source_kind: string; tier: string; selection_class: string | null; source_tags: string[]; owner_entity_id: string | null;
     config: Record<string, any>; twitter_summary_only: boolean; translation_zh: string | null;
   }[]>`
-    SELECT a.id, a.revision, a.title, a.url, a.author, a.published_at, a.publication_time, a.discovered_at, a.body_text, a.excerpt, a.body_status, a.x_post, a.x_article, a.media,
+    SELECT a.id, a.revision, a.title, a.url, a.author, a.language, a.published_at, a.publication_time, a.discovered_at, a.body_text, a.excerpt, a.body_status, a.x_post, a.x_article, a.media,
            ${review ? sql`a.body_html, a.cover` : sql`NULL AS body_html, NULL AS cover`},
            s.name AS source_name, s.kind AS source_kind, s.tier, s.selection_class, s.tags AS source_tags, s.owner_entity_id, s.config,
            (a.raw ? 'twitter') AND NOT s.site_fulltext AS twitter_summary_only, tr.body_text AS translation_zh
@@ -68,7 +70,7 @@ export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputA
     WHERE a.id = ${articleId}`;
   if (!row) return null;
   return {
-    id: row.id, revision: row.revision, title: row.title, url: row.url, author: row.author, publishedAt: row.published_at, publicationTime: row.publication_time, discoveredAt: row.discovered_at,
+    id: row.id, revision: row.revision, title: row.title, url: row.url, author: row.author, language: row.language, publishedAt: row.published_at, publicationTime: row.publication_time, discoveredAt: row.discovered_at,
     bodyText: row.body_text,
     ...(row.twitter_summary_only ? { twitterSummaryOnly: true } : {}),
     excerpt: row.excerpt, bodyStatus: row.body_status, xPost: withXArticle(row.x_post, row.x_article),
@@ -82,6 +84,8 @@ export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputA
     media: row.media,
     source: {
       name: row.source_name, kind: row.source_kind, tier: row.tier, selectionClass: row.selection_class, firstParty: row.tier === "T1", tags: row.source_tags, ownerEntityId: row.owner_entity_id,
+      language: typeof row.config.language === "string" ? row.config.language
+        : typeof row.config.acceptLanguage === "string" ? row.config.acceptLanguage.split(/[,;]/)[0] : null,
       fetchesBody: sourceFetchesBody(row.source_kind, row.config),
     },
     translationZh: row.translation_zh,
@@ -119,6 +123,23 @@ export function buildMaterial(a: AnalyzeInputArticle): string {
   lines.push(`原文链接：${a.url}`);
   lines.push("</material>");
   return lines.join("\n");
+}
+
+/** Prefer the language visible in the article. Provider and source hints resolve sparse material. */
+export function materialLanguage(a: AnalyzeInputArticle): string {
+  const text = [a.title, a.xPost?.text ?? a.bodyText ?? a.excerpt].filter(Boolean).join(" ");
+
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) return "ja";
+  if (/\p{Script=Hangul}/u.test(text)) return "ko";
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  if (han > 0 && (letters < 12 || han / letters >= 0.2)) return "zh";
+  const declared = [a.language, a.source.language].find((hint) => hint && !/^(und|unknown|other|zxx)$/i.test(hint));
+  const hint = declared?.toLowerCase().split(/[-_]/)[0];
+  if (/^[\p{Script=Latin}\p{N}\p{P}\p{Z}\s]+$/u.test(text) && /[a-z]{2,} +[a-z]{2,}/i.test(text)) {
+    return hint && !["zh", "ja", "ko"].includes(hint) ? hint : "en";
+  }
+  return hint ?? "und";
 }
 
 async function imagePart(body: Buffer, type: string): Promise<ContentPart | null> {
