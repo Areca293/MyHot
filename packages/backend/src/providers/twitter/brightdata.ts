@@ -1,9 +1,63 @@
 import { count, nextUtcMonth, object, request, type ProviderConfig } from "./http.ts";
 import { normalizeBright, postAddress } from "./normalize.ts";
 import { providerConfig } from "./config.ts";
+import { syncTwitterUsage } from "./quota.ts";
 import { TwitterError, TwitterRejected, type SnapshotProvider } from "./types.ts";
 
 export const isSnapshotId = (id: unknown): id is string => typeof id === "string" && /^sd_[a-z0-9]+$/i.test(id);
+
+async function freeTier(config: ProviderConfig) {
+  const { json } = await request(config, "/trials/free_tier", undefined, true);
+  const data = object(json);
+  const free = count(data.included_credits);
+  const left = count(data.left_credits);
+  if (data.is_enabled === false) throw new TwitterError("quota", Date.parse(nextUtcMonth()));
+  if (data.is_enabled !== true || free === undefined || left === undefined || left > free || count(data.used_credits) === undefined) {
+    throw new TwitterError("invalid-response");
+  }
+  // Reserve one credit for rounding and keep additional headroom in the shared unfunded pool.
+  const reserve = config.verifyUnfunded ? Math.ceil(free / 10) : 0;
+  return { free, remaining: left, spendable: Math.max(0, left - reserve - 1), reserved: 0,
+    resetsAt: nextUtcMonth(), syncedAt: new Date().toISOString() };
+}
+
+async function autoRecharge(config: ProviderConfig) {
+  const { json } = await request(config, "/billing/autorecharge", undefined, true);
+  const data = object(json);
+  const regular = object(data.regular).enabled;
+  const dataset = object(data.dataset).enabled;
+  if (typeof regular !== "boolean" || typeof dataset !== "boolean") throw new TwitterError("invalid-response");
+  return { regular, dataset };
+}
+
+async function paymentMethodCount(config: ProviderConfig) {
+  const { json } = await request(config, "/billing/pmethods", undefined, true);
+  const methods = object(json).pmethods;
+  if (!Array.isArray(methods)) throw new TwitterError("invalid-response");
+  return methods.length;
+}
+
+async function verifyUnfundedAccount(config: ProviderConfig) {
+  const [methods, recharge, balance] = await Promise.all([
+    paymentMethodCount(config), autoRecharge(config), request(config, "/customer/balance", undefined, true),
+  ]);
+  const data = object(balance.json);
+  if (methods || recharge.regular || recharge.dataset || data.credit !== 0 || data.prepayment !== 0 || data.pending_costs !== 0
+    || typeof data.balance !== "number" || !Number.isFinite(data.balance) || data.balance < 0) {
+    throw new TwitterError("billing-protection-required");
+  }
+}
+
+export function brightDataUsageSyncEnabled() {
+  const config = providerConfig("brightdata");
+  return !!(config.enabled && config.base && config.billingKey);
+}
+
+/** Read-only sync for the admin ledger, even when the scraper is unavailable. */
+export function syncBrightDataUsage() {
+  const config = { ...providerConfig("brightdata"), reason: null };
+  return syncTwitterUsage({ name: "brightdata", usage: () => freeTier(config) });
+}
 
 /** Probe only fixed account endpoints. The collector still requires every local configuration check. */
 export async function inspectBrightData() {
@@ -17,40 +71,26 @@ export async function inspectBrightData() {
       throw error;
     }
   };
-  const [account, freeTier, autoRecharge] = await Promise.all([
+  const [account, allowance, recharge, paymentMethods] = await Promise.all([
     check(async () => {
       const { json } = await request(readOnly, "/status");
       const { can_make_requests: canMakeRequests, auth_fail_reason: reason } = object(json);
       if (typeof canMakeRequests !== "boolean") throw new TwitterError("invalid-response");
       return { canMakeRequests, ...(!canMakeRequests && reason === "zone_not_found" ? { reason } : {}) };
     }),
-    check(() => brightDataProvider(readOnly).usage()),
-    check(async () => {
-      const { json } = await request(readOnly, "/billing/autorecharge", undefined, true);
-      const data = object(json);
-      const regular = object(data.regular).enabled;
-      const dataset = object(data.dataset).enabled;
-      if (typeof regular !== "boolean" || typeof dataset !== "boolean") throw new TwitterError("invalid-response");
-      return { regular, dataset };
-    }),
+    check(() => freeTier(readOnly)),
+    check(() => autoRecharge(readOnly)),
+    check(() => paymentMethodCount(readOnly)),
   ]);
-  return { configurationIssues: cfg.issues, modelAllowed: cfg.modelAllowed, account, freeTier, autoRecharge };
+  return { configurationIssues: cfg.issues, modelAllowed: cfg.modelAllowed, account, freeTier: allowance, autoRecharge: recharge, paymentMethods };
 }
 
 export function brightDataProvider(config: ProviderConfig): SnapshotProvider {
   return {
     name: "brightdata",
     async usage() {
-      const { json } = await request(config, "/trials/free_tier", undefined, true);
-      const data = object(json);
-      const free = count(data.included_credits);
-      const left = count(data.left_credits);
-      if (data.is_enabled === false) throw new TwitterError("quota");
-      if (data.is_enabled !== true || free === undefined || left === undefined || left > free || count(data.used_credits) === undefined) {
-        throw new TwitterError("invalid-response");
-      }
-      // The API rounds shared credits. Hold one more credit against rounding.
-      return { free, remaining: left, spendable: Math.max(0, left - 1), reserved: 0, resetsAt: nextUtcMonth(), syncedAt: new Date().toISOString() };
+      if (config.verifyUnfunded) await verifyUnfundedAccount(config);
+      return freeTier(config);
     },
     async submit(selection) {
       const query = new URLSearchParams({ dataset_id: config.dataset!, format: "json", include_errors: "true" });

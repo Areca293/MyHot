@@ -5,7 +5,7 @@
 ## 启用
 
 1. 在 [Weir Billing](https://weirapp.io/dashboard/billing) 确认工作区有当月免费额度，且购买余额为零。停止会竞争同一余额的 Monitor、MCP 或其他采集程序。创建可读取 X 的 API Key。
-2. 在 Bright Data 确认账户有免费 Scraper 权限，使用 Posts 数据集 `gd_lwxkxvnf1cynvib9co` 的 `profile_url` 发现方式。创建 Scraper API Key，并给额度查询单独配备带 `billing.read` 的 Finance Key，或者使用已有权限的同一把 Key。选择适用当前账户的免费计划，在 Billing Settings 禁用 Auto-recharge，确认没有付费计划、预存余额或其他共享用量。向 Bright Data 确认适用于该 Scraper 的消费硬限制。通用免费计划可能继续处理并产生负余额。确认实际保护后才设置 `BRIGHTDATA_FREE_ONLY_CONFIRMED=true`。 [Scraper 目录](https://docs.brightdata.com/scrapers/x.com.json) · [额度查询与权限](https://docs.brightdata.com/api-reference/account-management-api/Get_free_tier_credits) · [Billing Settings](https://brightdata.com/cp/billing/settings) · [免费计划](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
+2. 在 Bright Data 确认账户有免费 Scraper 权限，使用 Posts 数据集 `gd_lwxkxvnf1cynvib9co` 的 `profile_url` 发现方式。纯免费账户可使用同时具备 Scraper 和 `billing.read` 权限的同一把 Key。每次提交前，后端确认没有有效付款方式、两类自动充值均关闭、没有预存款、授信或待结费用，且剩余免费额度足以覆盖整批请求与安全预留。该线路额外保留至少 10% 的官方免费额度，供共享用量和记账延迟使用。只有核实了适用于该 Scraper 的供应商侧消费硬限制时，才设置 `BRIGHTDATA_FREE_ONLY_CONFIRMED=true`；此时也可分别配置 Scraper Key 和 Finance Key。通用免费账户即使没有付款方式，超出共享免费额度仍可能产生负余额。 [Scraper 目录](https://docs.brightdata.com/scrapers/x.com.json) · [支付方式查询](https://docs.brightdata.com/api-reference/account-management-api/Get_payment_methods) · [免费计划](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
 3. 在 `.env` 填写 `WEIR_API_KEY`、`BRIGHTDATA_API_KEY` 和 `BRIGHTDATA_TWITTER_DATASET_ID`。如使用独立额度查询凭据，再填 `BRIGHTDATA_BILLING_API_KEY`。根据授权为各线路设置 `*_TWITTER_DATA_ALLOWED=true`，并仅在授权覆盖把内容交给当前模型服务时设置 `*_TWITTER_MODEL_ALLOWED=true`。核对站点、本域外接口、RSS、Agent Markdown 和 MCP 的公开用途。公开可读本身不授予重新发布、转售或向模型提供内容的权利。 [Weir 条款与内容来源](https://weirapp.io/terms) · [Weir AUP](https://weirapp.io/acceptable-use) · [Bright Data 许可](https://brightdata.com/license) · [Bright Data AUP](https://brightdata.com/acceptable-use-policy) · [X 条款](https://x.com/en/tos)
 4. 迁移数据库，导入经你批准的账号，然后设置 `TWITTER_SOURCE_ENABLED=true` 和 `COLLECT_ENABLED=true`，重启 API 和 worker。先到后台「运行」核对线路、切换记录、额度和最近结果。保持 `TWITTER_ALLOW_PAID_USAGE=false`。
 
@@ -30,7 +30,7 @@ node --env-file=.env scripts/twitter.ts
 
 不加参数执行一次到期检查。指定 ID 可提前检查该启用的信源，仍受预算、正在运行的批次和恢复窗口控制。后台「立即抓取」走同一入口。Bright Data 提交后由后续运行或定时任务继续查询。若控制台显示任务已提交但本地未收到 Snapshot ID，核对是同一账户及批次后运行 `scripts/twitter.ts --snapshot sd_…`。确认平台无活动任务后，才可用 `--snapshot confirmed-no-active-job` 结束这次待核对状态，本地按最大额度结算。
 
-`--check-brightdata` 只读取账号状态、免费额度和自动充值状态，可在采集暂停时运行。Docker 部署用 `docker compose exec -T worker node scripts/twitter.ts --check-brightdata`。`data-permission-required` 表示站点尚未确认内容使用授权。额度查询的 `HTTP 403` 表示当前额度 Key 无法访问 `billing.read` 接口，可在本地为 `BRIGHTDATA_BILLING_API_KEY` 配置单独的 Finance Key。账号状态里的 `zone_not_found` 是 Zone 检查结果，Scraper 权限需在控制台单独核对。采集仍要求明确的数据使用授权与已核实的免费硬上限。 [Bright Data 权限](https://docs.brightdata.com/api-reference/account-management-api/Get_free_tier_credits) · [账号状态](https://docs.brightdata.com/api-reference/account-management-api/Get_account_status) · [免费层](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
+`--check-brightdata` 读取账号状态、免费额度、有效付款方式数量和自动充值状态。Docker 部署用 `docker compose exec -T worker node scripts/twitter.ts --check-brightdata`。`data-permission-required` 表示站点尚未确认内容使用授权。额度查询的 `HTTP 403` 表示当前额度 Key 无法访问 `billing.read` 接口。账号状态里的 `zone_not_found` 是 Zone 检查结果，Scraper 权限需在控制台单独核对。Worker 每五分钟将官方余额同步到「运行」页，采集暂停、备用线路未被使用或暂无到期信源时仍可同步。后台同时显示官方余额、更新时间和本站账本，后者包含运行中的预留。 [Bright Data 权限](https://docs.brightdata.com/api-reference/account-management-api/Get_free_tier_credits) · [账号状态](https://docs.brightdata.com/api-reference/account-management-api/Get_account_status)
 
 ## 账号与内容
 
@@ -46,6 +46,8 @@ node --env-file=.env scripts/twitter.ts
 | @GitHub | 3 | 240 分钟 | [GitHub Docs](https://docs.github.com/en/account-and-profile/tutorials/personalize-your-profile) |
 
 在「信源」里编辑账号、名称、启停、标签以及以下配置。优先级 1 最高。剩余额度偏紧时，优先保留高优先级轮询。可选的 `keywords` 是 Weir 搜索式，省略 `query` 即运营仅按关键词搜索的信源。`includeTerms` 是本地放行词，适合范围较宽的账号。运行时游标由 worker 更新。
+
+到期且尚未抓取的账号优先做首次检查。批次读完后，每个账号都有独立的健康记录，成功但没有新帖的账号也会显示检查时间。
 
 ```json
 {

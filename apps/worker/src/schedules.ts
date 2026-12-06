@@ -11,6 +11,7 @@ import { translateEnglish } from "@aihot/backend/editorial/english";
 import { ENGLISH } from "@aihot/contracts/english";
 import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/collect";
 import { twitterEnabled } from "@aihot/backend/providers/twitter/config";
+import { brightDataUsageSyncEnabled, syncBrightDataUsage } from "@aihot/backend/providers/twitter/brightdata";
 import { collectTwitter } from "@aihot/backend/sources/twitter/collect";
 import { scheduleMpReconcile } from "@aihot/backend/sources/mp";
 import { followXRenames } from "@aihot/backend/sources/x-renames";
@@ -65,6 +66,7 @@ const ENGINE_SCHEDULES: Scheduled[] = [
     const result = await collectTwitter();
     return { ...result, [skipRun]: ["idle", "busy", "unavailable", "target-reached", "pending"].includes(result.status) };
   } },
+  { name: "sources.brightdata-usage", cron: "*/5 * * * *", when: brightDataUsageSyncEnabled, run: syncBrightDataUsage },
   { name: "sources.adapt-intervals", cron: "20 4 * * *", missed: "once", run: adaptIntervals, when: collectionEnabled },
   // X accounts quiet for a day: a renamed one is followed to its new handle (SocialData, paid per lookup).
   { name: "sources.x-renames", cron: "50 4 * * *", missed: "once", run: () => followXRenames(), when: collectionEnabled },

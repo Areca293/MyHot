@@ -123,7 +123,7 @@ docker compose up -d --build
 
 打开 <http://localhost:3000>。后台在 `/admin`，管理员密码在 `.env` 的 `ADMIN_PASSWORD` 里。一两分钟后开始有内容，第一次导入的资料大约半小时处理完。
 
-可选的 [Twitter/X 双 Provider 采集](docs/twitter-sources.md) 默认关闭。启用前，在 Weir 确认工作区只有当月免费额度。在 Bright Data 确认免费 Scraper 权限、关闭自动充值，并核实适用于这条线路的硬性消费限制。两家账户余额都在采集前查询，密钥只填写在后端的 `.env`。Bright Data 免费额度耗尽后仍可能继续处理请求，需要先落实平台侧保护。 [Weir 套餐](https://weirapp.io/pricing) · [Bright Data 免费计划](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
+可选的 [Twitter/X 双 Provider 采集](docs/twitter-sources.md) 默认关闭。启用前，在 Weir 确认工作区只有当月免费额度。在 Bright Data 确认免费 Scraper 权限和账单保护。无付款方式的账户可配置一把具备双权限的 Key，由 Worker 检查账单条件并预留免费额度。两家账户余额都在采集前查询，密钥只填写在后端的 `.env`。 [Weir 套餐](https://weirapp.io/pricing) · [Bright Data 免费计划](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
 
 机器上没有 Node、服务器在中国大陆、要配域名和 HTTPS，或者不用 Docker、直接在 Linux、macOS 上跑（Windows 用 WSL2），见 [部署](docs/deploy.md)。
 

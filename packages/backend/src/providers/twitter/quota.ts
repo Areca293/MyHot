@@ -16,7 +16,7 @@ export async function saveTwitterState<T>(db: Db, key: string, value: T | null):
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
 }
 
-export async function syncTwitterUsage(provider: TwitterProvider): Promise<TwitterUsage> {
+export async function syncTwitterUsage(provider: Pick<TwitterProvider, "name" | "usage">): Promise<TwitterUsage> {
   // Count any local reservations begun while this read was in flight against the balance it returns.
   const syncedAt = new Date().toISOString();
   const usage = { ...await provider.usage(), syncedAt };

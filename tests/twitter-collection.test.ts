@@ -10,7 +10,7 @@ import { publishArticle } from "@aihot/backend/publication/publish";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { nextUtcMonth } from "@aihot/backend/providers/twitter/http";
 import { providerConfig } from "@aihot/backend/providers/twitter/config";
-import { inspectBrightData } from "@aihot/backend/providers/twitter/brightdata";
+import { inspectBrightData, syncBrightDataUsage } from "@aihot/backend/providers/twitter/brightdata";
 import { weirProvider } from "@aihot/backend/providers/twitter/weir";
 import { chargeTwitter, saveTwitterState, settleTwitterPage, twitterBudget, twitterReceipt } from "@aihot/backend/providers/twitter/quota";
 import { collectTwitter, recoverTwitterSnapshot, twitterStatus } from "@aihot/backend/sources/twitter/collect";
@@ -40,6 +40,7 @@ async function source(twitter = { priority: 1 }) {
 const distinct = (name: "weir" | "brightdata", batch: string) => twitterReceipt(name, batch, "first");
 
 beforeEach(async () => {
+  delete process.env.BRIGHTDATA_BILLING_API_KEY;
   Object.assign(process.env, {
     TWITTER_SOURCE_ENABLED: "true", COLLECT_ENABLED: "true", TWITTER_PROVIDER_PRIORITY: "weir,brightdata",
     MODEL_CALLS_ENABLED: "false", WEIR_ENABLED: "true", BRIGHTDATA_ENABLED: "true",
@@ -52,7 +53,7 @@ beforeEach(async () => {
   await sql`DELETE FROM settings WHERE starts_with(key, 'twitter.')`;
   await sql`DELETE FROM receipts WHERE starts_with(service, 'twitter-')`;
   await sql`DELETE FROM articles WHERE source_id IN ('x-openai', 'fixture-rss')`;
-  await sql`DELETE FROM sources WHERE id IN ('x-openai', 'fixture-rss')`;
+  await sql`DELETE FROM sources WHERE id IN ('x-openai', 'x-first-check', 'fixture-rss')`;
 });
 after(async () => { await stopBoss(); await closeDb(); });
 
@@ -66,7 +67,8 @@ test("Bright Data diagnostics distinguish data permission from API billing permi
   });
   t.after(api.close);
   Object.assign(process.env, { BRIGHTDATA_API_BASE_URL: api.url, BRIGHTDATA_TWITTER_DATA_ALLOWED: "false",
-    BRIGHTDATA_TWITTER_MODEL_ALLOWED: "false", BRIGHTDATA_FREE_ONLY_CONFIRMED: "false", WEIR_ENABLED: "false" });
+    BRIGHTDATA_TWITTER_MODEL_ALLOWED: "false", BRIGHTDATA_FREE_ONLY_CONFIRMED: "false", WEIR_ENABLED: "false",
+    BRIGHTDATA_BILLING_API_KEY: "finance-only" });
   const result = await inspectBrightData();
   assert.deepEqual(result.configurationIssues, ["data-permission-required", "billing-protection-required"]);
   assert.deepEqual(result.account, { ok: true, data: { canMakeRequests: true } });
@@ -75,7 +77,57 @@ test("Bright Data diagnostics distinguish data permission from API billing permi
   assert.doesNotMatch(JSON.stringify(result), /private-/);
   await source();
   assert.equal((await collectTwitter()).status, "unavailable");
-  assert.deepEqual(paths.sort(), ["/billing/autorecharge", "/status", "/trials/free_tier"]);
+  assert.deepEqual(paths.sort(), ["/billing/autorecharge", "/billing/pmethods", "/status", "/trials/free_tier"]);
+});
+
+test("Bright Data syncs official credits independently and checks the unfunded account before submit", async t => {
+  let hasPayment = true;
+  let submits = 0;
+  const api = await stub((_n, req) => {
+    if (req.url === "/trials/free_tier") return brightUsage;
+    if (req.url === "/billing/pmethods") return { pmethods: hasPayment ? [{ type: "ccard" }] : [] };
+    if (req.url === "/billing/autorecharge") return { regular: { enabled: false }, dataset: { enabled: false } };
+    if (req.url === "/customer/balance") return { balance: 7.5, credit: 0, prepayment: 0, pending_costs: 0 };
+    assert.match(req.url!, /^\/datasets\/v3\/trigger\?/);
+    submits += 1;
+    return { snapshot_id: "sd_guarded" };
+  });
+  t.after(api.close);
+  Object.assign(process.env, { BRIGHTDATA_API_BASE_URL: api.url, BRIGHTDATA_TWITTER_DATA_ALLOWED: "false",
+    BRIGHTDATA_FREE_ONLY_CONFIRMED: "false", WEIR_ENABLED: "false" });
+  await source();
+  await syncBrightDataUsage();
+  assert.equal((await twitterStatus()).providers[1]?.quota.official?.remaining, 5000);
+  assert.equal((await collectTwitter()).status, "unavailable");
+  process.env.BRIGHTDATA_TWITTER_DATA_ALLOWED = "true";
+  assert.ok((await collectTwitter()).errors?.includes("brightdata: billing-protection-required"));
+  assert.equal(submits, 0);
+  hasPayment = false;
+  await sql`DELETE FROM settings WHERE key = 'twitter.circuit.brightdata'`;
+  assert.equal((await collectTwitter()).status, "submitted");
+  assert.equal(submits, 1);
+});
+
+test("overdue X sources receive a first check and each account in an empty batch has a health run", async t => {
+  const queries: string[][] = [];
+  const provider = await stub((_n, req) => {
+    if (req.url === "/v1/usage") return weirUsage();
+    queries.push(JSON.parse(req.body).fromUsers);
+    return { data: [] };
+  });
+  t.after(provider.close);
+  process.env.WEIR_API_BASE_URL = provider.url + "/v1";
+  await source();
+  await sql`UPDATE sources SET last_fetch_at = now() - interval '1 day' WHERE id = 'x-openai'`;
+  await sql`INSERT INTO sources (id, name, kind, config, next_fetch_at)
+    VALUES ('x-first-check','First Check','x_search','{"query":"from:example","twitter":{"priority":3}}',now())`;
+  assert.equal((await collectTwitter()).status, "ok");
+  assert.deepEqual(queries, [["example", "OpenAI"]]);
+  const runs = await sql`SELECT source_id, status, found_count FROM fetch_runs WHERE source_id IN ('x-first-check','x-openai') ORDER BY source_id`;
+  assert.deepEqual(runs.slice(), [
+    { source_id: "x-first-check", status: "ok", found_count: 0 },
+    { source_id: "x-openai", status: "ok", found_count: 0 },
+  ]);
 });
 
 test("Weir batches, paginates, applies filtering and queues one article per Tweet ID", async t => {
