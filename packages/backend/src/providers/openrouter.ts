@@ -1,4 +1,5 @@
 import { sql, type Db } from "../db.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
   enabledOpenRouterBackups, isZero, money, openRouterBlockReason, openRouterConfigured, openRouterKey, openRouterPrice,
@@ -6,13 +7,51 @@ import {
 } from "./openrouter-policy.ts";
 import { assertOpenRouterAvailable, openRouterRateLimit, openRouterThrottleStatus, settleOpenRouterThrottle } from "./openrouter-throttle.ts";
 import { ModelCapacityError } from "./model-quota.ts";
-import { annotateReceiptAttempt, BudgetExceededError, ModelUnavailableError } from "./receipts.ts";
+import { annotateReceiptAttempt, BudgetExceededError, budgetMessage, ModelUnavailableError } from "./receipts.ts";
 
 const PRICE_KEY = "model.openrouter.pricing";
 const priceKey = (route: OpenRouterRoute) => route.id === OPENROUTER_MODEL ? PRICE_KEY : `${PRICE_KEY}.${encodeURIComponent(route.id)}`;
 const BILLING_KEY = "model.openrouter.billing";
 const LOCK = "budget:openrouter";
 const METADATA_TIMEOUT_MS = 5_000;
+let dispatchTail: Promise<unknown> | undefined;
+
+export function isOpenRouterMinuteBudget(error: unknown, includeAccount = false): error is BudgetExceededError {
+  return error instanceof BudgetExceededError && (error.message === budgetMessage("openrouter", "shared minute soft quota")
+    || error.message === budgetMessage("openrouter", "shared minute hard quota")
+    || includeAccount && error.message === budgetMessage("openrouter", "account minute quota"));
+}
+
+/** Let parallel steps in one worker share the slot. Postgres still guards the account across workers. */
+export async function inOpenRouterDispatchOrder<T>(send: () => Promise<T>): Promise<T> {
+  const previous = dispatchTail ?? Promise.resolve();
+  let expired: BudgetExceededError | undefined;
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      expired = new BudgetExceededError("openrouter", "waiting for request cost audit", 15);
+      reject(expired);
+    }, 25_000);
+  });
+  const queued = previous.then(async () => {
+    clearTimeout(timer);
+    if (expired) throw expired;
+    shutdownSignal.signal.throwIfAborted();
+    try { return await send(); }
+    catch (error) {
+      // A saturated local minute can clear before the next content sweep. The first admission
+      // failed before a receipt or an HTTP request, so wait briefly and check the same cap again.
+      if (!isOpenRouterMinuteBudget(error) || error.retryAfterSeconds > 8) throw error;
+      await sleep(error.retryAfterSeconds * 1000, undefined, { signal: shutdownSignal.signal });
+      return send();
+    }
+  });
+  const tail = queued.then(() => {}, () => {});
+  dispatchTail = tail;
+  void tail.then(() => { if (dispatchTail === tail) dispatchTail = undefined; });
+  return await Promise.race([queued, deadline]);
+}
+
 type Price = NonNullable<ReturnType<typeof openRouterPrice>> & { verifiedAt: number };
 type AuditState = "pending" | "free" | "rejected" | "charged" | "unverified" | "violation";
 type Audit = {

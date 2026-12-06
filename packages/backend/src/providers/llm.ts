@@ -17,7 +17,7 @@ import { aiInt, MANAGED_MODELS, managedCredentials, managedFallback, managedFree
 import { estimateModelInput, ModelCapacityError, reserveModelQuota } from "./model-quota.ts";
 import { ManagedHttpError, managedRejection, managedUsage } from "./managed-transport.ts";
 import { isOpenRouterUrl, openRouterKey, openRouterRoute, openRouterWire, parseOpenRouterJson, record, requireOpenRouter } from "./openrouter-policy.ts";
-import { admitOpenRouter, auditOpenRouter, checkOpenRouterDispatch, claimOpenRouter, recordOpenRouterTransportLoss } from "./openrouter.ts";
+import { admitOpenRouter, auditOpenRouter, checkOpenRouterDispatch, claimOpenRouter, inOpenRouterDispatchOrder, recordOpenRouterTransportLoss } from "./openrouter.ts";
 import { OpenRouterRouteLimitError } from "./openrouter-throttle.ts";
 
 export interface ModelSpec extends ModelPreset {
@@ -527,9 +527,9 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
 
   let receipt: ReceiptResult;
   try {
-    receipt = groq && !managed
-      ? await groqCall(spec, Math.ceil((Buffer.byteLength(opts.system) + Buffer.byteLength(userText)) / 3.5) + 640, send)
-      : await send();
+    receipt = openRouter ? await inOpenRouterDispatchOrder(send)
+      : groq && !managed ? await groqCall(spec, Math.ceil((Buffer.byteLength(opts.system) + Buffer.byteLength(userText)) / 3.5) + 640, send)
+        : await send();
   } catch (error) {
     if (openRouterCooldown && error instanceof ManagedHttpError) throw openRouterCooldown;
     if (managed && error instanceof ManagedHttpError) throw await managedRejection(managed, error);

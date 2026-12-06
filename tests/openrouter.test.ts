@@ -3,19 +3,22 @@ import { execFile } from "node:child_process";
 import { after, test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { upsertMaterial } from "@aihot/backend/content/materials";
 import { closeDb, sql } from "@aihot/backend/db";
 import { modelRoute } from "@aihot/backend/editorial/models";
+import { processArticle } from "@aihot/backend/jobs/content";
+import { stopBoss } from "@aihot/backend/jobs/queue";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 import { chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
-import { openRouterStatus, recoverOpenRouterAvailability, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
+import { admitOpenRouter, openRouterStatus, recoverOpenRouterAvailability, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
 import {
   isZero, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, OPENROUTER_ROUTES, openRouterPrice, openRouterWire,
 } from "@aihot/backend/providers/openrouter-policy";
 import { openRouterRateLimit } from "@aihot/backend/providers/openrouter-throttle";
 import { BudgetExceededError, ModelUnavailableError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 
-after(closeDb);
+after(async () => { await stopBoss(); await closeDb(); });
 
 const zeroPrices = { prompt: "0", completion: "0.000", request: "0e-1000" };
 const [, nemotron, gemma] = OPENROUTER_ROUTES;
@@ -213,20 +216,25 @@ test("expired or unavailable price metadata never falls back to stale pricing", 
   assert.equal(hits.posts.length, 2);
 });
 
-test("no subsequent request is dispatched while another worker is awaiting a billing audit", async t => {
+test("locally queued requests wait, and another worker cannot claim a pending billing slot", async t => {
   configure(t, { AI_FALLBACK_ENABLED: "false" });
   const { mock, hits } = transport(t);
   const entered = Promise.withResolvers<void>();
   const response = Promise.withResolvers<Response>();
-  mock.complete = () => { entered.resolve(); return response.promise; };
+  mock.complete = payload => {
+    if (hits.posts.length > 1) return Response.json(result("next", 0, String(payload.model)));
+    entered.resolve();
+    return response.promise;
+  };
   const first = chatJson(opts("held"));
   await entered.promise;
+  const second = chatJson(opts("queued"));
   try {
-    await Promise.all(Array.from({ length: 8 }, (_, index) =>
-      assert.rejects(chatJson(opts(`parallel-${index}`)), /waiting for request cost audit/)));
+    await assert.rejects(sql.begin(tx => admitOpenRouter(tx, OPENROUTER_ROUTES[0], 10, 10)), /waiting for request cost audit/);
     assert.equal(hits.model, 1);
     assert.equal(hits.posts.length, 1);
   } finally { response.resolve(Response.json(result("ernie"))); await first; }
+  assert.equal((await second).data.value, "next");
 });
 
 test("RPD/RPM count across roles and attempts, with UTC midnight and soft headroom", async t => {
@@ -246,6 +254,37 @@ test("RPD/RPM count across roles and attempts, with UTC midnight and soft headro
   assert.equal(overview?.shared.used.dayReset?.toISOString().slice(11), "00:00:00.000Z");
   await sql`UPDATE receipt_attempts SET started_at = date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second' WHERE receipt_id = ${one.receiptId}`;
   assert.equal((await modelQuotaOverview()).find(row => row.provider === "openrouter")?.shared.used.rpd, 2);
+});
+
+test("a local minute quota about to expire waits without creating an extra HTTP attempt", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false", OPENROUTER_LIMITS: '{"rpm":2,"softRpm":1}' });
+  const { hits } = transport(t);
+  const first = await chatJson(opts("before-minute-reset"));
+  await sql`UPDATE receipt_attempts SET started_at = clock_timestamp() - interval '59 seconds' WHERE receipt_id = ${first.receiptId}`;
+  const second = await chatJson(opts("after-minute-reset"));
+  const [attempts] = await sql`SELECT count(*)::int AS n FROM receipt_attempts WHERE receipt_id = ${second.receiptId}`;
+  assert.equal(attempts?.n, 1);
+  assert.equal(hits.posts.length, 2);
+});
+
+test("a fresh article deferred by the minute quota stays queued for its actual reset", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false", OPENROUTER_LIMITS: '{"rpm":2,"softRpm":1}', PREFILTER_MODEL: OPENROUTER_ROLE });
+  const { hits } = transport(t);
+  await chatJson(opts("full-minute"));
+  const source = "openrouter-minute-retry";
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode) VALUES (${source},'News','rss','T1','editorial')`;
+  const { articleId } = await upsertMaterial({ sourceId: source, url: "https://example.org/minute-retry", via: "fetch", title: "AI model launch",
+    bodyText: "Researchers released this model with new evaluations and detailed benchmark results. ".repeat(10),
+    bodyStatus: "ok", publishedAt: new Date(Date.now() - 180_000) });
+  const result = await processArticle(articleId);
+  assert.equal(result.state, "waiting");
+  assert.equal(hits.posts.length, 1);
+  const [delayed] = await sql`SELECT j.start_after, j.state, a.processing_retry_at, a.processing_attempts
+    FROM pgboss.job j JOIN articles a ON a.id = j.data->>'articleId' WHERE a.id = ${articleId} AND j.name = 'content.analyze'`;
+  assert.equal(delayed?.state, "created");
+  assert.equal(delayed?.processing_attempts, 0);
+  assert.equal(delayed?.start_after.getTime(), delayed?.processing_retry_at.getTime());
+  assert.ok(delayed?.start_after.getTime() > Date.now());
 });
 
 test("default account windows reserve routine headroom at 800 and hold at 990, 1000 and 20", async t => {
@@ -336,12 +375,14 @@ test("three upstream 429s isolate ERNIE, gate one recovery probe and extend back
   };
   const probe = chatJson(opts("single-probe"));
   await ready;
+  const concurrent = [chatJson(opts("parallel-one")), chatJson(opts("parallel-two"))];
   try {
-    const replies = await Promise.allSettled([chatJson(opts("parallel-one")), chatJson(opts("parallel-two"))]);
-    assert.ok(replies.every(x => x.status === "rejected" && /waiting for request cost audit/.test(String(x.reason))));
+    await assert.rejects(sql.begin(tx => admitOpenRouter(tx, OPENROUTER_ROUTES[0], 10, 10)), /waiting for request cost audit/);
     assert.equal(hits.posts.filter(payload => payload.model === OPENROUTER_MODEL).length, 4);
   } finally { release(); }
   assert.equal((await probe).model, nemotron.role);
+  assert.ok((await Promise.all(concurrent)).every(x => x.model === nemotron.role));
+  assert.equal(hits.posts.filter(payload => payload.model === OPENROUTER_MODEL).length, 4);
   assert.ok((await openRouterStatus()).cooldowns.every(row => row.value.until - Date.now() >= 29 * 60_000));
   await expire();
   mock.complete = payload => Response.json(result("recovered", 0, String(payload.model)));
