@@ -41,6 +41,398 @@
       "kind": "x_search",
       "tier": "T1",
       "config": { "query": "from:GitHub -filter:replies", "publisherRole": "organization", "twitter": { "priority": 3, "intervalMinutes": 240, "includeTerms": ["copilot", "agents", "agent", "model", "models", "AI", "inference"] } }
+    },
+    {
+      "id": "x-googledeepmind",
+      "name": "Google DeepMind",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:GoogleDeepMind -filter:replies", "publisherRole": "organization", "twitter": {"priority": 1, "intervalMinutes": 120}}
+    },
+    {
+      "id": "x-googleai",
+      "name": "Google AI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:GoogleAI -filter:replies", "publisherRole": "organization", "twitter": {"priority": 1, "intervalMinutes": 120}}
+    },
+    {
+      "id": "x-xai",
+      "name": "xAI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:xai -filter:replies", "publisherRole": "organization", "twitter": {"priority": 1, "intervalMinutes": 120}}
+    },
+    {
+      "id": "x-deepseek-ai",
+      "name": "DeepSeek",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:DeepSeek_AI -filter:replies", "publisherRole": "organization", "twitter": {"priority": 1, "intervalMinutes": 120}}
+    },
+    {
+      "id": "x-mistralai",
+      "name": "Mistral AI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:MistralAI -filter:replies", "publisherRole": "organization", "twitter": {"priority": 1, "intervalMinutes": 120}}
+    },
+    {
+      "id": "x-metaai",
+      "name": "Meta AI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:MetaAI -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-aiatmeta",
+      "name": "AI at Meta",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:AIatMeta -filter:replies", "publisherRole": "organization", "twitter": {"priority": 1, "intervalMinutes": 120}}
+    },
+    {
+      "id": "x-nvidiaai",
+      "name": "NVIDIA AI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:NVIDIAAI -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-microsoftai",
+      "name": "Microsoft AI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:MicrosoftAI -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-perplexity-ai",
+      "name": "Perplexity",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:perplexity_ai -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-cohere",
+      "name": "Cohere",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:cohere -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-geminiapp",
+      "name": "Google Gemini",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:GeminiApp -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-ibmresearch",
+      "name": "IBM Research",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:ibmresearch -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-databricks",
+      "name": "Databricks",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:databricks -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-stabilityai",
+      "name": "Stability AI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:stabilityai -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-runwayml",
+      "name": "Runway",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:runwayml -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-elevenlabs",
+      "name": "ElevenLabs",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:ElevenLabs -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-allen-ai",
+      "name": "Ai2",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:allen_ai -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-llama-index",
+      "name": "LlamaIndex",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:llama_index -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-replit",
+      "name": "Replit",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:Replit -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-pytorch",
+      "name": "PyTorch",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:pytorch -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-tensorflow",
+      "name": "TensorFlow",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:TensorFlow -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-modal-labs",
+      "name": "Modal",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:modal_labs -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-replicate",
+      "name": "Replicate",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:replicate -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-weights-biases",
+      "name": "Weights & Biases",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:weights_biases -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-lightningai",
+      "name": "Lightning AI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:LightningAI -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-mlcommons",
+      "name": "MLCommons",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:MLCommons -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-techcrunch",
+      "name": "TechCrunch",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:TechCrunch -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-verge",
+      "name": "The Verge",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:verge -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-wired",
+      "name": "WIRED",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:WIRED -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-thedecoderen",
+      "name": "The Decoder",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:TheDecoderEN -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-arstechnica",
+      "name": "Ars Technica",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:arstechnica -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-venturebeat",
+      "name": "VentureBeat",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:VentureBeat -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-ieeespectrum",
+      "name": "IEEE Spectrum",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:IEEESpectrum -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-theregister",
+      "name": "The Register",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:TheRegister -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-techmeme",
+      "name": "Techmeme",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:Techmeme -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
+    },
+    {
+      "id": "x-arxiv",
+      "name": "arXiv",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:arxiv -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-karpathy",
+      "name": "Andrej Karpathy",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:karpathy -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-ylecun",
+      "name": "Yann LeCun",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:ylecun -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-andrewyng",
+      "name": "Andrew Ng",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:AndrewYNg -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-sama",
+      "name": "Sam Altman",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:sama -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-demishassabis",
+      "name": "Demis Hassabis",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:demishassabis -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-drfeifei",
+      "name": "Fei-Fei Li",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:drfeifei -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-fchollet",
+      "name": "François Chollet",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:fchollet -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-jeremyphoward",
+      "name": "Jeremy Howard",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:jeremyphoward -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-simonw",
+      "name": "Simon Willison",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:simonw -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-rasbt",
+      "name": "Sebastian Raschka",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:rasbt -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-natolambert",
+      "name": "Nathan Lambert",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:natolambert -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-emollick",
+      "name": "Ethan Mollick",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:emollick -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-stanfordhai",
+      "name": "Stanford HAI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:StanfordHAI -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-berkeley-ai",
+      "name": "Berkeley AI Research",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:berkeley_ai -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-epochairesearch",
+      "name": "Epoch AI",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:EpochAIResearch -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-hardmaru",
+      "name": "David Ha",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:hardmaru -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-lilianweng",
+      "name": "Lilian Weng",
+      "kind": "x_search",
+      "tier": "T1_5",
+      "config": {"query": "from:lilianweng -filter:replies", "publisherRole": "person", "twitter": {"priority": 3, "intervalMinutes": 720}}
+    },
+    {
+      "id": "x-langchain",
+      "name": "LangChain",
+      "kind": "x_search",
+      "tier": "T1",
+      "config": {"query": "from:LangChain -filter:replies", "publisherRole": "organization", "twitter": {"priority": 2, "intervalMinutes": 360}}
+    },
+    {
+      "id": "x-techreview",
+      "name": "MIT Technology Review",
+      "kind": "x_search",
+      "tier": "T2",
+      "config": {"query": "from:techreview -filter:replies", "publisherRole": "organization", "twitter": {"priority": 3, "intervalMinutes": 720, "includeTerms": ["AI", "LLM", "agent", "agents", "ChatGPT", "Claude", "Gemini", "Copilot", "AI model", "AI models", "machine learning", "generative AI", "inference"]}}
     }
   ]
 }

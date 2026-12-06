@@ -7,6 +7,7 @@ const twitterSourceSchema = z.object({
   priority: z.number().int().min(1).max(3).default(2),
   language: z.string().regex(/^[a-z]{2,8}(-[a-z0-9]{1,8})?$/i).optional(),
   intervalMinutes: z.number().int().min(15).max(1440).optional(),
+  startAfter: z.iso.datetime().optional(),
   includeTerms: z.array(z.string().trim().min(2).max(80)).max(30).optional(),
   keywords: z.string().trim().min(1).max(200).optional(),
 }).strict();

@@ -18,7 +18,7 @@ import { fetchRss } from "../sources/rss.ts";
 import { assertSupportedConfig, UnsupportedConfig } from "../sources/config-keys.ts";
 import { HACKER_NEWS_ADAPTER } from "../sources/hacker-news.ts";
 import { matchHackerNews } from "../events/hacker-news.ts";
-import { applyUsePace, enrichDetails, listingEntries, PAID_LISTING_FLOOR, storedDetails } from "../sources/collect.ts";
+import { applyUsePace, enrichDetails, listingEntries, listingIntervalFloor, PAID_LISTING_FLOOR, storedDetails } from "../sources/collect.ts";
 import { filterPublicationWindow } from "../sources/filters.ts";
 import { FetchError, type Candidate, type SourceRow } from "../sources/types.ts";
 import { fetchWebList } from "../sources/web-list.ts";
@@ -196,10 +196,8 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
     }
     const nextConfig = (patch.config ?? before.config) as Record<string, unknown>;
     assertSourceParticipation(patch.kind ?? String(before.kind), nextConfig, patch.participation_mode ?? String(before.participation_mode));
-    if (String(nextConfig?.url ?? "").startsWith(JINA_PREFIX)) {
-      const currentFloor = patch.interval_minutes ?? Number(before.interval_minutes);
-      if (currentFloor < PAID_LISTING_FLOOR) patch.interval_minutes = PAID_LISTING_FLOOR;
-    }
+    const floor = listingIntervalFloor(nextConfig, String(nextConfig.url ?? "").startsWith(JINA_PREFIX));
+    if ((patch.interval_minutes ?? Number(before.interval_minutes)) < floor) patch.interval_minutes = floor;
     const keys = Object.keys(patch) as Array<keyof typeof patch>;
     if (!keys.length) return before;
     const values = Object.fromEntries(keys.map((k) => [k, k === "config" ? tx.json(patch.config as never) : patch[k]]));
@@ -260,6 +258,8 @@ const CreateSchema = z
     tier: z.enum(["T1", "T1_5", "T2", "EXCLUDE_MP"]).default("T2"),
     selection_class: SelectionClass.default(null),
     participation_mode: z.enum(["editorial", "hot_signal", "isolated"]).default("editorial"),
+    owner_entity_id: z.string().max(120).nullable().default(null),
+    signal_group_id: z.string().max(120).nullable().default(null),
     interval_minutes: z.number().int().min(1).max(1440).optional(),
     tags: z.array(z.string()).default([]),
     uses: SourceUses.default([]),
@@ -294,14 +294,14 @@ export async function findDuplicateSource(kind: string, config: Record<string, u
   return rows.find((r) => r.id !== exceptId && sourceIdentity(r.kind, r.config) === identity) ?? null;
 }
 
-export async function createSource(input: unknown, actor: string): Promise<BeforeJson<AdminSourceCreated>> {
+export async function createSource(input: unknown, actor: string, nextFetchAt = new Date()): Promise<BeforeJson<AdminSourceCreated>> {
   const parsed = CreateSchema.parse(input);
   const paidListing = String(parsed.config.url ?? "").startsWith(JINA_PREFIX);
   const firstPartyFast = parsed.tier === "T1" && parsed.participation_mode === "editorial"
     && parsed.kind !== "x_search" && parsed.kind !== "mp_account" && parsed.kind !== "external"
     && !paidListing;
   const rawInterval = parsed.interval_minutes ?? (paidListing ? PAID_LISTING_FLOOR : firstPartyFast ? 10 : 30);
-  const s = { ...parsed, interval_minutes: paidListing ? Math.max(PAID_LISTING_FLOOR, rawInterval) : rawInterval };
+  const s = { ...parsed, interval_minutes: Math.max(listingIntervalFloor(parsed.config, paidListing), rawInterval) };
   assertSupportedConfig(s.kind, s.config);
   assertSourceParticipation(s.kind, s.config, s.participation_mode);
   const result = await sql.begin(async (tx) => {
@@ -309,9 +309,11 @@ export async function createSource(input: unknown, actor: string): Promise<Befor
     const dup = await findDuplicateSource(s.kind, s.config, undefined, tx);
     if (dup) return { created: false as const, duplicate: dup };
     const [row] = await tx<BeforeJson<AdminSource>[]>`
-    INSERT INTO sources (id, name, kind, config, tier, selection_class, participation_mode, uses, interval_minutes, tags, site_fulltext, syndicate_fulltext, next_fetch_at)
-    VALUES (${s.id}, ${s.name}, ${s.kind}, ${tx.json(s.config as never)}, ${s.tier}, ${s.selection_class}, ${s.participation_mode}, ${s.uses}, ${s.interval_minutes}, ${s.tags},
-            ${s.site_fulltext}, ${s.syndicate_fulltext}, now())
+      INSERT INTO sources (id, name, kind, config, tier, selection_class, participation_mode, owner_entity_id, signal_group_id,
+                           uses, interval_minutes, tags, site_fulltext, syndicate_fulltext, next_fetch_at)
+      VALUES (${s.id}, ${s.name}, ${s.kind}, ${tx.json(s.config as never)}, ${s.tier}, ${s.selection_class}, ${s.participation_mode},
+              ${s.owner_entity_id}, ${s.signal_group_id}, ${s.uses}, ${s.interval_minutes}, ${s.tags},
+              ${s.site_fulltext}, ${s.syndicate_fulltext}, ${nextFetchAt})
     ON CONFLICT (id) DO NOTHING RETURNING *`;
     if (!row) throw new Conflict(`信源 ID ${s.id} 已存在`);
     await audit(actor, "source.create", `source:${s.id}`, null, null, s, { db: tx });

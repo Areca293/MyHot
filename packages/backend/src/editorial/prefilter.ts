@@ -145,7 +145,7 @@ export async function prefilterArticle(article: AnalyzeInputArticle, attemptTag?
   }
   const res = await chatJson({
     model, purpose: "prefilter_article", subject: `article:${article.id}@${article.revision}`, promptVersion: PREFILTER_VERSION,
-    system: PREFILTER_SYSTEM, user: material, schema: Single, wireSchema: SingleWire,
+    system: PREFILTER_SYSTEM, user: material, schema: Single, wireSchema: SingleWire, groqPromptJson: true,
     temperature: 0, maxTokens: 512, attemptTag, priority: !!attemptTag,
   });
   // An original post that only has media or a link cannot be dismissed for lacking text.

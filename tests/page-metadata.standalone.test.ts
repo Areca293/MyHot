@@ -23,7 +23,6 @@ import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
 import { reportDateLabel, type ReportCitation, type ReportDetail, type ReportKind } from "@aihot/contracts/reports";
 import type { FeedItemSummary, SiteItemDetail, StoryDetail, TopicPage } from "@aihot/contracts/site";
-import { CHINESE_HOME } from "@aihot/contracts/reader-pages";
 import { ENGLISH } from "@aihot/contracts/english";
 import { SEO_TITLES, SITE, withSubject } from "@aihot/site";
 import { articleLd, readFilters, reportLd } from "../apps/web/app/lib/seo.ts";
@@ -32,7 +31,7 @@ import { startWebServer, type WebServer } from "../apps/web/tests/web-server.ts"
 
 const at = "2026-10-04T08:00:00.000Z";
 const item: FeedItemSummary = { id: "metadata-fixture", title: "可核实的测试报道", summary: "报道摘要", reason: null, source: { name: "Fixture" }, publishedAt: at, timelineAt: at, category: "ai-models", tags: [], score: 80, selected: true, channel: "news", x: null };
-const detail: SiteItemDetail = { ...item, x: null, originalTitle: null, links: { original: "https://example.org/report" }, discoveredAt: at, story: null, readingMode: "full", author: null, body: { zh: "<p>可核实的测试正文。</p>", original: null, zhKind: "original", complete: true }, outline: [], relatedStories: [], topics: [], tagTopics: {}, daily: null, indexable: true, googleNoindex: false, markdownAvailable: true, group: null, hasTranslation: false, bodyLanguage: "zh", mentions: [] };
+const detail: SiteItemDetail = { ...item, publishedDay: null, x: null, originalTitle: null, links: { original: "https://example.org/report" }, discoveredAt: at, story: null, readingMode: "full", author: null, body: { zh: "<p>可核实的测试正文。</p>", original: null, zhKind: "original", complete: true }, outline: [], relatedStories: [], topics: [], tagTopics: {}, daily: null, indexable: true, googleNoindex: false, markdownAvailable: true, group: null, hasTranslation: false, bodyLanguage: "zh", mentions: [] };
 /** Article pages by id: the fixture, one kept from Google only, one kept from every engine. */
 const details: Record<string, SiteItemDetail> = {
   [item.id]: detail,
@@ -40,6 +39,7 @@ const details: Record<string, SiteItemDetail> = {
   "metadata-short": { ...detail, id: "metadata-short", googleNoindex: true },
   "metadata-hidden": { ...detail, id: "metadata-hidden", selected: false, indexable: false },
   "metadata-undated": { ...detail, id: "metadata-undated", publishedAt: null, discoveredAt: "2026-10-04T07:30:00.000Z" },
+  "metadata-date-only": { ...detail, id: "metadata-date-only", publishedDay: "2026-10-04", publishedAt: "2026-10-03T23:00:00.000Z" },
   "metadata-xpost": {
     ...detail,
     id: "metadata-xpost",
@@ -112,7 +112,7 @@ function structured($: cheerio.CheerioAPI): Array<Record<string, unknown>> {
 test("feed navigation in both languages shares the same functional links across referral addresses", async () => {
   for (const locale of ENGLISH ? ["", "/en"] : [""]) {
     for (const [route, query] of [["/", "tag=Agent"], ["/all", "q=model&tab=relevance&tag=Agent&page=2"]] as const) {
-      const path = (route === "/" ? locale || CHINESE_HOME : locale + route) + "?" + query;
+      const path = (route === "/" ? locale || "/" : locale + route) + "?" + query;
       const links = async (address: string) => {
         const $ = await page(address);
         return $("main a[href]").toArray().map(el => $(el).attr("href"));
@@ -126,7 +126,7 @@ test("feed navigation in both languages shares the same functional links across 
 });
 
 test("filtered feeds keep their exact content address but leave indexing to the public landing pages", async () => {
-  for (const base of [CHINESE_HOME, "/all"]) for (const query of ["channel=news", "category=ai-models", "tag=Agent", "channel=x&category=paper&tag=Agent"]) {
+  for (const base of ["/", "/all"]) for (const query of ["channel=news", "category=ai-models", "tag=Agent", "channel=x&category=paper&tag=Agent"]) {
     const $ = await page(`${base}?${query}&utm_source=fixture&anchorAt=old&deep=1`);
     assert.equal($("meta[name=robots]").attr("content"), "noindex, follow", `${base}?${query}`);
     assert.equal($("link[rel=canonical]").attr("href"), `${web.origin}${base}?${query}`);
@@ -138,7 +138,7 @@ test("filtered feeds keep their exact content address but leave indexing to the 
 });
 
 test("ordinary feed pages remain indexable and normalize ignored parameters", async () => {
-  for (const [requested, canonical] of [[`${CHINESE_HOME}?channel=invalid&category=invalid&tag=%20&utm_source=fixture`, CHINESE_HOME], ["/all?channel=all&tab=relevance&anchorAt=old&utm_source=fixture", "/all"]]) {
+  for (const [requested, canonical] of [[`/?channel=invalid&category=invalid&tag=%20&utm_source=fixture`, "/"], ["/all?channel=all&tab=relevance&anchorAt=old&utm_source=fixture", "/all"]]) {
     const $ = await page(requested!);
     assert.equal($("meta[name=robots]").attr("content"), "max-image-preview:large");
     assert.equal($("link[rel=canonical]").attr("href"), `${web.origin}${canonical}`);
@@ -249,6 +249,19 @@ test("article metadata names its publisher, has a representative image and a dat
   assert.equal(articleLd({ locale: "zh", path: "/items/test", headline: "更正", modifiedAt: modified }).dateModified, modified);
 });
 
+test("an article uses the original calendar date in the byline, sidebar and structured metadata", async () => {
+  const path = "/items/metadata-date-only";
+  for (const prefix of ENGLISH ? ["", "/en"] : [""]) {
+    for (const suffix of ["", "/original"]) {
+      const $ = await page(prefix + path + suffix);
+      const dates = $("time").toArray().map((element) => [$(element).attr("datetime"), $(element).text().trim()]);
+      assert.deepEqual(dates, [["2026-10-04", "2026-10-04"], ["2026-10-04", "2026-10-04"]]);
+      const article = structured($).find((entry) => entry["@type"] === "NewsArticle")!;
+      assert.equal(article.datePublished, "2026-10-04");
+    }
+  }
+});
+
 test("an article whose own text is a summary's worth asks only Google not to index it", async () => {
   for (const path of ["/items/metadata-short", "/items/metadata-short/original"]) {
     const $ = await page(path);
@@ -343,14 +356,11 @@ test("entry pages keep one accessible heading each and distinct metadata across 
 });
 
 
-test("the root forwards filters to English while the explicit Chinese address stays Chinese", async () => {
-  const root = await fetch(web.origin + "/?tag=Agent", { redirect: "manual" });
-  assert.equal(root.status, 302);
-  assert.equal(root.headers.get("location"), "/en?tag=Agent");
-  for (const [path, lang] of [["/en", "en"], [CHINESE_HOME, SITE.locale]]) {
+test("the upstream edition addresses have their own canonical and use Chinese as the default", async () => {
+  for (const [path, lang] of [["/en", "en"], ["/", SITE.locale]]) {
     const $ = await page(path!);
     assert.equal($("html").attr("lang"), lang);
     assert.equal($("link[rel=canonical]").attr("href"), web.origin + path);
-    assert.equal($('link[hreflang="x-default"]').attr("href"), web.origin + "/en");
+    assert.equal($('link[hreflang="x-default"]').attr("href"), web.origin + "/");
   }
 });

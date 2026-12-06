@@ -14,6 +14,7 @@ import { collectFindings } from "@aihot/backend/operations/alerts";
 import { navCounts } from "@aihot/backend/admin/navigation";
 import { runsOverview } from "@aihot/backend/admin/runs";
 import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
+import { prefilterArticle } from "@aihot/backend/editorial/prefilter";
 
 const answer = (value: string) => ({ choices: [{ message: { content: JSON.stringify({ value }) } }] });
 let primaryAnswer: () => unknown = () => answer("primary");
@@ -45,6 +46,48 @@ test("a 503 uses the backup and a retry reuses its saved answer after the primar
   assert.equal(again.receiptId, first.receiptId);
   assert.equal(again.reused, true);
   assert.deepEqual([primary.hits(), backup.hits()], calls);
+});
+
+test("Groq single-article prefilter sends a JSON prompt and enforces the original wire schema locally", async t => {
+  const requests: Array<{ response_format?: { type: string }; messages: Array<{ role: string; content: string }> }> = [];
+  const groq = await stub((hit, req) => {
+    requests.push(JSON.parse(req.body));
+    if (hit === 1) return { choices: [{ message: { content: '{"label":"PASS","reason":42}' } }] };
+    if (hit === 2) return { choices: [{ message: { content: '{"label":"PASS","reason":"明确的模型发布"}' } }] };
+    return new Reply(400, { request_id: "req_fixture123", error: { code: "json_validate_failed", failed_generation: "untrusted-output" } });
+  });
+  t.after(groq.close);
+  const env = {
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false", AI_FALLBACK_ENABLED: "false", PREFILTER_MODEL: "groq-routine",
+    GROQ_BASE_URL: groq.url, GROQ_API_KEY: "local-test-key",
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const before = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+  }
+  const { invalidateModelCache } = await import("@aihot/backend/editorial/models");
+  invalidateModelCache();
+  t.after(invalidateModelCache);
+  const input = {
+    id: `filter-${T}`, revision: 1, title: "A model release", url: "https://example.test/model-release",
+    author: null, publishedAt: null, bodyText: "The developer released a new AI model.", excerpt: null, xPost: null, media: [],
+    source: { name: "Fixture", kind: "rss", tier: "official", firstParty: true },
+  };
+  await assert.rejects(prefilterArticle(input), ModelOutputError);
+  const result = await prefilterArticle(input);
+  assert.equal(result.label, "PASS");
+  assert.equal(result.reason, "明确的模型发布");
+  assert.equal(result.model, "groq-routine");
+  assert.ok(requests.slice(0, 2).every(call => !call.response_format && call.messages[0]?.content.includes("matching this JSON Schema")));
+
+  await assert.rejects(chatJson({ ...request("other-groq-step"), model: "groq-routine", fallbackModel: undefined,
+    wireSchema: z.strictObject({ value: z.string() }) }), /json_validate_failed/);
+  assert.equal(requests[2]?.response_format?.type, "json_schema");
+  const [failed] = await sql`SELECT error, response FROM receipts WHERE request_id = 'req_fixture123'`;
+  assert.match(failed?.error, /json_validate_failed/);
+  assert.doesNotMatch(JSON.stringify(failed?.response), /untrusted-output/);
+  await sql`DELETE FROM receipts WHERE service = 'groq' AND subject IN (${`article:${input.id}@1`}, ${request("other-groq-step").subject})`;
 });
 
 test("ten consecutive failures within five minutes stop primary calls across steps and a fresh process, then one probe restores it", async () => {
@@ -195,6 +238,48 @@ test("managed routes reserve attempts, validate schema, use the configured backu
     for (const key of Object.keys(env)) delete process.env[key];
     await sql`DELETE FROM receipt_attempts WHERE service IN ('gemini', 'groq')`;
   }
+});
+
+test("routine work uses the small Gemini quota when the main model and eligible Groq route are stopped", async t => {
+  const env = {
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false", AI_MAX_RETRIES: "0",
+    GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key",
+    GROQ_BASE_URL: backup.url, GROQ_API_KEY: "local-test-key",
+    GROQ_ROUTINE_LIMITS: JSON.stringify({ rpd: 1 }),
+  };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(async () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await sql`DELETE FROM settings WHERE key LIKE 'model.quota.%'`;
+    await sql`DELETE FROM receipt_attempts WHERE service IN ('gemini', 'groq')`;
+  });
+  await chatJson({ ...request("recovery-fill-groq"), model: "groq-routine", fallbackModel: undefined });
+  const { modelCooldown } = await import("@aihot/backend/providers/model-quota");
+  const { MANAGED_MODELS } = await import("@aihot/backend/providers/model-config");
+  await modelCooldown(MANAGED_MODELS["gemini-flash-lite"]!, "provider daily quota", 120_000);
+
+  const opts = { ...request("recovery-text"), model: "gemini-flash-lite", fallbackModel: undefined };
+  const before = [primary.hits(), backup.hits()];
+  const result = await chatJson(opts);
+  assert.equal(result.model, "gemini-flash-lite-small");
+  assert.equal((await chatJson(opts)).receiptId, result.receiptId);
+  const image = await chatJson({ ...opts, subject: `${opts.subject}:image`, user: [
+    { type: "text", text: "Analyze the attached image." },
+    { type: "image_url", image_url: { url: "data:image/png;base64,eA==" } },
+  ] });
+  assert.equal(image.model, "gemini-flash-lite-small");
+  assert.deepEqual([primary.hits(), backup.hits()], [before[0]! + 2, before[1]]);
+
+  await sql`DELETE FROM settings WHERE key LIKE 'model.quota.gemini:%'`;
+  await modelCooldown(MANAGED_MODELS["gemini-flash-lite-small"]!, "provider daily quota", 120_000);
+  const copy = await chatJson({ ...request("recovery-copy"), model: "gemini-flash-lite-small",
+    purpose: "translate_copy_en", fallbackModel: undefined });
+  assert.equal(copy.model, "gemini-flash-lite", "short copy leaves the depleted light and Groq routes");
+  assert.deepEqual([primary.hits(), backup.hits()], [before[0]! + 3, before[1]]);
 });
 
 test("three Gemini tiers route their own capabilities and never promote routine work to advanced", async (t) => {

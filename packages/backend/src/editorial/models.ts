@@ -7,7 +7,7 @@ import { DEFAULTS } from "@aihot/site/models";
 import { sql } from "../db.ts";
 import { serverModules } from "../modules.ts";
 import { MODELS, type ModelSpec } from "../providers/llm.ts";
-import { MANAGED_MODELS, managedDefault, managedFallback, managedPurposeAllowed, managedRouting } from "../providers/model-config.ts";
+import { MANAGED_MODELS, managedDefault, managedFallback, managedFallbacks, managedFreeOnly, managedPurposeAllowed, managedRouting } from "../providers/model-config.ts";
 
 export interface Capability {
   /** The step's name on the admin page, with an explanation in full-width brackets if it needs one; alerts use the name alone. */
@@ -59,9 +59,10 @@ export async function stepsOnService(service: string, models?: ReadonlySet<strin
     .filter(([key, c]) => {
       if (c.idle?.()) return false;
       const primary = current[key]!.model;
-      return [primary, fallbackModelFor(key, primary)].some(key => {
+      const backup = fallbackModelFor(key, primary);
+      return [primary, ...managedFallbacks(primary, backup)].some(key => {
         const model = key && MODELS[key];
-        return model && model.service === service && (!models || models.has(model.model));
+        return model && capabilityAcceptsModel(c, model) && model.service === service && (!models || models.has(model.model));
       });
     })
     .map(([, c]) => c.label.split("（")[0]!);
@@ -110,7 +111,8 @@ export function capabilityAcceptsModel(capability: Capability, model: ModelSpec)
 }
 
 function activeModel(role: string, capability: Capability): boolean {
-  return Object.hasOwn(MODELS, role) && (managedRouting() || !Object.hasOwn(MANAGED_MODELS, role))
+  const managed = Object.hasOwn(MANAGED_MODELS, role);
+  return Object.hasOwn(MODELS, role) && (managed ? managedRouting() : !managedFreeOnly())
     && capabilityAcceptsModel(capability, MODELS[role]!);
 }
 
@@ -146,7 +148,7 @@ export function fallbackModelFor(capability: string, primary: string): string | 
   return managedFallback(primary) ?? Object.values(MODELS).find(model => model.fallbackFor?.[capability] === primary && model.service !== MODELS[primary]!.service)?.key;
 }
 
-/** Preserve an explicit primary choice; only the site's evaluated pair may fail over. */
+/** Preserve an explicit primary choice and expose its first eligible fallback. */
 export async function modelRoute(capability: CapabilityKey | (string & {})): Promise<{ model: string; fallbackModel?: string }> {
   const model = await modelFor(capability);
   return { model, fallbackModel: fallbackModelFor(capability, model) };

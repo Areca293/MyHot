@@ -8,6 +8,8 @@ export interface SourceRef {
   id?: string;
   /** The name readers see (publication/rules.ts publicSourceName), as is every source name here. */
   name: string;
+  iconUrl?: string;
+  iconSrcSet?: string;
 }
 
 export interface MediaView {
@@ -66,6 +68,8 @@ export interface StoryRef {
 /** What every site answer about an article carries; a card and a page each add the X post in their own form. */
 export interface XSourceMeta {
   handle: string;
+  avatarUrl?: string;
+  avatarSrcSet?: string;
   likes?: number;
   reposts?: number;
   replies?: number;
@@ -125,16 +129,16 @@ export interface TimelineCard {
   group: GroupInfo | null;
 }
 
-export interface HotCard {
+export interface HotStripEntry {
   rank: number;
-  story: StoryRef;
+  title: string;
   heat: number;
   trend: "up" | "down" | "flat" | "new" | "unknown";
+  storyPublicId: string | null;
+  itemId: string | null;
   participants: HotParticipant[];
   participantCount: number;
 }
-
-export type HotStripEntry = HotCard;
 
 export interface TimelineFilters {
   channel: ChannelKey;
@@ -175,13 +179,13 @@ export interface OutlineEntry {
  * unless …/original asks for the original. Only the body shown is sent, with its outline.
  */
 export interface SiteItemDetail extends ItemSummary {
+  /** The source supplied a calendar day without a time. */
+  publishedDay: string | null;
   /** The post with all its media; its text is the body, and the post it quotes is set as that body is. */
   x: (Omit<XPostView, "text" | "translation" | "quoted"> & { quoted: QuotedPostView | null }) | null;
   /** Selected, but its fact's seat is held by this report: marked 同事件, without a reason of its own. */
   sameEvent?: { id: string; title: string } | null;
   readingMode: "full" | "summary-only";
-  /** Editorial prose is still waiting for usable English copy. */
-  englishCopyPending?: boolean;
   author: string | null;
   /** Whitelisted HTML of the language shown; the other one is null. */
   body: { zh: string | null; original: string | null; zhKind: "translation" | "original" | null; complete: boolean } | null;
@@ -232,26 +236,29 @@ export interface HotParticipant {
   sourceId?: string;
   name: string;
   kind: "editorial" | "signal";
-  /** Initial from the source's public name, shared across languages if the avatar image is absent. */
-  avatarInitial?: string;
   /** Only visible faces carry images: the source's icon or its latest collected X avatar (proxied). */
   iconUrl?: string | null;
   iconSrcSet?: string;
 }
 
 
-export interface HotEntryView extends HotCard {
+export interface HotEntryView {
+  rank: number;
+  story: StoryRef;
+  heat: number;
+  trend: "up" | "down" | "flat" | "new" | "unknown";
   trendPct: number | null;
   badges: Array<"surge" | "new" | "rising">;
+  participantCount: number;
   sourceCount: number;
   sourceNames: string[];
+  participants: HotParticipant[];
   /** Hourly heat over the 24 hours up to the ranking, oldest first; null where no comparable snapshot exists. */
   spark: Array<number | null>;
   /** A card excerpt of the story's AI digest, else its fact statement; full text is on the event page. */
   summary: string | null;
   /** The latest development, one line. */
   latest: string | null;
-  latestReport: { id: string } | null;
   /** A picture from the story's public reports (the representative first), for the leading cards. */
   cover: { url: string; srcSet?: string; width: number | null; height: number | null } | null;
 }

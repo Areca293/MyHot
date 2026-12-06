@@ -30,7 +30,8 @@ async function server(t: TestContext, queue: Reply[]) {
   t.after(() => new Promise<void>(resolve => { http.close(() => resolve()); http.closeAllConnections(); }));
   return { calls, config: (name: TwitterProviderName, timeout = 1000) => ({
     name, base: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, key: "mock", billingKey: "billing-mock",
-    dataset: "gd_lwxkxvnf1cynvib9co", reason: null, modelAllowed: false, timeout, daily: 140, monthly: 4500,
+    dataset: "gd_lwxkxvnf1cynvib9co", reason: null, issues: [], modelAllowed: false, enabled: true, verifyUnfunded: false,
+    timeout, daily: 140, monthly: 4500,
   }) };
 }
 

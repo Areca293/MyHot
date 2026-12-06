@@ -1,4 +1,3 @@
-import { CHINESE_HOME } from "@aihot/contracts/reader-pages";
 // Failures: an unbroken URL in a report's lead widened the phone layout and pushed the fifth tab off
 // screen; an open "另外 N 家也报道了" took its longest title's width and scrolled a narrow desktop window
 // sideways (2026-10-16). Pages must fit the window at phone, narrow-phone, unfolded-foldable (669 upright,
@@ -86,7 +85,7 @@ const PAGES: Array<{ path: string; ready: (page: Page, width: number) => Promise
     },
   },
   {
-    path: CHINESE_HOME,
+    path: "/",
     ready: async (page: Page, width: number) => {
       // Desktop opens the group in place; phones open it in a sheet.
       if (width < 700) return expect(page.getByRole("link", { name: "代表文章", exact: true })).toBeVisible();

@@ -1,5 +1,4 @@
 import { redirect, useLoaderData } from "react-router";
-import { CHINESE_HOME } from "@aihot/contracts/reader-pages";
 import { SITE } from "@aihot/site";
 import type { Route } from "./+types/home";
 import type { TimelineResponse } from "@aihot/contracts/site";
@@ -20,9 +19,7 @@ export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
-  const path = pagePathname(request);
-  if (CHINESE_HOME !== "/" && /^\/+$/u.test(path)) throw redirect(`/en${url.search}`);
-  const locale = localeOf(path);
+  const locale = localeOf(pagePathname(request));
   const q = url.searchParams.get("q");
   // Search lives on /all; keep the parameters so old links still land on results.
   if (q && q.trim()) throw redirect(localizePath(`/all${url.search}`, locale));

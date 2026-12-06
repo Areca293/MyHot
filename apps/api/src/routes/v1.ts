@@ -40,13 +40,13 @@ export const V1_OPERATIONS = {
   storyByPublicId: op([...LANG], "public, max-age=60, s-maxage=60, must-revalidate"),
   dailies: op(["limit", ...LANG], "public, max-age=60, s-maxage=60, must-revalidate"),
   latestDaily: op([...LANG], "public, max-age=60, s-maxage=60, must-revalidate"),
-  dailyByDate: op([...LANG], "public, max-age=300, s-maxage=300, must-revalidate"),
-  weeklies: op(["limit", ...LANG], "public, max-age=300, s-maxage=300, must-revalidate"),
-  latestWeekly: op([...LANG], "public, max-age=300, s-maxage=300, must-revalidate"),
-  weeklyByWeek: op([...LANG], "public, max-age=300, s-maxage=300, must-revalidate"),
-  monthlies: op(["limit", ...LANG], "public, max-age=300, s-maxage=300, must-revalidate"),
-  latestMonthly: op([...LANG], "public, max-age=300, s-maxage=300, must-revalidate"),
-  monthlyByMonth: op([...LANG], "public, max-age=300, s-maxage=300, must-revalidate"),
+  dailyByDate: op([...LANG], "public, max-age=300, s-maxage=3600, must-revalidate"),
+  weeklies: op(["limit", ...LANG], "public, max-age=300, s-maxage=600, must-revalidate"),
+  latestWeekly: op([...LANG], "public, max-age=300, s-maxage=600, must-revalidate"),
+  weeklyByWeek: op([...LANG], "public, max-age=300, s-maxage=3600, must-revalidate"),
+  monthlies: op(["limit", ...LANG], "public, max-age=300, s-maxage=600, must-revalidate"),
+  latestMonthly: op([...LANG], "public, max-age=300, s-maxage=600, must-revalidate"),
+  monthlyByMonth: op([...LANG], "public, max-age=300, s-maxage=3600, must-revalidate"),
   selectedSnapshot: op(["fields", "limit", "page"], "public, max-age=300, s-maxage=300, must-revalidate"),
   selectedChanges: op(["cursor", "limit"], "public, max-age=60, s-maxage=60, must-revalidate"),
 };
@@ -121,7 +121,7 @@ export function registerV1(app: FastifyInstance) {
     }
     const limit = intParam(q.limit, "limit", 1, 100, 50);
     if (q.cursor !== undefined && q.cursor.length === 0) throw new InvalidCursorError("empty cursor");
-    const body = await v1Items({ mode, window, by, category, q: search, limit, cursor: q.cursor ?? null, englishOnly: lang === "en" });
+    const body = await v1Items({ mode, window, by, category, q: search, limit, cursor: q.cursor ?? null });
     return sendV1(req, reply, await inLanguage(body, english.v1Items("json"), lang), { etagPrefix: "v1-items", cacheControl: V1_OPERATIONS.items.cacheControl });
   }));
 
@@ -141,9 +141,7 @@ export function registerV1(app: FastifyInstance) {
     }
     const body = found.kind === "found" ? await v1Story(found.storyId) : null;
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: `No public story exists for ${publicId}.`, cacheControl: "public, max-age=60" });
-    const rendered = await inLanguage(body, english.v1StoryAnswer("json"), lang);
-    if (!rendered.story.reportCount) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "No English reports are available for this story." });
-    return sendV1(req, reply, rendered, { etagPrefix: "v1-story", cacheControl: V1_OPERATIONS.storyByPublicId.cacheControl });
+    return sendV1(req, reply, await inLanguage(body, english.v1StoryAnswer("json"), lang), { etagPrefix: "v1-story", cacheControl: V1_OPERATIONS.storyByPublicId.cacheControl });
   }));
 
   app.get("/api/v1/dailies", publicHandler(async (req, reply) => {

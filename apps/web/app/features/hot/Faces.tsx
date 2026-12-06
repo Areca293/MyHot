@@ -21,7 +21,7 @@ export function Faces({ participants, total, size = 24, interactive = true }: { 
     <>
       {shown.map((p, i) => (
         <span key={p.sourceId ?? p.name} className={`rounded-full ring-2 ring-surface ${i ? "-ml-1.5" : ""}`}>
-          <SourceAvatar id={p.sourceId} name={p.name} initial={p.avatarInitial} iconUrl={p.iconUrl} iconSrcSet={p.iconSrcSet} size={size} />
+          <SourceAvatar id={p.sourceId} name={p.name} iconUrl={p.iconUrl} iconSrcSet={p.iconSrcSet} size={size} />
         </span>
       ))}
       {rest > 0 && (

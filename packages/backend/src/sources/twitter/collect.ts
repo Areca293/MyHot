@@ -26,6 +26,7 @@ type Position = { scope: string; checkedThrough?: string; lastTweetId?: string }
 type Plan = {
   id: string; members: Member[]; language: string; until: string; limit: number;
   page: number; cursors: string[]; newest: Record<string, string>; found: number; created: number;
+  counts?: Record<string, { found: number; created: number }>;
 };
 type BrightJob = {
   plan: Plan; part: "discover" | "lookup"; cap: number; perAccount: number; urls?: string[]; snapshot?: string;
@@ -58,7 +59,7 @@ async function stop(name: TwitterProviderName, error: TwitterError) {
   const config = twitterConfig();
   const previous = await twitterState<Circuit>(circuitKey(name));
   const failures = (previous?.failures ?? 0) + 1;
-  const immediate = ["rate-limit", "authentication", "permission", "configuration", "invalid-response", "timeout", "quota", "unknown"].includes(error.kind);
+  const immediate = ["rate-limit", "authentication", "permission", "configuration", "billing-protection-required", "invalid-response", "timeout", "quota", "unknown"].includes(error.kind);
   const fallbackWait = config.cooldown * 1000;
   const until = Math.max(error.retryAt ?? 0, Date.now() + (immediate || failures >= config.threshold ? fallbackWait : MINUTE));
   const state = { failures, until, reason: error.kind, at: new Date().toISOString() };
@@ -76,16 +77,23 @@ async function routeResult(current: TwitterProviderName | null, result: string) 
 }
 
 async function eligibleSources(now: Date, sourceId?: string) {
-  const sources = await sql<SourceRow[]>`
-    SELECT id, name, kind, config, tier, participation_mode, uses, interval_minutes, enabled, cursor, fail_count
+  const sources = await sql<(SourceRow & { last_fetch_at: Date | null })[]>`
+    SELECT id, name, kind, config, tier, participation_mode, uses, interval_minutes, enabled, cursor, fail_count, last_fetch_at
     FROM sources WHERE enabled AND kind = 'x_search' AND config ? 'twitter'
       AND (next_fetch_at IS NULL OR next_fetch_at <= ${now} OR id = ${sourceId ?? null})
       AND (${sourceId ?? null}::text IS NULL OR id = ${sourceId ?? null})
     ORDER BY next_fetch_at NULLS FIRST, id`;
   return sources.flatMap(source => {
     const account = twitterAccount(source.config);
-    return account ? [{ source, account }] : [];
-  }).sort((a, b) => a.account.priority - b.account.priority);
+    return account && (!account.startAfter || Date.parse(account.startAfter) < +now) ? [{ source, account }] : [];
+  }).sort((a, b) => Number(a.source.last_fetch_at !== null) - Number(b.source.last_fetch_at !== null)
+    || a.account.priority - b.account.priority);
+}
+
+function accountScope(account: NonNullable<ReturnType<typeof twitterAccount>>, language: string) {
+  const identity = [account.handle?.toLowerCase(), account.keywords, language];
+  if (account.startAfter) identity.push(account.startAfter);
+  return JSON.stringify(identity);
 }
 
 function planFor(rows: Awaited<ReturnType<typeof eligibleSources>>, now: Date, limit: number, maxAccounts: number): Plan | null {
@@ -96,13 +104,14 @@ function planFor(rows: Awaited<ReturnType<typeof eligibleSources>>, now: Date, l
   const selected = first.account.keywords ? [first] : rows.filter(row => row.account.handle && !row.account.keywords &&
     (row.account.language ?? config.language) === language).slice(0, maxAccounts);
   const floor = +now - config.windowHours * 3_600_000;
-  return { id: randomUUID(), language, until: now.toISOString(), limit, page: 0, cursors: [], newest: {}, found: 0, created: 0,
+  return { id: randomUUID(), language, until: now.toISOString(), limit, page: 0, cursors: [], newest: {}, found: 0, created: 0, counts: {},
     members: selected.map(({ source, account }) => {
-      const scope = JSON.stringify([account.handle?.toLowerCase(), account.keywords, language]);
+      const scope = accountScope(account, language);
       const previous = source.cursor?.twitter as Position | undefined;
       const cursor = previous?.scope === scope ? previous : undefined;
       const checked = Date.parse(cursor?.checkedThrough ?? "");
-      const since = Number.isFinite(checked) ? Math.min(+now, Math.max(floor, checked - 10 * MINUTE)) : floor;
+      const boundary = account.startAfter ? Math.max(floor, Date.parse(account.startAfter)) : floor;
+      const since = Number.isFinite(checked) ? Math.min(+now, Math.max(boundary, checked - 10 * MINUTE)) : boundary;
       return { id: source.id, handle: account.handle, keywords: account.keywords, lastId: cursor?.lastTweetId, since: new Date(since).toISOString(), scope };
     }),
   };
@@ -110,7 +119,7 @@ function planFor(rows: Awaited<ReturnType<typeof eligibleSources>>, now: Date, l
 
 function stillMember(source: SourceRow, member: Member | undefined, plan: Plan): member is Member {
   const account = twitterAccount(source.config);
-  return !!account && !!member && account.handle === member.handle && account.keywords === member.keywords
+  return !!account && !!member && accountScope(account, account.language ?? twitterConfig().language) === member.scope
     && (account.language ?? twitterConfig().language) === plan.language;
 }
 
@@ -122,14 +131,17 @@ async function applyPage(tx: Tx, plan: Plan, page: TwitterPage, name: TwitterPro
     const member = plan.members.find(account => account.id === source.id);
     return stillMember(source, member, plan) ? [[member.handle?.toLowerCase() ?? "", { source, member }] as const] : [];
   }));
-  const next = { ...plan, newest: { ...plan.newest }, found: plan.found + page.returned };
+  const next = { ...plan, newest: { ...plan.newest }, found: plan.found + page.returned, counts: { ...plan.counts } };
   for (const post of page.posts) {
     const match = byHandle.get(post.handle.toLowerCase()) ?? byHandle.get("");
     if (!match || (match.source.config.xUserId && post.authorId && match.source.config.xUserId !== post.authorId)
       || post.createdAt < match.member.since || post.createdAt >= plan.until || asId(post.id) <= asId(match.member.lastId)) continue;
     if (asId(post.id) > asId(next.newest[match.source.id])) next.newest[match.source.id] = post.id;
     const candidate = twitterCandidate(post, plan.language, match.source);
-    if (candidate && await storeTwitterPost(tx, match.source, candidate, post, name, allowModel, now)) next.created += 1;
+    const stored = candidate && await storeTwitterPost(tx, match.source, candidate, post, name, allowModel, now) ? 1 : 0;
+    next.created += stored;
+    const counts = next.counts[match.source.id] ?? { found: 0, created: 0 };
+    next.counts[match.source.id] = { found: counts.found + 1, created: counts.created + stored };
   }
   return next;
 }
@@ -155,11 +167,11 @@ async function finish(tx: Tx, plan: Plan, name: TwitterProviderName, now: Date, 
       last_error = ${problem ?? null}, fail_count = CASE WHEN ${!!problem} THEN fail_count + 1 ELSE 0 END,
       health = CASE WHEN NOT ${!!problem} THEN 'ok' WHEN fail_count >= 4 THEN 'failing' ELSE 'degraded' END,
       next_fetch_at = ${new Date(+now + Math.min(pace, 1440) * MINUTE)}, updated_at = now() WHERE id = ${source.id}`;
+    const counts = plan.counts?.[source.id];
+    await tx`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, found_count, new_count, error, detail)
+      VALUES (${source.id}, ${new Date(plan.until)}, ${now}, ${problem ? "failed" : "ok"}, ${counts?.found ?? 0}, ${counts?.created ?? 0},
+        ${problem ?? null}, ${tx.json({ twitterProvider: name, accounts: rows.length, pages: plan.page + 1 })})`;
   }
-  const first = rows.find(row => stillMember(row, plan.members.find(member => member.id === row.id), plan));
-  if (first) await tx`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, found_count, new_count, error, detail)
-    VALUES (${first.id}, ${new Date(plan.until)}, ${now}, ${problem ? "failed" : "ok"}, ${plan.found}, ${plan.created},
-      ${problem ?? null}, ${tx.json({ twitterProvider: name, accounts: rows.length, pages: plan.page + 1 })})`;
 }
 
 async function retry<T>(fn: () => Promise<T>): Promise<T> {

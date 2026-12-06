@@ -1,7 +1,7 @@
 import { TopicLinks } from "../components/ui/TopicLinks";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IntentLink } from "../components/ui/IntentLink";
-import { redirect, useLoaderData, useLocation } from "react-router";
+import { useLoaderData, useLocation } from "react-router";
 import type { Route } from "./+types/story";
 import { STORY_INDEX_MIN_SOURCES, type StoryDetail, type StoryReportView } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
@@ -34,18 +34,15 @@ export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ params, request }: Route.LoaderArgs) {
+  const upstream = new Headers();
   const locale = localeOf(pagePathname(request));
   const path: `/${string}` = `/stories/${encodeURIComponent(params.publicId)}`;
   const story = await loadOr404<StoryDetail>(apiIn(path, locale), {
+    responseHeaders: upstream,
     signal: request.signal,
     merged: (id) => localizePath(`/story/${id}`, locale),
-    onNotFound: locale === "en" ? async () => {
-      // The English trending list also links to stories whose coverage is in Chinese.
-      const original = await loadOr404<StoryDetail>(apiIn(path, "zh"), { signal: request.signal, merged: (id) => `/story/${id}` });
-      throw redirect(`/story/${original.publicId}`);
-    } : undefined,
   });
-  return cachedPage(titleCacheSeconds(300, locale, story.sourceCount >= STORY_INDEX_MIN_SOURCES ? story.title : null), { story });
+  return cachedPage(titleCacheSeconds(300, locale, story.sourceCount >= STORY_INDEX_MIN_SOURCES ? story.title : null), { story }, upstream);
 }
 
 export function meta({ loaderData, location }: Route.MetaArgs) {

@@ -1,19 +1,20 @@
 // The latest hot ranking through the public read layer. A stored entry is shown only while its
 // representative is still listed evidence of the story (regrouping or a withdrawal can undo it before
 // the next ranking); the web shows heat values, machine exits only ranks (stories.ts).
-import { HOT_FACE_LIMIT, sourceInitial, type HotCard, type HotParticipant, type HotStripEntry } from "@aihot/contracts/site";
+import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
+import { HOT_FACE_LIMIT, type HotParticipant, type HotStripEntry } from "@aihot/contracts/site";
 import { sql } from "../db.ts";
 import { storedHotRanking, tierRank, type HotEntry, type HotRanking } from "../events/hot.ts";
-import { shared } from "../lib/cache.ts";
+import { cached, cachedByKey } from "../lib/cache.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
 import { publicSourceName } from "./rules.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 
-// Concurrent reads are shared, nothing more: public words follow withdrawals and regrouping at once.
-const ranking = shared<void, HotRanking | null>(() => "latest", queryLatestHotRanking);
+const rankingOptions = { freshMs: 60_000, maxStaleMs: 120_000, listenHealthy: isCacheNotifyConnected, requireListen: true };
+const ranking = cached(queryLatestHotRanking, rankingOptions);
 
 export function latestHotRanking(): Promise<HotRanking | null> {
-  return ranking();
+  return ranking.get();
 }
 
 /** Search links follow the same current public evidence as every hot-ranking surface. */
@@ -51,19 +52,36 @@ async function queryLatestHotRanking(): Promise<HotRanking | null> {
 }
 
 /** Participants' public names and faces across the whole ranking, shared by the home strip and the hot page. */
-export const rankingParticipants = shared((ranking: HotRanking) => String(ranking.id), queryRankingParticipants);
+const participantsCache = cachedByKey((ranking: HotRanking) => String(ranking.id), queryRankingParticipants, { ...rankingOptions, maxKeys: 16 });
+
+export function rankingParticipants(ranking: HotRanking) {
+  return participantsCache(ranking);
+}
+
+registerLocalCacheInvalidator((scope) => {
+  if (matchesCacheScope(scope, ["lists", "hot"])) {
+    ranking.clear();
+    participantsCache.clear();
+  }
+});
+
 
 async function queryRankingParticipants(ranking: HotRanking) {
   const ids = ranking.entries.map((e) => e.storyId);
-  // A participant's face: the source's icon, else the avatar on that account's latest post in the story.
-  // A null lookup key skips the article read; an ON guard can still fetch it before filtering.
+  const sources = [...new Set(ranking.entries.flatMap((e) => e.participants.map((p) => p.sourceId)))];
+  // Cached publisher icons belong to the source even when it has no current signal in these stories.
   const faces = await sql<{ id: string; name: string; icon_url: string | null; avatar: string | null }[]>`
-    SELECT DISTINCT ON (s.id) s.id, s.name, s.icon_url, a.x_post->>'avatarUrl' AS avatar
-    FROM story_signals ss JOIN sources s ON s.id = ss.source_id
-    LEFT JOIN articles a ON a.id = CASE WHEN s.icon_url IS NULL THEN ss.article_id END AND a.x_post ? 'avatarUrl'
-      AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.article_id = a.id AND (p.suppress_original OR p.visibility <> 'public'))
-    WHERE ss.story_id = ANY(${ids}::bigint[])
-    ORDER BY s.id, (a.id IS NULL), a.discovered_at DESC, a.id DESC`;
+    SELECT s.id, s.name, s.icon_url, post.avatar
+    FROM sources s
+    LEFT JOIN LATERAL (
+      SELECT a.x_post->>'avatarUrl' AS avatar
+      FROM story_signals ss JOIN articles a ON a.id = ss.article_id
+      WHERE s.kind = 'x_search' AND s.icon_url IS NULL AND ss.source_id = s.id AND ss.story_id = ANY(${ids}::bigint[])
+        AND nullif(a.x_post->>'avatarUrl', '') IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.article_id = a.id AND (p.suppress_original OR p.visibility <> 'public'))
+      ORDER BY a.discovered_at DESC, a.id DESC LIMIT 1
+    ) post ON true
+    WHERE s.id = ANY(${sources}::text[])`;
   const facesById = new Map(faces.map((f) => [f.id, { name: f.name, icon: f.icon_url ?? f.avatar }]));
   return (e: HotEntry): HotParticipant[] => {
     const people = e.participants
@@ -83,7 +101,6 @@ async function queryRankingParticipants(ranking: HotRanking) {
     return [...named.values()].map(({ p, icon, name }, i): HotParticipant => {
       const person: HotParticipant = { sourceId: p.account ? `${p.sourceId}:${p.account}` : p.sourceId, name, kind: p.kind };
       if (p.kind === "editorial" && i < HOT_FACE_LIMIT) {
-        person.avatarInitial = sourceInitial(name);
         person.iconUrl = proxiedImage(icon, "avatar");
         const srcSet = proxiedImageSet(icon, "avatar");
         if (srcSet) person.iconSrcSet = srcSet;
@@ -98,16 +115,14 @@ export async function loadHotStrip(): Promise<HotStripEntry[] | null> {
   const ranking = await latestHotRanking();
   if (!ranking || ranking.entries.length < 3) return null;
   const participants = await rankingParticipants(ranking);
-  return ranking.entries.slice(0, 5).map((e) => hotCard(e, participants(e)));
-}
-
-export function hotCard(e: HotEntry, participants: HotParticipant[]): HotCard {
-  return {
+  return ranking.entries.slice(0, 5).map((e) => ({
     rank: e.rank,
-    story: { publicId: e.storyPublicId, title: e.title },
+    title: e.title,
     heat: e.heat,
     trend: e.trend,
-    participants,
+    storyPublicId: e.storyPublicId,
+    itemId: e.representativeItemId,
+    participants: participants(e),
     participantCount: e.participantCount,
-  };
+  }));
 }

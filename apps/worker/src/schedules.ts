@@ -11,6 +11,7 @@ import { translateEnglish } from "@aihot/backend/editorial/english";
 import { ENGLISH } from "@aihot/contracts/english";
 import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/collect";
 import { twitterEnabled } from "@aihot/backend/providers/twitter/config";
+import { brightDataUsageSyncEnabled, syncBrightDataUsage } from "@aihot/backend/providers/twitter/brightdata";
 import { collectTwitter } from "@aihot/backend/sources/twitter/collect";
 import { scheduleMpReconcile } from "@aihot/backend/sources/mp";
 import { followXRenames } from "@aihot/backend/sources/x-renames";
@@ -53,7 +54,7 @@ const ENGINE_SCHEDULES: Scheduled[] = [
   // Work a stopped process left half way becomes visible, and unknown paid requests get their one
   // automatic release; ops.alerts runs in parallel and sees the result by its next run at the latest.
   { name: "ops.recover", cron: "*/10 * * * *", run: () => recoverStaleWork() },
-  { name: "ops.alerts", cron: "*/10 * * * *", run: () => checkAlerts() },
+  { name: "ops.alerts", cron: "3-59/10 * * * *", run: () => checkAlerts() },
   // One message with other follow-ups and their actual impact (nothing when there are none).
   { name: "ops.digest", cron: "0 9 * * *", missed: "once", run: () => sendDigest() },
   // Feedback that did not reach the internal Feishu chat when it was sent (off with FEISHU_INTERNAL_ENABLED).
@@ -65,9 +66,10 @@ const ENGINE_SCHEDULES: Scheduled[] = [
     const result = await collectTwitter();
     return { ...result, [skipRun]: ["idle", "busy", "unavailable", "target-reached", "pending"].includes(result.status) };
   } },
-  { name: "sources.adapt-intervals", cron: "20 4 * * *", missed: "once", run: adaptIntervals, when: collectionEnabled },
-  // X accounts quiet for a day: a renamed one is followed to its new handle (SocialData, paid per lookup).
-  { name: "sources.x-renames", cron: "50 4 * * *", missed: "once", run: () => followXRenames(), when: collectionEnabled },
+  { name: "sources.brightdata-usage", cron: "*/5 * * * *", when: brightDataUsageSyncEnabled, run: syncBrightDataUsage },
+  { name: "sources.adapt-intervals", cron: "25 4 * * *", missed: "once", run: adaptIntervals, when: collectionEnabled },
+  // X accounts quiet for three days: checked weekly so a renamed one is followed to its new handle (SocialData, paid per lookup).
+  { name: "sources.x-renames", cron: "55 4 * * 1", missed: "once", run: () => followXRenames(), when: collectionEnabled },
   // Icons are read from the sources' own sites, so they stop with collection.
   { name: "sources.icons", cron: "40 4 * * *", missed: "once", run: () => refreshSourceIcons(), when: collectionEnabled },
   // WeChat official accounts through Dajiala (paid), each once per its interval; only with its key.
@@ -78,10 +80,11 @@ export async function registerSchedules(boss: PgBoss) {
   const schedules = [...ENGINE_SCHEDULES, ...serverModules().flatMap((m) => m.schedules ?? [])].filter((s) => s.when?.() ?? true);
   for (const s of schedules) {
     const queue = `cron.${s.name}`;
-    await ensureQueue(queue, { policy: "singleton", retryLimit: 1, expireInSeconds: 3600 });
+    // Every scheduled run is already archived in job_runs (30–90 d); keep 24 h to match the admin 24 h failed-jobs view.
+    await ensureQueue(queue, { notify: true, policy: "singleton", retryLimit: 1, expireInSeconds: 3600, deleteAfterSeconds: 86_400 });
     await boss.schedule(queue, s.cron, {}, { tz: BEIJING_TIMEZONE, missed: s.missed ?? "skip" });
-    // Schedules fire at minute boundaries; a 15 s pickup keeps them on time with a third of the polling.
-    await boss.work(queue, { pollingIntervalSeconds: 15 }, async () => recordRun(s.name, s.run));
+    // Notifications wake idle cron workers; polling also picks up missed notifications.
+    await boss.work(queue, { pollingIntervalSeconds: 30 }, async () => recordRun(s.name, s.run));
   }
   // Retired or disabled timers must leave no queued work behind, including queues an earlier release
   // already unscheduled. pg-boss deletes the queue's jobs and schedules; job_runs retains its audit.

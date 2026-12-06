@@ -9,7 +9,7 @@
 | `rss` | 有 RSS / Atom 的博客、媒体、Substack、公众号转 RSS 服务 | 无 |
 | `web_list` | 没有 RSS 的网页列表（新闻页、博客列表、更新日志） | 写选择器；按需配置 Jina Reader 渲染（按次计费） |
 | `json_list` | 返回 JSON 的接口（GitHub Releases 等） | 写字段路径 |
-| `x_search` | X（推特）账号 | SocialData 的 key，按请求计费 |
+| `x_search` | X（推特）账号 | SocialData，或使用现有免费额度控制的 [Twitter/X 双 Provider](twitter-sources.md) |
 | `mp_account` | 微信公众号 | 极致了（Dajiala）的 key，按请求计费 |
 | `external` | 你自己的脚本推送进来的内容 | `INGEST_TOKEN`，见下文 |
 
@@ -21,6 +21,61 @@
 
 确认 RSS、网页列表或 JSON 列表直接发布英文原文时，可在采集配置中填写 `"originalLanguage": "en"`。未标注语言的稿件仍要通过原题和正文的英文检查，才能进入英文版。
 
+## 话题覆盖
+
+示范配置启用 29 个网页列表和 29 个 RSS 或 Atom 订阅。下面按 [话题目录配置](../industry/topics.json) 列出主要信源。新增信源首次抓取最多回补两条网页或三条 RSS，后续按各自间隔增量采集。原文链接和摘要走现有授权策略，报道入选后由现有分类和标签规则进入话题页。
+
+| 公司与模型 | 主要信源 |
+|---|---|
+| OpenAI / ChatGPT | OpenAI News、OpenAI Codex Releases |
+| Anthropic / Claude | Anthropic News、Anthropic Engineering |
+| Google / Gemini | Google DeepMind、Google Research |
+| DeepSeek | DeepSeek API Changelog、vLLM Blog |
+| 千问 Qwen | Qwen Code Releases、vLLM Blog |
+| 月之暗面 / Kimi | Kimi Research、Kimi 资讯 |
+| MiniMax | MiniMax Research |
+| 智谱 GLM | Z.ai ZCode Releases、OpenRouter Blog |
+| xAI / Grok | SpaceX Super Intelligence News |
+| Meta / Llama | Engineering at Meta · AI、Hugging Face Blog |
+| Microsoft / Copilot | Microsoft Copilot Blog、GitHub Copilot Changelog |
+| NVIDIA 英伟达 | NVIDIA Blog、NVIDIA Technical Blog |
+| Hugging Face | Hugging Face Blog、Hugging Face Transformers Releases |
+| Cursor | Cursor Changelog |
+| OpenRouter | OpenRouter Blog |
+
+| 技术方向 | 主要信源 |
+|---|---|
+| Agent 智能体 | LangChain Blog、LangGraph Releases、Anthropic Engineering |
+| AI 编码 | Cursor Changelog、OpenAI Codex Releases、GitHub Copilot Changelog |
+| 推理能力 | DeepSeek API Changelog、Kimi Research、Interconnects |
+| 多模态 | Ai2 Blog、Google DeepMind、MiniMax Research |
+| 图像生成 | Black Forest Labs Blog、MiniMax Research |
+| AI 视频 | Black Forest Labs Blog、MiniMax Research、Google DeepMind |
+| 语音与音频 | ElevenLabs Blog、MiniMax Research |
+| 具身智能 | IEEE Spectrum · Robotics、Google DeepMind、NVIDIA Technical Blog |
+| 端侧 AI | Ollama Blog、vLLM Blog、MLCommons News |
+| 开源生态 | Hugging Face Blog、PyTorch Blog、vLLM Blog |
+| 部署工程 | vLLM Blog、NVIDIA Technical Blog、Cloudflare Blog · AI |
+| 数据与训练 | Interconnects、Ahead of AI、PyTorch Blog |
+| 安全对齐 | Anthropic Engineering、IEEE Spectrum · AI、Epoch AI Publications |
+| MCP 与工具调用 | Model Context Protocol Blog、LangChain Blog、DeepSeek API Changelog |
+
+| 内容类型 | 主要信源 |
+|---|---|
+| 模型发布 | OpenAI News、Google DeepMind、MiniMax Research |
+| 产品更新 | Cursor Changelog、Replit Blog、OpenRouter Blog |
+| 论文研究 | Ai2 Blog、Berkeley AI Research、Google Research |
+| 评测基准 | MLCommons News、Epoch AI Publications、Kimi Research |
+| 教程实践 | Ahead of AI、NVIDIA Technical Blog、InfoQ · AI and ML |
+| 大佬观点 | Simon Willison、Import AI、Interconnects |
+| 现象与趋势 | WIRED · AI、MIT Technology Review · AI、The Register · AI and ML |
+| 行业动态 | TechCrunch · AI、The Verge · AI、The Register · AI and ML |
+| 政策监管 | European Commission · AI Act News、WIRED · AI、The Register · AI and ML |
+
+现有 Docker 站点升级后可运行 `docker compose exec -T worker node scripts/seed.ts` 导入缺少的信源。导入后，自动调度开始抓取。可在 `/about#how` 的采集区查看公开信源数量，在后台“信源”页核对每个来源的最近采集结果。
+
+本项目的[扩展信源目录](../industry/additional-sources.json)包含 77 个公开 RSS 或 Atom、5 个官网列表和 220 个 GitHub 项目发布页。开源发布归入现有“生态与基础设施”类别，保留原有评分流程。同一发布方的频道和仓库按已知归属合并计热。扩展目录从实际导入时刻收集有可核对发布日期的条目，首次检查分散在 12 分钟内。重新执行导入会保留已有配置和起点。扩展目录使用直接公开请求，GitHub 发布页每四小时轮询，其他扩展信源每 45 到 90 分钟轮询。站内与订阅全文保持关闭。
+
 ## 先预览，再创建
 
 进入 `/admin/sources/new`，填写 ID、名称，选择类型，再把[下一节](#每种信源怎么配置)对应的 JSON 填入“采集配置（JSON）”。这里填的是配置对象，不要包上 `kind` 或 `config`。切换类型会重置配置，先选类型再粘贴。
@@ -28,6 +83,8 @@
 名称里全角括号中的备注（比如“某媒体（热点 RSS）”）只给后台看，读者在网页、RSS、Agent Markdown、MCP 和搜索里看到的是去掉备注的名字；X 账号写成 `X：显示名 (@handle)` 的，读者只看到显示名。公开 API 的 JSON 里仍是完整的名字。
 
 `rss`、`web_list`、`json_list`、`x_search` 可以点“预览抓取”：显示条目总数和前 20 条的标题、原文链接、发布时间、摘要，不把条目存入文章库。检查抓到的是文章而不是导航，日期与原文一致，再点“创建”。预览和正式采集套用同一组过滤（地址前缀、分类、噪声词、地址改写、`publishedAfter`），看到的就是正式采集会收的条目；但它不等于完成生产采集，也不经过后续详情补齐、精选和公开发布流程。
+
+RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的整数）。后台设置、每日频率调整和模块用途只能将采集间隔保持在下限或更长；“立即抓取”仍可手动执行。
 
 预览仍会发出抓取请求；X 和 Jina 预览也可能产生费用，经过付费回执和预算。`COLLECT_ENABLED=false` 只关闭后台自动采集，不能用它来保证手动预览不访问外部服务。下面的本地 HTML/JSON 示例不需要任何 API key。
 
@@ -235,7 +292,7 @@ http.createServer((req, res) => {
 
 ## 抓取频率
 
-每个信源有自己的抓取间隔。每天 04:20 会按近 7 天的产出自动调整：产出多的抓得勤，最短 15 分钟（经 Jina 读的网页列表最短 60 分钟）；最长的，一般信源 60 分钟，X 账号和经 Jina 读的网页列表 120 分钟，只作热度证据的 180 分钟。合并搜索的 X 账号跟着合并后的节奏：进精选的半小时一次，只作热度证据的一小时一次。
+每个信源有自己的抓取间隔。每天 04:20 会按近 7 天的产出自动调整。免费的 T1 编辑信源默认每 10 分钟检查，普通编辑信源按产出在 15 至 60 分钟之间调整。X 账号和经 Jina 读取的网页列表最长 120 分钟，只作热度证据的信源最长 180 分钟。Jina 列表间隔至少 60 分钟，设置了 `minIntervalMinutes` 的信源遵守各自的下限。合并搜索的 X 账号跟着合并后的节奏：进精选的半小时一次，只作热度证据的一小时一次。
 
 抓取失败不推进位置，下次从同一处继续；连续失败的信源在后台标红，每周一会在运营群发一份信源周报（配置了飞书告警时）。
 

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Fastify from "fastify";
 import { sendPageMarkdown } from "../apps/api/src/http/respond.ts";
-import { DEFAULT_READER_LANGUAGE, ENGLISH } from "@aihot/contracts/english";
+import { ENGLISH } from "@aihot/contracts/english";
 import { SITE } from "@aihot/site";
 import { pageMeta, siteUrl } from "../apps/web/app/lib/seo.ts";
 
@@ -57,7 +57,7 @@ test("a page in both languages names both for search engines; an English page st
     assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/hot" })), [], "a site without an English edition names no other language");
     return;
   }
-  const both = [`${SITE.locale} ${siteUrl()}/hot`, `en ${siteUrl()}/en/hot`, `x-default ${siteUrl()}${DEFAULT_READER_LANGUAGE === "en" ? "/en/hot" : "/hot"}`];
+  const both = [`${SITE.locale} ${siteUrl()}/hot`, `en ${siteUrl()}/en/hot`, `x-default ${siteUrl()}/hot`];
   for (const locale of ["zh", "en"] as const) assert.deepEqual(alternates(pageMeta({ locale, path: "/hot", title: "Trending" })), both, locale);
   assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/unpublished-policy" })), [], "a page with no English edition names none");
   assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/hot", noindex: true })), [], "a page out of search names none");

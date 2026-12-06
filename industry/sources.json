@@ -383,6 +383,1167 @@
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
+    },
+    {
+      "id": "web-anthropic-engineering",
+      "name": "Anthropic Engineering",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.anthropic.com/engineering",
+        "itemSelector": "article:has(time):has(h3 > a[href^='/research/'])",
+        "linkSelector": "h3 > a",
+        "titleSelector": "h3 > a",
+        "allowUrlPrefixes": [
+          "https://www.anthropic.com/research/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "anthropic",
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-anthropic-news",
+      "name": "Anthropic News",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.anthropic.com/news",
+        "itemSelector": "li[class*='_row']:has(time)",
+        "linkSelector": "a[class*='_title-link']",
+        "titleSelector": "a[class*='_title-link'] :is(h2,h3,h4)",
+        "allowUrlPrefixes": [
+          "https://www.anthropic.com/news/",
+          "https://www.anthropic.com/claude-"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "anthropic",
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-cohere",
+      "name": "Cohere Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://cohere.com/blog",
+        "itemSelector": "a[href^=\"/blog/\"]:has(> p.text-balance):has(> span p.font-eyebrow)",
+        "linkSelector": "a[href^=\"/blog/\"]",
+        "titleSelector": "p.text-balance",
+        "allowUrlPrefixes": [
+          "https://cohere.com/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "span p.font-eyebrow",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-perplexity",
+      "name": "Perplexity Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.perplexity.ai/hub/blog",
+        "itemSelector": "li:has(> a[href^='/hub/blog/'] time)",
+        "linkSelector": "a[href^='/hub/blog/']",
+        "titleSelector": "span.font-serif.text-pretty",
+        "allowUrlPrefixes": [
+          "https://www.perplexity.ai/hub/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-cursor",
+      "name": "Cursor Changelog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://cursor.com/changelog",
+        "itemSelector": "article:has(a[href^=\"/changelog/\"])",
+        "linkSelector": "a[href^=\"/changelog/\"]",
+        "titleSelector": "h1",
+        "allowUrlPrefixes": [
+          "https://cursor.com/changelog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "cursor",
+      "participation_mode": "editorial",
+      "interval_minutes": 180,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-ollama",
+      "name": "Ollama Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://ollama.com/blog",
+        "itemSelector": "a[href^=\"/blog/\"]:has(h2)",
+        "linkSelector": "a[href^=\"/blog/\"]",
+        "titleSelector": "h2",
+        "allowUrlPrefixes": [
+          "https://ollama.com/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "h3",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-vllm",
+      "name": "vLLM Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://vllm.ai/blog",
+        "itemSelector": "article:has(a[href^=\"/blog/\"])",
+        "linkSelector": "a[href^=\"/blog/\"]",
+        "titleSelector": "h2, h3",
+        "allowUrlPrefixes": [
+          "https://vllm.ai/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-langchain",
+      "name": "LangChain Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.langchain.com/blog",
+        "itemSelector": ".blog-item:has(a.blog-link-absolute[href^=\"/blog/\"])",
+        "linkSelector": "a.blog-link-absolute",
+        "titleSelector": "h2",
+        "allowUrlPrefixes": [
+          "https://www.langchain.com/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": ".date-color",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-pytorch",
+      "name": "PyTorch Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://pytorch.org/blog/",
+        "itemSelector": "article:has(h3.title)",
+        "linkSelector": "h3.title a",
+        "titleSelector": "h3.title",
+        "allowUrlPrefixes": [
+          "https://pytorch.org/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": ".grav-wrap .text span",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-replit",
+      "name": "Replit Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://replit.com/blog",
+        "itemSelector": "li:has(> a[href^=\"/blog/\"] h2)",
+        "linkSelector": "a[href^=\"/blog/\"]",
+        "titleSelector": "h2",
+        "allowUrlPrefixes": [
+          "https://replit.com/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "small",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-codex-releases",
+      "name": "OpenAI Codex Releases",
+      "kind": "web_list",
+      "config": {
+        "url": "https://github.com/openai/codex/releases",
+        "itemSelector": "section[id^=\"release-\"]:has(a.Link--primary[href^=\"/openai/codex/releases/tag/\"]:not([href*=\"-alpha.\"]):not([href*=\"-beta.\"]))",
+        "linkSelector": "a.Link--primary[href^=\"/openai/codex/releases/tag/\"]:not([href*=\"-alpha.\"]):not([href*=\"-beta.\"])",
+        "titleSelector": "h2.sr-only",
+        "allowUrlPrefixes": [
+          "https://github.com/openai/codex/releases/tag/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "relative-time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "openai",
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-transformers-releases",
+      "name": "Hugging Face Transformers Releases",
+      "kind": "web_list",
+      "config": {
+        "url": "https://github.com/huggingface/transformers/releases",
+        "itemSelector": "section[id^=\"release-\"]:has(a.Link--primary[href^=\"/huggingface/transformers/releases/tag/\"])",
+        "linkSelector": "a.Link--primary[href^=\"/huggingface/transformers/releases/tag/\"]",
+        "titleSelector": "h2.sr-only",
+        "allowUrlPrefixes": [
+          "https://github.com/huggingface/transformers/releases/tag/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "relative-time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "hugging-face",
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-langgraph-releases",
+      "name": "LangGraph Releases",
+      "kind": "web_list",
+      "config": {
+        "url": "https://github.com/langchain-ai/langgraph/releases",
+        "itemSelector": "section[id^=\"release-\"]:has(a.Link--primary[href^=\"/langchain-ai/langgraph/releases/tag/\"]:not([href*=\"%3D\"]):not([href*=\"=\"]))",
+        "linkSelector": "a.Link--primary[href^=\"/langchain-ai/langgraph/releases/tag/\"]:not([href*=\"%3D\"]):not([href*=\"=\"])",
+        "titleSelector": "h2.sr-only",
+        "allowUrlPrefixes": [
+          "https://github.com/langchain-ai/langgraph/releases/tag/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "relative-time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-register-ai",
+      "name": "The Register · AI and ML",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.theregister.com/ai_ml/",
+        "itemSelector": "article:has(h2.headline)",
+        "linkSelector": "a[href*=\"/ai-and-ml/\"]:has(h2.headline)",
+        "titleSelector": "h2.headline",
+        "allowUrlPrefixes": [
+          "https://www.theregister.com/ai-and-ml/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-ieee-ai",
+      "name": "IEEE Spectrum · AI",
+      "kind": "web_list",
+      "config": {
+        "url": "https://spectrum.ieee.org/topic/artificial-intelligence/",
+        "itemSelector": "article:has(h2.widget__headline a):not(:has(a[href*=\"/sponsored-content/\"]))",
+        "linkSelector": "h2.widget__headline a",
+        "titleSelector": "h2.widget__headline",
+        "allowUrlPrefixes": [
+          "https://spectrum.ieee.org/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": ".social-date__text",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-infoq-ai",
+      "name": "InfoQ · AI and ML",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.infoq.com/ai-ml-data-eng/",
+        "itemSelector": "main li:has(h4 a[href^=\"/news/20\"])",
+        "linkSelector": "h4 a[href^=\"/news/20\"]",
+        "titleSelector": "h4.card__title",
+        "allowUrlPrefixes": [
+          "https://www.infoq.com/news/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "span.card__date",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-openrouter",
+      "name": "OpenRouter Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://openrouter.ai/blog/",
+        "itemSelector": "a[href^=\"/blog/\"]:has(h2,h3)",
+        "linkSelector": "a[href^=\"/blog/\"]",
+        "titleSelector": "h2,h3",
+        "allowUrlPrefixes": [
+          "https://openrouter.ai/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "openrouter",
+      "participation_mode": "editorial",
+      "interval_minutes": 180,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-allen-ai",
+      "name": "Ai2 Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://allenai.org/research",
+        "itemSelector": "div.d_grid:has(> div > a[href^=\"/blog/\"] h2):has(> div.as_start)",
+        "linkSelector": "a[href^=\"/blog/\"]:has(h2)",
+        "titleSelector": "h2",
+        "allowUrlPrefixes": [
+          "https://allenai.org/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "div.as_start",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-xai-news",
+      "name": "SpaceX Super Intelligence News",
+      "kind": "web_list",
+      "config": {
+        "url": "https://spacexsi.com/news",
+        "itemSelector": "article:has(a[href^=\"/news/\"]):has(time),li:has(a[href^=\"/news/\"]):has(time):has(h2, span.text-pretty)",
+        "linkSelector": "a[href^=\"/news/\"]",
+        "titleSelector": "h2,h3,span.text-pretty",
+        "allowUrlPrefixes": [
+          "https://spacexsi.com/news/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "xai",
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-epoch-ai",
+      "name": "Epoch AI Publications",
+      "kind": "web_list",
+      "config": {
+        "url": "https://epoch.ai/latest",
+        "itemSelector": ".card-content:has(a.cover-link[href^=\"/publications/\"])",
+        "linkSelector": "a.cover-link",
+        "titleSelector": "span.button-text",
+        "allowUrlPrefixes": [
+          "https://epoch.ai/publications/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": ".eyebrow .badge-circle .badge-text",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 480,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-deepseek-updates",
+      "name": "DeepSeek API Changelog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://api-docs.deepseek.com/updates/",
+        "allowUrlPrefixes": [
+          "https://api-docs.deepseek.com/updates/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "parseMode": "docusaurus_changelog",
+        "preserveUrlFragment": true,
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "deepseek",
+      "participation_mode": "editorial",
+      "interval_minutes": 180,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-qwen-code",
+      "name": "Qwen Code Releases",
+      "kind": "web_list",
+      "config": {
+        "url": "https://github.com/QwenLM/qwen-code/releases",
+        "itemSelector": "section[id^=\"release-\"]:has(a.Link--primary[href^=\"/QwenLM/qwen-code/releases/tag/\"]:not([href*=\"-nightly.\"]))",
+        "linkSelector": "a.Link--primary[href^=\"/QwenLM/qwen-code/releases/tag/\"]:not([href*=\"-nightly.\"])",
+        "titleSelector": "h2.sr-only",
+        "allowUrlPrefixes": [
+          "https://github.com/QwenLM/qwen-code/releases/tag/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "relative-time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "qwen",
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-kimi-research",
+      "name": "Kimi Research",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.kimi.com/en/blog/",
+        "itemSelector": ".cards-list .menu-card:has(h2.card-title)",
+        "linkSelector": "a[href^=\"/en/blog/\"]",
+        "titleSelector": "h2.card-title",
+        "allowUrlPrefixes": [
+          "https://www.kimi.com/en/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": ".card-date",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "kimi",
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-minimax-research",
+      "name": "MiniMax Research",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.minimax.io/blog",
+        "itemSelector": "a[data-scroll-reveal=\"card\"][href^=\"/blog/\"]:has(article h2)",
+        "linkSelector": "a[href^=\"/blog/\"]",
+        "titleSelector": "article h2",
+        "allowUrlPrefixes": [
+          "https://www.minimax.io/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "minimax",
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-zai-zcode",
+      "name": "Z.ai ZCode Releases",
+      "kind": "web_list",
+      "config": {
+        "url": "https://github.com/zai-org/ZCode/releases",
+        "itemSelector": "section[id^=\"release-\"]:has(a.Link--primary[href^=\"/zai-org/ZCode/releases/tag/\"])",
+        "linkSelector": "a.Link--primary[href^=\"/zai-org/ZCode/releases/tag/\"]",
+        "titleSelector": "h2.sr-only",
+        "allowUrlPrefixes": [
+          "https://github.com/zai-org/ZCode/releases/tag/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "relative-time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "zhipu",
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-black-forest-labs",
+      "name": "Black Forest Labs Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://bfl.ai/blog",
+        "itemSelector": "a[href^=\"/blog/\"]:has(article time):has(h2)",
+        "linkSelector": "a[href^=\"/blog/\"]",
+        "titleSelector": "h2",
+        "allowUrlPrefixes": [
+          "https://bfl.ai/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-elevenlabs",
+      "name": "ElevenLabs Blog",
+      "kind": "web_list",
+      "config": {
+        "url": "https://elevenlabs.io/blog",
+        "itemSelector": "article:has(h2):has(time):has(a[href^=\"/blog/\"])",
+        "linkSelector": "a[href^=\"/blog/\"]",
+        "titleSelector": "h2",
+        "allowUrlPrefixes": [
+          "https://elevenlabs.io/blog/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": "time",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-european-commission-ai",
+      "name": "European Commission · AI Act News",
+      "kind": "web_list",
+      "config": {
+        "url": "https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai",
+        "itemSelector": ".cnt-block-extra-field-highlight-area [data-ecl-content-block]:has(a[href^=\"/en/news/\"])",
+        "linkSelector": "a[href^=\"/en/news/\"]",
+        "titleSelector": ".ecl-content-block__title",
+        "allowUrlPrefixes": [
+          "https://digital-strategy.ec.europa.eu/en/news/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": ".ecl-content-block__primary-meta-container li:last-child",
+        "acceptLanguage": "en-US,en;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 480,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "web-kimi-news",
+      "name": "Kimi 资讯",
+      "kind": "web_list",
+      "config": {
+        "url": "https://www.kimi.com/news/",
+        "itemSelector": "main .menu-card:has(h2.card-title)",
+        "linkSelector": "a[href^=\"/news/\"]",
+        "titleSelector": "h2.card-title",
+        "allowUrlPrefixes": [
+          "https://www.kimi.com/news/"
+        ],
+        "publishedAtUtcOffset": "+08:00",
+        "_aihot": {
+          "initialBackfillLimit": 2
+        },
+        "publishedAtSelector": ".resources-explore-meta-row",
+        "acceptLanguage": "zh-CN,zh;q=0.9",
+        "sortByPublishedAt": true,
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "kimi",
+      "participation_mode": "editorial",
+      "interval_minutes": 180,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-github-copilot-changelog",
+      "name": "GitHub Copilot Changelog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://blog.github.com/changelog/feed/",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-nvidia-developer",
+      "name": "NVIDIA Technical Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://developer.nvidia.com/blog/feed/",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "nvidia",
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-cloudflare-ai",
+      "name": "Cloudflare Blog · AI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://blog.cloudflare.com/tag/ai/rss/",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-meta-engineering-ai",
+      "name": "Engineering at Meta · AI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://engineering.fb.com/category/ai-research/feed/",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "meta",
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-interconnects",
+      "name": "Interconnects",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.interconnects.ai/feed",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-wired-ai",
+      "name": "WIRED · AI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.wired.com/feed/tag/ai/latest/rss",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-ahead-of-ai",
+      "name": "Ahead of AI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://magazine.sebastianraschka.com/feed",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-model-context-protocol",
+      "name": "Model Context Protocol Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://blog.modelcontextprotocol.io/index.xml",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-mlcommons",
+      "name": "MLCommons News",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://mlcommons.org/feed/",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 480,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-microsoft-copilot",
+      "name": "Microsoft Copilot Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.microsoft.com/en-us/copilot/blog/feed/",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "publisherRole": "organization"
+      },
+      "tier": "T1",
+      "owner_entity_id": "microsoft",
+      "participation_mode": "editorial",
+      "interval_minutes": 240,
+      "tags": [
+        "官方"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-ieee-robotics",
+      "name": "IEEE Spectrum · Robotics",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://spectrum.ieee.org/feeds/topic/robotics.rss",
+        "originalLanguage": "en",
+        "_aihot": {
+          "initialBackfillLimit": 3
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 360,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
     }
   ]
 }

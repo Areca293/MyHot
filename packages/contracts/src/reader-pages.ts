@@ -1,6 +1,6 @@
 import { matchPath } from "react-router";
 import { MODULES } from "@aihot/site/modules";
-import { DEFAULT_READER_LANGUAGE, ENGLISH } from "./english.ts";
+import { ENGLISH } from "./english.ts";
 import { inLanguage, localeOf, type Locale } from "./i18n.ts";
 
 interface ReaderPage {
@@ -9,8 +9,6 @@ interface ReaderPage {
   id?: string;
   chineseOnly?: true;
 }
-
-export const CHINESE_HOME = DEFAULT_READER_LANGUAGE === "en" ? "/zh" : "/";
 
 /** Both editions render the same route module. */
 export const READER_PAGES: readonly ReaderPage[] = [
@@ -69,11 +67,9 @@ export function hasEnglish(pathname: string): boolean {
  * /en<path>; everything else (the Chinese pages, the api, feeds, files) as written.
  */
 export function localizePath(to: string, locale: Locale): string {
-  if (!to.startsWith("/") || to.startsWith("//") || localeOf(to) === "en") return to;
+  if (locale !== "en" || !to.startsWith("/") || to.startsWith("//") || localeOf(to) === "en") return to;
   const at = to.search(/[?#]/);
   const pathname = at < 0 ? to : to.slice(0, at);
-  const suffix = at < 0 ? "" : to.slice(at);
-  if (locale === "zh") return pathname === "/" ? CHINESE_HOME + suffix : to;
   if (!hasEnglish(pathname)) return to;
-  return inLanguage(pathname, locale) + suffix;
+  return inLanguage(pathname, locale) + (at < 0 ? "" : to.slice(at));
 }

@@ -11,7 +11,7 @@ import { rerun } from "@aihot/backend/admin/content";
 import { processArticle, queueProcessing, registerContentJobs, sweepUnprocessed } from "@aihot/backend/jobs/content";
 import { enqueue, getBoss, QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { recoverStaleWork, releaseReceipt } from "@aihot/backend/operations/recover";
-import { ReceiptUnknownError } from "@aihot/backend/providers/receipts";
+import { budgetMessage, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 
 const T = tag();
 const SOURCE = `recovery-${T}`;
@@ -66,6 +66,20 @@ const queuedMinuteAgo = () => sql`UPDATE pgboss.job SET start_after = start_afte
 async function waitFor(check: () => Promise<boolean>) {
   await pollFor(check, "queue to settle", 15_000);
 }
+
+test("recent articles move ahead of live work left behind by a multi-day outage", async () => {
+  const backlog = await article("old-live");
+  const recent = await article("new-live");
+  await sql`UPDATE articles SET backfill=false, discovered_at=CASE WHEN id=${backlog} THEN now()-interval '3 days' ELSE now() END
+    WHERE id IN (${backlog},${recent})`;
+  await queueProcessing(backlog);
+  await queueProcessing(recent);
+  await queuedMinuteAgo();
+  const boss = await getBoss();
+  const [next] = await boss.fetch<{ articleId: string }>(QUEUES.analyze);
+  assert.equal(next?.data.articleId, recent);
+  await boss.complete(QUEUES.analyze, next!.id);
+});
 
 test("a failed audit rolls back the receipt release and the processing job", async () => {
   const id = await article("atomic");
@@ -156,6 +170,29 @@ test("an already released receipt wakes its failed grouping job once, with the o
   await boss.fail(QUEUES.group, jobId!, new ReceiptUnknownError(receipt!.id, "failed again after release"));
   await recoverStaleWork();
   assert.equal((await boss.getJobById(QUEUES.group, jobId!))!.state, "failed", "the old release cannot create an endless retry loop");
+});
+
+test("the periodic sweep requeues old managed-budget deferrals without waiting for the original reset", async t => {
+  const saved = process.env.AI_ROUTING_ENABLED;
+  process.env.AI_ROUTING_ENABLED = "true";
+  t.after(() => {
+    if (saved === undefined) delete process.env.AI_ROUTING_ENABLED;
+    else process.env.AI_ROUTING_ENABLED = saved;
+  });
+  const deferred = await article("old-model-budget");
+  const delayed = await article("unrelated-delay");
+  await sql`UPDATE articles SET created_at=now()-interval '10 minutes',
+    processing_retry_at=now()+interval '8 hours', processing_error=CASE WHEN id=${deferred}
+      THEN ${budgetMessage("gemini", "model daily soft quota")} ELSE 'article-specific delay' END
+    WHERE id IN (${deferred}, ${delayed})`;
+  const hits = provider.hits();
+  await sweepUnprocessed();
+  await sweepUnprocessed();
+  const jobs = await sql`SELECT data->>'articleId' AS id FROM pgboss.job
+    WHERE data->>'articleId' IN (${deferred}, ${delayed}) AND state='created'`;
+  assert.deepEqual(jobs.map(job => job.id), [deferred]);
+  assert.equal(provider.hits(), hits, "the periodic sweep only queues work");
+  await sql`UPDATE articles SET processing_state='blocked', processing_retry_at=NULL WHERE id IN (${deferred}, ${delayed})`;
 });
 
 test("a temporary provider failure resumes the manual evaluation instead of reinstalling the old verdict", async () => {

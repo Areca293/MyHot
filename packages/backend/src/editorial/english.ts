@@ -8,6 +8,7 @@
 // out or answers unusably goes alone the next time a source still shows it; one whose request may have been billed
 // (its outcome unknown) waits until that request is released (operations/recover.ts), then goes alone once more and
 // no more: a lost answer is paid for again at most once, as everywhere else. After three attempts it stays Chinese.
+import { forEachConcurrent } from "../lib/http-fetch.ts";
 import { z } from "zod";
 import { ENGLISH } from "@aihot/contracts/english";
 import { sql, type Db } from "../db.ts";
@@ -19,10 +20,9 @@ import { copyKey, HAN, needsEnglish, originalShown, usableCopy, wantedIn, type W
 import { loadChangelog } from "../site/meta.ts";
 import { serverModules } from "../modules.ts";
 import { latestHotRanking } from "../publication/hot.ts";
-import { listReports, loadReport, reportIndexRows, type ReportKind } from "../publication/reports.ts";
+import { listReports, loadReport, type ReportKind } from "../publication/reports.ts";
 import { publicSourceName } from "../publication/rules.ts";
-import { englishOriginalCondition } from "../publication/english-original.ts";
-import { releasedCondition, storyReportCondition } from "../publication/scope.ts";
+import { storyReportCondition } from "../publication/scope.ts";
 import { loadHot, loadStoryDetail } from "../publication/stories.ts";
 import { storyTexts } from "../publication/story-text.ts";
 import { listTopicSummaries } from "../publication/topics.ts";
@@ -52,15 +52,13 @@ const Output = z.object({ t: z.array(z.object({ id: z.number().int(), en: z.stri
 /** A text to translate, with the article it belongs to (its original title and source lend names their spelling). */
 interface Text extends WantedText {
   attempts?: number;
-  story?: string;
 }
 
 /**
  * A text's row (`c`) asks for no request now: its English is usable, it was tried three times, or the request it went
  * in may have been billed and is not released yet.
  */
-const USABLE_ENGLISH: ReturnType<typeof sql> = sql`(c.en IS NOT NULL AND (c.kind = 'name' OR c.en !~ ${HAN}) AND ${usableCopy})`;
-const NOT_DUE: ReturnType<typeof sql> = sql`(${USABLE_ENGLISH} OR c.failures >= ${MAX_FAILURES}
+const NOT_DUE: ReturnType<typeof sql> = sql`((c.en IS NOT NULL AND ${usableCopy}) OR c.failures >= ${MAX_FAILURES}
   OR EXISTS (SELECT 1 FROM receipts r WHERE r.id = c.held_by AND r.status = 'unknown'))`;
 
 /** A text shown in Chinese that is due: never tried, or failed and due again. */
@@ -86,13 +84,12 @@ const shownFact = () => sql`EXISTS (
   SELECT 1 FROM fact_articles fa JOIN publications p ON p.article_id = fa.article_id JOIN sources s ON s.id = p.source_id
   WHERE fa.fact_id = f.id AND fa.role <> 'mention' AND ${storyReportCondition(new Date())})`;
 
-const recentArticles = (): ReturnType<typeof sql> => sql`p.discovered_at > now() - make_interval(days => ${RECENT_DAYS})`;
-const reachableArticles = (): ReturnType<typeof sql> => sql`(p.selected OR (p.eligible AND p.discovered_at > now() - make_interval(days => ${POOL_DAYS}))
-  OR EXISTS (SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
-             WHERE fa.article_id = p.article_id AND fa.role <> 'mention'))`;
-const englishArticle = () => sql`${releasedCondition(new Date())} ${englishOriginalCondition()}`;
-
-async function items(scope: ReturnType<typeof sql>, limit: number): Promise<Text[]> {
+async function items(window: "recent" | "reachable", limit: number): Promise<Text[]> {
+  const scope = window === "recent"
+    ? sql`p.discovered_at > now() - make_interval(days => ${RECENT_DAYS})`
+    : sql`(p.selected OR (p.eligible AND p.discovered_at > now() - make_interval(days => ${POOL_DAYS}))
+        OR EXISTS (SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
+                   WHERE fa.article_id = p.article_id AND fa.role <> 'mention'))`;
   const rows = await sql<{ id: string; title: string; summary: string | null; reason: string | null }[]>`
     SELECT p.article_id AS id, p.title, p.summary, ${SHOWN_REASON} AS reason
     FROM publications p JOIN sources s ON s.id = p.source_id
@@ -102,19 +99,11 @@ async function items(scope: ReturnType<typeof sql>, limit: number): Promise<Text
   return rows.flatMap(itemTexts);
 }
 
-/** Both hot surfaces use this copy. Keep a story's fields together within the ordinary batch limits. */
-async function hotCards(): Promise<Text[]> {
-  const { entries } = await loadHot((text) => text);
-  const texts = await Promise.all(entries.map(async (entry) =>
-    fromWanted(await wantedIn(entry, english.hotEntry)).map((copy) => ({ ...copy, story: entry.story.publicId }))));
-  return texts.flat();
-}
-
-/** The leading events' pages. */
-async function hotStoryPages(): Promise<Text[]> {
+/** The hot ranking, the hot strip and search suggestions, and the leading events' pages. */
+async function hot(): Promise<Text[]> {
   const ranking = await latestHotRanking();
   if (!ranking) return [];
-  const out: Text[] = [];
+  const out = fromWanted(await wantedIn(await loadHot((text) => text, ranking), english.hot));
   const now = new Date();
   for (const entry of ranking.entries.slice(0, HOT_STORIES)) {
     const story = await loadStoryDetail(entry.storyId, now, entry.rank);
@@ -135,13 +124,6 @@ async function latestIssues(): Promise<Text[]> {
     if (latest) out.push(...fromWanted(await wantedIn(latest, english.report)));
   }
   return out;
-}
-
-type IssueRef = { kind: ReportKind; key: string };
-
-async function readerIssueTexts({ kind, key }: IssueRef): Promise<Text[]> {
-  const issue = await loadReport(kind, key);
-  return issue ? fromWanted(await english.wantedInReaderReport(issue)) : [];
 }
 
 async function topics(): Promise<Text[]> {
@@ -249,7 +231,7 @@ async function olderIssues(): Promise<Older | null> {
  * (`attempts`). One that waits for its request's release, has usable English or was given up is left.
  */
 async function due(texts: Text[]): Promise<Text[]> {
-  const unique = [...Map.groupBy(texts.filter((t) => needsEnglish(t.zh)), (t) => t.zh).values()].map((same) => same[0]!);
+  const unique = [...new Map(texts.filter((t) => needsEnglish(t.zh)).map((t) => [t.zh, t])).values()];
   if (!unique.length) return [];
   const rows = await sql<{ zh_hash: string; failures: number; not_due: boolean }[]>`
     SELECT c.zh_hash, c.failures, ${NOT_DUE} AS not_due FROM english_copy c WHERE c.zh_hash = ANY(${unique.map((t) => copyKey(t.zh))}::text[])`;
@@ -268,7 +250,7 @@ async function unfinished(texts: Text[]): Promise<boolean> {
   if (!keys.length) return false;
   const [row] = await sql<{ finished: number }[]>`
     SELECT count(*)::int AS finished FROM english_copy c
-    WHERE c.zh_hash = ANY(${keys}::text[]) AND (${USABLE_ENGLISH} OR c.failures >= ${MAX_FAILURES})`;
+    WHERE c.zh_hash = ANY(${keys}::text[]) AND ((c.en IS NOT NULL AND ${usableCopy}) OR c.failures >= ${MAX_FAILURES})`;
   return row!.finished < keys.length;
 }
 
@@ -276,7 +258,10 @@ async function unfinished(texts: Text[]): Promise<boolean> {
 function accepted(text: Text, answer: string | undefined): string | null {
   const en = answer?.trim();
   if (!en || en.length > text.zh.length * 8 + 200) return null;
-  return text.kind === "name" || !needsEnglish(en) ? en : null;
+  if (text.kind === "name") return en;
+  const han = (en.match(new RegExp(HAN, "g")) ?? []).length;
+  const letters = (en.match(/\p{L}/gu) ?? []).length;
+  return han === 0 || han / Math.max(letters, 1) < 0.1 ? en : null;
 }
 
 interface Totals {
@@ -323,7 +308,7 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
       promptVersion: ENGLISH_PROMPT_VERSION,
       system: SYSTEM,
       user: JSON.stringify({ texts: input, ...(names.length ? { names: Object.fromEntries(names) } : {}) }),
-      schema: Output, batchSize: texts.length,
+      schema: Output,
       temperature: 0.2,
       maxTokens: Math.min(8000, chars * 3 + 400),
       timeoutMs: REQUEST_MS,
@@ -334,34 +319,29 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     // An attempt, also one that may have been billed: its texts wait for that request's release (NOT_DUE).
     const held = failureKind(error) === "unknown" ? failedReceiptId(error) : null;
     await sql.begin(async (tx) => {
-      for (const t of texts) await failed(tx, t, held);
+      await failed(tx, texts, held);
     });
     totals.failed += texts.length;
     return;
   }
-  const answers = new Map<number, string>();
-  const repeated = new Set<number>();
-  for (const { id, en } of res.data.t) {
-    if (!Number.isInteger(id) || id < 0 || id >= texts.length) continue;
-    if (answers.has(id)) repeated.add(id);
-    answers.set(id, en);
-  }
-  for (const id of repeated) answers.delete(id);
+  const answers = new Map(res.data.t.map((a) => [a.id, a.en]));
   await sql.begin(async (tx) => {
-    for (const [i, t] of texts.entries()) {
+    const acceptedRows = texts.flatMap((t, i) => {
       const en = accepted(t, answers.get(i));
-      if (!en) {
-        await failed(tx, t, null);
-        totals.failed += 1;
-        continue;
-      }
-      const originalOf = input[i]!.original ? t.item : null;
-      await tx`
-        INSERT INTO english_copy (zh_hash, zh, kind, en, original_of, failures, held_by, updated_at)
-        VALUES (${copyKey(t.zh)}, ${t.zh}, ${t.kind}, ${en}, ${originalOf}, 0, NULL, now())
-        ON CONFLICT (zh_hash) DO UPDATE SET kind = EXCLUDED.kind, en = EXCLUDED.en, original_of = EXCLUDED.original_of, failures = 0, held_by = NULL, updated_at = now()`;
-      totals.stored += 1;
-    }
+      return en ? [{ ...t, en, original: input[i]!.original ? t.item : null }] : [];
+    });
+    const saved = new Set(acceptedRows.map(r => r.zh));
+    const rejected = texts.filter(t => !saved.has(t.zh));
+    if (acceptedRows.length) await tx`
+      INSERT INTO english_copy (zh_hash, zh, kind, en, original_of, failures, held_by, updated_at)
+      SELECT v.hash, v.zh, v.kind, v.en, nullif(v.original, ''), 0, NULL, now() FROM unnest(${acceptedRows.map(t => copyKey(t.zh))}::text[],
+        ${acceptedRows.map(t => t.zh)}::text[], ${acceptedRows.map(t => t.kind)}::text[],
+        ${acceptedRows.map(t => t.en)}::text[], ${acceptedRows.map(t => t.original ?? "")}::text[]) AS v(hash, zh, kind, en, original)
+      ON CONFLICT (zh_hash) DO UPDATE SET kind = EXCLUDED.kind, en = EXCLUDED.en, original_of = EXCLUDED.original_of,
+        failures = 0, held_by = NULL, updated_at = now()`;
+    if (rejected.length) await failed(tx, rejected, null);
+    totals.failed += rejected.length;
+    totals.stored += acceptedRows.length;
     await completeReceipt(tx, res.receiptId);
   });
 }
@@ -370,11 +350,11 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
  * An attempt that failed. One whose request may have been billed (`held`) leaves the text a single try, after that
  * request's release: its retry is a request of its own, which ops.recover would release once more.
  */
-function failed(tx: Db, t: Text, held: number | null) {
+function failed(tx: Db, texts: Text[], held: number | null) {
   const last = MAX_FAILURES - 1;
   return tx`
     INSERT INTO english_copy (zh_hash, zh, kind, failures, held_by, updated_at)
-    VALUES (${copyKey(t.zh)}, ${t.zh}, ${t.kind}, ${held === null ? 1 : last}, ${held}, now())
+    SELECT v.*, ${held === null ? 1 : last}, ${held}, now() FROM unnest(${texts.map(t => copyKey(t.zh))}::text[], ${texts.map(t => t.zh)}::text[], ${texts.map(t => t.kind)}::text[]) v
     ON CONFLICT (zh_hash) DO UPDATE SET
       failures = ${held === null ? sql`english_copy.failures + 1` : sql`GREATEST(english_copy.failures + 1, ${last})`},
       held_by = EXCLUDED.held_by, updated_at = now()`;
@@ -385,84 +365,89 @@ function batches(texts: Text[]): Text[][] {
   const out: Text[][] = [];
   let current: Text[] = [];
   let chars = 0;
-  const append = (group: Text[], length: number) => {
-    if (current.length && (chars + length > BATCH_CHARS || current.length + group.length > BATCH_TEXTS)) {
+  for (const t of texts) {
+    if (t.attempts) {
+      out.push([t]);
+      continue;
+    }
+    if (current.length && (chars + t.zh.length > BATCH_CHARS || current.length >= BATCH_TEXTS)) {
       out.push(current);
       current = [];
       chars = 0;
     }
-    current.push(...group);
-    chars += length;
-  };
-  for (const group of Map.groupBy(texts, (t) => t.attempts ? t : t.story ?? t).values()) {
-    const length = group.reduce((n, t) => n + t.zh.length, 0);
-    if (group[0]!.attempts) out.push(group);
-    else if (length <= BATCH_CHARS && group.length <= BATCH_TEXTS) append(group, length);
-    else for (const t of group) append([t], t.zh.length);
+    current.push(t);
+    chars += t.zh.length;
   }
   if (current.length) out.push(current);
   return out;
+}
+
+let idleMark: string | null = null;
+let lastFullScan = 0;
+let idleGeneration = 0;
+
+export function invalidateEnglishIdleMark(): void {
+  idleMark = null;
+  // A scan already past the changed text cannot mark the next tick idle.
+  idleGeneration++;
 }
 
 /**
  * One run (content.english, every five minutes on a site with an English edition): the sources of texts in order,
  * each translated before the next is read, until the time budget is spent (no request starts that could outlast it).
  * Model calls switched off, a full budget or an outage end the run; the next one carries on.
- * An operator can backfill explicit articles and issues, or restrict automatic work to recent RSS and a few issues.
  */
-export async function translateEnglish(opts: { budgetMs?: number; articleIds?: readonly string[]; issues?: readonly IssueRef[] } = {}): Promise<Totals> {
+export async function translateEnglish(opts: { budgetMs?: number } = {}): Promise<Totals> {
   const totals: Totals = { stored: 0, failed: 0, calls: 0 };
   if (!ENGLISH) return totals;
+  const generation = idleGeneration;
   const started = Date.now();
   const budgetMs = opts.budgetMs ?? 4 * 60_000;
   const left = () => budgetMs - (Date.now() - started) > REQUEST_MS && !shutdownSignal.signal.aborted;
+  // Check indexed high-water marks and the two small tables between full scans.
+  const mark = Object.keys(opts).length ? null : JSON.stringify((await sql`SELECT
+    (SELECT max(updated_at)::text FROM publications) AS publications,
+    (SELECT max(id) FROM stories) AS story_id,
+    (SELECT max(latest_at)::text FROM stories WHERE merged_into IS NULL) AS latest_story,
+    (SELECT max(id) FROM facts) AS fact_id,
+    (SELECT max(id) FROM audit_log) AS audit_id,
+    (SELECT array_agg(e->>'storyId' ORDER BY ord)
+       FROM (SELECT entries FROM hot_rankings WHERE published ORDER BY computed_at DESC LIMIT 1) h,
+            jsonb_array_elements(h.entries) WITH ORDINALITY AS entry(e, ord)) AS hot,
+    (SELECT max(updated_at)::text || ':' || count(*) FROM reports) AS reports,
+    (SELECT md5(coalesce(jsonb_agg(jsonb_build_array(id, name, enabled) ORDER BY id)::text, '')) FROM sources) AS sources`)[0]);
   // A text goes once a run, whichever sources show it: one that failed is tried again next run.
   const sent = new Set<string>();
   const send = async (texts: Text[]) => {
-    for (const batch of batches((await due(texts)).filter((t) => !sent.has(t.zh)))) {
-      if (!left()) return false;
+    let exhausted = false;
+    await forEachConcurrent(batches((await due(texts)).filter(t => !sent.has(t.zh))), 3, async batch => {
+      if (!left()) { exhausted = true; return; }
       for (const t of batch) sent.add(t.zh);
       await translateBatch(batch, totals);
-    }
+    });
+    if (exhausted) return false;
     return true;
   };
+  if (mark && idleMark === mark && started - lastFullScan < 60 * 60_000) {
+    // Modules can update their own text independently of the engine's tables.
+    try { await send(await moduleTexts()); }
+    catch (error) { if (!shutdownSignal.signal.aborted && !stopsBatchRun(error)) throw error; }
+    return totals;
+  }
+  idleMark = null;
   // Source names first: a new source's English is there for the texts that mention it (namesIn).
   const sources: Array<() => Promise<Text[]>> = [
     sourceNames,
-    hotCards,
-    () => items(recentArticles(), 200),
+    () => items("recent", 200),
     recentStories,
-    hotStoryPages,
+    hot,
     latestIssues,
     topics,
     () => english.textsIn(loadChangelog("en"), english.changelog),
     moduleTexts,
-    () => items(reachableArticles(), 100),
+    () => items("reachable", 100),
   ];
   try {
-    if (opts.articleIds || opts.issues) {
-      if (opts.articleIds?.length && left()) {
-        await send(await items(sql`p.article_id = ANY(${opts.articleIds}::text[]) AND ${englishArticle()}`, opts.articleIds.length));
-      }
-      for (const issue of opts.issues ?? []) {
-        if (!left() || !(await send(await readerIssueTexts(issue)))) break;
-      }
-      return totals;
-    }
-    const rssSince = process.env.ENGLISH_RSS_COPY_SINCE?.trim();
-    if (rssSince) {
-      const since = new Date(rssSince);
-      if (!Number.isFinite(since.getTime())) throw new Error("ENGLISH_RSS_COPY_SINCE must be a valid date or timestamp");
-      if (!left() || !(await send(await hotCards()))) return totals;
-      // Each kind's latest issue is bounded and stays eligible even if it cites history before the RSS cutoff.
-      for (const kind of KINDS) {
-        if (!left()) return totals;
-        const [latest] = await reportIndexRows(kind, 1);
-        if (latest && !(await send(await readerIssueTexts({ kind, key: latest.key })))) return totals;
-      }
-      if (left()) await send(await items(sql`s.kind = 'rss' AND p.discovered_at >= ${since} AND ${englishArticle()}`, 100));
-      return totals;
-    }
     for (const read of sources) {
       if (!left() || !(await send(await read()))) return totals;
     }
@@ -479,6 +464,10 @@ export async function translateEnglish(opts: { budgetMs?: number; articleIds?: r
   } catch (error) {
     if (shutdownSignal.signal.aborted || stopsBatchRun(error)) return totals;
     throw error;
+  }
+  if (mark && generation === idleGeneration && left() && !totals.calls) {
+    idleMark = mark;
+    lastFullScan = started;
   }
   return totals;
 }

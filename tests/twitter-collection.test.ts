@@ -10,6 +10,7 @@ import { publishArticle } from "@aihot/backend/publication/publish";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { nextUtcMonth } from "@aihot/backend/providers/twitter/http";
 import { providerConfig } from "@aihot/backend/providers/twitter/config";
+import { inspectBrightData, syncBrightDataUsage } from "@aihot/backend/providers/twitter/brightdata";
 import { weirProvider } from "@aihot/backend/providers/twitter/weir";
 import { chargeTwitter, saveTwitterState, settleTwitterPage, twitterBudget, twitterReceipt } from "@aihot/backend/providers/twitter/quota";
 import { collectTwitter, recoverTwitterSnapshot, twitterStatus } from "@aihot/backend/sources/twitter/collect";
@@ -39,6 +40,7 @@ async function source(twitter = { priority: 1 }) {
 const distinct = (name: "weir" | "brightdata", batch: string) => twitterReceipt(name, batch, "first");
 
 beforeEach(async () => {
+  delete process.env.BRIGHTDATA_BILLING_API_KEY;
   Object.assign(process.env, {
     TWITTER_SOURCE_ENABLED: "true", COLLECT_ENABLED: "true", TWITTER_PROVIDER_PRIORITY: "weir,brightdata",
     MODEL_CALLS_ENABLED: "false", WEIR_ENABLED: "true", BRIGHTDATA_ENABLED: "true",
@@ -51,9 +53,82 @@ beforeEach(async () => {
   await sql`DELETE FROM settings WHERE starts_with(key, 'twitter.')`;
   await sql`DELETE FROM receipts WHERE starts_with(service, 'twitter-')`;
   await sql`DELETE FROM articles WHERE source_id IN ('x-openai', 'fixture-rss')`;
-  await sql`DELETE FROM sources WHERE id IN ('x-openai', 'fixture-rss')`;
+  await sql`DELETE FROM sources WHERE id IN ('x-openai', 'x-first-check', 'fixture-rss')`;
 });
 after(async () => { await stopBoss(); await closeDb(); });
+
+test("Bright Data diagnostics distinguish data permission from API billing permission and never submit a job", async t => {
+  const paths: string[] = [];
+  const api = await stub((_n, req) => {
+    paths.push(req.url!);
+    assert.equal(req.body, "");
+    if (req.url === "/status") return { can_make_requests: true, internal: "private-user" };
+    return new Reply(403, { message: "private-permission-detail" });
+  });
+  t.after(api.close);
+  Object.assign(process.env, { BRIGHTDATA_API_BASE_URL: api.url, BRIGHTDATA_TWITTER_DATA_ALLOWED: "false",
+    BRIGHTDATA_TWITTER_MODEL_ALLOWED: "false", BRIGHTDATA_FREE_ONLY_CONFIRMED: "false", WEIR_ENABLED: "false",
+    BRIGHTDATA_BILLING_API_KEY: "finance-only" });
+  const result = await inspectBrightData();
+  assert.deepEqual(result.configurationIssues, ["data-permission-required", "billing-protection-required"]);
+  assert.deepEqual(result.account, { ok: true, data: { canMakeRequests: true } });
+  assert.deepEqual(result.freeTier, { ok: false, reason: "permission", status: 403 });
+  assert.deepEqual(result.autoRecharge, { ok: false, reason: "permission", status: 403 });
+  assert.doesNotMatch(JSON.stringify(result), /private-/);
+  await source();
+  assert.equal((await collectTwitter()).status, "unavailable");
+  assert.deepEqual(paths.sort(), ["/billing/autorecharge", "/billing/pmethods", "/status", "/trials/free_tier"]);
+});
+
+test("Bright Data syncs official credits independently and checks the unfunded account before submit", async t => {
+  let hasPayment = true;
+  let submits = 0;
+  const api = await stub((_n, req) => {
+    if (req.url === "/trials/free_tier") return brightUsage;
+    if (req.url === "/billing/pmethods") return { pmethods: hasPayment ? [{ type: "ccard" }] : [] };
+    if (req.url === "/billing/autorecharge") return { regular: { enabled: false }, dataset: { enabled: false } };
+    if (req.url === "/customer/balance") return { balance: 7.5, credit: 0, prepayment: 0, pending_costs: 0 };
+    assert.match(req.url!, /^\/datasets\/v3\/trigger\?/);
+    submits += 1;
+    return { snapshot_id: "sd_guarded" };
+  });
+  t.after(api.close);
+  Object.assign(process.env, { BRIGHTDATA_API_BASE_URL: api.url, BRIGHTDATA_TWITTER_DATA_ALLOWED: "false",
+    BRIGHTDATA_FREE_ONLY_CONFIRMED: "false", WEIR_ENABLED: "false" });
+  await source();
+  await syncBrightDataUsage();
+  assert.equal((await twitterStatus()).providers[1]?.quota.official?.remaining, 5000);
+  assert.equal((await collectTwitter()).status, "unavailable");
+  process.env.BRIGHTDATA_TWITTER_DATA_ALLOWED = "true";
+  assert.ok((await collectTwitter()).errors?.includes("brightdata: billing-protection-required"));
+  assert.equal(submits, 0);
+  hasPayment = false;
+  await sql`DELETE FROM settings WHERE key = 'twitter.circuit.brightdata'`;
+  assert.equal((await collectTwitter()).status, "submitted");
+  assert.equal(submits, 1);
+});
+
+test("overdue X sources receive a first check and each account in an empty batch has a health run", async t => {
+  const queries: string[][] = [];
+  const provider = await stub((_n, req) => {
+    if (req.url === "/v1/usage") return weirUsage();
+    queries.push(JSON.parse(req.body).fromUsers);
+    return { data: [] };
+  });
+  t.after(provider.close);
+  process.env.WEIR_API_BASE_URL = provider.url + "/v1";
+  await source();
+  await sql`UPDATE sources SET last_fetch_at = now() - interval '1 day' WHERE id = 'x-openai'`;
+  await sql`INSERT INTO sources (id, name, kind, config, next_fetch_at)
+    VALUES ('x-first-check','First Check','x_search','{"query":"from:example","twitter":{"priority":3}}',now())`;
+  assert.equal((await collectTwitter()).status, "ok");
+  assert.deepEqual(queries, [["example", "OpenAI"]]);
+  const runs = await sql`SELECT source_id, status, found_count FROM fetch_runs WHERE source_id IN ('x-first-check','x-openai') ORDER BY source_id`;
+  assert.deepEqual(runs.slice(), [
+    { source_id: "x-first-check", status: "ok", found_count: 0 },
+    { source_id: "x-openai", status: "ok", found_count: 0 },
+  ]);
+});
 
 test("Weir batches, paginates, applies filtering and queues one article per Tweet ID", async t => {
   const first = sample();
@@ -90,6 +165,28 @@ test("Weir batches, paginates, applies filtering and queues one article per Twee
   assert.equal((await collectTwitter()).status, "ok");
   assert.deepEqual((calls[3] as { fromUsers: string[] }).fromUsers, ["GitHub"]);
   assert.equal((calls[3] as { sinceId?: string }).sinceId, undefined);
+});
+
+test("a newly enabled account only stores posts from its start time through later overlap scans", async t => {
+  const earlier = sample();
+  const later = sample(10_000);
+  const startAfter = new Date(Date.parse(earlier.createdAt) + 5000).toISOString();
+  const bounds: string[] = [];
+  const stubbed = await stub((_n, req) => {
+    if (req.url === "/v1/usage") return weirUsage();
+    bounds.push(JSON.parse(req.body).since);
+    return { data: [earlier, later], meta: {} };
+  });
+  t.after(stubbed.close);
+  process.env.WEIR_API_BASE_URL = stubbed.url + "/v1";
+  const account = { priority: 1, startAfter };
+  await source(account);
+  assert.equal((await collectTwitter()).created, 1);
+  await due();
+  assert.equal((await collectTwitter()).created, 0);
+  assert.deepEqual(bounds, [startAfter, startAfter]);
+  const rows = await sql<{ identity_key: string }[]>`SELECT identity_key FROM articles WHERE source_id = 'x-openai'`;
+  assert.deepEqual(rows.map(row => row.identity_key), [`x:${later.id}`]);
 });
 
 test("Weir rate limits switch once to Bright Data, which reuses the saved snapshot and then lets Weir recover", async t => {
@@ -204,7 +301,10 @@ test("an RSS URL with tracking parameters deduplicates before model work; unauth
 
 test("summary-only Twitter material keeps editorial classification and X attribution without publishing post text", async t => {
   const post = sample();
-  const provider = await stub((_hit, req) => req.url === "/v1/usage" ? weirUsage() : { data: [post] });
+  const avatar = "https://pbs.twimg.com/profile_images/123/fixture.jpg";
+  const provider = await stub((_hit, req) => req.url === "/v1/usage" ? weirUsage() : {
+    data: [{ ...post, author: { ...post.author, profileImageUrl: avatar } }],
+  });
   t.after(provider.close);
   process.env.WEIR_API_BASE_URL = provider.url + "/v1";
   await source();
@@ -230,7 +330,11 @@ test("summary-only Twitter material keeps editorial classification and X attribu
   assert.equal(result.item.originalTitle, null);
   assert.doesNotMatch(JSON.stringify(result.item), /ships a new inference API/);
   const pool = await loadPool({ channel: "x", category: null, tag: null });
-  assert.equal(JSON.stringify(pool).includes(article.id), true);
+  const card = pool.items.find((item) => item.id === article.id);
+  assert.ok(card);
+  assert.equal(card.x, null);
+  assert.equal(new URL(card.xSource!.avatarUrl!, "https://example.com").searchParams.get("u"), avatar);
+  assert.match(card.xSource!.avatarSrcSet!, /mode=avatar/);
 });
 
 test("unknown official Bright Data allowance and absent keys stop both routes before triggering", async t => {

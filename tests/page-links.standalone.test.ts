@@ -150,7 +150,9 @@ test("English policy and feedback links stay in the edition", async () => {
     const $ = await page(path);
     assert.equal($("html").attr("lang"), "en");
     assert.ok($("title").text().includes(title), path);
-    assert.doesNotMatch($("main").text(), /[㐀-䶿一-鿿]/, path);
+    const copy = $("main").clone();
+    copy.find('nav[aria-label="Language"]').remove();
+    assert.doesNotMatch(copy.text(), /[㐀-䶿一-鿿]/, path);
     const hrefs = $("main a[href]").toArray().map((a) => $(a).attr("href"));
     for (const link of links) assert.ok(hrefs.includes(link), `${path}: ${link}`);
     assert.ok(!hrefs.some((href) => href && ["/about", "/terms", "/privacy", "/feedback", "/agent"].includes(href)), path);

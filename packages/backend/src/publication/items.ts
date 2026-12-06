@@ -36,6 +36,7 @@ export interface ItemRow {
   fact_id: number | null;
   source_id: string;
   source_name: string;
+  source_icon_url?: string | null;
   /** Participation mode of the source now (editorial, hot_signal, isolated). */
   source_mode: string;
   x_post: Record<string, any> | null;
@@ -60,6 +61,7 @@ export const ITEM_COLUMNS = sql`
   ${PUBLIC_ITEM_COLUMNS}, p.original_title, p.reason, p.tags, p.score,
   p.selected, p.seat, p.channel, p.discovered_at, p.timeline_at, p.visibility,
   p.body_mode, p.suppress_original, p.indexable, p.fact_id, s.id AS source_id, s.participation_mode AS source_mode,
+  CASE WHEN s.kind <> 'x_search' OR NOT p.suppress_original THEN s.icon_url END AS source_icon_url,
   CASE WHEN NOT p.suppress_original THEN a.x_post END AS x_post,
   CASE WHEN p.body_mode = 'full' THEN a.x_article - 'html' END AS x_article,
   a.author, a.language,
@@ -241,13 +243,16 @@ export function eventPageCondition(now: Date) {
 
 /** The shared public article; its X post is added as each answer shows it. */
 export function toItemSummary(row: ItemRow): ItemSummary {
+  const iconUrl = proxiedImage(row.source_icon_url, "avatar");
+  const iconSrcSet = proxiedImageSet(row.source_icon_url, "avatar");
+  const xSource = xSourceMeta(row);
   return {
     id: row.id,
     title: row.title,
     originalTitle: row.original_title,
     summary: row.summary,
     reason: row.selected ? row.reason : null,
-    source: { id: row.source_id, name: publicSourceName(row.source_name) },
+    source: { id: row.source_id, name: publicSourceName(row.source_name), ...(iconUrl ? { iconUrl } : {}), ...(iconSrcSet ? { iconSrcSet } : {}) },
     links: { original: row.url },
     publishedAt: row.published_at?.toISOString() ?? null,
     discoveredAt: row.discovered_at.toISOString(),
@@ -257,7 +262,7 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     score: row.score === null ? null : Math.round(Number(row.score)),
     selected: row.selected,
     channel: row.channel,
-    ...(row.x_post?.metrics ? { xSource: xSourceMeta(row) } : {}),
+    ...(xSource ? { xSource } : {}),
     story: row.story_public_id ? { publicId: row.story_public_id, title: row.story_title ?? "" } : null,
   };
 }
@@ -265,10 +270,16 @@ export function toItemSummary(row: ItemRow): ItemSummary {
 /** Metadata for the X source line, independent of the source's full-text license. */
 function xSourceMeta(row: ItemRow) {
   const post = row.x_post;
-  if (row.channel !== "x" || row.suppress_original || !post?.metrics || typeof post.handle !== "string") return undefined;
-  const { likes, reposts, replies, quotes, views } = post.metrics;
+  if (row.channel !== "x" || row.suppress_original || typeof post?.handle !== "string" || !post.handle) return undefined;
+  const { likes, reposts, replies, quotes, views } = post.metrics ?? {};
+  const avatar = row.author_avatar_url ?? post.avatarUrl;
+  const avatarUrl = proxiedImage(avatar, "avatar");
+  const avatarSrcSet = proxiedImageSet(avatar, "avatar");
   const metric = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-  return { handle: post.handle, likes: metric(likes), reposts: metric(reposts), replies: metric(replies), quotes: metric(quotes), views: metric(views) };
+  return {
+    handle: post.handle, ...(avatarUrl ? { avatarUrl } : {}), ...(avatarSrcSet ? { avatarSrcSet } : {}),
+    likes: metric(likes), reposts: metric(reposts), replies: metric(replies), quotes: metric(quotes), views: metric(views),
+  };
 }
 
 /** Project the shared public article into the exact fields a site card renders. */

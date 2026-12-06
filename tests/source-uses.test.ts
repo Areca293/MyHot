@@ -106,6 +106,9 @@ test("a use's pace speeds its sources up, never slows the news pipeline's pace a
   await x("isolated-alone", "isolated", []);
   await x("editorial-watch", "editorial", ["watch"]);
   await x("editorial-slow", "editorial", ["slow"]);
+  await x("hot-alone", "hot_signal", []);
+  await x("hot-watch", "hot_signal", ["watch"]);
+  await x("hot-slow", "hot_signal", ["slow"]);
   await sql`
     INSERT INTO sources (id, name, kind, config, participation_mode, uses, interval_minutes)
     VALUES (${`uses-jina-${T}`}, 'jina', 'web_list', ${sql.json({ url: `https://r.jina.ai/https://example.com/list-${T}` })}, 'isolated', ${["watch"]}, 45)`;
@@ -117,6 +120,9 @@ test("a use's pace speeds its sources up, never slows the news pipeline's pace a
   assert.equal(minutes["isolated-alone"], 60, "nothing asks: the shard's own pace");
   assert.equal(minutes["editorial-watch"], 20, "faster than the news pipeline's half hour");
   assert.equal(minutes["editorial-slow"], 30, "a slower use leaves the news pipeline's pace alone");
+  assert.equal(minutes["hot-alone"], 120, "pure hot-signal shards read every two hours");
+  assert.equal(minutes["hot-watch"], 20, "a faster use speeds up a hot-signal shard");
+  assert.equal(minutes["hot-slow"], 60, "module-used hot-signal shards stay hourly even when the use accepts slower");
   assert.equal(minutes["jina"], 60, "listings paid per read stay hourly");
 });
 
@@ -168,4 +174,22 @@ test("free T1 editorial HTTP sources default to and adapt to 10-minute intervals
     SELECT id, interval_minutes FROM sources WHERE id IN (${freeT1.source.id}, ${paidT1.source.id})`).map((r) => [r.id, r.interval_minutes]));
   assert.equal(rows[freeT1.source.id], 10, "adaptIntervals tightens quiet free T1 editorial HTTP sources to 10 minutes");
   assert.equal(rows[paidT1.source.id], 60, "active paid Jina listings never drop below the 60-minute floor");
+});
+
+test("a listing's minimum poll interval applies at creation, editing and daily adaptation", async () => {
+  const draft = feed("paced", ["watch"]);
+  const created = await createSource({
+    ...draft, tier: "T1", interval_minutes: 15, config: { ...draft.config, minIntervalMinutes: 240 },
+  }, "test");
+  assert.ok(created.created);
+  assert.equal(created.source.interval_minutes, 240);
+  const edited = await updateSource(draft.id, {
+    patch: { interval_minutes: 30, config: { ...draft.config, minIntervalMinutes: 180 } },
+    version: new Date(created.source.updated_at).toISOString(),
+  }, "test");
+  assert.equal(edited!.interval_minutes, 180);
+  await adaptIntervals();
+  const [adapted] = await sql<{ interval_minutes: number }[]>`SELECT interval_minutes FROM sources WHERE id = ${draft.id}`;
+  assert.equal(adapted!.interval_minutes, 180);
+  await assert.rejects(createSource({ ...draft, config: { ...draft.config, minIntervalMinutes: 1441 } }, "test"), /minIntervalMinutes/);
 });

@@ -12,7 +12,7 @@ import * as english from "@aihot/backend/publication/english";
 import { loadItemOgCard, loadItemPoster } from "@aihot/backend/publication/og";
 import { loadReport } from "@aihot/backend/publication/reports";
 import { findTopic, TOPIC_GROUPS, TOPICS } from "@aihot/backend/publication/topics";
-import { loadStoryDetail, loadStoryShare, resolveStory } from "@aihot/backend/publication/stories";
+import { loadStoryShare, resolveStory } from "@aihot/backend/publication/stories";
 import { ogEtag, renderOg, type OgCard } from "@aihot/backend/media/og";
 import { posterEtag, renderPoster } from "@aihot/backend/media/poster";
 import { CARDS, REPORTS, SITE, subjectAfter, withSubject } from "@aihot/site";
@@ -38,6 +38,52 @@ const CONTENT_IMAGE_CACHE = "public, max-age=300, s-maxage=3600, must-revalidate
 /** An English card whose words are not all in English yet: kept a minute, so it turns English soon after they are. */
 const WAITING_IMAGE_CACHE = `public, max-age=${WAITING_ENGLISH_SECONDS}, s-maxage=${WAITING_ENGLISH_SECONDS}, must-revalidate`;
 
+const images = new Map<string, Buffer>();
+const rendering = new Map<string, Promise<Buffer>>();
+const waiting: Array<() => void> = [];
+let bytes = 0;
+let active = 0;
+
+async function renderImage(tag: string, render: () => Promise<{ png: Buffer }>) {
+  if (active < 3) active++;
+  else await new Promise<void>((resolve) => waiting.push(resolve));
+  try {
+    const { png } = await render();
+    const previous = images.get(tag);
+    if (previous) {
+      bytes -= previous.length;
+      images.delete(tag);
+    }
+    images.set(tag, png);
+    bytes += png.length;
+    while (images.size > 400 || bytes > 32 * 1024 * 1024) {
+      const [oldest, body] = images.entries().next().value!;
+      images.delete(oldest);
+      bytes -= body.length;
+    }
+    return png;
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else active--;
+  }
+}
+
+function pngFor(tag: string, render: () => Promise<{ png: Buffer }>) {
+  const hit = images.get(tag);
+  if (hit) {
+    images.delete(tag);
+    images.set(tag, hit);
+    return hit;
+  }
+  let pending = rendering.get(tag);
+  if (!pending) {
+    pending = renderImage(tag, render).finally(() => rendering.delete(tag));
+    rendering.set(tag, pending);
+  }
+  return pending;
+}
+
 async function sendPng(
   req: FastifyRequest,
   reply: FastifyReply,
@@ -45,7 +91,7 @@ async function sendPng(
 ) {
   reply.header("ETag", opts.tag).header("Cache-Control", opts.waiting ? WAITING_IMAGE_CACHE : opts.cacheControl);
   if (etagMatches(req.headers["if-none-match"], opts.tag)) return reply.code(304).send();
-  return reply.type("image/png").send((await opts.render()).png);
+  return reply.type("image/png").send(await pngFor(opts.tag, opts.render));
 }
 
 async function send(req: FastifyRequest, reply: FastifyReply, card: OgCard, maxAge: number, cacheControl = `public, max-age=${maxAge}, s-maxage=${maxAge * 7}, stale-while-revalidate=86400`) {
@@ -107,7 +153,7 @@ function registerIn(app: FastifyInstance, lang: Locale) {
     if (!isReportKind(kind) || !key || !isReportKey(kind, key)) return notFound(reply);
     const found = await loadReport(kind, key);
     if (!found) return notFound(reply);
-    const r = en ? await english.inReaderEnglish(found, english.reportHeading) : found;
+    const r = en ? await english.inEnglish(found, english.reportHeading) : found;
     const count = r.sections.reduce((n, s) => n + s.items.length, 0);
     // A quiet day's issue (REPORTS.quiet) has nothing to count.
     if (en) {
@@ -152,9 +198,9 @@ function registerIn(app: FastifyInstance, lang: Locale) {
       return reply.code(308).header("Location", `${og}/stories/${found.target}.png`).header("Cache-Control", CONTENT_IMAGE_CACHE).send();
     }
     if (found.kind !== "found") return notFound(reply);
-    const story = en ? await english.inReaderEnglish(await loadStoryDetail(found.storyId), english.story) : null;
-    const s = en ? story && { ...story, rank: story.whyHot.rank } : await loadStoryShare(found.storyId);
-    if (!s) return notFound(reply);
+    const detail = await loadStoryShare(found.storyId);
+    if (!detail) return notFound(reply);
+    const s = en ? await english.inEnglish(detail, english.storyHeading) : detail;
     const { rank } = s;
     return send(req, reply, en
       ? {

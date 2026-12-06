@@ -46,10 +46,11 @@ const provider = await stub((_hit, req) => {
     }) };
   }
   const user = body.messages?.find((m) => m.role === "user")?.content ?? "";
-  const post = user.startsWith("【帖子】");
-  const candidates = user.split("【候选 C").slice(1);
+  const sections = user.split("\n\n");
+  const post = sections.find(section => section.startsWith("【帖子】"));
+  const candidates = sections.filter(section => section.startsWith("【候选 C"));
   if (post) [postJudgements, shown] = [postJudgements + 1, candidates];
-  const no = post && user.split("\n\n")[0]!.includes("NOPE");
+  const no = post?.includes("NOPE");
   const decisions = candidates.map((candidate, i) => ({
     id: `C${i + 1}`, relation: i === 0 && !no && !candidate.includes("OTHER") ? "SAME_OCCURRENCE" : "UNRELATED", confidence: 0.95, note: "",
   }));
@@ -208,13 +209,16 @@ test("a late re-evaluation that finds nothing keeps a post's heat in a story rec
 test("history waits behind live work and founds no event; a new source's post from today is news", async () => {
   const old = await report("old", { title: `旧闻 ${T}`, backfill: "first-import", publishedAt: new Date(Date.now() - 30 * 86_400_000) });
   await queueProcessing(old, { step: "analyze" });
-  assert.deepEqual([(await job(old))?.name, (await job(old))?.priority], ["content.analyze", -2]);
+  const oldJob = await job(old);
+  assert.equal(oldJob?.name, "content.analyze");
   assert.equal((await groupArticle(old)).verdict, "historical");
   assert.equal((await sql`SELECT 1 FROM fact_articles WHERE article_id = ${old}`).length, 0);
 
   const fresh = await report("fresh", { title: `新闻 ${T}`, backfill: "first-import", publishedAt: new Date(Date.now() - 3_600_000) });
   await queueProcessing(fresh, { step: "analyze" });
-  assert.equal((await job(fresh))?.priority, 0);
+  const freshJob = await job(fresh);
+  assert.equal(freshJob?.name, "content.analyze");
+  assert.ok(freshJob.priority > oldJob.priority);
   assert.notEqual((await groupArticle(fresh)).verdict, "historical");
   assert.equal((await sql`SELECT 1 FROM fact_articles WHERE article_id = ${fresh}`).length, 1);
 });

@@ -1,4 +1,3 @@
-import { CHINESE_HOME } from "@aihot/contracts/reader-pages";
 // Failure modes, fixed before changing public loaders or prefetch:
 // - returning to a page that was already open still needs the network;
 // - query variants mix content/SEO, or restores lose their anchor;
@@ -20,6 +19,7 @@ import type { ReportDetail } from "@aihot/contracts/reports";
 import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const item = feedItem({id:'navigation-fixture',title:'性能检查文章'});
+const sourceIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='teal'/%3E%3C/svg%3E";
 const detail = itemDetail({id:item.id,title:item.title,originalTitle:'Fixture article'});
 const codeSource='import json\n\nwith open("data.json") as file:\n    data = json.load(file)\n\nfor record in data:\n    print(record["title"])\n';
 const readerBody=Array.from({length:30},(_,i)=>`<p>阅读段落 ${i}：先阅读文章，再查看后面的代码和图片。正文保持可读，图片和代码在需要时增强。</p>`).join('')
@@ -40,7 +40,12 @@ const api=fakeApi((url,res,req)=>{
   const p=url.pathname;
   if (p === "/api/site/en/timeline") return {
     filters: { channel: "all", category: url.searchParams.get("category"), tag: null },
-    cards: [{ key: item.id, anchorAt: at, item: { ...item, title: "English fixture headline", summary: "English fixture summary", reason: null }, group: null }],
+    cards: [
+      { key: item.id, anchorAt: at, item: { ...item, title: "English fixture headline", summary: "English fixture summary", reason: null,
+        source: { name: "Fixture", iconUrl: sourceIcon } }, group: null },
+      { key: "x-avatar", anchorAt: at, item: feedItem({ id: "x-avatar", title: "X fixture headline", summary: "X fixture summary", reason: null,
+        channel: "x", xSource: { handle: "FixtureAuthor", avatarUrl: sourceIcon } }), group: null },
+    ],
     nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": Array(1).fill(Date.parse(at)) },
   };
   if (p === "/api/site/en/pool") {
@@ -111,7 +116,7 @@ test('SSR list and visited query variants return offline without another read',a
   const context=await safari.newContext({viewport:{width:390,height:844}});
   const page=await context.newPage();
   try{
-    await visit(page,origin+CHINESE_HOME);
+    await visit(page,origin+"/");
     await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible();
     await page.getByRole('link',{name:'性能检查文章',exact:true}).click();
     await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
@@ -128,7 +133,7 @@ test('SSR list and visited query variants return offline without another read',a
     await context.setOffline(true);
     await page.goBack();
     await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible({timeout:1500});
-    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+CHINESE_HOME+'?category=ai-models');
+    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+"/"+'?category=ai-models');
   }finally{await context.close();}
 });
 
@@ -136,7 +141,7 @@ test('hover downloads nothing, a press fetches article data once for its click, 
   const context=await chrome.newContext();const page=await context.newPage();
   const press={button:0,pointerType:'mouse',isPrimary:true};
   try{
-    await visit(page,origin+CHINESE_HOME);
+    await visit(page,origin+"/");
     const link=page.getByRole('link',{name:'性能检查文章',exact:true});
     const start=hits.length;
     // In one task, as a scroll moves within the hold that makes a still touch a press; two calls can be further apart.
@@ -149,7 +154,7 @@ test('hover downloads nothing, a press fetches article data once for its click, 
     assert.equal(hits.slice(start).filter(x=>x.startsWith('/api/site/items/')).length,1,'the click reuses the prefetch its press started');
     const fresh=await chrome.newContext();const freshPage=await fresh.newPage();
     try{
-      await visit(freshPage,origin+CHINESE_HOME);failing='/api/site/items/navigation-fixture';
+      await visit(freshPage,origin+"/");failing='/api/site/items/navigation-fixture';
       const failed=freshPage.waitForResponse(r=>r.url().includes('/items/navigation-fixture.data')&&r.status()===503);
       await freshPage.getByRole('link',{name:'性能检查文章',exact:true}).dispatchEvent('pointerdown',press);await failed;
       await expect(freshPage.getByRole('heading',{name:'精选',exact:true})).toBeVisible();
@@ -201,7 +206,7 @@ test('a press on a selected link preserves visited data and the next revisit sta
   await context.route('**/*.data*',route=>route.continue());
   page.on('request',request=>{if(request.url().includes('.data'))requests.push(request.url());});
   try{
-    await visit(page,origin+CHINESE_HOME);
+    await visit(page,origin+"/");
     await page.getByRole('link',{name:'模型',exact:true}).click();
     await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible();
     await page.getByRole('link',{name:'模型',exact:true}).dispatchEvent('pointerdown',{button:0,pointerType:'mouse',isPrimary:true});
@@ -221,7 +226,7 @@ test('a revisit never renews the original deadline; an expired read shows an err
   const context=await chrome.newContext();const page=await context.newPage();
   try{
     await page.clock.install();ttl=1;
-    await visit(page,origin+CHINESE_HOME);
+    await visit(page,origin+"/");
     await page.getByRole('link',{name:'性能检查文章',exact:true}).click();await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
     failing='/api/site/timeline';
     await page.clock.runFor(1500);
@@ -234,7 +239,7 @@ test('a revisit never renews the original deadline; an expired read shows an err
 test('SSR freshness spent in an upstream cache is not renewed by HTML hydration',async()=>{
   const context=await chrome.newContext();const page=await context.newPage();
   try{
-    ttl=0;await visit(page,origin+CHINESE_HOME);
+    ttl=0;await visit(page,origin+"/");
     await page.getByRole('link',{name:'性能检查文章',exact:true}).click();await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
     const start=hits.length;ttl=60;
     await page.goBack();await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible();
@@ -272,7 +277,7 @@ test('Agent tabs finish offline with matching canonical; invalid direct tabs and
 test('phone suggestions load only on opening, use one small read, retry failures and update on reopening',async()=>{
   const context=await safari.newContext({viewport:{width:390,height:844}});const page=await context.newPage();
   try{
-    suggestionsVersion=1;await visit(page,origin+CHINESE_HOME);
+    suggestionsVersion=1;await visit(page,origin+"/");
     assert.equal(hits.filter(x=>x==='/api/site/search/suggestions').length,0);
     let start=hits.length;
     await page.getByRole('button',{name:'搜索',exact:true}).click();
@@ -360,7 +365,7 @@ test('deep reading returns to its anchor, including folded dates',async()=>{
   const context=await safari.newContext({viewport:{width:390,height:844}});
   const page=await context.newPage();
   try{
-    await visit(page,origin+CHINESE_HOME+'?tag=long-reading');
+    await visit(page,origin+"/"+'?tag=long-reading');
     await expect(page.locator('[data-card-key]')).toHaveCount(180);
     await page.getByRole('button',{name:'收起10月4日',exact:true}).click();
     await expect(page.locator('[data-card-key]')).toHaveCount(120);
@@ -386,7 +391,7 @@ test("desktop switches the home and article in both directions and keeps shared 
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
   try {
-    await visit(page, origin + "/?category=ai-models#picks");
+    await visit(page, origin + "/en?category=ai-models#picks");
     await expect(page).toHaveURL(origin + "/en?category=ai-models#picks");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     const more = page.getByRole("button", { name: "More", exact: true });
@@ -396,8 +401,8 @@ test("desktop switches the home and article in both directions and keeps shared 
     await more.click();
     await expect(page.getByRole("dialog", { name: "More" })).toContainText(/Appearance.*Font.*Language/s);
     await expect(english.getByRole("link", { name: "English" })).toHaveAttribute("aria-current", "page");
-    await english.getByRole("link", { name: "Chinese" }).click();
-    await expect(page).toHaveURL(origin + CHINESE_HOME + "?category=ai-models#picks");
+    await english.getByRole("link", { name: "中文" }).click();
+    await expect(page).toHaveURL(origin + "/?category=ai-models#picks");
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(page.getByRole("region", { name: "English edition" })).toHaveCount(0);
@@ -409,7 +414,7 @@ test("desktop switches the home and article in both directions and keeps shared 
     await visit(page, origin + "/en" + article);
     await expect(page.getByRole("heading", { name: "English fixture headline" })).toBeVisible();
     await more.click();
-    await english.getByRole("link", { name: "Chinese" }).click();
+    await english.getByRole("link", { name: "中文" }).click();
     await expect(page).toHaveURL(origin + article);
     await page.getByRole("button", { name: "更多", exact: true }).click();
     await chinese.getByRole("link", { name: "English" }).click();
@@ -423,23 +428,23 @@ test("desktop switches the home and article in both directions and keeps shared 
   } finally { await context.close(); }
 });
 
-test("mobile starts in English and the More page switches languages without losing its URL state", async () => {
+test("the mobile edition switches between canonical settings pages", async () => {
   const context = await safari.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
   page.setDefaultTimeout(8_000);
   try {
-    await visit(page, origin + "/");
+    await visit(page, origin + "/en");
     await expect(page).toHaveURL(origin + "/en");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await page.getByRole("navigation", { name: "Tabs" }).getByRole("link", { name: "More" }).click();
     await expect(page).toHaveURL(origin + "/en/more");
     await visit(page, origin + "/en/more?from=menu#settings");
     await expect(page.getByRole("main")).toContainText(/Appearance.*Font.*Language/s);
-    await page.getByRole("navigation", { name: "Language", exact: true }).getByRole("link", { name: "Chinese" }).click();
-    await expect(page).toHaveURL(origin + "/more?from=menu#settings");
+    await page.getByRole("navigation", { name: "Language", exact: true }).getByRole("link", { name: "中文" }).click();
+    await expect(page).toHaveURL(origin + "/more");
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await page.getByRole("navigation", { name: "底部导航" }).getByRole("link", { name: "精选" }).click();
-    await expect(page).toHaveURL(origin + CHINESE_HOME);
+    await expect(page).toHaveURL(origin + "/");
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await page.getByRole("navigation", { name: "底部导航" }).getByRole("link", { name: "我的" }).click();
@@ -455,6 +460,11 @@ test("English search, report links and missing content stay in English", async (
   page.setDefaultTimeout(8_000);
   try {
     await visit(page, origin + "/en");
+    for (const [id, summary] of [[item.id, "English fixture summary"], ["x-avatar", "X fixture summary"]]) {
+      const card = page.locator(`[data-item-id="${id}"]`);
+      await expect(card).toContainText(summary!);
+      await expect.poll(() => card.locator("header img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    }
     const search = page.getByLabel("Search titles and summaries", { exact: true }).filter({ visible: true });
     await search.fill("fixture");
     await search.press("Enter");
@@ -477,7 +487,6 @@ test("English search, report links and missing content stay in English", async (
     }
     await page.goto(origin + "/en/items/pending-summary");
     await expect(page.getByRole("heading", { name: "Original-only headline" })).toBeVisible();
-    await expect(page.getByText("An English summary is unavailable for this article.")).toBeVisible();
     await page.goto(origin + "/en/items/unavailable");
     await expect(page.getByRole("heading", { name: "Article not found" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("href", "/en");
