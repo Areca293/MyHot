@@ -1,4 +1,3 @@
-import { WAITING_ENGLISH_SECONDS } from "@aihot/contracts/english";
 import type { SiteItemDetail, StoryFollowupsResponse } from "@aihot/contracts/site";
 import { apiGet, cachedPage, loadOr404, pagePathname } from "../../lib/api.server";
 import { apiIn, localeOf, type Locale } from "../../lib/i18n";
@@ -23,5 +22,5 @@ export async function loadItemPage(request: Request, id: string, edition: "defau
   // browser reuse remains capped at BROWSER_MAX_SECONDS (5 min).
   const publishedMs = Date.parse(item.timelineAt ?? item.publishedAt ?? "");
   const sharedSeconds = Number.isFinite(publishedMs) && Date.now() - publishedMs >= HISTORICAL_ARTICLE_AGE_MS ? 14_400 : 600;
-  return cachedPage(item.englishCopyPending ? WAITING_ENGLISH_SECONDS : titleCacheSeconds(sharedSeconds, locale, item.indexable ? item.title : null), { item, followups });
+  return cachedPage(titleCacheSeconds(sharedSeconds, locale, item.indexable ? item.title : null), { item, followups });
 }

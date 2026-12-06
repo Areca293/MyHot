@@ -214,7 +214,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
   }
 
   // The home loader forwards the reader's entire search to /all, including its original spelling.
-  const homeSearch = search && /^\/(?:_\.data|(?:en|zh)(?:\/|\.data)?)?$/.test(pathname) && url.searchParams.get("q")?.trim();
+  const homeSearch = search && /^\/(?:_\.data|en(?:\/|\.data)?)?$/.test(pathname) && url.searchParams.get("q")?.trim();
   const cacheKey = publicRead && pathname === url.pathname && !homeSearch ? key : null;
   let pending;
   if (cacheKey) {

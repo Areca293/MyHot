@@ -2,7 +2,7 @@
 // representative is still listed evidence of the story (regrouping or a withdrawal can undo it before
 // the next ranking); the web shows heat values, machine exits only ranks (stories.ts).
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
-import { HOT_FACE_LIMIT, sourceInitial, type HotCard, type HotParticipant, type HotStripEntry } from "@aihot/contracts/site";
+import { HOT_FACE_LIMIT, type HotParticipant, type HotStripEntry } from "@aihot/contracts/site";
 import { sql } from "../db.ts";
 import { storedHotRanking, tierRank, type HotEntry, type HotRanking } from "../events/hot.ts";
 import { cached, cachedByKey } from "../lib/cache.ts";
@@ -101,7 +101,6 @@ async function queryRankingParticipants(ranking: HotRanking) {
     return [...named.values()].map(({ p, icon, name }, i): HotParticipant => {
       const person: HotParticipant = { sourceId: p.account ? `${p.sourceId}:${p.account}` : p.sourceId, name, kind: p.kind };
       if (p.kind === "editorial" && i < HOT_FACE_LIMIT) {
-        person.avatarInitial = sourceInitial(name);
         person.iconUrl = proxiedImage(icon, "avatar");
         const srcSet = proxiedImageSet(icon, "avatar");
         if (srcSet) person.iconSrcSet = srcSet;
@@ -116,16 +115,14 @@ export async function loadHotStrip(): Promise<HotStripEntry[] | null> {
   const ranking = await latestHotRanking();
   if (!ranking || ranking.entries.length < 3) return null;
   const participants = await rankingParticipants(ranking);
-  return ranking.entries.slice(0, 5).map((e) => hotCard(e, participants(e)));
-}
-
-export function hotCard(e: HotEntry, participants: HotParticipant[]): HotCard {
-  return {
+  return ranking.entries.slice(0, 5).map((e) => ({
     rank: e.rank,
-    story: { publicId: e.storyPublicId, title: e.title },
+    title: e.title,
     heat: e.heat,
     trend: e.trend,
-    participants,
+    storyPublicId: e.storyPublicId,
+    itemId: e.representativeItemId,
+    participants: participants(e),
     participantCount: e.participantCount,
-  };
+  }));
 }

@@ -94,6 +94,8 @@ export interface RedirectRule {
 
 /** Redirects. Locations are always relative, so they stay right behind any proxy. */
 const ENGINE_REDIRECTS: RedirectRule[] = [
+  // MyHot's previous Chinese homepage. Keep bookmarks and their reader filters working.
+  { match: "exact", path: "/zh", status: 301, location: "/", keepQuery: true },
   {
     match: "regex",
     readerPage: true,

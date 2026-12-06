@@ -9,7 +9,7 @@ import path from "node:path";
 import { STORY_INDEX_MIN_SOURCES } from "@aihot/contracts/site";
 import { REPORT_NAMES, reportDateLabel, type ReportKind } from "@aihot/contracts/reports";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
-import { hasEnglish, localizePath } from "@aihot/contracts/reader-pages";
+import { hasEnglish } from "@aihot/contracts/reader-pages";
 import { inLanguage, localeOf, pagePath } from "@aihot/contracts/i18n";
 import { ABOUT, ACCESS, AGENT, POLICY, SITE, withSubject } from "@aihot/site";
 import { config, REPO_ROOT } from "../config.ts";
@@ -23,7 +23,6 @@ import { escapeXml } from "../lib/text.ts";
 import { siteUrl } from "./links.ts";
 import { publicSourceNameSql } from "./rules.ts";
 import { evidenceCondition, listedCondition, selectedCondition, storyReportCondition } from "./scope.ts";
-import { englishOriginalCondition } from "./english-original.ts";
 import { usableCopy } from "./english.ts";
 import { issueLead, unavailableHeadlineIds } from "./reports.ts";
 import { storyTexts } from "./story-text.ts";
@@ -105,6 +104,7 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
     ) citations ON true ORDER BY r.kind, r.key DESC`;
   const reportRevision = (kind: string) => limits ? undefined : sha256(stableJson(reports.filter((r) => r.kind === kind)));
   const topics = await topicPageCounts(at, !limits);
+  // The terms and the privacy notice are in Chinese only.
   entries.push(
     { loc: "/", revision: activity?.selected ?? "", changefreq: "hourly", priority: 1 },
     { loc: "/all", revision: activity?.listed ?? "", changefreq: "hourly", priority: 0.9 },
@@ -143,23 +143,21 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
   for (const r of reports) {
     entries.push({ loc: `/${r.kind}/${r.key}`, lastmod: r.t, newsAt: r.changed, newsTitle: recentReportHeads.get(`${r.kind}/${r.key}`), revision: r.revision, changefreq: "monthly", priority: 0.6 });
   }
-  const englishTopics = new Set(ENGLISH ? (await topicPageCounts(at, false, true)).filter((t) => t.indexable).map((t) => t.slug) : []);
   for (const t of topics) {
     if (!t.indexable) continue;
     // A topic's archive pages (/page/2+) are noindex, follow and reached from the topic page: neither the
     // sitemap nor change notifications list them.
-    entries.push({ loc: `/topics/${t.slug}`, english: englishTopics.has(t.slug), revision: t.revision, changefreq: "daily", priority: 0.6 });
+    entries.push({ loc: `/topics/${t.slug}`, revision: t.revision, changefreq: "daily", priority: 0.6 });
   }
   // A story needs listed evidence of its own and at least STORY_INDEX_MIN_SOURCES distinct public sources:
   // single-source clusters are noindex everywhere, so neither the sitemap nor notifications list them. Its
   // identity follows current readable reports as well as the digest, so a correction or regrouping is visible
   // even when latest_at does not advance.
-  const stories = await sql<{ id: number; public_id: string; title: string; revision?: string; en_title: string | null; en_sources: number }[]>`
-    SELECT st.id, st.public_id::text, st.title, ${englishTitle(sql`st.title`)} AS en_title, members.en_sources
+  const stories = await sql<{ id: number; public_id: string; title: string; revision?: string; en_title: string | null }[]>`
+    SELECT st.id, st.public_id::text, st.title, ${englishTitle(sql`st.title`)} AS en_title
       ${revisionColumn(sql`md5(concat_ws('|', st.title, st.summary, st.digest, st.digest_updated_at::text, st.version::text, members.revision))`)}
     FROM stories st JOIN LATERAL (
-      SELECT count(DISTINCT p.source_id) AS sources,
-        ${ENGLISH ? sql`count(DISTINCT p.source_id) FILTER (WHERE ${evidenceCondition()} ${englishOriginalCondition()})` : sql`0`} AS en_sources
+      SELECT count(DISTINCT p.source_id) AS sources
         ${revisionColumn(sql`md5(string_agg(concat_ws(':', p.article_id, p.revision::text, fa.role, f.updated_at::text, p.source_id, ${publicSourceNameSql(sql`s.name`)}),
           ',' ORDER BY p.article_id, f.id))`)}
       FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
@@ -179,7 +177,7 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
     const dates = [text?.latest?.at, text?.digestUpdatedAt].filter((d): d is Date => !!d);
     const lastmod = dates.length ? new Date(Math.max(...dates.map(Number))) : null;
     entries.push({ loc: `/story/${s.public_id}`, lastmod, newsAt: lastmod, newsTitle: limits ? s.title : undefined, revision: s.revision, changefreq: "daily", priority: 0.5,
-      english: Number(s.en_sources) >= STORY_INDEX_MIN_SOURCES && readsInEnglish(s.title, s.en_title), englishTitle: s.en_title });
+      english: readsInEnglish(s.title, s.en_title), englishTitle: s.en_title });
   }
   for (const m of serverModules()) if (m.sitemap?.entries) entries.push(...(await m.sitemap.entries(!limits)).map((e) => ({ ...e, section: m.name })));
   // Material/translation timestamps can also record a retry or a state repair. Hash the content;
@@ -187,9 +185,8 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
   // A selection's release is the one date of its own, and it dates the page only in the news section.
   // Thin pages, and articles whose event page stands for them, stay out of the sitemap but not out of
   // notifications: other engines index them.
-  const items = await sql<{ id: string; title: string; revision?: string; released: Date | null; en_title: string | null; en_original: string | null; english: boolean }[]>`
+  const items = await sql<{ id: string; title: string; revision?: string; released: Date | null; en_title: string | null }[]>`
     SELECT p.article_id AS id, p.title, ${englishTitle(sql`p.title`)} AS en_title,
-      p.original_title AS en_original, ${ENGLISH ? sql`(true ${englishOriginalCondition()})` : sql`false`} AS english,
       CASE WHEN p.selected THEN p.visible_after END AS released
       ${revisionColumn(sql`md5(concat_ws('|', p.revision::text, a.content_hash, a.cover::text, tr.title, tr.body_html, tr.body_text, tr.complete::text, qt.text_zh,
         p.source_id, ${publicSourceNameSql(sql`s.name`)}, s.icon_url, st.public_id::text, st.title))`)}
@@ -198,12 +195,11 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
     ORDER BY p.timeline_at DESC, p.article_id DESC ${limits ? sql`LIMIT ${Math.max(0, limits.urls - entries.length)}` : sql``}`;
   for (const it of items) {
     entries.push({ loc: `/items/${it.id}`, newsAt: it.released, newsTitle: limits ? it.title : undefined, revision: it.revision, changefreq: "monthly", priority: 0.5,
-      english: it.english && (readsInEnglish(it.title, it.en_title) || !!it.en_original?.trim()),
-      englishTitle: it.en_title ?? it.en_original });
+      english: readsInEnglish(it.title, it.en_title), englishTitle: it.en_title });
   }
   // The English addresses come on top of the Chinese ones' limit, each language within its own.
   const chinese = limits ? entries.slice(0, limits.urls) : entries;
-  return [...chinese.map((e) => ({ ...e, loc: localizePath(e.loc, "zh") })), ...inEnglish(chinese, !limits)];
+  return [...chinese, ...inEnglish(chinese, !limits)];
 }
 
 function sectionOf(e: Entry): string {

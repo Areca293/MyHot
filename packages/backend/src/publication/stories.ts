@@ -12,7 +12,7 @@ import { relatedEvidence, RELATED_MIN_REPORTS } from "../events/related.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
 import { compositeCondition, evidenceCondition, listedCondition, storyReportCondition } from "./scope.ts";
 import { publicSourceName } from "./rules.ts";
-import { hotCard, latestHotRanking, rankingParticipants } from "./hot.ts";
+import { latestHotRanking, rankingParticipants } from "./hot.ts";
 import { storyTexts } from "./story-text.ts";
 import { topicsOfStoryFromReports } from "./topics.ts";
 import { mentionsIn } from "./mentions.ts";
@@ -292,15 +292,19 @@ export async function loadHot(clip: (text: string | null) => string | null = car
       const coverUrl = picture ? proxiedImage(picture.url, "full") : null;
       const text = texts.get(e.storyId);
       return {
-        ...hotCard(e, participants(e)),
+        rank: e.rank,
+        story: { publicId: e.storyPublicId, title: e.title },
+        heat: e.heat,
+        trend: e.trend,
         trendPct: e.trendPct,
         badges: e.badges,
+        participantCount: e.participantCount,
         sourceCount: e.sourceCount,
         sourceNames: [...new Set(e.sourceNames.map(publicSourceName))],
+        participants: participants(e),
         spark: sparks.get(e.storyId) ?? [],
         summary: clip(text?.digest ?? text?.summary ?? text?.singleReportSummary ?? null),
         latest: text?.latest?.title ?? null,
-        latestReport: text?.latest ? { id: text.latest.id } : null,
         cover: picture && coverUrl ? { url: coverUrl, srcSet: proxiedImageSet(picture.url, "hero") ?? undefined, width: picture.width, height: picture.height } : null,
       };
     }),

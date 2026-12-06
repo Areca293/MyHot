@@ -4,7 +4,7 @@
 // remembered in this browser.
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
-import { DEFAULT_READER_LANGUAGE, ENGLISH } from "@aihot/contracts/english";
+import { ENGLISH } from "@aihot/contracts/english";
 import { IconArrowRight, IconClose } from "../icons";
 import { Presence } from "../ui/Presence";
 import { KEYS } from "../../lib/local-state";
@@ -25,7 +25,7 @@ export function dismissEnglishHint() {
 export function EnglishHint() {
   const locale = useLocale();
   const { pathname, search, hash } = useLocation();
-  const english = ENGLISH && DEFAULT_READER_LANGUAGE === "zh" && locale === "zh" ? counterpart(pathname, "en") : null;
+  const english = ENGLISH && locale === "zh" ? counterpart(pathname, "en") : null;
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(!!english && !readsChinese() && readRaw(KEYS.englishHint) !== "1"), [english]);
   useEffect(() => {

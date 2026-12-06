@@ -10,6 +10,7 @@ import { localizePath, useLocale, type Locale } from "./i18n.ts";
 
 /** `to` in the page's language; a path object keeps its search and hash. */
 export function localizeTo(to: To, locale: Locale): To {
+  if (locale !== "en") return to;
   if (typeof to === "string") return localizePath(to, locale);
   if (!to.pathname) return to;
   return { ...to, pathname: localizePath(to.pathname, locale) };

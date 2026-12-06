@@ -58,7 +58,7 @@ export function registerAgent(app: FastifyInstance) {
   app.get("/api/v1/agent/latest", publicHandler(async (req, reply) => {
     const { q, lang } = readerQuery(req, AGENT_OPERATIONS.latest.queryKeys);
     const p = { ...listParams(q), mode: enumParam(q.mode, "mode", ["selected", "all"] as const, "selected") };
-    const res = await inLanguage(await v1Items({ ...p, by: "timeline", q: null, cursor: null, englishOnly: lang === "en" }), english.v1Items("text"), lang);
+    const res = await inLanguage(await v1Items({ ...p, by: "timeline", q: null, cursor: null }), english.v1Items("text"), lang);
     return markdown(req, reply, latestAnswer(res, p, lang), "agent-latest", AGENT_OPERATIONS.latest.cacheControl);
   }));
 
@@ -67,7 +67,7 @@ export function registerAgent(app: FastifyInstance) {
     const text = (q.q ?? "").trim();
     if ([...text].length < 2 || [...text].length > 200) throw new QueryError("q must contain 2 to 200 characters.");
     const p = { ...listParams(q), window: enumParam(q.window, "window", ["24h", "7d"] as const, "7d") };
-    const found = await searchItems(text, p.window, p.category, p.limit, (query) => v1Items({ ...query, englishOnly: lang === "en" }));
+    const found = await searchItems(text, p.window, p.category, p.limit);
     const res = await inLanguage(found.res, english.v1Items("text"), lang);
     return markdown(req, reply, searchAnswer({ ...found, res }, { q: text, window: p.window, category: p.category }, lang), "agent-search", AGENT_OPERATIONS.search.cacheControl);
   }));
@@ -90,7 +90,6 @@ export function registerAgent(app: FastifyInstance) {
       return sendProblem(req, reply, { status: 404, code: "not_found", detail, cacheControl: "public, max-age=60" });
     }
     const story = (await inLanguage(body, english.v1StoryAnswer("text"), lang)).story;
-    if (!story.reportCount) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "No English reports are available for this story." });
     return markdown(req, reply, storyAnswer(story, limit, "http", lang), "agent-story", AGENT_OPERATIONS.storyByPublicId.cacheControl);
   }));
 

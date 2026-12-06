@@ -83,7 +83,7 @@ function safe<A>(tool: string, run: (args: A) => Promise<ReturnType<typeof ok> |
 
 const category = z.enum(PUBLIC_API_CATEGORY_KEYS).optional().describe(`Optional category: ${PUBLIC_API_CATEGORY_KEYS.join(", ")}.`);
 
-const LANG = z.enum(["zh", "en"]).default("zh").describe("Answer language. en selects English originals and links to the English pages. zh (the default) keeps the standard Chinese edition.");
+const LANG = z.enum(["zh", "en"]).default("zh").describe("Answer language: en gives the titles, summaries and digests in English where translated (the few not yet stay in Chinese), links to the English pages and English wording; zh (the default) answers in Chinese.");
 /**
  * A tool's input, with lang on a site with an English edition. Elsewhere its arguments have none (typed as if they
  * had, read as zh).
@@ -178,7 +178,7 @@ function registerTools(server: McpServer) {
     },
     safe(T.latest, async (args) => {
       const lang = langOf(args);
-      const query = { mode: args.mode, window: args.window, by: "timeline", category: args.category ?? null, q: null, limit: args.limit, cursor: null, englishOnly: lang === "en" } as const;
+      const query = { mode: args.mode, window: args.window, by: "timeline", category: args.category ?? null, q: null, limit: args.limit, cursor: null } as const;
       return recent(`items:${lang}:${JSON.stringify(query)}`, "/api/v1/items", async () => {
         const res = await both(await v1Items(query), english.v1Items, lang);
         return ok(latestAnswer(res.text, { window: args.window, mode: args.mode, category: args.category ?? null, limit: args.limit }, lang), { schemaVersion: 1, query: res.json.query, items: res.json.items });
@@ -199,7 +199,7 @@ function registerTools(server: McpServer) {
       if (q.includes("\0")) return fail("invalid_request", lang === "en" ? "The search terms contain an unsupported character." : "搜索词包含不支持的特殊字符。");
       if ([...q].length < 2) return fail("invalid_request", lang === "en" ? "Search terms need 2 to 200 characters." : "搜索词需要 2 到 200 个字符。");
       return recent(`search:${JSON.stringify([lang, q, args.window, args.category, args.limit])}`, "/api/v1/items", async () => {
-        const found = await searchItems(q, args.window, args.category ?? null, args.limit, (query) => v1Items({ ...query, englishOnly: lang === "en" }));
+        const found = await searchItems(q, args.window, args.category ?? null, args.limit);
         const res = await both(found.res, english.v1Items, lang);
         return ok(searchAnswer({ ...found, res: res.text }, { q, window: args.window, category: args.category ?? null }, lang), { schemaVersion: 1, query: res.json.query, items: res.json.items });
       });
@@ -238,7 +238,6 @@ function registerTools(server: McpServer) {
         const read = found.kind !== "not_found" ? await v1Story(found.storyId) : null;
         if (!read) return fail("not_found", lang === "en" ? `No such public story; only use a public_id ${T.hot} returned.` : `没有这个公开事件；只使用 ${T.hot} 返回的 public_id。`);
         const body = await both(read, english.v1StoryAnswer, lang);
-        if (!body.json.story.reportCount) return fail("not_found", "No English reports are available for this story.");
         const story = { ...body.json.story, reports: body.json.story.reports.slice(0, args.report_limit) };
         return ok(storyAnswer(body.text.story, args.report_limit, "mcp", lang), { schemaVersion: 1, story });
       });

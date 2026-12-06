@@ -23,7 +23,6 @@ import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
 import { reportDateLabel, type ReportCitation, type ReportDetail, type ReportKind } from "@aihot/contracts/reports";
 import type { FeedItemSummary, SiteItemDetail, StoryDetail, TopicPage } from "@aihot/contracts/site";
-import { CHINESE_HOME } from "@aihot/contracts/reader-pages";
 import { ENGLISH } from "@aihot/contracts/english";
 import { SEO_TITLES, SITE, withSubject } from "@aihot/site";
 import { articleLd, readFilters, reportLd } from "../apps/web/app/lib/seo.ts";
@@ -113,7 +112,7 @@ function structured($: cheerio.CheerioAPI): Array<Record<string, unknown>> {
 test("feed navigation in both languages shares the same functional links across referral addresses", async () => {
   for (const locale of ENGLISH ? ["", "/en"] : [""]) {
     for (const [route, query] of [["/", "tag=Agent"], ["/all", "q=model&tab=relevance&tag=Agent&page=2"]] as const) {
-      const path = (route === "/" ? locale || CHINESE_HOME : locale + route) + "?" + query;
+      const path = (route === "/" ? locale || "/" : locale + route) + "?" + query;
       const links = async (address: string) => {
         const $ = await page(address);
         return $("main a[href]").toArray().map(el => $(el).attr("href"));
@@ -127,7 +126,7 @@ test("feed navigation in both languages shares the same functional links across 
 });
 
 test("filtered feeds keep their exact content address but leave indexing to the public landing pages", async () => {
-  for (const base of [CHINESE_HOME, "/all"]) for (const query of ["channel=news", "category=ai-models", "tag=Agent", "channel=x&category=paper&tag=Agent"]) {
+  for (const base of ["/", "/all"]) for (const query of ["channel=news", "category=ai-models", "tag=Agent", "channel=x&category=paper&tag=Agent"]) {
     const $ = await page(`${base}?${query}&utm_source=fixture&anchorAt=old&deep=1`);
     assert.equal($("meta[name=robots]").attr("content"), "noindex, follow", `${base}?${query}`);
     assert.equal($("link[rel=canonical]").attr("href"), `${web.origin}${base}?${query}`);
@@ -139,7 +138,7 @@ test("filtered feeds keep their exact content address but leave indexing to the 
 });
 
 test("ordinary feed pages remain indexable and normalize ignored parameters", async () => {
-  for (const [requested, canonical] of [[`${CHINESE_HOME}?channel=invalid&category=invalid&tag=%20&utm_source=fixture`, CHINESE_HOME], ["/all?channel=all&tab=relevance&anchorAt=old&utm_source=fixture", "/all"]]) {
+  for (const [requested, canonical] of [[`/?channel=invalid&category=invalid&tag=%20&utm_source=fixture`, "/"], ["/all?channel=all&tab=relevance&anchorAt=old&utm_source=fixture", "/all"]]) {
     const $ = await page(requested!);
     assert.equal($("meta[name=robots]").attr("content"), "max-image-preview:large");
     assert.equal($("link[rel=canonical]").attr("href"), `${web.origin}${canonical}`);
@@ -357,14 +356,11 @@ test("entry pages keep one accessible heading each and distinct metadata across 
 });
 
 
-test("the root forwards filters to English while the explicit Chinese address stays Chinese", async () => {
-  const root = await fetch(web.origin + "/?tag=Agent", { redirect: "manual" });
-  assert.equal(root.status, 302);
-  assert.equal(root.headers.get("location"), "/en?tag=Agent");
-  for (const [path, lang] of [["/en", "en"], [CHINESE_HOME, SITE.locale]]) {
+test("the upstream edition addresses have their own canonical and use Chinese as the default", async () => {
+  for (const [path, lang] of [["/en", "en"], ["/", SITE.locale]]) {
     const $ = await page(path!);
     assert.equal($("html").attr("lang"), lang);
     assert.equal($("link[rel=canonical]").attr("href"), web.origin + path);
-    assert.equal($('link[hreflang="x-default"]').attr("href"), web.origin + "/en");
+    assert.equal($('link[hreflang="x-default"]').attr("href"), web.origin + "/");
   }
 });

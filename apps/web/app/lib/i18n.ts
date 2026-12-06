@@ -3,18 +3,14 @@
 // shared link opens in the language it was shared in. No cookie, no Accept-Language, no redirect by browser language.
 // The words themselves (t, L, zh, Phrase, Text) are the engine's, in @aihot/contracts/i18n.
 import { useLocation } from "react-router";
-import { CHINESE_HOME, hasEnglish } from "@aihot/contracts/reader-pages";
+import { hasEnglish } from "@aihot/contracts/reader-pages";
 export { hasEnglish, localizePath } from "@aihot/contracts/reader-pages";
 export { readingApi as apiIn } from "@aihot/contracts/english";
 import { ENGLISH } from "@aihot/contracts/english";
-import { inLanguage, localeOf, pagePath as unprefixedPath, translator, type Locale, type Translate } from "@aihot/contracts/i18n";
+import { inLanguage, localeOf, pagePath, translator, type Locale, type Translate } from "@aihot/contracts/i18n";
 
-export { isPhrase, L, localeOf, shownIn, translator, zh } from "@aihot/contracts/i18n";
+export { isPhrase, L, localeOf, pagePath, shownIn, translator, zh } from "@aihot/contracts/i18n";
 export type { Locale, Phrase, Text, Translate } from "@aihot/contracts/i18n";
-
-export function pagePath(pathname: string): string {
-  return pathname === CHINESE_HOME || pathname === `${CHINESE_HOME}/` ? "/" : unprefixedPath(pathname);
-}
 
 export function useLocale(): Locale {
   return localeOf(useLocation().pathname);
@@ -37,7 +33,7 @@ export function ogPath(path: string, locale: Locale): string {
 
 /** A page's path in the other language: what the language switch links to; null when there is no such page. */
 export function counterpart(pathname: string, to: Locale): string | null {
-  const path = pagePath(pathname);
-  if (to === "zh") return path === "/" ? CHINESE_HOME : path;
-  return hasEnglish(path) ? inLanguage(path, to) : null;
+  if (to === "zh") return pagePath(pathname);
+  if (localeOf(pathname) === "en") return pathname;
+  return hasEnglish(pathname) ? inLanguage(pathname, to) : null;
 }

@@ -358,9 +358,6 @@ export const SEO_TITLES = {
     `${name} ${group === "company" ? "最新消息与动态" : "最新动态与进展"}${updated ? `（${updated}更新）` : ""}`,
 };
 
-/** The language readers get at the bare site address. */
-export const DEFAULT_READER_LANGUAGE = "en";
-
 /** Copy for the site's English reader edition. */
 export const ENGLISH = {
   homeTitle: "MyHOT — AI News, Top Picks and Daily Briefings",

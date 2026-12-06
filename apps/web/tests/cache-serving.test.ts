@@ -269,11 +269,9 @@ test("invalidated upstream reads never authorize caching on any of the six page 
 test("home search redirects preserve the original query while ordinary public pages share canonical keys", async (t) => {
   const { get } = await site(t);
   const query = "?ref=source&q=two%20words&tab=relevance";
-  for (const [home, all] of [["/zh", "/all"], ["/en", "/en/all"]]) {
-    const redirect = await get(home + query);
-    assert.equal(redirect.statusCode, 302);
-    assert.equal(redirect.headers.location, all + query);
-  }
+  const redirect = await get("/" + query);
+  assert.equal(redirect.statusCode, 302);
+  assert.equal(redirect.headers.location, "/all" + query);
 });
 
 test("cold documents and cached 200/304 bot reads reach the same 15-second batch", { skip: !MODULES.length && "no module reports document reads" }, async (t) => {

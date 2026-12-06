@@ -7,7 +7,6 @@ import { ENGLISH } from "@aihot/contracts/english";
 import { CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import type { TimelineFilters } from "@aihot/contracts/site";
 import { sql, type Db } from "../db.ts";
-import { englishOriginals } from "./english-original.ts";
 
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { sha256 } from "../lib/ids.ts";
@@ -1180,20 +1179,15 @@ export async function searchPoolIds(
     offset: number;
     limit: number;
     cap: number;
-    englishOnly?: boolean;
   },
 ): Promise<{ ids: string[]; total: number }> {
-  const corpus = await syncCorpus(db);
-  const compiled = compileTerms(corpus, opts.terms);
-  const candidates = candidatePubs(corpus, compiled, opts.entityTag);
-  const originals = opts.englishOnly ? await englishOriginals(candidates.map(pub => pub.id), db) : null;
-  return searchPoolCorpus(corpus, opts, originals ? candidates.filter(pub => originals.has(pub.id)) : candidates, compiled);
+  return searchPoolCorpus(await syncCorpus(db), opts);
 }
 
-function searchPoolCorpus(c: Corpus, opts: Parameters<typeof searchPoolIds>[1],
-  eligible?: ReturnType<typeof candidatePubs>, compiled = compileTerms(c, opts.terms)) {
+function searchPoolCorpus(c: Corpus, opts: Parameters<typeof searchPoolIds>[1]) {
+  const compiled = compileTerms(c, opts.terms);
   const nowMs = opts.now.getTime();
-  const candidates = eligible ?? candidatePubs(c, compiled, opts.entityTag);
+  const candidates = candidatePubs(c, compiled, opts.entityTag);
 
   if (opts.tab === "time") {
     candidates.sort((a, b) =>
@@ -1328,17 +1322,12 @@ export async function searchV1Ids(
     nowMs: number;
     after: { a: number; i: string } | null;
     limit: number;
-    englishOnly?: boolean;
   },
 ): Promise<string[]> {
-  const corpus = await syncCorpus(db);
-  const ids = searchV1Corpus(corpus, opts, opts.englishOnly ? Infinity : opts.limit);
-  if (!opts.englishOnly) return ids;
-  const originals = await englishOriginals(ids, db);
-  return ids.filter(id => originals.has(id)).slice(0, opts.limit);
+  return searchV1Corpus(await syncCorpus(db), opts);
 }
 
-function searchV1Corpus(c: Corpus, opts: Parameters<typeof searchV1Ids>[1], limit = opts.limit) {
+function searchV1Corpus(c: Corpus, opts: Parameters<typeof searchV1Ids>[1]) {
   const compiled = compileTerms(c, opts.terms);
   const allowedCategories = opts.category ? PUBLIC_CATEGORY_MAP.get(opts.category) ?? null : null;
   const rawCandidates = candidatePubs(c, compiled, null);
@@ -1386,7 +1375,7 @@ function searchV1Corpus(c: Corpus, opts: Parameters<typeof searchV1Ids>[1], limi
   candidates.sort((a, b) =>
     b.sortMs !== a.sortMs ? b.sortMs - a.sortMs : (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
-  return candidates.slice(0, limit).map(candidate => candidate.id);
+  return candidates.slice(0, opts.limit).map((x) => x.id);
 }
 
 // The uncompressed benchmark uses the identical byte-gram matrix.

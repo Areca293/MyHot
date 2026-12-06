@@ -9,7 +9,6 @@ import {
 } from "./items.ts";
 import { browsedCondition, listedCondition } from "./scope.ts";
 import { searchPoolIds } from "./search-index.ts";
-import { englishOriginalCondition } from "./english-original.ts";
 import { tagTopics, TOPICS } from "./topics.ts";
 
 export const POOL_PAGE_SIZE = 40;
@@ -85,19 +84,19 @@ function queryEntityTag(q: string): string | null {
 }
 
 /** The listed items under the filters, up to the pages the pool offers. */
-async function listedCount(f: TimelineFilters & { englishOnly?: boolean }, now: Date): Promise<number> {
+async function listedCount(f: TimelineFilters, now: Date): Promise<number> {
   return Number(one(await sql<{ n: number }[]>`
     SELECT count(*) AS n FROM (SELECT 1 FROM publications p WHERE ${browsedCondition(now)}
-      ${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} ${f.englishOnly ? englishOriginalCondition() : sql``} LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}) t`).n);
+      ${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}) t`).n);
 }
 
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
-const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.englishOnly]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
+const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
 
 type PoolMetaQuery = { filters: PoolQuery; now: Date };
 
 async function readPoolMeta({ filters: f, now }: PoolMetaQuery) {
-  const filters = sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} ${f.englishOnly ? englishOriginalCondition() : sql``}`;
+  const filters = sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)}`;
   // Include local dates up to 26 hours either side, including DST changes.
   const dayWindow = 26 * 3_600_000;
   return one(await sql<{ today_anchors: number[]; updated_at: Date | null }[]>`
@@ -106,7 +105,7 @@ async function readPoolMeta({ filters: f, now }: PoolMetaQuery) {
       (SELECT max(p.updated_at) FROM publications p WHERE p.eligible) AS updated_at`);
 }
 
-const poolMeta = cachedByKey(({ filters: f, now }: PoolMetaQuery) => JSON.stringify([Math.floor(now.getTime() / 60_000), f.channel, f.category, f.tag, f.englishOnly]),
+const poolMeta = cachedByKey(({ filters: f, now }: PoolMetaQuery) => JSON.stringify([Math.floor(now.getTime() / 60_000), f.channel, f.category, f.tag]),
   readPoolMeta, { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected, requireListen: true });
 
 registerLocalCacheInvalidator((scope) => {
@@ -121,12 +120,11 @@ export interface PoolQuery extends TimelineFilters {
   tab?: "time" | "relevance";
   page?: number;
   now?: Date;
-  englishOnly?: boolean;
 }
 
 // Identical searches share their read before taking search capacity.
 const searchPool = sharedSearch(
-  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page, q.englishOnly]),
+  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page]),
   queryPool, (q) => !!q.q?.trim(),
 );
 
@@ -140,7 +138,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const tab = q && query.tab === "relevance" ? "relevance" : "time";
   const terms = q ? searchTerms(q) : [];
   const entityTag = q ? queryEntityTag(q) : null;
-  const filters = sql`${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)} ${query.englishOnly ? englishOriginalCondition() : sql``}`;
+  const filters = sql`${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)}`;
   const offset = (page - 1) * POOL_PAGE_SIZE;
   const cap = POOL_MAX_PAGES * POOL_PAGE_SIZE;
 
@@ -168,7 +166,6 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       offset,
       limit: POOL_PAGE_SIZE,
       cap,
-      englishOnly: query.englishOnly,
     });
     if (ids.length === 0) return { rows: [] as ItemRow[], total };
     const hydrated = await db<ItemRow[]>`
