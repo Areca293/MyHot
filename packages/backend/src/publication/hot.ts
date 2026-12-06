@@ -2,11 +2,14 @@
 // representative is still listed evidence of the story (regrouping or a withdrawal can undo it before
 // the next ranking); the web shows heat values, machine exits only ranks (stories.ts).
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
+import { needsEnglish } from "@aihot/contracts/english";
+import type { Locale } from "@aihot/contracts/i18n";
 import { HOT_FACE_LIMIT, type HotParticipant, type HotStripEntry } from "@aihot/contracts/site";
 import { sql } from "../db.ts";
 import { storedHotRanking, tierRank, type HotEntry, type HotRanking } from "../events/hot.ts";
 import { cached, cachedByKey } from "../lib/cache.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
+import { englishOf, readerReady } from "./reader-copy.ts";
 import { publicSourceName } from "./rules.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 
@@ -18,9 +21,9 @@ export function latestHotRanking(): Promise<HotRanking | null> {
 }
 
 /** Search links follow the same current public evidence as every hot-ranking surface. */
-export async function hotSearchLinks() {
+export async function hotSearchLinks(lang?: Locale) {
   const ranking = await latestHotRanking();
-  return (ranking?.entries ?? []).slice(0, 5).map(e => ({ rank: e.rank, title: e.title, to: `/story/${e.storyPublicId}` }));
+  return (ranking ? await hotEntries(ranking, lang) : []).slice(0, 5).map(e => ({ rank: e.rank, title: e.title, to: `/story/${e.storyPublicId}` }));
 }
 
 async function queryLatestHotRanking(): Promise<HotRanking | null> {
@@ -49,6 +52,35 @@ async function queryLatestHotRanking(): Promise<HotRanking | null> {
     return report ? [{ ...entry, title: report.story_title, latestAt: report.latest_at.toISOString(), representativeUrl: report.url, representativeSource: report.source_name }] : [];
   });
   return { ...row, entries: visible };
+}
+
+/** Keep a ranked event readable through one of its ready reports while a digest or its usual seat waits. */
+export async function hotEntries(ranking: HotRanking, lang?: Locale): Promise<Array<HotEntry & { editionSummary?: string | null }>> {
+  if (!lang || !ranking.entries.length) return ranking.entries;
+  const now = new Date();
+  const ready = await sql<{ story_id: number; id: string; title: string; summary: string | null; url: string; name: string; localized: boolean }[]>`
+    SELECT DISTINCT ON (f.story_id) f.story_id, p.article_id AS id, p.url, s.name,
+      ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title,
+      ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'summary', p.summary)` : sql`p.summary`} AS summary,
+      p.reader_copy IS NOT NULL AS localized
+    FROM unnest(${ranking.entries.map((entry) => entry.storyId)}::bigint[], ${ranking.entries.map((entry) => entry.representativeItemId ?? "")}::text[]) ranked(story_id, item_id)
+    JOIN facts f ON f.story_id = ranked.story_id JOIN fact_articles fa ON fa.fact_id = f.id
+    JOIN publications p ON p.article_id = fa.article_id JOIN sources s ON s.id = p.source_id
+    WHERE ${evidenceCondition()} AND ${listedCondition(now)} AND ${readerReady(lang)}
+    ORDER BY f.story_id, (p.article_id = ranked.item_id) DESC, p.timeline_at DESC, p.article_id`;
+  const byStory = new Map(ready.map((r) => [Number(r.story_id), r]));
+  const translations = lang === "en" ? await englishOf([
+    ...ranking.entries.map((e) => e.title), ...ready.map((r) => r.title),
+  ].filter(needsEnglish)) : null;
+  const inEnglish = (text: string) => needsEnglish(text) ? translations?.get(text) : text;
+  return ranking.entries.flatMap((entry) => {
+    const row = byStory.get(entry.storyId);
+    if (!row) return [];
+    const title = lang === "en" ? inEnglish(entry.title) || inEnglish(row.title) : row.localized ? row.title : entry.title;
+    if (!title) return [];
+    return [{ ...entry, title, representativeItemId: row.id, representativeUrl: row.url, representativeSource: row.name,
+      ...(row.localized && { editionSummary: row.summary }) }];
+  });
 }
 
 /** Participants' public names and faces across the whole ranking, shared by the home strip and the hot page. */
@@ -111,11 +143,13 @@ async function queryRankingParticipants(ranking: HotRanking) {
 }
 
 /** Home "current hot" strip: 3–5 entries from the same ranking, hidden when there are fewer than 3. */
-export async function loadHotStrip(): Promise<HotStripEntry[] | null> {
+export async function loadHotStrip(lang?: Locale): Promise<HotStripEntry[] | null> {
   const ranking = await latestHotRanking();
-  if (!ranking || ranking.entries.length < 3) return null;
+  if (!ranking) return null;
+  const entries = await hotEntries(ranking, lang);
+  if (entries.length < 3) return null;
   const participants = await rankingParticipants(ranking);
-  return ranking.entries.slice(0, 5).map((e) => ({
+  return entries.slice(0, 5).map((e) => ({
     rank: e.rank,
     title: e.title,
     heat: e.heat,

@@ -1,3 +1,5 @@
+import type { Locale } from "@aihot/contracts/i18n";
+import { inChineseItems, readerReady } from "./reader-copy.ts";
 // Topics: stable slugs in three groups (companies, directions, content forms), defined by the industry
 // pack (industry/topics.json) and read from there when the process starts. Which reports a topic takes
 // follows the same tag and title rule: a direction or a form takes its tags; a company takes the reports
@@ -386,19 +388,22 @@ registerLocalCacheInvalidator(scope => {
 });
 
 /** Every listed report of the topic, selected or not (收录). */
-function poolTotal(t: Topic, now?: Date): Promise<number> {
-  const read = async (at: Date) => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM publications p WHERE ${listedCondition(at)} AND ${inTopic(t)}`)[0]?.n ?? 0;
-  if (now) return read(now);
+function poolTotal(t: Topic, now?: Date, lang?: Locale): Promise<number> {
+  const read = async (at: Date) => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM publications p WHERE ${listedCondition(at)} AND ${inTopic(t)} AND ${readerReady(lang)}`)[0]?.n ?? 0;
+  if (now || lang) return read(now ?? new Date());
   let count = poolCounts.get(t.slug);
   if (!count) poolCounts.set(t.slug, (count = cached(() => read(new Date()), { freshMs: 60_000, maxStaleMs: 180_000, listenHealthy: isCacheNotifyConnected })));
   return count.get();
 }
 
-export async function loadTopicPage(slug: string, page: number, now?: Date): Promise<TopicPage | null> {
+export async function loadTopicPage(slug: string, page: number, now?: Date, lang?: Locale): Promise<TopicPage | null> {
   const topic = findTopic(slug);
   if (!topic || !Number.isInteger(page) || page < 1) return null;
   const index = await topicIndex(now);
-  const seats = index.bySlug.get(slug)!;
+  const ranked = index.bySlug.get(slug)!;
+  const ready = lang && ranked.length ? new Set((await sql<{ id: string }[]>`
+    SELECT p.article_id AS id FROM publications p WHERE p.article_id = ANY(${ranked.map((seat) => seat.id)}::text[]) AND ${readerReady(lang)}`).map((row) => row.id)) : null;
+  const seats = ready ? ranked.filter((seat) => ready.has(seat.id)) : ranked;
   const pageCount = Math.max(1, Math.ceil(seats.length / TOPIC_PAGE_SIZE));
   if (page > pageCount) return null;
   const ids = seats.slice((page - 1) * TOPIC_PAGE_SIZE, page * TOPIC_PAGE_SIZE).map((s) => s.id);
@@ -413,15 +418,15 @@ export async function loadTopicPage(slug: string, page: number, now?: Date): Pro
   for (const part of parts) recheck.push(...part.recheck);
   const [rows, pool, brands, live] = await Promise.all([
     ids.length
-      ? sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${seatedCondition(at)} AND ${inTopic(topic)}
+      ? sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${seatedCondition(at)} AND ${inTopic(topic)} AND ${readerReady(lang)}
           ORDER BY p.timeline_at DESC, p.article_id DESC`
       : [],
-    poolTotal(topic, now),
+    poolTotal(topic, now, lang),
     companyBrands(),
     currentSeats(recheck, at, [topic], now ? undefined : index),
   ]);
   const groupName = TOPIC_GROUPS.find((g) => g.key === topic.group)?.name ?? "";
-  const items = rows.map(toFeedItemSummary);
+  const items = lang === "zh" ? await inChineseItems(rows.map(toFeedItemSummary)) : rows.map(toFeedItemSummary);
   return {
     topic: { ...summarize(topic, seats, index.at, brands, live), groupName, poolTotal: pool },
     modules: Object.fromEntries(parts.map((part) => [part.name, part.part(live)])),

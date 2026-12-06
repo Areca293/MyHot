@@ -8,6 +8,7 @@ import { ITEM_COPY, withSubject } from '@aihot/site';
 import type { OgCard } from '../media/og.ts';
 import type { Poster } from '../media/poster.ts';
 import { sql } from '../db.ts';
+import { chineseVersions, readerReady } from './reader-copy.ts';
 import { inEnglish } from './english.ts';
 import { itemUrl } from './links.ts';
 import { hasItemPage, publicSourceName } from './rules.ts';
@@ -18,13 +19,16 @@ export async function loadItemShare(id: string, lang: Locale = 'zh') {
     score: number | null; timeline_at: Date; source_name: string; source_mode: string; visibility: string;
   }[]>`SELECT p.article_id AS id, p.title, p.summary, p.category, p.selected, p.score, p.timeline_at,
       s.name AS source_name, s.participation_mode AS source_mode, p.visibility
-    FROM publications p JOIN sources s ON s.id = p.source_id WHERE p.article_id = ${id}`;
+    FROM publications p JOIN sources s ON s.id = p.source_id WHERE p.article_id = ${id} AND ${readerReady(lang)}`;
   if (!row || !hasItemPage({ visibility: row.visibility, sourceMode: row.source_mode })) return null;
   const summaryOnly = row.visibility === 'summary-only';
   const share = { id: row.id, title: row.title, summary: row.summary, category: summaryOnly ? null : row.category, selected: !summaryOnly && row.selected,
     score: summaryOnly || row.score === null ? null : Math.round(Number(row.score)), timelineAt: row.timeline_at.toISOString(),
     source: { name: publicSourceName(row.source_name) } };
-  if (lang === 'zh') return share;
+  if (lang === 'zh') {
+    const version = (await chineseVersions([id])).get(id);
+    return version ? version.copy && { ...share, title: version.copy.title, summary: version.copy.summary } : share;
+  }
   // Title and summary together, as on the page; the source by its English name.
   return inEnglish(share, (s, c) => {
     const [title, summary] = c.all([['headline', s.title], ['text', s.summary]], s.id);

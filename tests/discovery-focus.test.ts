@@ -232,10 +232,12 @@ test("the news section is served even when nothing is new", async (t) => {
   assert.match(xml, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9" xmlns:news="http:\/\/www\.google\.com\/schemas\/sitemap-news\/0\.9">/);
 });
 
-test("on a site with an English edition its pages are listed again at /en, an article once its title is in English", { skip: ENGLISH === null }, async () => {
+test("on a site with an English edition its pages are listed again at /en, an article once its editorial copy is in English", { skip: ENGLISH === null }, async () => {
   const untranslated = await report("not-yet-english", { at: ago(1), body: long });
   await sql`UPDATE publications SET title = '还没翻成英文的标题' WHERE article_id = ${untranslated}`;
-  await sql`INSERT INTO english_copy (zh_hash, zh, kind, en) VALUES (encode(sha256(convert_to('公开报道', 'UTF8')), 'hex'), '公开报道', 'headline', 'A public report')
+  await sql`INSERT INTO english_copy (zh_hash, zh, kind, en) VALUES
+      (encode(sha256(convert_to('公开报道', 'UTF8')), 'hex'), '公开报道', 'headline', 'A public report'),
+      (encode(sha256(convert_to('一段转述原文的摘要。', 'UTF8')), 'hex'), '一段转述原文的摘要。', 'text', 'A summary of the original report.')
             ON CONFLICT (zh_hash) DO UPDATE SET en = EXCLUDED.en, failures = 0`;
   const inventory = new Set((await loadDiscoveryEntries(new Date())).map((e) => e.loc));
   for (const path of ["/en", "/en/all", "/en/hot", "/en/daily", "/en/daily/2099-01-02", "/en/weekly/2099-W01", "/en/topics", "/en/agent", "/en/about", "/en/terms", "/en/privacy", `/en/items/${ids.long}`]) {

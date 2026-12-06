@@ -23,7 +23,7 @@ import { escapeXml } from "../lib/text.ts";
 import { siteUrl } from "./links.ts";
 import { publicSourceNameSql } from "./rules.ts";
 import { evidenceCondition, listedCondition, selectedCondition, storyReportCondition } from "./scope.ts";
-import { usableCopy } from "./english.ts";
+import { readerReady, usableCopy } from "./reader-copy.ts";
 import { issueLead, unavailableHeadlineIds } from "./reports.ts";
 import { storyTexts } from "./story-text.ts";
 import { topicPageCounts } from "./topics.ts";
@@ -185,8 +185,8 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
   // A selection's release is the one date of its own, and it dates the page only in the news section.
   // Thin pages, and articles whose event page stands for them, stay out of the sitemap but not out of
   // notifications: other engines index them.
-  const items = await sql<{ id: string; title: string; revision?: string; released: Date | null; en_title: string | null }[]>`
-    SELECT p.article_id AS id, p.title, ${englishTitle(sql`p.title`)} AS en_title,
+  const items = await sql<{ id: string; title: string; revision?: string; released: Date | null; en_title: string | null; en_ready: boolean }[]>`
+    SELECT p.article_id AS id, p.title, ${englishTitle(sql`p.title`)} AS en_title, ${readerReady("en")} AS en_ready,
       CASE WHEN p.selected THEN p.visible_after END AS released
       ${revisionColumn(sql`md5(concat_ws('|', p.revision::text, a.content_hash, a.cover::text, tr.title, tr.body_html, tr.body_text, tr.complete::text, qt.text_zh,
         p.source_id, ${publicSourceNameSql(sql`s.name`)}, s.icon_url, st.public_id::text, st.title))`)}
@@ -195,7 +195,7 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
     ORDER BY p.timeline_at DESC, p.article_id DESC ${limits ? sql`LIMIT ${Math.max(0, limits.urls - entries.length)}` : sql``}`;
   for (const it of items) {
     entries.push({ loc: `/items/${it.id}`, newsAt: it.released, newsTitle: limits ? it.title : undefined, revision: it.revision, changefreq: "monthly", priority: 0.5,
-      english: readsInEnglish(it.title, it.en_title), englishTitle: it.en_title });
+      english: it.en_ready, englishTitle: it.en_title });
   }
   // The English addresses come on top of the Chinese ones' limit, each language within its own.
   const chinese = limits ? entries.slice(0, limits.urls) : entries;

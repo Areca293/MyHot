@@ -11,6 +11,7 @@ import { selectedChanges, selectedSnapshot, SnapshotRequiredError, v1Items } fro
 import { resolveStory, v1HotTopics, v1Story } from "@aihot/backend/publication/stories";
 import { isReportKey } from "@aihot/contracts/reports";
 import { v1Dailies, v1Daily, v1Period, v1Periods } from "@aihot/backend/publication/reports";
+import { inChineseItems } from "@aihot/backend/publication/reader-copy";
 import * as english from "@aihot/backend/publication/english";
 import { requestJsonNotice } from "@aihot/backend/modules";
 import { applyPublicHeaders, QueryError, sendJsonWithNotice, sendJsonWithEtag, sendProblem, strictQuery } from "../http/respond.ts";
@@ -70,6 +71,11 @@ export function enumParam<T extends string>(value: string | undefined, name: str
 type SendOptions = Parameters<typeof sendJsonWithEtag>[3];
 
 /** A v1 answer in the asked language: as it is, or in English (texts and links). */
+export async function readItemsInLanguage<T extends { items: import("@aihot/backend/publication/items").V1ItemPayload[] }>(body: T, by: english.V1Reader, lang: Locale): Promise<T> {
+  if (lang === "en") return english.v1InEnglish(body, english.v1Items(by));
+  return { ...body, items: await inChineseItems(body.items) };
+}
+
 export async function inLanguage<T>(body: T, overlay: english.Overlay<T>, lang: Locale): Promise<T> {
   return lang === "en" ? english.v1InEnglish(body, overlay) : body;
 }
@@ -121,13 +127,13 @@ export function registerV1(app: FastifyInstance) {
     }
     const limit = intParam(q.limit, "limit", 1, 100, 50);
     if (q.cursor !== undefined && q.cursor.length === 0) throw new InvalidCursorError("empty cursor");
-    const body = await v1Items({ mode, window, by, category, q: search, limit, cursor: q.cursor ?? null });
-    return sendV1(req, reply, await inLanguage(body, english.v1Items("json"), lang), { etagPrefix: "v1-items", cacheControl: V1_OPERATIONS.items.cacheControl });
+    const body = await v1Items({ lang, mode, window, by, category, q: search, limit, cursor: q.cursor ?? null });
+    return sendV1(req, reply, await readItemsInLanguage(body, "json", lang), { etagPrefix: "v1-items", cacheControl: V1_OPERATIONS.items.cacheControl });
   }));
 
   app.get("/api/v1/hot-topics", publicHandler(async (req, reply) => {
     const { lang } = readerQuery(req, V1_OPERATIONS.hotTopics.queryKeys);
-    const body = await inLanguage(await v1HotTopics(), english.v1Hot("json"), lang);
+    const body = await inLanguage(await v1HotTopics(lang), english.v1Hot("json"), lang);
     return sendV1(req, reply, body, { etagPrefix: "v1-hot", cacheControl: V1_OPERATIONS.hotTopics.cacheControl });
   }));
 
@@ -139,7 +145,7 @@ export function registerV1(app: FastifyInstance) {
     if (found.kind === "merged") {
       return reply.code(308).header("Location", `/api/v1/stories/${found.target}${lang === "en" ? "?lang=en" : ""}`).header("Cache-Control", V1_OPERATIONS.storyByPublicId.cacheControl).send();
     }
-    const body = found.kind === "found" ? await v1Story(found.storyId) : null;
+    const body = found.kind === "found" ? await v1Story(found.storyId, lang) : null;
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: `No public story exists for ${publicId}.`, cacheControl: "public, max-age=60" });
     return sendV1(req, reply, await inLanguage(body, english.v1StoryAnswer("json"), lang), { etagPrefix: "v1-story", cacheControl: V1_OPERATIONS.storyByPublicId.cacheControl });
   }));
@@ -152,7 +158,7 @@ export function registerV1(app: FastifyInstance) {
 
   app.get("/api/v1/dailies/latest", publicHandler(async (req, reply) => {
     const { lang } = readerQuery(req, V1_OPERATIONS.latestDaily.queryKeys);
-    const body = await v1Daily("latest");
+    const body = await v1Daily("latest", lang);
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "No daily report has been published yet." });
     return sendV1(req, reply, await inLanguage(body, english.v1DailyAnswer("json"), lang), { etagPrefix: "v1-daily", cacheControl: V1_OPERATIONS.latestDaily.cacheControl });
   }));
@@ -161,7 +167,7 @@ export function registerV1(app: FastifyInstance) {
     const { lang } = readerQuery(req, V1_OPERATIONS.dailyByDate.queryKeys);
     const date = (req.params as { date: string }).date;
     if (!isReportKey("daily", date)) throw new QueryError("date must be a real YYYY-MM-DD calendar date.");
-    const body = await v1Daily(date);
+    const body = await v1Daily(date, lang);
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: `No daily report exists for ${date}.`, cacheControl: "public, max-age=60" });
     return sendV1(req, reply, await inLanguage(body, english.v1DailyAnswer("json"), lang), { etagPrefix: "v1-daily", cacheControl: V1_OPERATIONS.dailyByDate.cacheControl });
   }));
@@ -178,7 +184,7 @@ export function registerV1(app: FastifyInstance) {
     }));
     app.get(`/api/v1/${p.path}/latest`, publicHandler(async (req, reply) => {
       const { lang } = readerQuery(req, p.latest.queryKeys);
-      const body = await v1Period(p.kind, "latest");
+      const body = await v1Period(p.kind, "latest", lang);
       if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: `No ${p.name} report has been published yet.` });
       return sendV1(req, reply, await inLanguage(body, english.v1PeriodAnswer(p.kind, "json"), lang), { etagPrefix: `v1-${p.name}`, cacheControl: p.latest.cacheControl });
     }));
@@ -186,7 +192,7 @@ export function registerV1(app: FastifyInstance) {
       const { lang } = readerQuery(req, p.byKey.queryKeys);
       const key = (req.params as Record<string, string>)[p.param]!;
       if (!isReportKey(p.kind, key)) throw new QueryError(`${p.param} must be ${p.form}.`);
-      const body = await v1Period(p.kind, key);
+      const body = await v1Period(p.kind, key, lang);
       if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: `No ${p.name} report exists for ${key}.`, cacheControl: "public, max-age=60" });
       return sendV1(req, reply, await inLanguage(body, english.v1PeriodAnswer(p.kind, "json"), lang), { etagPrefix: `v1-${p.name}`, cacheControl: p.byKey.cacheControl });
     }));

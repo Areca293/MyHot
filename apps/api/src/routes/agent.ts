@@ -13,7 +13,7 @@ import { dailyWithNotes, v1Period } from "@aihot/backend/publication/reports";
 import * as english from "@aihot/backend/publication/english";
 import { serverModules } from "@aihot/backend/modules";
 import { QueryError, sendProblem, sendTextWithEtag, strictQuery } from "../http/respond.ts";
-import { enumParam, inLanguage, intParam, LANG, publicHandler, readerQuery, V1_OPERATIONS } from "./v1.ts";
+import { readItemsInLanguage, enumParam, inLanguage, intParam, LANG, publicHandler, readerQuery, V1_OPERATIONS } from "./v1.ts";
 
 /** Query keys and Cache-Control for each built-in /api/v1/agent operation (checked against OpenAPI). */
 export const AGENT_OPERATIONS = {
@@ -58,7 +58,7 @@ export function registerAgent(app: FastifyInstance) {
   app.get("/api/v1/agent/latest", publicHandler(async (req, reply) => {
     const { q, lang } = readerQuery(req, AGENT_OPERATIONS.latest.queryKeys);
     const p = { ...listParams(q), mode: enumParam(q.mode, "mode", ["selected", "all"] as const, "selected") };
-    const res = await inLanguage(await v1Items({ ...p, by: "timeline", q: null, cursor: null }), english.v1Items("text"), lang);
+    const res = await readItemsInLanguage(await v1Items({ ...p, lang, by: "timeline", q: null, cursor: null }), "text", lang);
     return markdown(req, reply, latestAnswer(res, p, lang), "agent-latest", AGENT_OPERATIONS.latest.cacheControl);
   }));
 
@@ -67,14 +67,14 @@ export function registerAgent(app: FastifyInstance) {
     const text = (q.q ?? "").trim();
     if ([...text].length < 2 || [...text].length > 200) throw new QueryError("q must contain 2 to 200 characters.");
     const p = { ...listParams(q), window: enumParam(q.window, "window", ["24h", "7d"] as const, "7d") };
-    const found = await searchItems(text, p.window, p.category, p.limit);
-    const res = await inLanguage(found.res, english.v1Items("text"), lang);
+    const found = await searchItems(text, p.window, p.category, p.limit, v1Items, lang);
+    const res = await readItemsInLanguage(found.res, "text", lang);
     return markdown(req, reply, searchAnswer({ ...found, res }, { q: text, window: p.window, category: p.category }, lang), "agent-search", AGENT_OPERATIONS.search.cacheControl);
   }));
 
   app.get("/api/v1/agent/hot", publicHandler(async (req, reply) => {
     const { q, lang } = readerQuery(req, AGENT_OPERATIONS.hot.queryKeys);
-    const hot = await inLanguage(await v1HotTopics(), english.v1Hot("text"), lang);
+    const hot = await inLanguage(await v1HotTopics(lang), english.v1Hot("text"), lang);
     return markdown(req, reply, hotAnswer(hot, intParam(q.limit, "limit", 1, 10, 10), "http", lang), "agent-hot", AGENT_OPERATIONS.hot.cacheControl);
   }));
 
@@ -84,7 +84,7 @@ export function registerAgent(app: FastifyInstance) {
     const publicId = (req.params as { publicId: string }).publicId;
     if (publicId.length > 128) throw new QueryError("publicId must be a short opaque id.");
     const found = await resolveStory(publicId);
-    const body = found.kind !== "not_found" ? await v1Story(found.storyId) : null;
+    const body = found.kind !== "not_found" ? await v1Story(found.storyId, lang) : null;
     if (!body) {
       const detail = lang === "en" ? "No such public story. Only use the “Full story” addresses the trending results give; don't guess." : "没有这个公开事件。只使用热点结果里给出的「来龙去脉」地址，不要猜。";
       return sendProblem(req, reply, { status: 404, code: "not_found", detail, cacheControl: "public, max-age=60" });
@@ -95,7 +95,7 @@ export function registerAgent(app: FastifyInstance) {
 
   app.get("/api/v1/agent/daily", publicHandler(async (req, reply) => {
     const { lang } = readerQuery(req, AGENT_OPERATIONS.latestDaily.queryKeys);
-    const res = await dailyWithNotes("latest");
+    const res = await dailyWithNotes("latest", lang);
     if (!res) return sendProblem(req, reply, { status: 404, code: "not_found", detail: lang === "en" ? "No daily has been published yet." : "还没有发布过日报。" });
     return markdown(req, reply, await dailyText(res, lang), "agent-daily", AGENT_OPERATIONS.latestDaily.cacheControl);
   }));
@@ -104,7 +104,7 @@ export function registerAgent(app: FastifyInstance) {
     const { lang } = readerQuery(req, AGENT_OPERATIONS.dailyByDate.queryKeys);
     const date = (req.params as { date: string }).date;
     if (!isReportKey("daily", date)) throw new QueryError("date must be a real YYYY-MM-DD calendar date.");
-    const res = await dailyWithNotes(date);
+    const res = await dailyWithNotes(date, lang);
     if (!res) {
       const detail = lang === "en" ? `There is no daily for ${date}; don't pass off another day's.` : `没有 ${date} 的日报；不要换一天冒充。`;
       return sendProblem(req, reply, { status: 404, code: "not_found", detail, cacheControl: "public, max-age=60" });
@@ -119,7 +119,7 @@ export function registerAgent(app: FastifyInstance) {
     const nameEn = REPORT_NAMES_EN[p.kind].toLowerCase();
     app.get(`/api/v1/agent/${p.kind}`, publicHandler(async (req, reply) => {
       const { lang } = readerQuery(req, p.latest.queryKeys);
-      const body = await v1Period(p.kind, "latest");
+      const body = await v1Period(p.kind, "latest", lang);
       if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: lang === "en" ? `No ${nameEn} has been published yet.` : `还没有发布过${REPORT_NAMES[p.kind]}。` });
       const report = (await inLanguage(body, english.v1PeriodAnswer(p.kind, "text"), lang)).report;
       return markdown(req, reply, periodAnswer(report, p.kind, "http", lang), `agent-${p.kind}`, p.latest.cacheControl);
@@ -128,7 +128,7 @@ export function registerAgent(app: FastifyInstance) {
       const { lang } = readerQuery(req, p.byKey.queryKeys);
       const key = (req.params as Record<string, string>)[p.param]!;
       if (!isReportKey(p.kind, key)) throw new QueryError(`${p.param} must be ${p.form}.`);
-      const body = await v1Period(p.kind, key);
+      const body = await v1Period(p.kind, key, lang);
       if (!body) {
         const detail = lang === "en" ? `There is no ${nameEn} for ${key}; don't pass off another issue.` : `没有 ${key} 的${REPORT_NAMES[p.kind]}；不要换一期冒充。`;
         return sendProblem(req, reply, { status: 404, code: "not_found", detail, cacheControl: "public, max-age=60" });

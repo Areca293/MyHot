@@ -178,6 +178,12 @@ export interface OutlineEntry {
  * An article page (/api/site/items/:id) in one language: Chinese (the article itself or its translation)
  * unless …/original asks for the original. Only the body shown is sent, with its outline.
  */
+export interface ItemEditionPending {
+  editionPending: true;
+  id: string;
+  availableLanguage: "en" | "zh" | null;
+}
+
 export interface SiteItemDetail extends ItemSummary {
   /** The source supplied a calendar day without a time. */
   publishedDay: string | null;

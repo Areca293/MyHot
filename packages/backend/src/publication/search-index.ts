@@ -3,7 +3,9 @@
 // Han-Latin splitting, asymmetrical body rules between /all (time vs relevance) and /api/v1/items,
 // whole-company alias expansion, English copy lookup with instant withdrawal invalidation, virtual `now`
 // clocks, and immediate visibility of direct SQL edits in test suites.
-import { ENGLISH } from "@aihot/contracts/english";
+import type { Locale } from "@aihot/contracts/i18n";
+import type { ReaderCopy } from "./reader-copy.ts";
+import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import type { TimelineFilters } from "@aihot/contracts/site";
 import { sql, type Db } from "../db.ts";
@@ -214,6 +216,9 @@ interface PubMeta {
   publishedOrDiscoveredMs: number;
   visibleAfterMs: number;
   titleLower: string;
+  missingEnglishHashes: string[];
+  readerCopy?: ReaderCopy | null;
+  chineseBuf: Buffer | null;
   titleZhHash: string;
   summaryZhHash: string | null;
   searchTextBuf: Buffer;
@@ -231,6 +236,7 @@ interface EnglishEntry {
   zhHash: string;
   enBuf: Buffer;
   originalOf: string | null;
+  english: boolean;
   rowSig: bigint;
 }
 
@@ -314,6 +320,8 @@ interface PubRow {
   visible_after: Date | null;
   title: string;
   summary: string | null;
+  reason?: string | null;
+  reader_copy?: ReaderCopy | null;
   search_text: string;
   updated_at: Date;
   row_sig: string;
@@ -377,6 +385,7 @@ function indexPoolFields(c: Corpus, pub: PubMeta, pool: PoolEntry, bodyBuf?: Buf
 function indexPubSlot(c: Corpus, pub: PubMeta, bodyBuf?: Buffer) {
   c.docIndex.addBuffer(pub.slot, pub.searchTextBuf);
   c.docIndex.addBuffer(pub.slot, Buffer.from(pub.titleLower));
+  if (pub.chineseBuf) c.docIndex.addBuffer(pub.slot, pub.chineseBuf);
   const pool = c.pool.get(pub.id);
   if (pool) indexPoolFields(c, pub, pool, bodyBuf);
 }
@@ -427,6 +436,9 @@ function toPubMeta(slot: number, r: PubRow, existingPool?: PoolEntry, pages?: Bu
     publishedOrDiscoveredMs: r.pub_or_disc.getTime(),
     visibleAfterMs: r.visible_after?.getTime() ?? (r.selected ? Infinity : -Infinity),
     titleLower: r.title.toLowerCase(),
+    missingEnglishHashes: [r.title, r.summary, r.selected && r.visibility === "public" ? r.reason : null].filter(needsEnglish).map(sha256),
+    readerCopy: r.reader_copy,
+    chineseBuf: r.reader_copy?.zh ? retain(Buffer.from([r.reader_copy.zh.title, r.reader_copy.zh.summary].filter(Boolean).join(" ").toLowerCase()), pages) : null,
     titleZhHash: sha256(r.title),
     summaryZhHash: r.summary ? sha256(r.summary) : null,
     searchTextBuf: existingPool?.directBuf.equals(searchBuf) ? existingPool.directBuf : retain(searchBuf, pages),
@@ -467,6 +479,7 @@ function toEnglishEntry(slot: number, r: EngRow & { en: string }, pages?: Buffer
     zhHash: r.zh_hash,
     enBuf: retain(Buffer.from(r.en.toLowerCase()), pages),
     originalOf: r.original_of,
+    english: Boolean(r.en.trim()) && !needsEnglish(r.en),
     rowSig: BigInt(r.row_sig),
   };
 }
@@ -537,7 +550,7 @@ async function loadAllPubsAndPool(db: Db, c: Corpus) {
     const rows = await db<PubRow[]>`
       SELECT article_id, source_id, visibility, eligible, selected, seat, channel, category, tags, score,
              timeline_at, sort_at, coalesce(published_at, discovered_at) AS pub_or_disc, visible_after,
-             title, summary, search_text, updated_at,
+             title, summary, search_text, updated_at, reason, reader_copy,
              hashtextextended(article_id || ':' || xmin::text || ':' || ctid::text, 0)::text AS row_sig
       FROM publications WHERE (eligible OR selected) AND article_id > ${after} ORDER BY article_id LIMIT 2000`;
     for (const row of rows) addPub(c, row, pages);
@@ -668,7 +681,7 @@ async function applyPubAndPoolIds(tx: Db, c: Corpus, ids: string[]) {
     tx<PubRow[]>`
       SELECT article_id, source_id, visibility, eligible, selected, seat, channel, category, tags, score,
              timeline_at, sort_at, coalesce(published_at, discovered_at) AS pub_or_disc, visible_after,
-             title, summary, search_text, updated_at,
+             title, summary, search_text, updated_at, reason, reader_copy,
              hashtextextended(article_id || ':' || xmin::text || ':' || ctid::text, 0)::text AS row_sig
       FROM publications WHERE article_id = ANY(${ids}::text[])`,
     tx<PoolRow[]>`
@@ -1041,9 +1054,20 @@ async function syncCorpus(db: Db): Promise<Corpus> {
 function usableEnglish(c: Corpus, hash: string | null): EnglishEntry | null {
   if (!ENGLISH || !hash) return null;
   const entry = c.enByHash.get(hash);
-  if (!entry) return null;
+  if (!entry?.english) return null;
   if (entry.originalOf !== null && !c.allowedOriginals.has(entry.originalOf)) return null;
   return entry;
+}
+
+function inChineseCopy(pub: PubMeta, term: TermCheck, lang?: Locale): boolean {
+  return lang === "zh" && pub.chineseBuf !== null && hasSubstring(pub.chineseBuf, term);
+}
+
+function readerCanSearch(c: Corpus, pub: PubMeta, lang?: Locale): boolean {
+  if (!ENGLISH || !lang) return true;
+  if (lang === "zh") return !pub.readerCopy || Boolean(pub.readerCopy.legacy || pub.readerCopy.zh);
+  if (pub.readerCopy?.pending) return false;
+  return Boolean(pub.titleLower.trim()) && pub.missingEnglishHashes.every((hash) => usableEnglish(c, hash));
 }
 
 function compileTerms(c: Corpus, rawTerms: readonly string[]): TermCheck[] {
@@ -1171,6 +1195,7 @@ export async function searchListedBySubstrings(
 export async function searchPoolIds(
   db: Db,
   opts: {
+    lang?: Locale;
     terms: readonly string[];
     entityTag: string | null;
     tab: "time" | "relevance";
@@ -1198,7 +1223,7 @@ function searchPoolCorpus(c: Corpus, opts: Parameters<typeof searchPoolIds>[1]) 
     const needEnd = opts.offset + opts.limit;
     for (let i = 0; i < candidates.length; i++) {
       const pub = candidates[i]!;
-      if (!isListedAt(pub, nowMs) || !matchesTimelineFilters(c, pub, opts.filters)) continue;
+      if (!readerCanSearch(c, pub, opts.lang) || !isListedAt(pub, nowMs) || !matchesTimelineFilters(c, pub, opts.filters)) continue;
       const hasSubject = opts.entityTag !== null && pub.tags.includes(opts.entityTag);
       const poolRow = c.pool.get(pub.id);
 
@@ -1212,7 +1237,8 @@ function searchPoolCorpus(c: Corpus, opts: Parameters<typeof searchPoolIds>[1]) 
           const term = compiled[k]!;
           const inPub = hasSubstring(pub.searchTextBuf, term)
             || (enTitle !== null && hasSubstring(enTitle.enBuf, term))
-            || (enSummary !== null && hasSubstring(enSummary.enBuf, term));
+            || (enSummary !== null && hasSubstring(enSummary.enBuf, term))
+            || inChineseCopy(pub, term, opts.lang);
           if (!inPub) { pageHit = false; break; }
         }
         if (poolRow) {
@@ -1224,7 +1250,8 @@ function searchPoolCorpus(c: Corpus, opts: Parameters<typeof searchPoolIds>[1]) 
               const term = compiled[k]!;
               const inPool = hasSubstring(poolRow.directBuf, term)
                 || (enTitle !== null && hasSubstring(enTitle.enBuf, term))
-                || (enSummary !== null && hasSubstring(enSummary.enBuf, term));
+                || (enSummary !== null && hasSubstring(enSummary.enBuf, term))
+            || inChineseCopy(pub, term, opts.lang);
               if (!inPool) { countHit = false; break; }
             }
           }
@@ -1249,7 +1276,7 @@ function searchPoolCorpus(c: Corpus, opts: Parameters<typeof searchPoolIds>[1]) 
   const scored: Scored[] = [];
   for (let i = 0; i < candidates.length; i++) {
     const pub = candidates[i]!;
-    if (!isListedAt(pub, nowMs) || !matchesTimelineFilters(c, pub, opts.filters)) continue;
+    if (!readerCanSearch(c, pub, opts.lang) || !isListedAt(pub, nowMs) || !matchesTimelineFilters(c, pub, opts.filters)) continue;
     const poolRow = c.pool.get(pub.id);
     const hasSubject = opts.entityTag !== null && pub.tags.includes(opts.entityTag);
     if (!poolRow && !hasSubject) continue;
@@ -1265,7 +1292,8 @@ function searchPoolCorpus(c: Corpus, opts: Parameters<typeof searchPoolIds>[1]) 
         const term = compiled[k]!;
         const inDirect = hasSubstring(poolRow.directBuf, term)
           || (enTitle !== null && hasSubstring(enTitle.enBuf, term))
-          || (enSummary !== null && hasSubstring(enSummary.enBuf, term));
+          || (enSummary !== null && hasSubstring(enSummary.enBuf, term))
+            || inChineseCopy(pub, term, opts.lang);
         const inBody = poolRow.bodyCompressed.length > 0 && hasSubstring(body ??= inflateRawSync(poolRow.bodyCompressed), term);
         if (!inDirect && !inBody) {
           allMatched = false;
@@ -1317,6 +1345,7 @@ export async function searchV1Ids(
     mode: "selected" | "all";
     by: "timeline" | "published";
     category: PublicApiCategoryKey | null;
+    lang?: Locale;
     terms: readonly string[];
     windowStartMs: number;
     nowMs: number;
@@ -1341,7 +1370,7 @@ function searchV1Corpus(c: Corpus, opts: Parameters<typeof searchV1Ids>[1]) {
   for (let i = 0; i < rawCandidates.length; i++) {
     const pub = rawCandidates[i]!;
     const inScope = opts.mode === "selected" ? isSeatedAt(pub, opts.nowMs) : isListedAt(pub, opts.nowMs);
-    if (!inScope) continue;
+    if (!inScope || !readerCanSearch(c, pub, opts.lang)) continue;
     if (allowedCategories && (!pub.category || !allowedCategories.has(pub.category))) continue;
 
     const sortMs = opts.by === "published"
@@ -1363,6 +1392,7 @@ function searchV1Corpus(c: Corpus, opts: Parameters<typeof searchV1Ids>[1]) {
       const ok = hasSubstring(pub.searchTextBuf, term)
         || (enTitle !== null && hasSubstring(enTitle.enBuf, term))
         || (enSummary !== null && hasSubstring(enSummary.enBuf, term))
+        || inChineseCopy(pub, term, opts.lang)
         || (poolRow && poolRow.bodyCompressed.length > 0 && hasWordBoundedSubstring(body ??= inflateRawSync(poolRow.bodyCompressed), term));
       if (!ok) {
         matched = false;

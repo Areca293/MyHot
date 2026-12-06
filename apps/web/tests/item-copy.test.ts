@@ -20,6 +20,9 @@ before(async () => {
       id: "x-release", title: "X 的发布", channel: "x", readingMode: "summary-only", body: null,
       links: { original: originalXUrl }, xSource: { handle: "Example", likes: 0, reposts: 23 },
     });
+    if (route === "/api/site/items/waiting-english") return en
+      ? { editionPending: true, id: "waiting-english", availableLanguage: "zh" }
+      : itemDetail({ id: "waiting-english", title: "此文章已发布中文版" });
     if (route === "/api/site/items/bilingual-brief") return itemDetail({
       id: "bilingual-brief", title: en ? "An example release" : "发布示例",
       summary: en ? "The release improves coding." : "此次发布改进了编程。",
@@ -162,4 +165,18 @@ test("summary-only X posts show their handle, original link and only metrics act
   await expect(page.getByText("23 转发", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(page.getByText(/^\d+ 回复$/).filter({ visible: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /原推/ }).filter({ visible: true }).first()).toHaveAttribute("href", originalXUrl);
+});
+
+
+test("an English permalink with unfinished copy offers the available Chinese edition", async (t) => {
+  for (const viewport of [{ width: 1366, height: 900 }, { width: 390, height: 844 }]) {
+    const page = await chrome.newPage({ viewport });
+    t.after(() => page.close());
+    await visit(page, web.origin + "/en/items/waiting-english");
+    await expect(page.getByRole("heading", { name: "English edition pending" })).toBeVisible();
+    await expect(page.getByText("此文章已发布中文版")).toHaveCount(0);
+    await page.getByRole("link", { name: "Read the Chinese edition", exact: true }).click();
+    await expect(page).toHaveURL(web.origin + "/items/waiting-english");
+    await expect(page.getByRole("heading", { name: "此文章已发布中文版" })).toBeVisible();
+  }
 });

@@ -4,6 +4,7 @@ import { tag } from './setup.ts';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { ENGLISH } from '@aihot/contracts/english';
+import { copyKey } from '@aihot/backend/publication/reader-copy';
 import { sql, closeDb } from '@aihot/backend/db';
 import { stopBoss } from '@aihot/backend/jobs/queue';
 import { publishArticle } from '@aihot/backend/publication/publish';
@@ -23,6 +24,11 @@ before(async () => {
   await sql`INSERT INTO analyses(article_id,input_revision,origin,relevance,category,title_zh,summary_zh,score,selected)
     VALUES(${id},1,'rule','pass','ai-models','公开缓存示例','公开缓存摘要',90,true)`;
   await publishArticle(id,{releasedAt:minuteAgo});
+  if (ENGLISH) {
+    await sql`INSERT INTO english_copy (zh_hash, zh, kind, en)
+      VALUES (${copyKey('公开缓存示例')}, '公开缓存示例', 'headline', 'Public cache example'),
+             (${copyKey('公开缓存摘要')}, '公开缓存摘要', 'text', 'A public cache summary')`;
+  }
   for (const [kind,key] of [['daily','2099-10-04'],['weekly','2099-W40'],['monthly','2099-10']]) {
     const entry = {itemId:id,title:'公开缓存示例',summary:'公开缓存摘要'};
     const content = kind==='daily' ? {sections:[{label:'模型',items:[entry]}],flashes:[]}

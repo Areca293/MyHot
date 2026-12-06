@@ -1,3 +1,5 @@
+import type { Locale } from "@aihot/contracts/i18n";
+import { chineseVersions, readerReady } from "./reader-copy.ts";
 // Reports through the public read layer: website DTOs and the v1 shapes. Only real reports are
 // listed; a missing date is a 404, never another day. Withdrawn citations are marked, not shown.
 import type { PeriodKind, ReportCitation, ReportDetail, ReportIndexEntry, ReportKind, ReportNavigationEntry } from "@aihot/contracts/reports";
@@ -113,11 +115,11 @@ interface Availability {
   storyId: string | null;
 }
 
-async function availability(ids: string[]): Promise<Map<string, Availability>> {
+async function availability(ids: string[], lang?: Locale): Promise<Map<string, Availability>> {
   const out = new Map<string, Availability>();
   if (ids.length === 0) return out;
   const rows = await sql<{ id: string; available: boolean; summary: string | null; first_party: boolean; source_id: string; source_name: string | null; icon_url: string | null; story_id: string | null; at: Date | null }[]>`
-    SELECT p.article_id AS id, (${listedCondition(new Date())}) AS available, p.summary, (s.tier = 'T1') AS first_party, p.source_id, s.name AS source_name, s.icon_url,
+    SELECT p.article_id AS id, (${listedCondition(new Date())} AND ${readerReady(lang)}) AS available, p.summary, (s.tier = 'T1') AS first_party, p.source_id, s.name AS source_name, s.icon_url,
       coalesce(merged_st.public_id, direct_st.public_id)::text AS story_id, coalesce(p.published_at, p.discovered_at) AS at
     FROM publications p LEFT JOIN sources s ON s.id = p.source_id
     LEFT JOIN stories direct_st ON direct_st.id = p.story_id
@@ -141,12 +143,12 @@ async function availability(ids: string[]): Promise<Map<string, Availability>> {
 }
 
 /** Ids among `ids` that are no longer public. Ids absent from this database stay cited as published. */
-async function unavailableIds(ids: string[]): Promise<Set<string>> {
+async function unavailableIds(ids: string[], lang?: Locale): Promise<Set<string>> {
   const unique = [...new Set(ids.filter(Boolean))];
   if (!unique.length) return new Set();
   const rows = await sql<{ id: string }[]>`
     SELECT p.article_id AS id FROM publications p
-    WHERE p.article_id = ANY(${unique}::text[]) AND NOT (${listedCondition(new Date())})`;
+    WHERE p.article_id = ANY(${unique}::text[]) AND NOT (${listedCondition(new Date())} AND ${readerReady(lang)})`;
   return new Set(rows.map((r) => r.id));
 }
 
@@ -442,8 +444,38 @@ function issueIds(c: Record<string, any>): string[] {
   return rawItems.map(i => i.itemId).filter(Boolean);
 }
 
-function issueAvailability(c: Record<string, any>) {
-  return availability([...new Set(issueIds(c))]);
+function issueAvailability(c: Record<string, any>, lang?: Locale) {
+  return availability([...new Set(issueIds(c))], lang);
+}
+
+/** Localize the exact cited copy when a report was composed from English-first articles. */
+async function chineseReportContent(content: Record<string, any>, lang?: Locale): Promise<Record<string, any>> {
+  if (lang !== "zh") return content;
+  const versions = await chineseVersions(issueIds(content));
+  if (!versions.size) return content;
+  const cite = (raw: Record<string, any>): Record<string, any> => {
+    const version = versions.get(raw.itemId);
+    return {
+      ...raw,
+      ...(version && {
+        title: version.original.title === raw.title ? version.copy?.title ?? "" : "",
+        summary: raw.summary && version.original.summary === raw.summary ? version.copy?.summary ?? null : null,
+      }),
+      ...(Array.isArray(raw.related) && { related: raw.related.map(cite).filter((entry: Record<string, any>) => entry.title) }),
+    };
+  };
+  const sections = content.sections?.map((row: Record<string, any>) => ({ ...row, items: (row.items ?? []).map(cite).filter((entry: Record<string, any>) => entry.title) }));
+  const themes = content.themes?.map((row: Record<string, any>) => ({ ...row, storyRefs: (row.storyRefs ?? []).map(cite).filter((entry: Record<string, any>) => entry.title) }));
+  const leadVersion = versions.get(content.leadItemId);
+  const localLead = content.lead && leadVersion
+    ? cite({ itemId: content.leadItemId, title: content.lead.title, summary: content.lead.leadParagraph })
+    : null;
+  return {
+    ...content, sections, themes,
+    flashes: content.flashes?.map(cite).filter((entry: Record<string, any>) => entry.title),
+    picks: content.picks?.map(cite).filter((entry: Record<string, any>) => entry.title),
+    ...(localLead && { lead: localLead.title ? { title: localLead.title, leadParagraph: localLead.summary } : null }),
+  };
 }
 
 /**
@@ -473,15 +505,15 @@ function issueAsShown(kind: ReportKind, c: Record<string, any>, avail: Map<strin
   return { sections, all, highlights, flashes, gone, hasCitedLead, named, leadItem, leadItemId };
 }
 
-export async function loadReport(kind: ReportKind, key: string): Promise<ReportDetail | null> {
+export async function loadReport(kind: ReportKind, key: string, lang?: Locale): Promise<ReportDetail | null> {
   // Persisted issue_number stays fixed; fallback counts every issue up to it for unbackfilled rows.
   const [r] = await sql<(Pick<ReportRow, "content" | "generated_at"> & { issue_number: number })[]>`
     SELECT r.content, r.generated_at,
       coalesce(r.issue_number, (SELECT count(*)::int FROM reports earlier WHERE earlier.kind = r.kind AND earlier.key <= r.key)) AS issue_number
     FROM reports r WHERE r.kind = ${kind} AND r.key = ${key}`;
   if (!r) return null;
-  const c = r.content;
-  const avail = await issueAvailability(c);
+  const c = await chineseReportContent(r.content, lang);
+  const avail = await issueAvailability(c, lang);
   const { sections, all, highlights, flashes, gone, hasCitedLead, named, leadItem, leadItemId } = issueAsShown(kind, c, avail);
   const text = [c.lead?.leadParagraph ?? "", c.overview ?? "", ...all.flatMap((i: ReportCitation) => [`${i.title}${i.summary ?? ""}`, ...(i.related ?? []).map((r) => r.title)])].join("");
   const period = kind === "daily" ? null : periodOverview(c, kind, gone);
@@ -651,16 +683,16 @@ export interface DailyNote {
 }
 
 /** The v1 daily (its fields are only ever added to) and the notes the Agent answer adds to it. */
-export async function dailyWithNotes(date: string | "latest") {
+export async function dailyWithNotes(date: string | "latest", lang?: Locale) {
   const [r] = date === "latest"
     ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = 'daily' ORDER BY key DESC LIMIT 1`
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = 'daily' AND key = ${date}`;
   if (!r) return null;
-  const c = r.content;
+  const c = await chineseReportContent(r.content, lang);
   const items = (c.sections ?? []).flatMap((s: any) => s.items ?? []);
   const raw = [...items, ...(c.flashes ?? [])];
   const picks = c.picks ?? [];
-  const avail = await availability([...new Set([...raw, ...raw.flatMap((i: any) => i.related ?? []), ...picks].map((i: any) => i.itemId).filter(Boolean))] as string[]);
+  const avail = await availability([...new Set([...raw, ...raw.flatMap((i: any) => i.related ?? []), ...picks].map((i: any) => i.itemId).filter(Boolean))] as string[], lang);
   const ok = (i: any) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
   const metadata = (i: any) => citationMetadata(i, avail.get(i.itemId));
   const links = (i: any) => ({ aihot: i.itemId ? itemUrl(i.itemId) : null, original: metadata(i).sourceUrl });
@@ -728,8 +760,8 @@ export async function dailyWithNotes(date: string | "latest") {
   return { body, notes, leadItemId: lead?.itemId ?? null };
 }
 
-export async function v1Daily(date: string | "latest"): Promise<V1DailyResponse | null> {
-  return (await dailyWithNotes(date))?.body ?? null;
+export async function v1Daily(date: string | "latest", lang?: Locale): Promise<V1DailyResponse | null> {
+  return (await dailyWithNotes(date, lang))?.body ?? null;
 }
 
 export interface FeedIssue {
@@ -747,7 +779,7 @@ export interface FeedIssue {
  * The newest issues of a kind for its RSS feed: headline, lead paragraph (a weekly's or monthly's
  * overview) and each section's entry titles with their links on this site, withdrawn ones left out.
  */
-export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedIssue[]> {
+export async function feedIssues(kind: ReportKind, limit: number, lang?: Locale): Promise<FeedIssue[]> {
   const rows = kind === "daily"
     ? await sql<{ key: string; generated_at: Date; content: Record<string, any> }[]>`
       SELECT key, generated_at, jsonb_build_object(
@@ -767,7 +799,8 @@ export async function feedIssues(kind: ReportKind, limit: number): Promise<FeedI
           FROM jsonb_array_elements(coalesce(content->'themes', '[]'::jsonb)) WITH ORDINALITY AS x(t, tord))) AS content
       FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT ${limit}`;
   const shape = kind === "daily" ? "daily" : "periodic";
-  const gone = await unavailableIds(rows.flatMap((r) => entriesOf(r.content, shape).map((i) => i.itemId)));
+  for (const row of rows) row.content = await chineseReportContent(row.content, lang);
+  const gone = await unavailableIds(rows.flatMap((r) => entriesOf(r.content, shape).map((i) => i.itemId)), lang);
   const leads = kind === "daily" ? await dailyLeads(rows, gone) : null;
   return rows.map((r) => {
     const lead = leads ? leads.get(r.key) : issueLead(r.content, shape, gone);
@@ -819,14 +852,14 @@ export async function v1Periods(kind: PeriodKind, limit: number) {
  * A weekly or monthly in v1: its headline, overview and sections, each with its introduction and the
  * items it carries in order. Withdrawn items are left out; source names are as stored, like the daily's.
  */
-export async function v1Period(kind: PeriodKind, key: string | "latest"): Promise<V1PeriodResponse | null> {
+export async function v1Period(kind: PeriodKind, key: string | "latest", lang?: Locale): Promise<V1PeriodResponse | null> {
   const [r] = key === "latest"
     ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT 1`
     : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} AND key = ${key}`;
   if (!r) return null;
-  const c = r.content;
+  const c = await chineseReportContent(r.content, lang);
   const raw: Array<Record<string, any>> = (c.themes ?? []).flatMap((t: any) => t.storyRefs ?? []);
-  const avail = await availability([...new Set(raw.map((i) => i.itemId).filter(Boolean))] as string[]);
+  const avail = await availability([...new Set(raw.map((i) => i.itemId).filter(Boolean))] as string[], lang);
   const ok = (i: Record<string, any>) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
   const gone = goneIn(avail);
   const url = periodUrl(kind, r.key);

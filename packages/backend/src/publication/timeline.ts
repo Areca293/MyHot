@@ -2,6 +2,8 @@
 // keep their own cards. Each ordinary fact stays at its first appearance.
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
 import type { GroupInfo, TimelineCard, TimelineFilters, TimelineResponse } from "@aihot/contracts/site";
+import type { Locale } from "@aihot/contracts/i18n";
+import { readerReady } from "./reader-copy.ts";
 import { addDays } from "@aihot/contracts/time";
 import { sql } from "../db.ts";
 import { cachedByKey } from "../lib/cache.ts";
@@ -14,6 +16,7 @@ import {
 import { evidenceCondition, foldableSelectionCondition, listedCondition, ownFactEvidenceCondition, selectedCondition } from "./scope.ts";
 
 export interface TimelineQuery extends TimelineFilters {
+  lang?: Locale;
   cursor?: string | null;
   limit?: number;
   now?: Date;
@@ -25,11 +28,11 @@ interface GroupRow {
 }
 
 function filterSql(q: TimelineQuery) {
-  return sql`${channelCondition(q.channel)} ${categoryCondition(q.category)} ${tagCondition(q.tag)}`;
+  return sql`${channelCondition(q.channel)} ${categoryCondition(q.category)} ${tagCondition(q.tag)} AND ${readerReady(q.lang)}`;
 }
 
 function binding(q: TimelineQuery): string {
-  return queryBinding({ c: q.channel, k: q.category, t: q.tag });
+  return queryBinding({ c: q.channel, k: q.category, t: q.tag, ...(q.lang === "en" ? { l: q.lang } : {}) });
 }
 
 /**
@@ -49,7 +52,7 @@ async function groupPool(q: TimelineQuery, now: Date, factIds: number[]) {
  * The selected set grouped into cards (fact or standalone item) with their anchor times, newest
  * first. Timeline pages and day counts share these anchors until publication changes.
  */
-const groupedAnchors = cachedByKey(binding, (q: TimelineQuery) => queryGroupedAnchors(q, new Date()), { freshMs: 5_000, connectedFreshMs: 30_000, maxStaleMs: 60_000, maxKeys: 50, listenHealthy: isCacheNotifyConnected });
+const groupedAnchors = cachedByKey((q: TimelineQuery) => `${q.lang ?? "canonical"}:${binding(q)}`, (q: TimelineQuery) => queryGroupedAnchors(q, new Date()), { freshMs: 5_000, connectedFreshMs: 30_000, maxStaleMs: 60_000, maxKeys: 50, listenHealthy: isCacheNotifyConnected });
 
 registerLocalCacheInvalidator((scope) => {
   if (matchesCacheScope(scope, ["lists"])) {
@@ -105,7 +108,7 @@ export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineRespo
   let after: { a: number; g: string } | null = null;
   if (q.cursor) {
     const c = decodeCursor<{ a: number; g: string; b: string }>("tl2", q.cursor);
-    if (c.b !== bind || typeof c.a !== "number" || typeof c.g !== "string") throw new InvalidCursorError("cursor does not match this query");
+    if ((c.b !== bind && c.b !== binding({ ...q, lang: undefined })) || typeof c.a !== "number" || typeof c.g !== "string") throw new InvalidCursorError("cursor does not match this query");
     after = { a: c.a, g: c.g };
   }
 

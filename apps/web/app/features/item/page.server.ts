@@ -1,4 +1,4 @@
-import type { SiteItemDetail, StoryFollowupsResponse } from "@aihot/contracts/site";
+import type { ItemEditionPending, SiteItemDetail, StoryFollowupsResponse } from "@aihot/contracts/site";
 import { apiGet, cachedPage, loadOr404, pagePathname } from "../../lib/api.server";
 import { apiIn, localeOf, type Locale } from "../../lib/i18n";
 import { titleCacheSeconds } from "../../lib/seo";
@@ -16,7 +16,8 @@ export async function loadItemPage(request: Request, id: string, edition: "defau
   const locale = localeOf(pagePathname(request));
   const suffix = edition === "original" && locale === "zh" ? "/original" : "";
   const path = apiIn(`/items/${encodeURIComponent(id)}${suffix}`, locale);
-  const item = await loadOr404<SiteItemDetail>(path, { signal: request.signal });
+  const item = await loadOr404<SiteItemDetail | ItemEditionPending>(path, { signal: request.signal });
+  if ("editionPending" in item) return cachedPage(0, { item, followups: null });
   const followups = await loadFollowups(item, locale, request.signal);
   // Historical articles (>24 h old) rarely change and are purged explicitly by ops.purge on edits/withdrawals;
   // browser reuse remains capped at BROWSER_MAX_SECONDS (5 min).

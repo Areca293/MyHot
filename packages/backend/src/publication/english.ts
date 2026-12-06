@@ -1,12 +1,6 @@
 import { localizePath } from "@aihot/contracts/reader-pages";
-// The English edition's answers (/api/site/en/…, only where the site has an English edition): the same answers
-// as the Chinese ones, with each Chinese text the site wrote (titles, summaries, reasons, event digests, report
-// paragraphs, source names) replaced by its English. The worker (editorial/english.ts) translates the Chinese
-// readers see and stores it under that whole text (english_copy), so a page read never calls a model, and
-// English never outlives the Chinese it says: an edited text is a new key. Until the worker has a text, the
-// object it belongs to shows its Chinese — all of its texts, never a card half in each language.
-// Each answer's overlay runs twice: once to gather the texts it shows, once to put their English in. The worker
-// gathers through the same overlays, so what it translates is what the pages show.
+// Reader overlays gather legacy translations by their exact source text before applying them.
+// Optional copy can wait independently. Reader-facing fields never fall back to Chinese.
 import type {
   ChangelogResponse, FeedItemSummary, GroupReportsResponse, HotEntryView, HotParticipant, HotResponse, HotStripEntry, ItemAvailability,
   PoolResponse, SearchSuggestions, SiteItemDetail, SiteStats, SourceRef, StoryDetail, StoryFollowupsResponse, StoryReportView, TimelineResponse,
@@ -22,10 +16,10 @@ import { sectionLabelIn, topicDefinition, topicName } from "@aihot/contracts/tax
 import { TOPIC_GROUP_EN } from "@aihot/industry/english";
 import { SITE, withSubject } from "@aihot/site";
 import { sql } from "../db.ts";
-import { cacheNotifyEpoch, isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
-import { sha256 } from "../lib/ids.ts";
 import { mentionsIn } from "./mentions.ts";
 import type { V1ItemPayload } from "./items.ts";
+import { englishOf } from "./reader-copy.ts";
+export { copyKey, englishOf, originalShown, usableCopy } from "./reader-copy.ts";
 import { siteUrl } from "./links.ts";
 import { COMPOSED_OVERVIEW, SECTION_KEY, type ComposedOverview, type dailyWithNotes, type FeedIssue, type V1DailyResponse, type V1PeriodResponse, type v1Dailies, type v1Periods } from "./reports.ts";
 import { publicSourceName } from "./rules.ts";
@@ -46,19 +40,22 @@ export interface Wanted {
 export interface Copy {
   /** Link names only in the finished copy shown to readers. Gathering translation inputs needs no links. */
   mentions: typeof mentionsIn;
-  /** One object's texts: all in English, or all as they are while any of them has no English yet. `item`: their article. */
+  /** The current version has these fields in English. */
+  ready(parts: readonly Part[], item?: string | null): boolean;
+  /** Optional fields are empty while translations are pending. */
   all<const T extends readonly Part[]>(parts: T, item?: string | null): { -readonly [K in keyof T]: T[K][1] };
   /** A text on its own, such as a linked title; a name without English stays as written. */
   one<S extends string | null | undefined>(kind: CopyKind, text: S, item?: string | null): S;
 }
 
 
-export const copyKey = (zh: string) => sha256(zh);
-
 class Gather implements Copy {
   async mentions() { return []; }
   readonly wanted = new Map<string, Wanted>();
+  readonly ids = new Set<string>();
+  ready() { return true; }
   private add(kind: CopyKind, text: string | null | undefined, item?: string | null) {
+    if (item) this.ids.add(item);
     if (!needsEnglish(text)) return;
     const known = this.wanted.get(text);
     if (!known) this.wanted.set(text, { kind, item: item ?? null });
@@ -78,15 +75,24 @@ class Gather implements Copy {
 class Apply implements Copy {
   mentions = mentionsIn;
   private readonly en: ReadonlyMap<string, string>;
-  constructor(en: ReadonlyMap<string, string>) {
+  private readonly blocked: ReadonlySet<string>;
+  constructor(en: ReadonlyMap<string, string>, blocked: ReadonlySet<string>) {
     this.en = en;
+    this.blocked = blocked;
   }
-  all<const T extends readonly Part[]>(parts: T) {
-    const ready = parts.every(([, text]) => !needsEnglish(text) || this.en.has(text));
-    return parts.map(([, text]) => (ready && needsEnglish(text) ? this.en.get(text) : text)) as { -readonly [K in keyof T]: T[K][1] };
+  ready(parts: readonly Part[], item?: string | null) {
+    return !(item && this.blocked.has(item)) && parts.every(([, text, own]) =>
+      !(own && this.blocked.has(own)) && (!needsEnglish(text) || this.en.has(text)));
   }
-  one<S extends string | null | undefined>(kind: CopyKind, text: S): S {
-    if (needsEnglish(text)) return (this.en.get(text) ?? text) as S;
+  all<const T extends readonly Part[]>(parts: T, item?: string | null) {
+    return parts.map(([kind, text, own]) => this.one(kind, text, own ?? item)) as { -readonly [K in keyof T]: T[K][1] };
+  }
+  one<S extends string | null | undefined>(kind: CopyKind, text: S, item?: string | null): S {
+    if (item && this.blocked.has(item) && text) return "" as S;
+    if (needsEnglish(text)) {
+      const known = (kind === "name" ? ENGLISH?.glossary[text] : undefined) ?? this.en.get(text);
+      return (known || (kind === "name" ? "Source" : "")) as S;
+    }
     return (kind === "name" && text ? englishMarks(text) : text) as S;
   }
 }
@@ -148,58 +154,17 @@ export const changelog: Overlay<ChangelogResponse> = (data, c) => ({
   })),
 });
 
-/** Whether the publication `alias` may still show its original: not withdrawn, its original not withheld. */
-export const originalShown = (alias: string) => sql`(${sql(alias)}.visibility <> 'withdrawn' AND NOT ${sql(alias)}.suppress_original)`;
-
-/**
- * A row the worker wrote with an article's original title stands only while that original may be shown; the worker
- * sends an original title by the same rule (editorial/english.ts). Keep the lookup on its primary key:
- * a broad search otherwise hashes the whole publications table to check these few originals.
- */
-export const usableCopy = sql`(c.original_of IS NULL OR EXISTS (SELECT 1 FROM publications w WHERE w.article_id = c.original_of AND ${originalShown("w")} OFFSET 0))`;
-
-let translations = new Map<string, { at: number; en: string | null }>();
-registerLocalCacheInvalidator(scope => {
-  if (matchesCacheScope(scope, ["lists", "reports"])) translations = new Map();
-});
-
-/** The English of these texts, where the worker has it. */
-export async function englishOf(texts: Iterable<string>): Promise<Map<string, string>> {
-  const result = new Map<string, string>();
-  const missing = new Map<string, string>();
-  const store = isCacheNotifyConnected() ? translations : null;
-  const epoch = cacheNotifyEpoch();
-  const now = Date.now();
-  for (const zh of new Set(texts)) {
-    const hash = copyKey(zh);
-    const entry = store?.get(hash);
-    if (store && entry && now - entry.at < 60_000) {
-      store.delete(hash);
-      store.set(hash, entry);
-      if (entry.en !== null) result.set(zh, entry.en);
-    } else missing.set(hash, zh);
-  }
-  if (!missing.size) return result;
-  const rows = await sql<{ zh_hash: string; en: string }[]>`
-    SELECT c.zh_hash, c.en FROM english_copy c WHERE c.zh_hash = ANY(${[...missing.keys()]}::text[]) AND c.en IS NOT NULL AND ${usableCopy}`;
-  const found = new Map(rows.map(r => [r.zh_hash, r.en]));
-  const canStore = store === translations && epoch === cacheNotifyEpoch() && isCacheNotifyConnected();
-  for (const [hash, zh] of missing) {
-    const en = found.get(hash) ?? null;
-    if (en !== null) result.set(zh, en);
-    if (store && canStore) {
-      store.delete(hash);
-      store.set(hash, { at: now, en });
-      if (store.size > 20_000) store.delete(store.keys().next().value!);
-    }
-  }
-  return result;
-}
-
 /** The answer in English. Only for sites with an English edition: the routes exist only there. */
 export async function inEnglish<T>(value: T, overlay: Overlay<T>): Promise<T> {
-  const wanted = await wantedIn(value, overlay);
-  return overlay(value, new Apply(await englishOf(wanted.keys())));
+  const gather = new Gather();
+  await overlay(value, gather);
+  const [translations, pending] = await Promise.all([
+    englishOf(gather.wanted.keys()),
+    gather.ids.size ? sql<{ id: string }[]>`
+      SELECT p.article_id AS id FROM publications p WHERE p.article_id = ANY(${[...gather.ids]}::text[])
+        AND (p.visibility = 'withdrawn' OR p.reader_copy ? 'pending')` : [],
+  ]);
+  return overlay(value, new Apply(translations, new Set(pending.map(({ id }) => id))));
 }
 
 // Overlays, one per answer. Tags and topic slugs stay Chinese (they are the filters' values); the web shows them
@@ -216,20 +181,20 @@ export function feedItem(it: FeedItemSummary, c: Copy): FeedItemSummary {
     ...it, title, summary, reason,
     source: source(it.source, c),
     // A quoted post is shown as written; its Chinese translation is for Chinese readers.
-    x: it.x && { ...it.x, quoted: it.x.quoted && { ...it.x.quoted, translation: null } },
+    x: it.x && { ...it.x, authorName: c.one("name", it.x.authorName), quoted: it.x.quoted && { ...it.x.quoted, authorName: c.one("name", it.x.quoted.authorName), translation: null } },
     ...(it.sameEvent ? { sameEvent: { ...it.sameEvent, title: c.one("headline", it.sameEvent.title, it.sameEvent.id) } } : {}),
   };
 }
 
 const hotStrip = (h: HotStripEntry, c: Copy): HotStripEntry => ({
-  ...h, title: c.one("headline", h.title), participants: h.participants.map((p) => participant(p, c)),
+  ...h, title: c.one("headline", h.title, h.itemId), participants: h.participants.map((p) => participant(p, c)),
 });
 
 export const timeline: Overlay<TimelineResponse> = (r, c) => ({
-  ...r, cards: r.cards.map((card) => ({ ...card, item: feedItem(card.item, c) })), hot: r.hot && r.hot.map((h) => hotStrip(h, c)),
+  ...r, cards: r.cards.map((card) => ({ ...card, item: feedItem(card.item, c) })).filter(({ item }) => item.title), hot: r.hot && r.hot.map((h) => hotStrip(h, c)).filter((h) => h.title),
 });
 
-export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.map((it) => feedItem(it, c)) });
+export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.map((it) => feedItem(it, c)).filter((it) => it.title) });
 
 /**
  * An article page in English. Its body is the original (the route asks for it); the Chinese translation is not
@@ -241,12 +206,13 @@ export const itemDetail: Overlay<SiteItemDetail> = async (d, c) => {
   const chinese = d.bodyLanguage === "zh";
   return {
     ...d, title, summary, reason,
+    author: d.author && (c.one("name", d.author) === "Source" ? "Author" : c.one("name", d.author)),
     source: source(d.source, c),
     story: d.story && { ...d.story, title: c.one("headline", d.story.title) },
     relatedStories: d.relatedStories.map((s) => ({ ...s, title: c.one("headline", s.title) })),
     ...(d.sameEvent ? { sameEvent: { ...d.sameEvent, title: c.one("headline", d.sameEvent.title, d.sameEvent.id) } } : {}),
     topics: d.topics.map(topicLink),
-    x: d.x && { ...d.x, quoted: d.x.quoted && { ...d.x.quoted, translationHtml: null } },
+    x: d.x && { ...d.x, authorName: c.one("name", d.x.authorName), quoted: d.x.quoted && { ...d.x.quoted, authorName: c.one("name", d.x.quoted.authorName), translationHtml: null } },
     body: chinese ? null : d.body && { ...d.body, zh: null, zhKind: null },
     outline: chinese ? [] : d.outline,
     hasTranslation: false,
@@ -257,14 +223,14 @@ export const itemDetail: Overlay<SiteItemDetail> = async (d, c) => {
 };
 
 export const groupReports: Overlay<GroupReportsResponse> = (r, c) => ({
-  ...r, reports: r.reports.map((x) => ({ ...x, title: c.one("headline", x.title, x.id), source: source(x.source, c) })),
+  ...r, reports: r.reports.map((x) => ({ ...x, title: c.one("headline", x.title, x.id), source: source(x.source, c) })).filter((x) => x.title),
 });
 
 export const followups: Overlay<StoryFollowupsResponse> = (r, c) => ({
   ...r,
   items: r.items.map((f) => ({
     ...f, representative: { ...f.representative, title: c.one("headline", f.representative.title, f.representative.id), source: source(f.representative.source, c) },
-  })),
+  })).filter((f) => f.representative.title),
 });
 
 /** A hot card: the event's title and digest and its latest turn go together; English is clipped longer, as it runs longer. */
@@ -278,11 +244,11 @@ const hotEntry = (e: HotEntryView, c: Copy): HotEntryView => {
 };
 
 /** Over the hot ranking with its texts whole (loadHot without clipping): the clip comes after, in the shown language. */
-export const hot: Overlay<HotResponse> = (r, c) => ({ ...r, entries: r.entries.map((e) => hotEntry(e, c)) });
+export const hot: Overlay<HotResponse> = (r, c) => ({ ...r, entries: r.entries.map((e) => hotEntry(e, c)).filter((e) => e.story.title) });
 
 const storyReport = (r: StoryReportView, c: Copy): StoryReportView => {
   const [title, summary] = c.all([["headline", r.title], ["text", r.summary]], r.id);
-  return { ...r, title, summary, source: source(r.source, c) };
+  return { ...r, title: r.summary && !summary ? "" : title, summary: summary || null, source: source(r.source, c) };
 };
 
 /** The story headline and its opening copy switch language together on the page and its share image. */
@@ -290,33 +256,35 @@ export function storyHeading<S extends Pick<StoryDetail, "title" | "digest" | "s
   const [title, digest, summary, excerptText] = c.all([["headline", s.title], ["text", s.digest], ["text", s.summary], ["text", s.excerpt?.text]], s.excerpt?.itemId);
   const excerpt = s.excerpt && { ...s.excerpt, text: excerptText!, sourceName: c.one("name", s.excerpt.sourceName) };
   return {
-    ...s, title, digest, summary, excerpt,
+    ...s, title: title || c.one("headline", s.latest, s.latestReport?.id) || "Story briefing pending", digest: digest || null, summary: summary || null, excerpt: excerpt?.text ? excerpt : null,
     latest: c.one("headline", s.latest, s.latestReport?.id),
   };
 }
 
 export const story: Overlay<StoryDetail> = async (s, c) => {
   const head = storyHeading(s, c);
-  const { digest, summary, excerpt } = head;
+  const { digest, excerpt } = head;
+  const latest = s.timeline[0];
+  const summary = head.summary ?? (!digest && !excerpt && latest ? c.one("text", latest.summary, latest.id) || null : null);
   return {
-    ...head,
+    ...head, summary,
     developments: s.developments.map((f) => {
       const [factTitle, reportTitle, reportSummary] = c.all([["headline", f.title], ["headline", f.representative.title], ["text", f.representative.summary]], f.representative.id);
       return { ...f, title: factTitle, representative: { ...f.representative, title: reportTitle, summary: reportSummary, source: source(f.representative.source, c) } };
-    }),
-    officialReports: s.officialReports.map((r) => storyReport(r, c)),
-    timeline: s.timeline.map((r) => storyReport(r, c)),
-    related: s.related.map((r) => ({ ...r, title: c.one("headline", r.title) })),
+    }).filter((f) => f.representative.title),
+    officialReports: s.officialReports.map((r) => storyReport(r, c)).filter((r) => r.title),
+    timeline: s.timeline.map((r) => storyReport(r, c)).filter((r) => r.title),
+    related: s.related.map((r) => ({ ...r, title: c.one("headline", r.title) })).filter((r) => r.title),
     topics: s.topics.map(topicLink),
     mentions: await c.mentions([digest ?? summary ?? excerpt?.text]),
   };
 };
 
 const citation = (x: ReportCitation, c: Copy): ReportCitation => {
-  const [title, summary] = c.all([["headline", x.title], ["text", x.summary]], x.itemId);
+  const [title, summary] = c.all([["headline", x.title], ["text", x.summary]], x.available ? x.itemId : null);
   return {
     ...x, title, summary, sourceName: c.one("name", x.sourceName),
-    ...(x.related ? { related: x.related.map((r) => citation(r, c)) } : {}),
+    ...(x.related ? { related: x.related.map((r) => citation(r, c)).filter((r) => r.title) } : {}),
   };
 };
 
@@ -335,17 +303,17 @@ function issueTitle(r: ReportDetail, c: Copy): string {
 function front(r: ReportDetail, c: Copy): Pick<ReportDetail, "lead" | "overview"> {
   if (r.kind === "daily") {
     const [title, leadParagraph] = c.all([["headline", r.lead?.title], ["text", r.lead?.leadParagraph]], r.leadItemId);
-    return { lead: r.lead && { title: title!, leadParagraph: leadParagraph! }, overview: c.one("text", r.overview) };
+    return { lead: r.lead && title && leadParagraph ? { title, leadParagraph } : null, overview: c.one("text", r.overview) };
   }
   const composed = (r as ReportDetail & { [COMPOSED_OVERVIEW]?: ComposedOverview })[COMPOSED_OVERVIEW];
   if (!composed) {
     const [title, overview] = c.all([["headline", r.lead?.title], ["text", r.overview]], r.leadItemId);
-    return { lead: r.lead && { title: title!, leadParagraph: overview ?? "" }, overview };
+    return { lead: r.lead && title ? { title, leadParagraph: overview ?? "" } : null, overview };
   }
   const [title, ...titles] = c.all([["headline", r.lead?.title, r.leadItemId], ...composed.named.map((n) => ["headline", n.title, n.itemId] as const)]);
-  if (titles.some(needsEnglish)) return { lead: r.lead, overview: r.overview };
+  if (titles.some((text) => !text || needsEnglish(text))) return { lead: null, overview: null };
   const overview = composedOverview(r.kind, composed.count, titles as string[]);
-  return { lead: r.lead && { title: title!, leadParagraph: overview }, overview };
+  return { lead: r.lead && title ? { title, leadParagraph: overview } : null, overview };
 }
 
 /** Only the issue title and lead appear on its share image. */
@@ -363,11 +331,11 @@ function composedOverview(kind: ReportKind, count: number, titles: string[]): st
  */
 export const feedIssues = (kind: ReportKind): Overlay<FeedIssue[]> => (issues, c) => issues.map((r) => {
   const composed = (r as FeedIssue & { [COMPOSED_OVERVIEW]?: ComposedOverview })[COMPOSED_OVERVIEW];
-  let headline = r.headline;
-  let leadParagraph = r.leadParagraph;
+  let headline: string | null = null;
+  let leadParagraph: string | null = null;
   if (composed) {
     const [title, ...titles] = c.all([["headline", r.headline, r.leadItemId], ...composed.named.map((n) => ["headline", n.title, n.itemId] as const)]);
-    if (!titles.some(needsEnglish)) [headline, leadParagraph] = [title ?? null, composedOverview(kind, composed.count, titles as string[])];
+    if (titles.every((text) => text && !needsEnglish(text))) [headline, leadParagraph] = [title ?? null, composedOverview(kind, composed.count, titles as string[])];
   } else {
     [headline, leadParagraph] = c.all([["headline", r.headline], ["text", r.leadParagraph]], r.leadItemId);
   }
@@ -377,8 +345,8 @@ export const feedIssues = (kind: ReportKind): Overlay<FeedIssue[]> => (issues, c
     leadParagraph: leadParagraph ?? null,
     sections: r.sections.map((s) => ({
       ...(s.key ? { key: s.key } : {}),
-      label: kind === "daily" ? sectionLabelIn(s.label, "en", s.key) : c.one("headline", s.label),
-      items: s.items.map((i) => ({ ...i, title: c.one("headline", i.title, i.id) })),
+      label: kind === "daily" ? c.one("headline", sectionLabelIn(s.label, "en", s.key)) || "News" : c.one("headline", s.label),
+      items: s.items.map((i) => ({ ...i, title: c.one("headline", i.title, i.id) })).filter((i) => i.title),
     })),
   };
 });
@@ -387,18 +355,18 @@ export const report: Overlay<ReportDetail> = async (r, c) => {
   const { lead, overview } = front(r, c);
   const sections = r.sections.map((s) => ({
     ...s,
-    label: r.kind === "daily" ? sectionLabelIn(s.label, "en", s.key) : c.one("headline", s.label),
+    label: r.kind === "daily" ? c.one("headline", sectionLabelIn(s.label, "en", s.key)) || "News" : c.one("headline", s.label),
     summary: c.one("text", s.summary),
-    items: s.items.map((x) => citation(x, c)),
+    items: s.items.map((x) => citation(x, c)).filter((x) => x.title),
   }));
   return {
     ...r,
     title: issueTitle(r, c),
     lead,
     overview,
-    highlights: r.highlights.map((x) => citation(x, c)),
+    highlights: r.highlights.map((x) => citation(x, c)).filter((x) => x.title),
     sections,
-    flashes: r.flashes.map((x) => citation(x, c)),
+    flashes: r.flashes.map((x) => citation(x, c)).filter((x) => x.title),
     cover: r.cover && { ...r.cover, caption: c.one("headline", r.cover.caption) },
     mentions: await c.mentions([lead?.leadParagraph, overview, ...sections.flatMap((s) => [s.summary, ...s.items.map((i) => i.summary)])]),
   };
@@ -425,7 +393,7 @@ export const topics: Overlay<TopicsResponse> = (r, c) => ({ groups: r.groups.map
 export const topicPage: Overlay<TopicPage> = (r, c) => ({
   ...r,
   topic: { ...topicSummary(r.topic, c), groupName: TOPIC_GROUP_EN[r.topic.group]?.name ?? r.topic.groupName },
-  items: r.items.map((it) => feedItem(it, c)),
+  items: r.items.map((it) => feedItem(it, c)).filter((it) => it.title),
 });
 
 export const suggestions: Overlay<SearchSuggestions> = (r, c) => ({
@@ -450,29 +418,26 @@ export const availability: Overlay<Record<string, ItemAvailability>> = (r, c) =>
   }];
 }));
 
-// v1 answers in English: lang=en on /api/v1 and /api/v1/agent, and the MCP tools' lang "en". Each text as the pages
-// say it, field by field (v1 shows a few texts in places the pages do not, and a missing one must not hold back the
-// rest). Programs read the JSON ("json"): a source keeps the name it is stored under, which they filter and fingerprint
-// by. Agents read text ("text"): a source reads by its public name in English, as on the pages.
-
+// Reader APIs and MCP share the same localized editorial copy. Source IDs remain stable.
 /** Who reads a v1 answer: a program (JSON) or an agent (the Markdown and the MCP tools' text). */
 export type V1Reader = "json" | "text";
 
-const v1Source = <S extends { name: string }>(s: S, c: Copy, by: V1Reader): S => (by === "text" ? { ...s, name: c.one("name", publicSourceName(s.name)) } : s);
-const v1Name = (name: string, c: Copy, by: V1Reader) => (by === "text" ? c.one("name", publicSourceName(name)) : name);
-const v1Entry = <E extends { title: string; summary?: string | null; source: { name: string } }>(e: E, c: Copy, by: V1Reader): E => ({
-  ...e, title: c.one("headline", e.title), ...(e.summary !== undefined ? { summary: c.one("text", e.summary) } : {}), source: v1Source(e.source, c, by),
+const v1Source = <S extends { name: string }>(s: S, c: Copy, by: V1Reader): S => ({ ...s, name: v1Name(s.name, c, by) });
+const v1Name = (name: string, c: Copy, by: V1Reader) => c.one("name", by === "text" ? publicSourceName(name) : name);
+const v1Entry = <E extends { id?: string | null; title: string; summary?: string | null; source: { name: string } }>(e: E, c: Copy, by: V1Reader): E => ({
+  ...e, title: c.one("headline", e.title, e.id), ...(e.summary !== undefined ? { summary: c.one("text", e.summary, e.id) } : {}), source: v1Source(e.source, c, by),
 });
 
 /** v1 items and search results. */
 export const v1Items = (by: V1Reader) => <R extends { items: V1ItemPayload[] }>(r: R, c: Copy): R => ({
-  ...r, items: r.items.map((i) => ({ ...v1Entry(i, c, by), reason: c.one("text", i.reason) })),
+  ...r, items: r.items.map((i) => ({ ...v1Entry(i, c, by), reason: c.one("text", i.reason, i.id) })).filter((i) => i.title),
 });
 
 type V1Hot = Awaited<ReturnType<typeof v1HotTopics>>;
-export const v1Hot = (by: V1Reader): Overlay<V1Hot> => (r, c) => ({
-  ...r, items: r.items.map((t) => ({ ...t, title: c.one("headline", t.title), source: v1Source(t.source, c, by), sourceNames: t.sourceNames.map((n) => v1Name(n, c, by)) })),
-});
+export const v1Hot = (by: V1Reader): Overlay<V1Hot> => (r, c) => {
+  const items = r.items.map((t) => ({ ...t, title: c.one("headline", t.title, t.id), source: v1Source(t.source, c, by), sourceNames: t.sourceNames.map((n) => v1Name(n, c, by)) })).filter((t) => t.title);
+  return { ...r, items, count: items.length };
+};
 
 type V1Story = NonNullable<Awaited<ReturnType<typeof v1Story>>>;
 export const v1StoryAnswer = (by: V1Reader): Overlay<V1Story> => (r, c) => {
@@ -481,8 +446,8 @@ export const v1StoryAnswer = (by: V1Reader): Overlay<V1Story> => (r, c) => {
   return {
     ...r,
     story: {
-      ...s, title: c.one("headline", s.title), latest: c.one("headline", s.latest), digest: c.one("text", s.digest),
-      reports: s.reports.map((x) => v1Entry(x, c, by)), storyline: s.storyline.map(neighbour), related: s.related.map(neighbour),
+      ...s, title: c.one("headline", s.title) || c.one("headline", s.latest) || "Story briefing pending", latest: c.one("headline", s.latest), digest: c.one("text", s.digest),
+      reports: s.reports.map((x) => v1Entry(x, c, by)).filter((x) => x.title), storyline: s.storyline.map(neighbour).filter((n) => n.title), related: s.related.map(neighbour).filter((n) => n.title),
     },
   };
 };
@@ -493,14 +458,15 @@ export const v1DailyAnswer = (by: V1Reader): Overlay<V1DailyResponse> => (r, c) 
     ...r,
     report: {
       ...d,
-      lead: d.lead && { title: c.one("headline", d.lead.title), leadParagraph: c.one("text", d.lead.leadParagraph) },
+      lead: d.lead && c.ready([["headline", d.lead.title], ["text", d.lead.leadParagraph]])
+        ? { title: c.one("headline", d.lead.title), leadParagraph: c.one("text", d.lead.leadParagraph) } : null,
       sections: d.sections.map((s) => {
-        const next = { ...s, label: sectionLabelIn(s.label, "en", s[SECTION_KEY]), items: s.items.map((i) => v1Entry(i, c, by)) };
+        const next = { ...s, label: c.one("headline", sectionLabelIn(s.label, "en", s[SECTION_KEY])) || "News", items: s.items.map((i) => v1Entry(i, c, by)).filter((i) => i.title && (!("summary" in i) || i.summary)) };
         if (s[SECTION_KEY]) next[SECTION_KEY] = s[SECTION_KEY];
         return next;
       }),
-      flashes: d.flashes.map((i) => v1Entry(i, c, by)),
-      highlights: d.highlights.map((i) => v1Entry(i, c, by)),
+      flashes: d.flashes.map((i) => v1Entry(i, c, by)).filter((i) => i.title),
+      highlights: d.highlights.map((i) => v1Entry(i, c, by)).filter((i) => i.title && i.summary),
     },
   };
 };
@@ -522,13 +488,13 @@ export const v1PeriodAnswer = (kind: "weekly" | "monthly", by: V1Reader): Overla
   let overview = c.one("text", p.overview);
   if (composed) {
     const titles = composed.named.map((n) => c.one("headline", n.title));
-    if (!titles.some(needsEnglish)) overview = composedOverview(kind, composed.count, titles);
+    if (titles.every((text) => text && !needsEnglish(text))) overview = composedOverview(kind, composed.count, titles);
   }
   return {
     ...r,
     report: {
       ...p, headline: c.one("headline", p.headline), overview,
-      sections: p.sections.map((s) => ({ ...s, label: c.one("headline", s.label), summary: c.one("text", s.summary), items: s.items.map((i) => v1Entry(i, c, by)) })),
+      sections: p.sections.map((s) => ({ ...s, label: c.one("headline", s.label), summary: c.one("text", s.summary), items: s.items.map((i) => v1Entry(i, c, by)).filter((i) => i.title && (!("summary" in i) || i.summary)) })),
     },
   };
 };

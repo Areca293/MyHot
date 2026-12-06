@@ -1,3 +1,6 @@
+import { readerReady } from "./reader-copy.ts";
+import type { Locale } from "@aihot/contracts/i18n";
+import { needsEnglish } from "@aihot/contracts/english";
 // Stories (events) and the hot ranking through the public read layer. The website sees heat values;
 // v1 and MCP only see ranks and counts.
 import type { HeatPoint, HotResponse, StoryDetail, StoryReportView } from "@aihot/contracts/site";
@@ -12,7 +15,7 @@ import { relatedEvidence, RELATED_MIN_REPORTS } from "../events/related.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
 import { compositeCondition, evidenceCondition, listedCondition, storyReportCondition } from "./scope.ts";
 import { publicSourceName } from "./rules.ts";
-import { latestHotRanking, rankingParticipants } from "./hot.ts";
+import { hotEntries, latestHotRanking, rankingParticipants } from "./hot.ts";
 import { storyTexts } from "./story-text.ts";
 import { topicsOfStoryFromReports } from "./topics.ts";
 import { mentionsIn } from "./mentions.ts";
@@ -54,6 +57,7 @@ interface ReportRow extends RepresentativeIdentity {
   id: string;
   title: string;
   summary: string | null;
+  localized: boolean;
   url: string;
   selected: boolean;
   at: Date;
@@ -69,15 +73,18 @@ interface ReportRow extends RepresentativeIdentity {
  * pool-eligible articles; imported hot stories also carry reports the pool leaves out. hot_signal
  * material only adds heat and is not listed.
  */
-async function storyReports(storyId: number, now: Date): Promise<ReportRow[]> {
+async function storyReports(storyId: number, now: Date, lang?: Locale): Promise<ReportRow[]> {
   return sql<ReportRow[]>`
-    SELECT DISTINCT ON (p.article_id) p.article_id AS id, p.title, p.original_title AS "originalTitle", p.tags, p.summary, p.url, p.selected,
+    SELECT DISTINCT ON (p.article_id) p.article_id AS id, p.original_title AS "originalTitle", p.tags, p.url, p.selected,
+      ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title,
+      ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'summary', p.summary)` : sql`p.summary`} AS summary,
+      (p.reader_copy ? 'zh') IS TRUE AS localized,
       coalesce(p.published_at, p.discovered_at) AS at, s.id AS source_id, s.name AS source_name,
       (s.tier = 'T1') AS first_party, f.id AS fact_id,
       CASE WHEN ${compositeCondition()} THEN 'mention' ELSE fa.role END AS role, p.body_mode, p.score, p.timeline_at, ${REPRESENTATIVE_COLUMNS}
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
     JOIN sources s ON s.id = p.source_id
-    WHERE f.story_id = ${storyId} AND ${storyReportCondition(now)}
+    WHERE f.story_id = ${storyId} AND ${storyReportCondition(now)} AND ${readerReady(lang)}
     ORDER BY p.article_id, (fa.role = 'primary') DESC, (fa.role <> 'mention') DESC, f.id`;
 }
 
@@ -93,10 +100,10 @@ function reportView(r: ReportRow): StoryReportView {
 }
 
 /** The story's public heading, its reports newest first, and its developments. */
-async function storyContent(storyId: number, now: Date, textClock?: Date) {
+async function storyContent(storyId: number, now: Date, textClock?: Date, lang?: Locale) {
   const [[s], reports, facts, texts] = await Promise.all([
     sql<{ public_id: string; title: string }[]>`SELECT public_id::text, title FROM stories WHERE id = ${storyId}`,
-    storyReports(storyId, now),
+    storyReports(storyId, now, lang),
     sql<{ id: number; public_id: string; title: string }[]>`SELECT id, public_id, title FROM facts WHERE story_id = ${storyId}`,
     storyTexts([storyId], textClock),
   ]);
@@ -114,21 +121,21 @@ async function storyContent(storyId: number, now: Date, textClock?: Date) {
       const selected = members.filter((r) => r.selected);
       const rep = pickRepresentative(selected.length ? selected : members);
       const first = members.reduce((m, r) => (r.at < m ? r.at : m), members[0]!.at);
-      return { factId: f.public_id, title: f.title, firstReportAt: first.toISOString(), reportCount: members.length, representative: rep };
+      return { factId: f.public_id, title: lang === "zh" && rep.localized ? rep.title : f.title, firstReportAt: first.toISOString(), reportCount: members.length, representative: rep };
     })
     .sort((a, b) => Date.parse(b.firstReportAt) - Date.parse(a.firstReportAt));
 
   const firstReportAt = primaryReports[primaryReports.length - 1]!.at;
   const text = texts.get(storyId)!;
   // Historical stories without listed evidence retain their latest readable report.
-  const latest = text.latest ?? latestReport;
-  const latestAt = latest.at;
+  const latest = lang ? latestReport : text.latest ?? latestReport;
+  const latestAt = text.latest?.at ?? latest.at;
   // Without a digest or a summary of its own, the story opens with its first development's representative report.
   const origin = developments[developments.length - 1]?.representative;
   const excerpt = !text.digest && !text.summary && origin?.summary ? { itemId: origin.id, text: origin.summary, sourceId: origin.source_id, sourceName: publicSourceName(origin.source_name) } : null;
   const head = {
     publicId: s.public_id,
-    title: s.title,
+    title: lang === "zh" && latestReport.localized ? latestReport.title : s.title,
     status: storyStatusFor(latestAt, now.getTime()),
     reportCount: reports.length,
     sourceCount: new Set(reports.map((r) => r.source_id)).size,
@@ -136,7 +143,7 @@ async function storyContent(storyId: number, now: Date, textClock?: Date) {
     latestAt: latestAt.toISOString(),
     digest: text.digest,
     digestUpdatedAt: text.digestUpdatedAt?.toISOString() ?? null,
-    summary: text.summary,
+    summary: lang === "zh" && latestReport.localized ? latestReport.summary : text.summary,
     excerpt,
     latest: latest.title,
     latestReport: { id: latest.id },
@@ -185,9 +192,9 @@ async function whyAndPartial(storyId: number, now: Date) {
     FROM cs`;
 }
 
-export async function loadStoryDetail(storyId: number, clock?: Date, knownRank?: number): Promise<StoryDetail | null> {
+export async function loadStoryDetail(storyId: number, clock?: Date, knownRank?: number, lang?: Locale): Promise<StoryDetail | null> {
   const now = clock ?? new Date();
-  const content = await storyContent(storyId, now, clock);
+  const content = await storyContent(storyId, now, clock, lang);
   if (!content) return null;
   const { head, reports, primaryReports, developments } = content;
   const [[why], rank, heat, related, mentions] = await Promise.all([
@@ -271,11 +278,11 @@ registerLocalCacheInvalidator(scope => {
 });
 
 /** `clip`: English pages clip after translating (publication/english.ts hot). */
-export async function loadHot(clip: (text: string | null) => string | null = cardText, knownRanking?: HotRanking): Promise<HotResponse> {
+export async function loadHot(clip: (text: string | null) => string | null = cardText, knownRanking?: HotRanking, lang?: Locale): Promise<HotResponse> {
   const ranking = knownRanking ?? await latestHotRanking();
   if (!ranking) return { computedAt: null, windowHours: 48, entries: [] };
   const at = new Date(ranking.computedAt);
-  const [sparks, covers, participants, texts] = await Promise.all([
+  const [sparks, covers, participants, texts, entries] = await Promise.all([
     sparklines(
       ranking.entries.map((e) => e.storyId),
       at,
@@ -283,11 +290,12 @@ export async function loadHot(clip: (text: string | null) => string | null = car
     hotCovers(ranking),
     rankingParticipants(ranking),
     hotTexts(ranking),
+    hotEntries(ranking, lang),
   ]);
   return {
     computedAt: ranking.computedAt,
     windowHours: 48,
-    entries: ranking.entries.map((e) => {
+    entries: entries.map((e) => {
       const picture = covers.get(e.storyId);
       const coverUrl = picture ? proxiedImage(picture.url, "full") : null;
       const text = texts.get(e.storyId);
@@ -303,8 +311,10 @@ export async function loadHot(clip: (text: string | null) => string | null = car
         sourceNames: [...new Set(e.sourceNames.map(publicSourceName))],
         participants: participants(e),
         spark: sparks.get(e.storyId) ?? [],
-        summary: clip(text?.digest ?? text?.summary ?? text?.singleReportSummary ?? null),
-        latest: text?.latest?.title ?? null,
+        summary: clip((lang === "zh" ? e.editionSummary : null) ??
+          (lang === "en" && e.editionSummary && needsEnglish(text?.digest) ? e.editionSummary : text?.digest) ??
+          text?.summary ?? text?.singleReportSummary ?? e.editionSummary ?? null),
+        latest: lang === "zh" && e.editionSummary ? e.title : text?.latest?.title ?? null,
         cover: picture && coverUrl ? { url: coverUrl, srcSet: proxiedImageSet(picture.url, "hero") ?? undefined, width: picture.width, height: picture.height } : null,
       };
     }),
@@ -313,9 +323,9 @@ export async function loadHot(clip: (text: string | null) => string | null = car
 
 // v1 shapes (ranks and counts only; no heat values)
 
-export async function v1HotTopics() {
+export async function v1HotTopics(lang?: Locale) {
   const ranking = await latestHotRanking();
-  const items = (ranking?.entries ?? []).map((e) => {
+  const items = (ranking ? await hotEntries(ranking, lang) : []).map((e) => {
     const links = {
       aihot: e.representativeItemId ? itemUrl(e.representativeItemId) : storyUrl(e.storyPublicId),
       original: e.representativeUrl ?? storyUrl(e.storyPublicId),
@@ -338,9 +348,9 @@ export async function v1HotTopics() {
   return { schemaVersion: 1 as const, count: items.length, items };
 }
 
-export async function v1Story(storyId: number) {
+export async function v1Story(storyId: number, lang?: Locale) {
   const now = new Date();
-  const content = await storyContent(storyId, now);
+  const content = await storyContent(storyId, now, undefined, lang);
   if (!content) return null;
   const { head, reports } = content;
   const neighbors = (await relatedStories(storyId, now)).map((r) => {
