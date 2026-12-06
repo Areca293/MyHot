@@ -2,7 +2,7 @@ import { ProviderRejectedError } from "../receipts.ts";
 
 export const TWITTER_PROVIDERS = ["weir", "brightdata"] as const;
 export type TwitterProviderName = (typeof TWITTER_PROVIDERS)[number];
-export type TwitterFailure = "authentication" | "permission" | "configuration" | "rate-limit" | "quota" | "server" | "timeout" | "invalid-response" | "unknown";
+export type TwitterFailure = "authentication" | "permission" | "configuration" | "billing-protection-required" | "rate-limit" | "quota" | "server" | "timeout" | "invalid-response" | "unknown";
 
 export class TwitterRejected extends ProviderRejectedError {
   readonly kind: TwitterFailure;

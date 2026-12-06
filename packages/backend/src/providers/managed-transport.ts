@@ -8,7 +8,7 @@ const Usage = z.object({
   prompt_tokens: tokens,
   completion_tokens: tokens,
   total_tokens: tokens,
-  prompt_tokens_details: z.object({ cached_tokens: tokens }).optional().catch(undefined),
+  prompt_tokens_details: z.object({ cached_tokens: tokens, cache_write_tokens: tokens }).optional().catch(undefined),
   completion_tokens_details: z.object({ reasoning_tokens: tokens }).optional().catch(undefined),
 });
 
@@ -31,7 +31,7 @@ export class ManagedHttpError extends ProviderRejectedError {
     const retryable = status === 429 || [500, 502, 503, 504].includes(status);
     const reason = safety ? "content_filter" : context ? "context_limit" : config ? "configuration" : status === 429 ? "quota" : "request_failed";
     super(`${model.service} HTTP ${status}: ${reason}`, status, retryable && !safety, config);
-    this.quota = status === 429 && !safety ? quotaDelay(model, response, body, signal) : null;
+    this.quota = status === 429 && !safety && model.service !== "openrouter" ? quotaDelay(model, response, body, signal) : null;
   }
 
   get circuitFailure(): boolean {

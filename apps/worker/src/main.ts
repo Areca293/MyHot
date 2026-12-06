@@ -14,9 +14,16 @@ import { registerSchedules } from "./schedules.ts";
 import { ensureContentTargets } from "@aihot/backend/notify/deliver";
 import { startHeartbeat } from "@aihot/backend/operations/heartbeat";
 import { closeInterruptedRuns } from "@aihot/backend/jobs/runs";
+import { checkOpenRouterPrice } from "@aihot/backend/providers/openrouter";
+import { openRouterConfigured, openRouterKey } from "@aihot/backend/providers/openrouter-policy";
 
 installModules(SERVER_MODULES);
 assertProductionSecrets([["auth", "IMG_PROXY_SIGN_SECRET"]]);
+
+if (openRouterConfigured() && openRouterKey()) {
+  try { await checkOpenRouterPrice(); }
+  catch { console.warn(JSON.stringify({ level: "warn", event: "ai.openrouter_price_unverified" })); }
+}
 
 await ensureContentTargets();
 await closeInterruptedRuns();

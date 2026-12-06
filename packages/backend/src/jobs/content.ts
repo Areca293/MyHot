@@ -11,8 +11,9 @@ import { extractArticleBody, pageFetchable } from "../content/extract.ts";
 import { analyzeArticle, awaitsMaterial, loadAnalyzeInput, waitsForPage } from "../editorial/analyze.ts";
 import { prefilterBatchSize, warmPrefilterBatch } from "../editorial/prefilter.ts";
 import { ANALYSIS_PURPOSES } from "../editorial/models.ts";
-import { isHistorical } from "../content/materials.ts";
+import { isHistorical, STALE_ON_DISCOVERY_MS } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
+import { isOpenRouterMinuteBudget } from "../providers/openrouter.ts";
 import { BudgetExceededError, failedReceiptId, failureKind } from "../providers/receipts.ts";
 import { editorialPolicy } from "../modules.ts";
 import { readsWhole, sourceFetchesBody } from "../sources/uses.ts";
@@ -35,6 +36,18 @@ interface Route {
   /** Not an editorial source: no analysis; the post goes straight to event grouping as discussion evidence. */
   signal: boolean;
   historical: boolean;
+  discovered_at: Date;
+}
+
+function processingPriority(row: { historical: boolean; signal?: boolean; discovered_at: Date }): number {
+  // Keep the live feed moving when a long model outage leaves days of ordinary work queued.
+  return !row.historical && !row.signal && Date.now() - row.discovered_at.getTime() < STALE_ON_DISCOVERY_MS ? 1 : articlePriority(row);
+}
+
+function enqueueAnalysis(articleId: string, priority: number, opts: { attemptTag?: string; startAfter?: Date; db?: Db } = {}) {
+  const { attemptTag, startAfter, db } = opts;
+  return enqueue(QUEUES.analyze, attemptTag ? { articleId, attemptTag } : { articleId },
+    { singletonKey: attemptTag ? `manual:analyze:${articleId}:${attemptTag}` : articleId, priority, startAfter }, db);
 }
 
 /**
@@ -57,7 +70,7 @@ async function route(articleId: string, db: Db): Promise<Route | null> {
   const wantsBody = sourceFetchesBody(row.kind, row.config);
   const needsPage = whole && pageFetchable(row.url, row.kind) && (wantsBody || row.bare);
   const needsXArticle = row.kind === "x_search" && (whole || (row.participation_mode === "hot_signal" && !historical));
-  return { step: pending && (needsPage || needsXArticle) ? "extract" : "analyze", signal, historical };
+  return { step: pending && (needsPage || needsXArticle) ? "extract" : "analyze", signal, historical, discovered_at: row.discovered_at };
 }
 
 /**
@@ -76,16 +89,15 @@ export async function queueProcessing(articleId: string, opts: { step?: Step; at
   if (!queued) return null;
   // Extraction and the sweep only carry articleId; retain the current evaluation's paid identity.
   const attemptTag = queued.processing_attempt_tag ?? undefined;
-  if (step === "extract") return enqueue(QUEUES.extractBody, { articleId }, { singletonKey: articleId, priority: articlePriority({ historical: r.historical }) }, opts.db);
+  if (step === "extract") return enqueue(QUEUES.extractBody, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, opts.db);
   if (r.signal && !attemptTag) {
     return enqueue(QUEUES.groupSignal, { articleId, signalOnly: true }, { singletonKey: articleId, priority: articlePriority(r) }, opts.db);
   }
   const tagged = !!attemptTag;
   if (!tagged && modelCallsEnabled() && prefilterBatchSize() > 1) {
-    return enqueue(QUEUES.prefilter, { articleId }, { singletonKey: articleId, priority: articlePriority(r) }, opts.db);
+    return enqueue(QUEUES.prefilter, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, opts.db);
   }
-  return enqueue(QUEUES.analyze, tagged ? { articleId, attemptTag } : { articleId },
-    { singletonKey: tagged ? `manual:analyze:${articleId}:${attemptTag}` : articleId, priority: articlePriority({ historical: r.historical }) }, opts.db);
+  return enqueueAnalysis(articleId, processingPriority(r), { attemptTag, db: opts.db });
 }
 
 /**
@@ -111,9 +123,10 @@ export async function settleNonEditorial(articleId: string): Promise<{ group: bo
   return { group: needsGrouping({ participationMode: row.participation_mode, historical: isHistorical(row) }) };
 }
 
-async function processingInput(articleId: string) {
-  const [row] = await sql<{ participation_mode: string; revision: number; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
-    SELECT s.participation_mode, a.revision, a.backfill, a.published_at, a.discovered_at FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
+async function processingInput(articleId: string, db: Db = sql) {
+  const [row] = await db<{ participation_mode: string; revision: number; backfill: boolean; published_at: Date | null; discovered_at: Date; processing_attempt_tag: string | null }[]>`
+    SELECT s.participation_mode, a.revision, a.backfill, a.published_at, a.discovered_at, a.processing_attempt_tag
+    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
   return row ? { ...row, historical: isHistorical(row) } : null;
 }
 
@@ -176,8 +189,23 @@ async function afterFailure(articleId: string, revision: number, error: unknown)
     // Not the article's fault: the same request is in flight, or the budget window is full.
     const seconds = error instanceof BudgetExceededError ? error.retryAfterSeconds : 60;
     const retryAt = new Date(Date.now() + seconds * 1000);
-    await sql`UPDATE articles SET processing_state = 'new', processing_error = ${message}, processing_retry_at = ${retryAt}, processing_queued_at = NULL
-              WHERE id = ${articleId} AND revision = ${revision}`;
+    if (isOpenRouterMinuteBudget(error, true)) {
+      // Keep the article in the priority queue when the next minute slot opens, including when
+      // the optional batch prefilter could not start. No application-level retry of a sent POST.
+      await sql.begin(async tx => {
+        const [updated] = await tx`
+          UPDATE articles SET processing_state='new', processing_error=${message}, processing_retry_at=${retryAt}, processing_queued_at=now()
+          WHERE id=${articleId} AND revision=${revision} RETURNING id`;
+        if (!updated) return;
+        const row = await processingInput(articleId, tx);
+        if (row) await enqueueAnalysis(articleId, processingPriority(row), {
+          attemptTag: row.processing_attempt_tag ?? undefined, startAfter: retryAt, db: tx,
+        });
+      });
+    } else {
+      await sql`UPDATE articles SET processing_state = 'new', processing_error = ${message}, processing_retry_at = ${retryAt}, processing_queued_at = NULL
+                WHERE id = ${articleId} AND revision = ${revision}`;
+    }
     return { state: "waiting", retryAt };
   }
   const [a] = await sql<{ processing_attempts: number }[]>`SELECT processing_attempts FROM articles WHERE id = ${articleId} AND revision = ${revision}`;
@@ -211,7 +239,7 @@ export async function registerContentJobs(boss: PgBoss) {
       const input = inputs.find(value => value?.id === articleId);
       const output = !row ? { state: "missing" } : error && row.revision === input?.revision
         ? await afterFailure(articleId, row.revision, error)
-        : { state: "enqueued", jobId: await enqueue(QUEUES.analyze, { articleId }, { singletonKey: articleId, priority: articlePriority(row) }) };
+        : { state: "enqueued", jobId: await enqueueAnalysis(articleId, processingPriority(row)) };
       return { id: job.id, status: "completed" as const, output };
     }));
   });

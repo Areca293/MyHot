@@ -67,6 +67,20 @@ async function waitFor(check: () => Promise<boolean>) {
   await pollFor(check, "queue to settle", 15_000);
 }
 
+test("recent articles move ahead of live work left behind by a multi-day outage", async () => {
+  const backlog = await article("old-live");
+  const recent = await article("new-live");
+  await sql`UPDATE articles SET backfill=false, discovered_at=CASE WHEN id=${backlog} THEN now()-interval '3 days' ELSE now() END
+    WHERE id IN (${backlog},${recent})`;
+  await queueProcessing(backlog);
+  await queueProcessing(recent);
+  await queuedMinuteAgo();
+  const boss = await getBoss();
+  const [next] = await boss.fetch<{ articleId: string }>(QUEUES.analyze);
+  assert.equal(next?.data.articleId, recent);
+  await boss.complete(QUEUES.analyze, next!.id);
+});
+
 test("a failed audit rolls back the receipt release and the processing job", async () => {
   const id = await article("atomic");
   await sql`UPDATE articles SET processing_state='failed',processing_error='unknown receipt' WHERE id=${id}`;

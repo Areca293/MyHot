@@ -53,12 +53,15 @@ export function providerConfig(name: TwitterProviderName) {
   const enabled = process.env[names.enabled] === undefined || process.env[names.enabled] === "true";
   const dataAllowed = process.env[names.data] === "true";
   const modelAllowed = process.env[names.model] === "true";
-  const reason = !enabled ? "disabled" : !key ? "missing-key" : !base ? "invalid-base-url"
-    : !dataAllowed ? "data-permission-required"
-    : !weir && dataset !== "gd_lwxkxvnf1cynvib9co" ? "verified-posts-dataset-required"
-    : !weir && process.env.BRIGHTDATA_FREE_ONLY_CONFIRMED !== "true" ? "billing-protection-required" : null;
+  const confirmedHardLimit = !weir && process.env.BRIGHTDATA_FREE_ONLY_CONFIRMED === "true";
+  // A single key ties the free balance and payment checks to the account that will run the scraper.
+  const verifyUnfunded = !weir && !confirmedHardLimit && !!key && key === billingKey;
+  const issues = [!enabled && "disabled", !key && "missing-key", !base && "invalid-base-url",
+    !dataAllowed && "data-permission-required", !weir && dataset !== "gd_lwxkxvnf1cynvib9co" && "verified-posts-dataset-required",
+    !weir && !confirmedHardLimit && !verifyUnfunded && "billing-protection-required"]
+    .filter((issue): issue is string => typeof issue === "string");
   const cap = (key: string, value: number) => process.env[key] === undefined ? value : integer(key, 0, 0, 5000);
-  return { name, base, key, billingKey, dataset, reason, modelAllowed,
+  return { name, base, key, billingKey, dataset, reason: issues.at(0) ?? null, issues, modelAllowed, enabled, verifyUnfunded,
     timeout: integer(names.timeout, 60, 1, 120) * 1000,
     monthly: cap(names.monthly, 4500),
     daily: cap(names.daily, 140),
