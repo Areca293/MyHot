@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ENGLISH } from "@aihot/contracts/english";
 import { MCP_TOOL_NAMES } from "@aihot/contracts/mcp";
+import { dispatchLocalCacheInvalidation } from "@aihot/backend/lib/cache-notify";
 import { serverModules } from "@aihot/backend/modules";
 import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
@@ -693,6 +694,28 @@ test("a tool's Markdown and JSON see one set of stored translations", { skip: EN
   }
 });
 
+test("English MCP searches reuse their formatted translations across unrelated invalidations", { skip: ENGLISH === null }, async () => {
+  const args = { q: T, window: "7d", lang: "en" };
+  const debug = sql.options.debug;
+  let reads = 0;
+  sql.options.debug = (_connection, query) => { if (/\bFROM\s+english_copy\b/i.test(query)) reads++; };
+  try {
+    dispatchLocalCacheInvalidation("lists");
+    const first = await tool(MCP_TOOL_NAMES.search, args);
+    assert.ok(!first.isError && first.structuredContent.items.length > 0);
+    assert.ok(reads > 0);
+    reads = 0;
+    dispatchLocalCacheInvalidation("reports");
+    assert.deepEqual(await tool(MCP_TOOL_NAMES.search, args), first);
+    assert.equal(reads, 0);
+    dispatchLocalCacheInvalidation("lists");
+    assert.deepEqual(await tool(MCP_TOOL_NAMES.search, args), first);
+    assert.ok(reads > 0);
+  } finally {
+    sql.options.debug = debug;
+  }
+});
+
 test("the English pages' share images: articles, posters, issues, events, topics and pages in English, the Chinese ones as they were", { skip: ENGLISH === null }, async () => {
   const get = (url: string) => app.inject({ method: "GET", url });
   const card = await loadItemOgCard(site.a, "en");
@@ -885,8 +908,10 @@ test("English reading uses the original language, including mixed feeds and olde
   assert.equal((await app.inject(`/api/site/en/stories/${nonEnglishStory!.slug}`)).statusCode, 404);
   assert.equal((await app.inject(`/og/en/stories/${nonEnglishStory!.slug}.png`)).statusCode, 404);
   assert.equal((await app.inject(`/api/site/stories/${nonEnglishStory!.slug}`)).statusCode, 200);
+  // This in-process app has no cache listener for the fixture writes above.
+  dispatchLocalCacheInvalidation("lists");
   const topic = await get("/api/site/en/topics/model-releases");
-  assert.ok(topic.items.some((r: any) => r.id === site.a));
+  assert.ok(topic.items.some((r: any) => r.id === eligible));
   assert.ok(!topic.items.some((r: any) => [chinese, mislabelled, french, unlabelledFrench].includes(r.id)));
 
   const entries = [

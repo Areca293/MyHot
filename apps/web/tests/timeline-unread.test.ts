@@ -8,7 +8,7 @@ import { CHINESE_HOME } from "@aihot/contracts/reader-pages";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, expect, type Browser } from "@playwright/test";
-import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, type WebServer } from "./web-server.ts";
+import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const earlier = "2026-10-03T08:00:00.000Z";
 
@@ -115,7 +115,7 @@ test("an all-read page keeps paging, then hides the read cards and shows the unr
   const context = await readerWith(["c1", "c2"]);
   const page = await context.newPage();
   try {
-    await page.goto(`${origin}${CHINESE_HOME}`);
+    await visit(page, `${origin}${CHINESE_HOME}`);
     await expect(page.getByRole("link", { name: "第一页文章甲", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     // Both loaded cards are read: the list pages on by itself and lands on the unread report.
@@ -132,7 +132,7 @@ test("a page that fails to load offers a retry that keeps the filter", async () 
   const page = await context.newPage();
   failNextPage = true;
   try {
-    await page.goto(`${origin}${CHINESE_HOME}`);
+    await visit(page, `${origin}${CHINESE_HOME}`);
     await expect(page.getByRole("link", { name: "第一页文章甲", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     const retry = page.getByRole("button", { name: "加载失败，重试" });
@@ -151,7 +151,7 @@ test("returning to the list keeps the filter and finds the unread report again",
   const context = await readerWith(["c1", "c2"]);
   const page = await context.newPage();
   try {
-    await page.goto(`${origin}${CHINESE_HOME}`);
+    await visit(page, `${origin}${CHINESE_HOME}`);
     await expect(page.getByRole("link", { name: "第一页文章甲", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     const opened = page.getByRole("link", { name: "第二页文章甲", exact: true });
@@ -172,7 +172,7 @@ test("a group stays while any selected report in it is unread, and goes once all
   const context = await readerWith(["rep-1", "rep-3", "member-4"]);
   const page = await context.newPage();
   try {
-    await page.goto(`${origin}${CHINESE_HOME}?tag=group`);
+    await visit(page, `${origin}${CHINESE_HOME}?tag=group`);
     await expect(page.getByRole("link", { name: "代表文章", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     await expect(page.getByRole("link", { name: "代表文章", exact: true })).toBeVisible();
@@ -188,24 +188,26 @@ for (const phone of [false, true]) test(`a kept group is not greyed and its ${ph
   const context = await readerWith(["rep-1", "other-5"]);
   const page = await context.newPage();
   await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1280, height: 900 });
-  // The title text itself is drawn in the read grey (the source line beside it always is).
-  const greyed = (name: string) => page.evaluate((text) => {
+  // Match the title's final colour after the link's colour transition.
+  const hasTone = (name: string, tone: string) => page.evaluate(({ text, tone }) => {
     const node = [...document.querySelectorAll("a, a *")].find((e) => e.childElementCount === 0 && e.textContent === text && (e as HTMLElement).offsetParent)!;
-    const probe = document.body.appendChild(Object.assign(document.createElement("span"), { className: "text-ink-4" }));
-    const grey = getComputedStyle(probe).color;
+    const probe = document.body.appendChild(Object.assign(document.createElement("span"), { className: tone }));
+    const expected = getComputedStyle(probe).color;
     probe.remove();
-    return getComputedStyle(node).color === grey;
-  }, name);
+    return getComputedStyle(node).color === expected;
+  }, { text: name, tone });
   try {
-    await page.goto(`${origin}${CHINESE_HOME}?tag=group`);
-    await page.getByRole("button", { name: "只看未读" }).click();
+    await visit(page, `${origin}${CHINESE_HOME}?tag=group`);
+    const filter = page.getByRole("button", { name: "只看未读" });
+    await filter.click();
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
     const title = page.getByRole("heading", { name: "代表文章" });
     await expect(title).toBeVisible();
-    assert.equal(await greyed("代表文章"), false, "the kept group's card is not greyed");
+    await expect.poll(() => hasTone("代表文章", "text-ink"), { message: "the kept group's card keeps the normal colour" }).toBe(true);
     await page.locator("article", { has: title }).getByRole("button", { name: "另外 1 家也报道了" }).filter({ visible: true }).click();
     await expect(page.getByText("组内未读报道", { exact: true }).filter({ visible: true })).toBeVisible();
-    assert.equal(await greyed("组内未读报道"), false, "an unread report keeps the normal colour");
-    assert.equal(await greyed("组内已读报道"), true, "a read report is grey");
+    await expect.poll(() => hasTone("组内未读报道", "text-ink-2"), { message: "an unread report keeps the normal colour" }).toBe(true);
+    await expect.poll(() => hasTone("组内已读报道", "text-ink-4"), { message: "a read report is grey" }).toBe(true);
   } finally {
     await context.close();
   }
@@ -215,7 +217,7 @@ test("with everything read and no more pages, the filter says so instead of look
   const context = await readerWith(["c1"]);
   const page = await context.newPage();
   try {
-    await page.goto(`${origin}${CHINESE_HOME}?tag=read`);
+    await visit(page, `${origin}${CHINESE_HOME}?tag=read`);
     await expect(page.getByRole("link", { name: "第一页文章甲", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     await expect(page.getByText("没有未读的精选内容", { exact: true })).toBeVisible();
@@ -228,7 +230,7 @@ test("all-read pages stop at the automatic bound and can continue manually witho
   const context = await readerWith(["boundary-1", "boundary-2", "boundary-3", "boundary-4"]);
   const page = await context.newPage();
   try {
-    await page.goto(`${origin}${CHINESE_HOME}?tag=boundary`);
+    await visit(page, `${origin}${CHINESE_HOME}?tag=boundary`);
     const raw = await page.evaluate(() => localStorage.getItem("aihot-read-items"));
     await page.getByRole("button", { name: "只看未读" }).click();
     const more = page.getByRole("button", { name: "加载更多", exact: true });

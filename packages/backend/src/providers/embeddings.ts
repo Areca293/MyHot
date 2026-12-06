@@ -7,6 +7,7 @@
 // call or texts replaced or aged out and needed again (fillBatch).
 import { managedFreeOnly } from "./model-config.ts";
 import { isOpenRouterUrl, openRouterKey } from "./openrouter-policy.ts";
+import { rejectConnectFailure } from "./llm.ts";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
@@ -40,9 +41,8 @@ async function embedBatch(texts: string[], subject: string, attemptTag?: string)
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({ model: EMBEDDING_MODEL, input: texts, ...(EMBEDDING_DIMS > 0 ? { dimensions: EMBEDDING_DIMS } : {}), encoding_format: "float" }),
-      redirect: "error",
-      signal: AbortSignal.timeout(60_000),
-    });
+      redirect: "error", signal: AbortSignal.timeout(60_000),
+    }).catch(rejectConnectFailure);
     const text = await res.text();
     assertAccepted(SERVICE, res.status, text);
     let response: unknown;

@@ -1,4 +1,5 @@
 // Public pool (/all) with numeric pages, and search in its two orderings.
+import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
 import type { PoolResponse, TimelineFilters } from "@aihot/contracts/site";
 import { one, sql, type Db } from "../db.ts";
 import { cachedByKey, sharedSearch } from "../lib/cache.ts";
@@ -54,7 +55,7 @@ export async function withSearchCapacity<T>(fn: (db: Db) => Promise<T>): Promise
   }
 }
 
-/** Search terms: whitespace separated, lower-cased, LIKE metacharacters escaped. */
+/** Search terms: whitespace separated, lower-cased; matched literally by the in-memory index (search-index.ts). */
 export function searchTerms(q: string): string[] {
   return q
     .toLowerCase()
@@ -65,8 +66,7 @@ export function searchTerms(q: string): string[] {
     .split(/\s+/)
     .map((t) => t.trim())
     .filter(Boolean)
-    .slice(0, 6)
-    .map((t) => t.replace(/[\\%_]/g, (m) => `\\${m}`));
+    .slice(0, 6);
 }
 
 const normalizeAlias = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
@@ -92,7 +92,29 @@ async function listedCount(f: TimelineFilters & { englishOnly?: boolean }, now: 
 }
 
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
-const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.englishOnly]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 30_000, maxKeys: 200 });
+const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.englishOnly]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
+
+type PoolMetaQuery = { filters: PoolQuery; now: Date };
+
+async function readPoolMeta({ filters: f, now }: PoolMetaQuery) {
+  const filters = sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} ${f.englishOnly ? englishOriginalCondition() : sql``}`;
+  // Include local dates up to 26 hours either side, including DST changes.
+  const dayWindow = 26 * 3_600_000;
+  return one(await sql<{ today_anchors: number[]; updated_at: Date | null }[]>`
+    SELECT ARRAY(SELECT extract(epoch FROM p.timeline_at)::float8 * 1000 FROM publications p
+      WHERE ${browsedCondition(now)} AND p.timeline_at BETWEEN ${new Date(now.getTime() - dayWindow)} AND ${new Date(now.getTime() + dayWindow)} ${filters}) AS today_anchors,
+      (SELECT max(p.updated_at) FROM publications p WHERE p.eligible) AS updated_at`);
+}
+
+const poolMeta = cachedByKey(({ filters: f, now }: PoolMetaQuery) => JSON.stringify([Math.floor(now.getTime() / 60_000), f.channel, f.category, f.tag, f.englishOnly]),
+  readPoolMeta, { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected, requireListen: true });
+
+registerLocalCacheInvalidator((scope) => {
+  if (matchesCacheScope(scope, ["lists"])) {
+    poolTotal.clear();
+    poolMeta.clear();
+  }
+});
 
 export interface PoolQuery extends TimelineFilters {
   q?: string | null;
@@ -125,14 +147,16 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const run = async (db: Db) => {
     if (!q || terms.length === 0) {
       // Page ids from the timeline index first, then the joins for those rows only.
-      const rows = await db<ItemRow[]>`
-        WITH page AS (
-          SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
-          ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
-        SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
-        ORDER BY p.timeline_at DESC, p.article_id DESC`;
-      // A fixed clock (tests, replays) never shares cached totals.
-      return { rows, total: query.now ? await listedCount(query, now) : await poolTotal(query) };
+      const [rows, total] = await Promise.all([
+        db<ItemRow[]>`
+          WITH page AS (
+            SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+            ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
+          SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
+          ORDER BY p.timeline_at DESC, p.article_id DESC`,
+        query.now ? listedCount(query, now) : poolTotal(query),
+      ]);
+      return { rows, total };
     }
 
     const { ids, total } = await searchPoolIds(db, {
@@ -157,14 +181,10 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     return { rows, total };
   };
 
-  const { rows, total } = q ? await withSearchCapacity(run) : await run(sql);
-  // Cover today even where a daylight-saving transition makes the local day 25 hours long.
-  const dayWindow = 26 * 3_600_000;
-  const meta = one(await sql<{ today_anchors: number[]; updated_at: Date | null }[]>`
-    SELECT ${q ? sql`'{}'::float8[]` : sql`ARRAY(SELECT extract(epoch FROM p.timeline_at)::float8 * 1000 FROM publications p
-      WHERE ${browsedCondition(now)} AND p.timeline_at BETWEEN ${new Date(now.getTime() - dayWindow)} AND ${new Date(now.getTime() + dayWindow)} ${filters})`} AS today_anchors,
-      (SELECT max(p.updated_at) FROM publications p WHERE p.eligible) AS updated_at`);
-
+  const args = { filters: query, now };
+  const metadata = () => query.now ? readPoolMeta(args) : poolMeta(args);
+  const pageAndMeta = (db: Db) => Promise.all([run(db), metadata()] as const);
+  const [{ rows, total }, meta] = q ? await withSearchCapacity(pageAndMeta) : await pageAndMeta(sql);
   const holders = await seatHolders(rows, now);
   const items = rows.map((r) => (holders.has(r.id) ? { ...toFeedItemSummary(r), reason: null, sameEvent: holders.get(r.id)! } : toFeedItemSummary(r)));
   return {
@@ -174,7 +194,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     page,
     pageCount: Math.min(POOL_MAX_PAGES, Math.max(1, Math.ceil(total / POOL_PAGE_SIZE))),
     total,
-    todayCountAnchors: meta.today_anchors,
+    todayCountAnchors: q ? [] : meta.today_anchors,
     freshness: (meta.updated_at ?? now).toISOString(),
   };
 }

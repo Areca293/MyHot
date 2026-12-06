@@ -59,12 +59,14 @@ function enqueueAnalysis(articleId: string, priority: number, opts: { attemptTag
  * history adds no heat). A post of a source a module reads (sources.uses) is fetched like a report
  * while it is news: the module reads all of it.
  */
-async function route(articleId: string, db: Db): Promise<Route | null> {
-  const [row] = await db<{ body_status: string; participation_mode: string; kind: string; config: Record<string, unknown>; uses: string[]; url: string; bare: boolean; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
-    SELECT a.body_status, s.participation_mode, s.kind, s.config, s.uses, a.url, (coalesce(a.body_text, '') = '' AND a.x_post IS NULL) AS bare,
+type RouteRow = { body_status: string; participation_mode: string; kind: string; config: Record<string, unknown>; uses: string[]; url: string; bare: boolean; backfill: boolean; published_at: Date | null; discovered_at: Date };
+
+const routeRows = sql`
+    SELECT a.id, a.body_status, s.participation_mode, s.kind, s.config, s.uses, a.url, (coalesce(a.body_text, '') = '' AND a.x_post IS NULL) AS bare,
            a.backfill, a.published_at, a.discovered_at
-    FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
-  if (!row) return null;
+    FROM articles a JOIN sources s ON s.id = a.source_id`;
+
+function route(row: RouteRow): Route {
   const historical = isHistorical(row);
   const signal = row.participation_mode !== "editorial";
   const whole = readsWhole(row) && (!signal || !historical);
@@ -82,24 +84,27 @@ async function route(articleId: string, db: Db): Promise<Route | null> {
  */
 export async function queueProcessing(articleId: string, opts: { step?: Step; attemptTag?: string; db?: Db } = {}): Promise<string | null> {
   const db = opts.db ?? sql;
-  const r = await route(articleId, db);
-  if (!r) return null;
-  const step = opts.step ?? r.step;
+  const [row] = await db<RouteRow[]>`${routeRows} WHERE a.id = ${articleId}`;
+  if (!row) return null;
+  const r = route(row);
   const [queued] = await db<{ processing_attempt_tag: string | null }[]>`
     UPDATE articles SET processing_queued_at = now(), processing_attempt_tag = coalesce(${opts.attemptTag ?? null}, processing_attempt_tag)
     WHERE id = ${articleId} RETURNING processing_attempt_tag`;
   if (!queued) return null;
   // Extraction and the sweep only carry articleId; retain the current evaluation's paid identity.
-  const attemptTag = queued.processing_attempt_tag ?? undefined;
-  if (step === "extract") return enqueue(QUEUES.extractBody, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, opts.db);
+  return enqueueRouted(articleId, r, opts.step ?? r.step, queued.processing_attempt_tag ?? undefined, opts.db);
+}
+
+function enqueueRouted(articleId: string, r: Route, step: Step, attemptTag: string | undefined, db?: Db) {
+  if (step === "extract") return enqueue(QUEUES.extractBody, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, db);
   if (r.signal && !attemptTag) {
-    return enqueue(QUEUES.groupSignal, { articleId, signalOnly: true }, { singletonKey: articleId, priority: articlePriority(r) }, opts.db);
+    return enqueue(QUEUES.groupSignal, { articleId, signalOnly: true }, { singletonKey: articleId, priority: articlePriority(r) }, db);
   }
   const tagged = !!attemptTag;
   if (!tagged && modelCallsEnabled() && prefilterBatchSize() > 1) {
-    return enqueue(QUEUES.prefilter, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, opts.db);
+    return enqueue(QUEUES.prefilter, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, db);
   }
-  return enqueueAnalysis(articleId, processingPriority(r), { attemptTag, db: opts.db });
+  return enqueueAnalysis(articleId, processingPriority(r), { attemptTag, db: db });
 }
 
 /**
@@ -291,17 +296,25 @@ export async function registerExtractionJobs(boss: PgBoss) {
  */
 export async function sweepUnprocessed(): Promise<{ enqueued: number }> {
   const reconsider = managedRouting() && modelCallsEnabled();
-  const rows = await sql<{ id: string }[]>`
-    SELECT id FROM articles
-    WHERE processing_state = 'new' AND created_at < now() - interval '3 minutes'
-      AND (processing_retry_at IS NULL OR processing_retry_at <= now()
-        OR (${reconsider} AND processing_retry_at > now() + make_interval(secs => ${MODEL_RECHECK_SECONDS})
-          AND (processing_error LIKE ${budgetMessage("gemini", "%")} OR processing_error LIKE ${budgetMessage("groq", "%")})))
-      AND (processing_queued_at IS NULL OR processing_queued_at < now() - ${QUEUED_STALE}::interval)
-    ORDER BY discovered_at DESC LIMIT 500`;
-  let enqueued = 0;
-  for (const r of rows) if (await queueProcessing(r.id)) enqueued += 1;
-  return { enqueued };
+  return sql.begin(async tx => {
+    const rows = await tx<(RouteRow & { id: string })[]>`${routeRows}
+      WHERE a.processing_state = 'new' AND a.created_at < now() - interval '3 minutes'
+        AND (a.processing_retry_at IS NULL OR a.processing_retry_at <= now()
+          OR (${reconsider} AND a.processing_retry_at > now() + make_interval(secs => ${MODEL_RECHECK_SECONDS})
+            AND (a.processing_error LIKE ${budgetMessage("gemini", "%")} OR a.processing_error LIKE ${budgetMessage("groq", "%")})))
+        AND (a.processing_queued_at IS NULL OR a.processing_queued_at < now() - ${QUEUED_STALE}::interval)
+      ORDER BY a.discovered_at DESC LIMIT 500 FOR UPDATE OF a SKIP LOCKED`;
+    if (!rows.length) return { enqueued: 0 };
+    const stamped = await tx<{ id: string; processing_attempt_tag: string | null }[]>`
+      UPDATE articles SET processing_queued_at = now() WHERE id = ANY(${rows.map(r => r.id)}::text[]) RETURNING id, processing_attempt_tag`;
+    const tags = new Map(stamped.map(r => [r.id, r.processing_attempt_tag]));
+    let enqueued = 0;
+    for (const row of rows) {
+      const r = route(row);
+      if (await enqueueRouted(row.id, r, r.step, tags.get(row.id) ?? undefined, tx)) enqueued++;
+    }
+    return { enqueued };
+  });
 }
 
 /**
