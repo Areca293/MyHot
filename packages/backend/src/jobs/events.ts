@@ -8,12 +8,13 @@ import { sql } from "../db.ts";
 import { isHistorical, newsCondition } from "../content/materials.ts";
 import { BudgetExceededError } from "../providers/receipts.ts";
 import { managedRouting } from "../providers/model-config.ts";
+import { modelRetrySeconds } from "../providers/model-quota.ts";
 
 export async function registerEventJobs(boss: PgBoss) {
   // Serial on purpose: two reports of the same new fact must neither both create it nor double-bill judgement.
   const defer = async (error: unknown, queue: typeof QUEUES.group | typeof QUEUES.groupSignal, data: { articleId: string; signalOnly?: boolean; regroup?: boolean }) => {
     if (!managedRouting() || !(error instanceof BudgetExceededError)) throw error;
-    const jobId = await enqueue(queue, data, { singletonKey: data.articleId, startAfter: error.retryAfterSeconds });
+    const jobId = await enqueue(queue, data, { singletonKey: data.articleId, startAfter: modelRetrySeconds(error) });
     return { verdict: "waiting", jobId };
   };
   await work(boss, QUEUES.group, { localConcurrency: 1, pollingIntervalSeconds: 0.5 }, async (data) => {
@@ -41,7 +42,7 @@ export async function registerEventJobs(boss: PgBoss) {
       return await composeStoryDigest(storyId);
     } catch (error) {
       if (!managedRouting() || !(error instanceof BudgetExceededError)) throw error;
-      const jobId = await enqueue(QUEUES.digest, { storyId }, { singletonKey: `story:${storyId}`, startAfter: error.retryAfterSeconds });
+      const jobId = await enqueue(QUEUES.digest, { storyId }, { singletonKey: `story:${storyId}`, startAfter: modelRetrySeconds(error) });
       return { waiting: true, jobId };
     }
   });

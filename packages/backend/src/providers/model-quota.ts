@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sql, type Db } from "../db.ts";
-import { MANAGED_MODELS, type ManagedModel } from "./model-config.ts";
+import { MANAGED_MODELS, managedRouting, type ManagedModel } from "./model-config.ts";
 import { BudgetExceededError } from "./receipts.ts";
 
 type Limits = { rpm: number; tpm: number; rpd: number; tpd: number; softRpm: number; softTpm: number; softRpd: number };
@@ -90,6 +90,14 @@ function modelLimits(model: ManagedModel): Limits[] {
 type Reservation = { estimated_prompt_tokens: number; estimated_completion_tokens: number };
 
 export class ModelCapacityError extends Error {}
+
+export const MODEL_RECHECK_SECONDS = 5 * 60;
+
+/** A job can reconsider its eligible routes while each provider keeps its own cooldown. */
+export function modelRetrySeconds(error: BudgetExceededError): number {
+  return managedRouting() && (error.service === "gemini" || error.service === "groq" || error.service === "openrouter")
+    ? Math.min(error.retryAfterSeconds, MODEL_RECHECK_SECONDS) : error.retryAfterSeconds;
+}
 
 /** Called under the receipt transaction's provider lock, immediately before inserting the attempt. */
 export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean, report = false): Promise<void> {

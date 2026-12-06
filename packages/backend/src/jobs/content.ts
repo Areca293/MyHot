@@ -13,8 +13,10 @@ import { prefilterBatchSize, warmPrefilterBatch } from "../editorial/prefilter.t
 import { ANALYSIS_PURPOSES } from "../editorial/models.ts";
 import { isHistorical, STALE_ON_DISCOVERY_MS } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
+import { managedRouting } from "../providers/model-config.ts";
+import { MODEL_RECHECK_SECONDS, modelRetrySeconds } from "../providers/model-quota.ts";
 import { isOpenRouterMinuteBudget } from "../providers/openrouter.ts";
-import { BudgetExceededError, failedReceiptId, failureKind } from "../providers/receipts.ts";
+import { BudgetExceededError, budgetMessage, failedReceiptId, failureKind } from "../providers/receipts.ts";
 import { editorialPolicy } from "../modules.ts";
 import { readsWhole, sourceFetchesBody } from "../sources/uses.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
@@ -187,7 +189,7 @@ async function afterFailure(articleId: string, revision: number, error: unknown)
   const kind = failureKind(error);
   if (kind === "busy" || kind === "budget") {
     // Not the article's fault: the same request is in flight, or the budget window is full.
-    const seconds = error instanceof BudgetExceededError ? error.retryAfterSeconds : 60;
+    const seconds = error instanceof BudgetExceededError ? modelRetrySeconds(error) : 60;
     const retryAt = new Date(Date.now() + seconds * 1000);
     if (isOpenRouterMinuteBudget(error, true)) {
       // Keep the article in the priority queue when the next minute slot opens, including when
@@ -284,13 +286,17 @@ export async function registerExtractionJobs(boss: PgBoss) {
 /**
  * The retry timer (content.sweep): articles waiting for processing whose retry time has come, whose
  * job was never created (a crash between write and enqueue), or whose job has waited half an hour
- * (pg-boss refuses the duplicate while it still exists). Returns the jobs actually created.
+ * (pg-boss refuses the duplicate while it still exists). Older managed budget delays are also
+ * reconsidered so a still-available fallback can pick them up. Returns the jobs actually created.
  */
 export async function sweepUnprocessed(): Promise<{ enqueued: number }> {
+  const reconsider = managedRouting() && modelCallsEnabled();
   const rows = await sql<{ id: string }[]>`
     SELECT id FROM articles
     WHERE processing_state = 'new' AND created_at < now() - interval '3 minutes'
-      AND (processing_retry_at IS NULL OR processing_retry_at <= now())
+      AND (processing_retry_at IS NULL OR processing_retry_at <= now()
+        OR (${reconsider} AND processing_retry_at > now() + make_interval(secs => ${MODEL_RECHECK_SECONDS})
+          AND (processing_error LIKE ${budgetMessage("gemini", "%")} OR processing_error LIKE ${budgetMessage("groq", "%")})))
       AND (processing_queued_at IS NULL OR processing_queued_at < now() - ${QUEUED_STALE}::interval)
     ORDER BY discovered_at DESC LIMIT 500`;
   let enqueued = 0;

@@ -120,11 +120,21 @@ export function openRouterFallbacks(primary: string, preferred?: string): string
   return preferred && Object.hasOwn(MANAGED_MODELS, preferred) ? [...new Set([preferred, ...defaults])] : defaults;
 }
 
+const fallbacks: Record<string, string[]> = {
+  [GEMINI_SMALL]: [GROQ_ROUTINE, GEMINI_LITE],
+  [GEMINI_LITE]: [GROQ_ROUTINE, GEMINI_SMALL],
+  [GROQ_ROUTINE]: [GEMINI_LITE, GEMINI_SMALL],
+  [GEMINI_ADVANCED]: [GROQ_ADVANCED, GEMINI_LITE, GEMINI_SMALL],
+  [GROQ_ADVANCED]: [GEMINI_ADVANCED, GEMINI_LITE, GEMINI_SMALL],
+};
+
+export function managedFallbacks(primary: string, preferred?: string): string[] {
+  const openRouter = openRouterFallbacks(primary, preferred);
+  if (openRouter) return openRouter;
+  const defaults = process.env.AI_FALLBACK_ENABLED === "false" ? [] : fallbacks[primary] ?? [];
+  return preferred && preferred !== defaults[0] ? [preferred] : defaults;
+}
+
 export function managedFallback(primary: string): string | undefined {
-  const openRouter = openRouterFallbacks(primary);
-  if (openRouter) return openRouter[0];
-  if (process.env.AI_FALLBACK_ENABLED === "false") return undefined;
-  if (primary === GEMINI_ADVANCED) return GROQ_ADVANCED;
-  if (primary === GEMINI_LITE || primary === GEMINI_SMALL) return GROQ_ROUTINE;
-  return undefined;
+  return managedFallbacks(primary)[0];
 }

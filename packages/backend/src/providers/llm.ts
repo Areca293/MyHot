@@ -13,7 +13,7 @@ import {
   ReceiptUnknownError, type ReceiptRequest, type ReceiptResult,
 } from "./receipts.ts";
 import { CircuitOpenError, enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
-import { aiInt, MANAGED_MODELS, managedCredentials, managedFallback, managedFreeOnly, managedPurposeAllowed, managedRouting, openRouterFallbacks, usesAdvancedGemini } from "./model-config.ts";
+import { aiInt, MANAGED_MODELS, managedCredentials, managedFallbacks, managedFreeOnly, managedPurposeAllowed, managedRouting, usesAdvancedGemini } from "./model-config.ts";
 import { estimateModelInput, ModelCapacityError, reserveModelQuota } from "./model-quota.ts";
 import { ManagedHttpError, managedRejection, managedUsage } from "./managed-transport.ts";
 import { isOpenRouterUrl, openRouterKey, openRouterRoute, openRouterWire, parseOpenRouterJson, record, requireOpenRouter } from "./openrouter-policy.ts";
@@ -216,9 +216,7 @@ export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): P
     }
   }
 
-  const backup = opts.fallbackModel ?? managedFallback(opts.model);
-  const routes = openRouterFallbacks(opts.model, opts.fallbackModel) ?? (backup ? [backup] : []);
-  return chatManagedRoutes(opts, routes);
+  return chatManagedRoutes(opts, managedFallbacks(opts.model, opts.fallbackModel));
 }
 
 async function chatManagedRoutes<S extends z.ZodType>(

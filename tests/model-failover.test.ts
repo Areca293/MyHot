@@ -240,6 +240,48 @@ test("managed routes reserve attempts, validate schema, use the configured backu
   }
 });
 
+test("routine work uses the small Gemini quota when the main model and eligible Groq route are stopped", async t => {
+  const env = {
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "false", AI_MAX_RETRIES: "0",
+    GEMINI_BASE_URL: primary.url, GEMINI_API_KEY: "local-test-key",
+    GROQ_BASE_URL: backup.url, GROQ_API_KEY: "local-test-key",
+    GROQ_ROUTINE_LIMITS: JSON.stringify({ rpd: 1 }),
+  };
+  const saved = new Map(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(async () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await sql`DELETE FROM settings WHERE key LIKE 'model.quota.%'`;
+    await sql`DELETE FROM receipt_attempts WHERE service IN ('gemini', 'groq')`;
+  });
+  await chatJson({ ...request("recovery-fill-groq"), model: "groq-routine", fallbackModel: undefined });
+  const { modelCooldown } = await import("@aihot/backend/providers/model-quota");
+  const { MANAGED_MODELS } = await import("@aihot/backend/providers/model-config");
+  await modelCooldown(MANAGED_MODELS["gemini-flash-lite"]!, "provider daily quota", 120_000);
+
+  const opts = { ...request("recovery-text"), model: "gemini-flash-lite", fallbackModel: undefined };
+  const before = [primary.hits(), backup.hits()];
+  const result = await chatJson(opts);
+  assert.equal(result.model, "gemini-flash-lite-small");
+  assert.equal((await chatJson(opts)).receiptId, result.receiptId);
+  const image = await chatJson({ ...opts, subject: `${opts.subject}:image`, user: [
+    { type: "text", text: "Analyze the attached image." },
+    { type: "image_url", image_url: { url: "data:image/png;base64,eA==" } },
+  ] });
+  assert.equal(image.model, "gemini-flash-lite-small");
+  assert.deepEqual([primary.hits(), backup.hits()], [before[0]! + 2, before[1]]);
+
+  await sql`DELETE FROM settings WHERE key LIKE 'model.quota.gemini:%'`;
+  await modelCooldown(MANAGED_MODELS["gemini-flash-lite-small"]!, "provider daily quota", 120_000);
+  const copy = await chatJson({ ...request("recovery-copy"), model: "gemini-flash-lite-small",
+    purpose: "translate_copy_en", fallbackModel: undefined });
+  assert.equal(copy.model, "gemini-flash-lite", "short copy leaves the depleted light and Groq routes");
+  assert.deepEqual([primary.hits(), backup.hits()], [before[0]! + 3, before[1]]);
+});
+
 test("three Gemini tiers route their own capabilities and never promote routine work to advanced", async (t) => {
   const { modelSources, invalidateModelCache } = await import("@aihot/backend/editorial/models");
   const env = {

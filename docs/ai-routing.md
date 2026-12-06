@@ -32,14 +32,14 @@ docker compose exec -T worker node scripts/ai-usage.ts
 
 ## 模型与额度
 
-| 能力 | 默认模型 | 备用模型 |
+| 能力 | 默认模型 | 备用顺序 |
 | --- | --- | --- |
-| 单条及批量预筛、英文标题摘要与导读等短文案翻译 | `gemini-flash-lite-small` → `gemini-3.1-flash-lite` | `groq-routine` → `openai/gpt-oss-120b` |
-| 两次独立评分、结构抽取（含标签）、标题和摘要、改词、归组与复核、常规事件综述、全文或引用帖的中文翻译 | `gemini-flash-lite` → `gemini-3.5-flash-lite` | `groq-routine` → `openai/gpt-oss-120b` |
-| 周报和月报的总述与栏目导读 | `gemini-flash` → `gemini-3.8-flash` | `groq-advanced` → `openai/gpt-oss-120b` |
+| 单条及批量预筛、英文标题摘要与导读等短文案翻译 | `gemini-flash-lite-small` → `gemini-3.1-flash-lite` | `groq-routine`、Gemini 3.5 Flash-Lite |
+| 两次独立评分、结构抽取（含标签）、标题和摘要、改词、归组与复核、常规事件综述、全文或引用帖的中文翻译 | `gemini-flash-lite` → `gemini-3.5-flash-lite` | `groq-routine`、Gemini 3.1 Flash-Lite |
+| 周报和月报的总述与栏目导读 | `gemini-flash` → `gemini-3.8-flash` | `groq-advanced`、Gemini 3.5 Flash-Lite、Gemini 3.1 Flash-Lite |
 | 日报、采集、只读页面 | 使用规则与既有读取流程 | — |
 
-三个 Gemini 档共用官方 OpenAI-compatible API。供应商负责结构化输出，应用继续按原有 Zod schema 校验结果。各任务仍可通过后台或 `PREFILTER_MODEL`、`DIGEST_MODEL` 等已有变量选择。英文短文案可用 `TRANSLATE_COPY_MODEL` 单独选择，既有的显式 `TRANSLATE_MODEL` 覆盖仍适用于没有单独配置的英文文案。3.8 档只接受 `report_weekly`、`report_monthly`。旧的 `DIGEST_MODEL=gemini-flash` 或后台选择会回到 3.5 档默认路线。轻量与中档达到限额时走 Groq 备用，Groq 也不可用时等待恢复。含图输入要求备用模型支持视觉。反馈仍走现有无模型转发，严格免费档使用文字重合度归组。 [Gemini 结构化输出](https://aistudio.google.com/docs/openai#structured-output) · [Groq 结构化输出](https://console.groq.com/docs/structured-outputs)
+三个 Gemini 档共用官方 OpenAI-compatible API。供应商负责结构化输出，应用继续按原有 Zod schema 校验结果。各任务仍可通过后台或 `PREFILTER_MODEL`、`DIGEST_MODEL` 等已有变量选择。英文短文案可用 `TRANSLATE_COPY_MODEL` 单独选择，既有的显式 `TRANSLATE_MODEL` 覆盖仍适用于没有单独配置的英文文案。3.8 档只接受 `report_weekly`、`report_monthly`。旧的 `DIGEST_MODEL=gemini-flash` 或后台选择会回到 3.5 档默认路线。Groq 默认使用 `openai/gpt-oss-120b`，含图请求会跳过不支持图片的模型。反馈仍走现有无模型转发，严格免费档使用文字重合度归组。 [Gemini 结构化输出](https://aistudio.google.com/docs/openai#structured-output) · [Groq 结构化输出](https://console.groq.com/docs/structured-outputs)
 
 | API 模型 | 本地 RPM 软／硬 | 本地 TPM 软／硬 | 本地 RPD 软／硬 | 本地 TPD |
 | --- | ---: | ---: | ---: | ---: |
@@ -57,6 +57,8 @@ docker compose exec -T worker node scripts/ai-usage.ts
 ## 预筛与恢复
 
 Groq 的单篇预筛通过提示词传入 JSON Schema，并在本地校验完整结构和分类枚举。批量预筛与其他已启用严格结构化输出的步骤保留各自的供应商参数。Groq 回执会保留 `json_validate_failed` 和请求 ID，避免将服务商返回的原始生成内容写入日志。
+
+当可用路线都因预算或供应商限流而暂停，编辑任务最迟在五分钟后具备重试资格，由现有定时队列自动接手。每个模型仍按自己的预算和冷却窗口准入。升级后，仍在等待旧限流窗口的稿件也会进入定时复查。已经完成的步骤复用回执，达到精选条件的稿件走首页和已启用的通知渠道。
 
 采集仍在 pg-boss 上按各信源自身的间隔运行。原始记录提交后，`content.prefilter` 批量读取可预筛的文章。默认每组至多 20 条，按当前 TPM 余量、输入长度、输出空间及 `AI_BATCH_INPUT_TOKENS` 缩小。小批次可能走原有逐条请求。批次输出按内容键和校验字段识别对应条目，缺失、重复、错配或没有正文证据的 BLOCK 会回到单条预筛。合法结果先保存，再进入原有分析链。重启后按持久回执恢复有效结果。旧版本的分析和人工结果仍以文章版本号校验，采集端的 URL、来源 ID 和历史内容版本去重继续复用。
 
