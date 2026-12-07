@@ -9,7 +9,7 @@ import { isReportKey, isReportKind, type ReportIndexResponse, type ReportLatestP
 import type { SearchSuggestions, SiteContact, TimelineFilters } from "@aihot/contracts/site";
 import { monthRange } from "@aihot/contracts/time";
 import { InvalidCursorError } from "@aihot/backend/lib/cursor";
-import { exportMarkdown, loadItemDetail } from "@aihot/backend/publication/detail";
+import { exportMarkdown, loadItemDetail, pendingEditionOriginal } from "@aihot/backend/publication/detail";
 import { itemUrl } from "@aihot/backend/publication/links";
 import { loadPool, SearchBusyError } from "@aihot/backend/publication/pool";
 import { loadTimeline } from "@aihot/backend/publication/timeline";
@@ -133,7 +133,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
   app.get(`${base}/items/:id`, siteHandler(async (req, reply) => {
     const id = (req.params as { id: string }).id;
     if (!ARTICLE_ID_PATTERN.test(id)) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "item not found" });
-    const result = await loadItemDetail(id, en ? "original" : "zh");
+    const result = await loadItemDetail(id, en || looseQuery(req).body === "original" ? "original" : "zh");
     if (result.kind === "not_found") return sendProblem(req, reply, { status: 404, code: "not_found", detail: "item not found", cacheControl: "public, max-age=60" });
     const ageMs = Date.now() - Date.parse(result.item.timelineAt ?? result.item.publishedAt ?? "");
     const cacheControl = Number.isFinite(ageMs) && ageMs >= 24 * 3600_000
@@ -143,7 +143,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     const item = !available[lang] ? null : en ? await english.inEnglish(result.item, english.itemDetail) : (await inChineseItems([result.item]))[0];
     if (!item?.title) {
       const other = en ? "zh" : "en";
-      return reply.header("Cache-Control", "no-store").send({ editionPending: true, id, availableLanguage: available[other] ? other : null });
+      return reply.header("Cache-Control", "no-store").send({ editionPending: true, id, availableLanguage: available[other] ? other : null, original: pendingEditionOriginal(result) });
     }
     return sendJsonWithEtag(req, reply, item, { etagPrefix: en ? "en-item" : "item", cacheControl });
   }));
@@ -161,7 +161,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
       const [item] = await inChineseItems([result.item]);
       if (!item) {
         const { en } = await itemLanguages(id);
-        return reply.header("Cache-Control", "no-store").send({ editionPending: true, id, availableLanguage: en ? "en" : null });
+        return reply.header("Cache-Control", "no-store").send({ editionPending: true, id, availableLanguage: en ? "en" : null, original: pendingEditionOriginal(result) });
       }
       return sendJsonWithEtag(req, reply, item, { etagPrefix: "item-original", cacheControl });
     }));

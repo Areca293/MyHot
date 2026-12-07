@@ -186,9 +186,9 @@ function EditionView({ article, arrived }: { article: Loaded | Pending; arrived?
   const { item } = article;
   if (!("editionPending" in item)) return <ItemView key={item.id} item={item} followups={article.followups} arrived={arrived} />;
   return (
-    <div className="mx-auto max-w-sm px-4 pb-8">
+    <div className={item.original ? "mx-auto max-w-3xl px-4 pb-8" : "mx-auto max-w-sm px-4 pb-8"}>
       <PhoneBar back={{ to: "/", label: t("精选", "Top Picks") }} />
-      <div className="py-24">
+      <div className={item.original ? "pb-8 pt-12" : "py-24"}>
         <h1 className="text-ui-heading font-bold text-ink">{t("中文版准备中", "English edition pending")}</h1>
         {item.availableLanguage && (
           <a className="mt-4 inline-block text-ui-body-sm text-accent underline underline-offset-4"
@@ -197,6 +197,16 @@ function EditionView({ article, arrived }: { article: Loaded | Pending; arrived?
           </a>
         )}
       </div>
+      {item.original && (
+        <section className="border-t border-line pt-4">
+          <h2 className="mb-6 text-ui-caption text-ink-4">{t("正文 · 原文", "Full text · Original")}</h2>
+          {item.original.html && <ArticleBody html={item.original.html} />}
+          {item.original.media.length > 0 && <MediaGallery media={item.original.media} postUrl={item.original.url} />}
+          <a className="mt-8 inline-block text-ui-label text-ink-3 hover:text-accent" href={item.original.url} target="_blank" rel="noopener noreferrer">
+            {t("阅读出处", "Read at the source")}
+          </a>
+        </section>
+      )}
     </div>
   );
 }
@@ -534,8 +544,8 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
                     label={t("正文语言", "Full text language")}
                     active={lang}
                     items={[
-                      { key: "zh", label: t("中文", "Chinese"), prefetchOnPress: true, replace: true, to: `/items/${item.id}` },
-                      { key: "original", label: t("原文", "Original"), prefetchOnPress: true, replace: true, to: `/items/${item.id}/original` },
+                      { key: "zh", label: t("中文", "Chinese"), prefetchOnPress: true, replace: true, to: `/items/${item.id}?body=zh` },
+                      { key: "original", label: t("原文", "Original"), prefetchOnPress: true, replace: true, to: `/items/${item.id}` },
                     ]}
                   />
                 )}

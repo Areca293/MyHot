@@ -84,8 +84,11 @@ const api=fakeApi((url,res,req)=>{
   }
   if(p==='/api/site/items/navigation-fixture')return detail;
   if(p==='/api/site/items/navigation-fixture/original')return {...detail,body:{zh:null,original:'<p>Original fixture</p>',zhKind:null,complete:true},bodyLanguage:'original'};
-  if(p==='/api/site/items/reader-fixture')return {...detail,id:'reader-fixture',title:'阅读增强检查',body:{...detail.body,zh:readerBody}};
-  if(p==='/api/site/items/reader-fixture/original')return {...detail,id:'reader-fixture',title:'阅读增强检查',body:{...detail.body,zh:null,original:'<p>Original reader text</p>'},bodyLanguage:'original'};
+  if(p==='/api/site/items/reader-fixture' || p==='/api/site/items/reader-fixture/original'){
+    const original=p.endsWith('/original') || url.searchParams.get('body')==='original';
+    return itemDetail({id:'reader-fixture',title:'阅读增强检查',bodyLanguage:original?'original':'zh',
+      body:{zh:original?null:'<p>已保存的中文译文</p>',original:original?readerBody:null,zhKind:'translation',complete:true}});
+  }
   if(p.startsWith('/api/site/items/long-'))return {...detail,id:p.split('/').at(-1),title:'长列表详情'};
   // reportNavigation (packages/backend/src/publication/reports.ts:838) titles the current month, the newest
   // three and the neighbours; an older month arrives as keys only and its titles are fetched when opened.
@@ -328,8 +331,8 @@ test('reader enhancements wait for visible code and update only the picture that
     const tiny=page.locator('.prose img[alt="小图标"]');await tiny.scrollIntoViewIfNeeded();
     await expect(tiny).not.toHaveAttribute('role','button');
     await expect(page.locator('.prose a img')).not.toHaveAttribute('role','button');
-    await page.getByRole('navigation',{name:'正文语言'}).getByRole('link',{name:'原文',exact:true}).click();
-    await expect(page.getByText('Original reader text',{exact:true})).toBeVisible();
+    await page.getByRole('navigation',{name:'正文语言'}).getByRole('link',{name:'中文',exact:true}).click();
+    await expect(page.getByText('已保存的中文译文',{exact:true})).toBeVisible();
     assert.equal(await page.locator('.code-block-copy').count(),0);
   }finally{await context.close();}
 });

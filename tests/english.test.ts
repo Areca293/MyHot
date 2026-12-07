@@ -1,6 +1,6 @@
 // The English edition (publication/english.ts, editorial/english.ts) over a seeded site. Once the worker has run, no
 // /api/site/en answer carries Chinese the site wrote, except what is shown as written (tags, the originals' own words),
-// and a body written in Chinese is not sent. An edited card waits until the worker translates its new copy; English made with an original title is not shown once
+// and a licensed original body keeps its source language. An edited card waits until the worker translates its new copy; English made with an original title is not shown once
 // that article is withdrawn or its original withheld, and is made again without it; what readers do not see (a hidden
 // reason, an event's stale digest) is never sent; a text the model leaves out goes alone next time while readers still
 // see it, and one whose request may have been billed waits for that request's release, then goes alone once more and no
@@ -66,7 +66,7 @@ const get = async (url: string) => {
 };
 
 /** Where Chinese stays on English pages: filter values, the originals' own words, the site's modules' parts. */
-const AS_WRITTEN = new Set(["tags", "tagTopics", "filters", "originalTitle", "author", "x", "modules"]);
+const AS_WRITTEN = new Set(["tags", "tagTopics", "filters", "originalTitle", "author", "x", "modules", "body", "outline"]);
 const AS_STORED = AS_WRITTEN;
 function chinese(value: unknown, path = "$", keep = AS_WRITTEN): string[] {
   if (typeof value === "string") return HAN.test(value) ? [`${path}: ${value}`] : [];
@@ -238,7 +238,8 @@ test("once the worker has run, English answers carry no Chinese the site wrote, 
   assert.equal(item.source.name, english(`测试媒体${T}`));
   assert.equal(item.hasTranslation, false);
   const zhBody = await get(`/api/site/en/items/${site.zhBody}`);
-  assert.deepEqual([zhBody.body, zhBody.outline], [null, []], "a body written in Chinese is not sent");
+  assert.match(zhBody.body.original, /这是中文写的正文/u, "authorized originals keep the source language");
+  assert.equal(zhBody.body.zh, null);
   assert.ok((await get(`/api/site/items/${site.zhBody}`)).body?.zh, "the Chinese page reads it");
   const single = await get(`/api/site/en/stories/${site.single}`);
   assert.equal(single.digest, english(site.digest), "an event without a search page of its own reads in English too");

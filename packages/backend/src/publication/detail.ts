@@ -1,12 +1,14 @@
 // Item detail and Markdown export, both behind the same visibility and licence rules.
-import type { OutlineEntry, SiteItemDetail, StoryRef } from "@aihot/contracts/site";
+import type { ItemOriginal, OutlineEntry, SiteItemDetail, StoryRef } from "@aihot/contracts/site";
 import { ITEM_COPY, SITE } from "@aihot/site";
 import { bodyToMarkdown } from "../content/markdown.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { sql } from "../db.ts";
 import { isChineseText, stripTagMarkup } from "../lib/text.ts";
 import { proxyBodyImages } from "../media/imgproxy.ts";
-import { textToHtml } from "../content/sanitize.ts";
+import { escHtml, textToHtml } from "../content/sanitize.ts";
+import { collectImageUrls } from "../content/presentation.ts";
+import type { MediaItem } from "../content/materials.ts";
 import { xArticleBody } from "../content/posts.ts";
 import { exportTranslation, isChineseBody, ITEM_COLUMNS, ITEM_FROM, seatHolders, showsPost, storyIndexableCondition, thinPageCondition, toItemSummary, xView, type ItemRow } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
@@ -24,6 +26,7 @@ interface DetailRow extends ItemRow {
   body_text: string | null;
   body_status: string;
   cover: Cover | null;
+  media: MediaItem[] | null;
   tr_html: string | null;
   tr_complete: boolean | null;
   topics: string[];
@@ -58,7 +61,8 @@ async function loadRow(id: string, now: Date, includeContext: boolean) {
     SELECT ${ITEM_COLUMNS},
       CASE WHEN p.published_at = a.published_at AND length(a.publication_time) = 10 THEN a.publication_time END AS published_day,
       CASE WHEN p.body_mode = 'full' THEN a.x_article->>'html' END AS x_article_html,
-      a.body_html, a.body_text, a.body_status, a.cover, tr.body_html AS tr_html, tr.complete AS tr_complete,
+      a.body_html, a.body_text, a.body_status, a.cover,
+      CASE WHEN p.body_mode = 'full' AND p.channel <> 'x' THEN a.media END AS media, tr.body_html AS tr_html, tr.complete AS tr_complete,
       ${includeContext ? sql`CASE WHEN p.visibility NOT IN ('summary-only', 'withdrawn') THEN (
         SELECT jsonb_agg(ref ORDER BY ref."publicId") FROM (
           SELECT DISTINCT st.public_id::text AS "publicId", st.title
@@ -82,6 +86,18 @@ async function loadRow(id: string, now: Date, includeContext: boolean) {
   const { related, item_group, ...fields } = row;
   const topics = includeContext ? matchTopicSlugs({ title: row.title, originalTitle: row.original_title, tags: row.tags }) : [];
   return { row: { ...fields, topics }, group: item_group, related: related ?? [] };
+}
+
+function articleBodyWithImages(html: string, cover: Cover | null, media: MediaItem[] | null): string {
+  const withLead = withCover(html, cover, html);
+  const seen = new Set(collectImageUrls({ html: withLead }));
+  const extra = (media ?? []).flatMap((image) => {
+    const url = image.kind === "image" ? URL.parse(image.url) : null;
+    if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || seen.has(url.href)) return [];
+    seen.add(url.href);
+    return [`<figure><img src="${escHtml(url.href)}" alt="${escHtml(image.alt ?? "")}"></figure>`];
+  });
+  return withLead + extra.join("");
 }
 
 /**
@@ -158,7 +174,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
       const html = xArticleBody(String(row.x_post?.text ?? ""), row.x_article_html);
       const chinese = isChineseText(row.x_article?.text ?? "", row.language);
       const zh = chinese ? { html, kind: "original" as const } : row.tr_html ? { html: row.tr_html, kind: "translation" as const } : null;
-      reading = readingBody(language, zh, chinese ? null : html, chinese ? true : row.tr_complete ?? false, (shown) => withOutline(proxyBodyImages(shown)));
+      reading = readingBody(language, zh, html, chinese ? true : row.tr_complete ?? false, (shown) => withOutline(proxyBodyImages(shown)));
     } else {
       const text = post?.text ?? String(row.x_post?.text ?? row.body_text ?? "");
       // A post's text is sent as written: its headings make the outline, without anchors. One written in
@@ -166,8 +182,8 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
       const own = text.trim() ? textToHtml(text) : null;
       // Judged on what the author wrote, not on the 【X 长文】 mark joined to it.
       const written = row.x_article?.text ?? String(row.x_post?.text ?? row.body_text ?? "");
-      const chinese = !post?.translation && !!own && isChineseText(written, row.language);
-      if (post?.translation || own) reading = readingBody(language, post?.translation ? { html: textToHtml(post.translation), kind: "translation" } : chinese ? { html: own!, kind: "original" } : null, chinese ? null : own, true,
+      const chinese = !!own && isChineseText(written, row.language);
+      if (post?.translation || own) reading = readingBody(language, chinese ? { html: own!, kind: "original" } : post?.translation ? { html: textToHtml(post.translation), kind: "translation" } : null, own, true,
         (html) => ({ html, outline: withOutline(html).outline }));
     }
     if (post) {
@@ -180,11 +196,14 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
         },
       };
     }
-  } else if (row.body_mode === "full" && row.body_html) {
+  } else if (row.body_mode === "full" && (row.body_html || row.body_text)) {
+    const original = row.body_html || textToHtml(row.body_text!);
     const chinese = isChineseBody(row);
-    const zh = chinese ? { html: row.body_html, kind: "original" as const } : row.tr_html ? { html: row.tr_html, kind: "translation" as const } : null;
-    reading = readingBody(language, zh, chinese ? null : row.body_html, chinese ? true : row.tr_complete ?? false,
-      (html) => withOutline(proxyBodyImages(withCover(html, row.cover, row.body_html))));
+    const zh = chinese ? { html: original, kind: "original" as const } : row.tr_html ? { html: row.tr_html, kind: "translation" as const } : null;
+    reading = readingBody(language, zh, original, chinese ? true : row.tr_complete ?? false,
+      (html) => withOutline(proxyBodyImages(html === original
+        ? articleBodyWithImages(original, row.cover, row.media)
+        : withCover(html, row.cover, original))));
   }
 
   const [holders, daily, mentions] = await Promise.all([seatHolders([row], now), firstDaily(id), mentionsIn([summary.summary])]);
@@ -211,6 +230,15 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
     mentions,
   };
   return { kind: "found", item, row };
+}
+
+/** The licensed original can already be read while its editorial edition is pending. */
+export function pendingEditionOriginal(detail: Extract<DetailResult, { kind: "found" }>): ItemOriginal | undefined {
+  if (detail.row.body_mode !== "full" || detail.item.readingMode !== "full") return undefined;
+  const { body, x, links } = detail.item;
+  const html = body?.original ?? (body?.zhKind === "original" ? body.zh : null);
+  const media = x?.media ?? [];
+  return html || media.length ? { html, media, url: links.original } : undefined;
 }
 
 /**

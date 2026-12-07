@@ -11,10 +11,11 @@ function loadFollowups(item: SiteItemDetail, locale: Locale, signal: AbortSignal
 
 const HISTORICAL_ARTICLE_AGE_MS = 24 * 3600_000;
 
-/** Both article views read the same detail and follow-ups. English already serves the source text. */
+/** Article pages open on the original. Older explicit original URLs still point to that same view. */
 export async function loadItemPage(request: Request, id: string, edition: "default" | "original") {
   const locale = localeOf(pagePathname(request));
-  const suffix = edition === "original" && locale === "zh" ? "/original" : "";
+  const wantsTranslation = edition === "default" && new URL(request.url).searchParams.get("body") === "zh";
+  const suffix = locale !== "zh" || wantsTranslation ? "" : edition === "original" ? "/original" : "?body=original";
   const path = apiIn(`/items/${encodeURIComponent(id)}${suffix}`, locale);
   const item = await loadOr404<SiteItemDetail | ItemEditionPending>(path, { signal: request.signal });
   if ("editionPending" in item) return cachedPage(0, { item, followups: null });

@@ -55,6 +55,9 @@ test("cache keys preserve data selectors and distinguish strict query errors", (
   ]) assert.equal(originCacheKey(path!, query!), path! + expected);
   assert.equal(originCacheKey("/api/site/hot", "?x=%00"), null);
   assert.equal(originCacheKey("/api/site/items/abc", "?%00=1"), null);
+  assert.equal(originCacheKey("/api/site/items/abc", "?body=original&from=all"), "/api/site/items/abc?body=original");
+  assert.equal(pageCacheKey("/items/abc.data", "?from=all&body=zh"), "/items/abc.data?body=zh");
+  assert.equal(pageCacheKey("/en/items/abc", "?body=zh"), "/en/items/abc");
   assert.equal(originCacheKey("/api/v1/selected/snapshot", "?page=cursor"), null);
   for (const path of ["/hot", "/en/changelog.data", "/en/story/abc", "/daily/archive", "/topics/a/page/2.data"]) {
     assert.equal(pageCacheKey(path, "?foo=y&ref=a"), path);
