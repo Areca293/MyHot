@@ -246,7 +246,7 @@ test("licensed originals fetch the page and cache inline and attached images out
   const urls = (media: MediaView[] | undefined) => media?.map(image => new URL(image.url, base).searchParams.get("u"));
   const feedCard = await card();
   assert.ok(feedCard);
-  assert.deepEqual(urls(feedCard.media), [`${base}/feed-attachment.png`, `${base}/inline-original.png`]);
+  assert.deepEqual(urls(feedCard.media), [`${base}/inline-original.png`]);
   // Older RSS entries may have saved their pictures only inside the original HTML.
   await sql`UPDATE articles SET media='[]'::jsonb WHERE id = ${articleId}`;
   assert.deepEqual(urls((await card())?.media), [`${base}/inline-original.png`]);

@@ -322,13 +322,13 @@ export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
 function originalCardMedia(row: ItemRow): MediaView[] {
   if (row.visibility !== "public" || row.body_mode !== "full" || row.suppress_original) return [];
   const { cover, media, body_html, x_article_html } = row;
-  const urls = collectImageUrls({ cover, media, html: body_html, xArticleHtml: x_article_html }).slice(0, 4);
-  const metadata = new Map((media ?? []).filter(m => m.kind === "image").map(m => [m.url, m]));
-  return urls.flatMap(url => {
-    const recorded = cover?.url === url ? cover : metadata.get(url);
-    const view = mediaView({ ...recorded, kind: "image", url }, urls.length === 1 ? "thumb" : "card", true);
-    return view ? [view] : [];
-  });
+  // Use one lead image. Some article bodies also carry publisher banners and inline placeholders.
+  const url = collectImageUrls({ cover, html: body_html, xArticleHtml: x_article_html }).find(url => !url.startsWith("data:"))
+    ?? collectImageUrls({ media }).find(url => !url.startsWith("data:"));
+  if (!url) return [];
+  const recorded = cover?.url === url ? cover : media?.find(m => m.kind === "image" && m.url === url);
+  const view = mediaView({ ...recorded, kind: "image", url }, "thumb", true);
+  return view ? [view] : [];
 }
 
 /**
