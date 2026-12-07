@@ -1,5 +1,5 @@
 import { count, object, request, string, type ProviderConfig } from "./http.ts";
-import { normalizeWeir } from "./normalize.ts";
+import { normalizeWeir, normalizeWeirArticle, postId } from "./normalize.ts";
 import { TwitterError, type SearchProvider } from "./types.ts";
 
 export function weirProvider(config: ProviderConfig): SearchProvider {
@@ -39,6 +39,17 @@ export function weirProvider(config: ProviderConfig): SearchProvider {
         ...(validCursor ? { next } : {}),
         ...(next != null && !validCursor ? { paginationError: true } : {}),
       };
+    },
+    async readPost(id) {
+      if (!postId(id)) throw new TwitterError("configuration");
+      const { json, headers } = await request(config, `/x/posts/${id}`);
+      const data = object(object(json).data);
+      const post = normalizeWeir(data);
+      const units = count(headers.get("x-credits-charged")) ?? 1;
+      if (!post || post.id !== id || units > 1) throw new TwitterError("invalid-response");
+      const articleBody = normalizeWeirArticle(data.article);
+      if (articleBody) post.articleBody = articleBody;
+      return { posts: [post], urls: [], returned: 1, rejected: 0, units };
     },
   };
 }

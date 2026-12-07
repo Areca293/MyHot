@@ -2,12 +2,13 @@ import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { gate, LOST, Reply, stub } from "./setup.ts";
 import { closeDb, sql } from "@aihot/backend/db";
-import { stopBoss } from "@aihot/backend/jobs/queue";
+import { QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { loadAnalyzeInput } from "@aihot/backend/editorial/input";
 import { loadItemDetail } from "@aihot/backend/publication/detail";
 import { loadPool } from "@aihot/backend/publication/pool";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { upsertMaterial } from "@aihot/backend/content/materials";
+import { extractArticleBody } from "@aihot/backend/content/extract";
 import { nextUtcMonth } from "@aihot/backend/providers/twitter/http";
 import { providerConfig } from "@aihot/backend/providers/twitter/config";
 import { inspectBrightData, syncBrightDataUsage } from "@aihot/backend/providers/twitter/brightdata";
@@ -335,6 +336,69 @@ test("summary-only Twitter material keeps editorial classification and X attribu
   assert.equal(card.x, null);
   assert.equal(new URL(card.xSource!.avatarUrl!, "https://example.com").searchParams.get("u"), avatar);
   assert.match(card.xSource!.avatarSrcSet!, /mode=avatar/);
+});
+
+test("Weir saves original posts, X Articles, photos and playable videos with model calls disabled", async t => {
+  const clip = "https://video.twimg.com/ext_tw_video/123/pu/vid/avc1/720x480/demo.mp4";
+  const articleClip = "https://video.twimg.com/tweet_video/demo.mp4";
+  const photo = "https://pbs.twimg.com/media/original.jpg?name=orig";
+  const poster = "https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/poster.jpg";
+  const post = { ...sample(), media: [
+    { type: "photo", url: photo },
+    { type: "video", url: clip, previewImageUrl: poster },
+    { type: "video", url: "https://video.twimg.com.example/movie.mp4" },
+  ] };
+  const articleId = "456";
+  const story = sample(10_000, `https://x.com/i/article/${articleId}`);
+  const meta = { id: articleId, title: "Building a new inference benchmark" };
+  const text = "The original authors describe their benchmark design and how readers can reproduce the measurements.";
+  const calls: string[] = [];
+  const provider = await stub((_n, req) => {
+    calls.push(req.url!);
+    if (req.url === "/v1/usage") return weirUsage();
+    if (req.url === "/v1/x/search") return { data: [post, { ...story, article: meta }] };
+    assert.equal(req.url, `/v1/x/posts/${story.id}`);
+    return { data: { ...story, article: { ...meta, text, markdown: `## Benchmark design\n\n${text}\n\n![](${photo})`,
+      media: [{ type: "photo", url: photo }, { type: "animated_gif", url: articleClip }] } } };
+  });
+  t.after(provider.close);
+  process.env.WEIR_API_BASE_URL = provider.url + "/v1";
+  await source();
+  await sql`UPDATE sources SET site_fulltext = true WHERE id = 'x-openai'`;
+  assert.equal((await collectTwitter()).created, 2);
+  const [regular, long] = await sql<{ id: string; revision: number; body_status: string; body_text: string; media: unknown }[]>`
+    SELECT id, revision, body_status, body_text, media FROM articles WHERE source_id = 'x-openai' ORDER BY published_at`;
+  assert.equal(regular!.body_text, post.text);
+  assert.deepEqual(regular!.media, [{ kind: "image", url: photo }, { kind: "video", url: clip, poster }]);
+  assert.equal(long!.body_status, "pending");
+  assert.ok((await sql`SELECT 1 FROM pgboss.job WHERE name = ${QUEUES.extractBody} AND data->>'articleId' = ${long!.id}`).length);
+  assert.equal(await extractArticleBody(long!.id), "ok");
+  assert.equal(await extractArticleBody(long!.id), "skipped");
+  assert.equal(calls.filter(path => path.includes("/posts/")).length, 1);
+  assert.deepEqual((await quotaRows()).map(q => q.consumed_units), [3, 1]);
+  const [stored] = await sql<{ revision: number; body_text: string }[]>`SELECT revision, body_text FROM articles WHERE id = ${long!.id}`;
+  assert.ok(stored!.body_text.includes(text));
+  for (const [input, revision, expected] of [[regular!, regular!.revision, clip], [long!, stored!.revision, articleClip]] as const) {
+    await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh)
+      VALUES (${input.id}, ${revision}, 'rule', 'pass', 'ai-models', '推理基准', '公布推理基准的方法和结果。')`;
+    await publishArticle(input.id);
+    const detail = await loadItemDetail(input.id, "original");
+    assert.equal(detail.kind, "found");
+    if (detail.kind !== "found") throw new Error("Missing authorized detail");
+    const html = detail.item.body?.original ?? "";
+    assert.match(html, /<video\b[^>]*mode=x-video/);
+    assert.ok(html.includes(encodeURIComponent(expected)));
+    if (input === regular) assert.equal(detail.item.x?.media.length, 1);
+    else {
+      assert.match(html, /<h2[^>]*>Benchmark design/);
+      assert.equal((html.match(/<img\b/g) ?? []).length, 1);
+    }
+  }
+  await sql`UPDATE sources SET site_fulltext = false WHERE id = 'x-openai'`;
+  await publishArticle(regular!.id);
+  const restricted = await loadItemDetail(regular!.id, "original");
+  assert.equal(restricted.kind, "found");
+  if (restricted.kind === "found") assert.equal(restricted.item.body, null);
 });
 
 test("unknown official Bright Data allowance and absent keys stop both routes before triggering", async t => {

@@ -8,6 +8,7 @@ import { sql, type Db } from "../db.ts";
 import { isChineseText } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, quotedTweetIdSql, withXArticle } from "../content/posts.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
+import { isXVideoUrl } from "../lib/video-url.ts";
 import { sourceOwnsPost } from "../sources/account.ts";
 import { displayTags, publicSourceName } from "./rules.ts";
 import { foldableSelectionCondition, seatedCondition, storyReportCondition } from "./scope.ts";
@@ -146,13 +147,14 @@ export function tagCondition(tag: string | null | undefined) {
 
 function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
   const detail = mode === "full" && responsive;
-  const url = proxiedImage(m.url, detail ? "reading" : mode);
+  const image = m.kind === "video" && isXVideoUrl(m.url) ? m.poster : m.url;
+  const url = proxiedImage(image, detail ? "reading" : mode);
   if (!url) return null;
   const srcSet = responsive && !detail ? proxiedImageSet(m.poster ?? m.url, "card") : null;
   return {
     kind: m.kind === "video" ? "video" : "image",
     url,
-    ...(responsive ? { fullUrl: proxiedImage(m.url, "full")! } : {}),
+    ...(responsive ? { fullUrl: proxiedImage(image, "full")! } : {}),
     ...(srcSet ? { srcSet } : {}),
     width: typeof m.width === "number" ? m.width : null,
     height: typeof m.height === "number" ? m.height : null,

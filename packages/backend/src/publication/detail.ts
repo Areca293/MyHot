@@ -10,6 +10,8 @@ import { escHtml, textToHtml } from "../content/sanitize.ts";
 import { collectImageUrls } from "../content/presentation.ts";
 import type { MediaItem } from "../content/materials.ts";
 import { xArticleBody } from "../content/posts.ts";
+import { xVideoFigure } from "../content/video.ts";
+import { isXVideoUrl } from "../lib/video-url.ts";
 import { exportTranslation, isChineseBody, ITEM_COLUMNS, ITEM_FROM, seatHolders, showsPost, storyIndexableCondition, thinPageCondition, toItemSummary, xView, type ItemRow } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 import { itemUrl, siteUrl } from "./links.ts";
@@ -167,14 +169,17 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
   let x: SiteItemDetail["x"] = null;
   let reading: Pick<SiteItemDetail, "body" | "outline" | "hasTranslation" | "bodyLanguage"> = { body: null, outline: [], hasTranslation: false, bodyLanguage: "original" };
   if (showsPost(row)) {
-    const post = xView(row, false, true);
+    const attachments: MediaItem[] = row.x_post?.media ?? [];
+    const playable = attachments.filter(media => media.kind === "video" && isXVideoUrl(media.url));
+    const post = xView({ ...row, x_post: row.x_post && { ...row.x_post, media: attachments.filter(media => !playable.includes(media)) } }, false, true);
+    const videoHtml = playable.map(xVideoFigure).join("");
     if (row.x_article_html) {
       // A long X Article reads as an article: what the post says besides its link, then the article as
       // its author laid it out, with pictures and an outline; selected, it is in Chinese as an article is.
       const html = xArticleBody(String(row.x_post?.text ?? ""), row.x_article_html);
       const chinese = isChineseText(row.x_article?.text ?? "", row.language);
       const zh = chinese ? { html, kind: "original" as const } : row.tr_html ? { html: row.tr_html, kind: "translation" as const } : null;
-      reading = readingBody(language, zh, html, chinese ? true : row.tr_complete ?? false, (shown) => withOutline(proxyBodyImages(shown)));
+      reading = readingBody(language, zh, html, chinese ? true : row.tr_complete ?? false, (shown) => withOutline(proxyBodyImages(shown + videoHtml)));
     } else {
       const text = post?.text ?? String(row.x_post?.text ?? row.body_text ?? "");
       // A post's text is sent as written: its headings make the outline, without anchors. One written in
@@ -183,8 +188,8 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
       // Judged on what the author wrote, not on the 【X 长文】 mark joined to it.
       const written = row.x_article?.text ?? String(row.x_post?.text ?? row.body_text ?? "");
       const chinese = !!own && isChineseText(written, row.language);
-      if (post?.translation || own) reading = readingBody(language, chinese ? { html: own!, kind: "original" } : post?.translation ? { html: textToHtml(post.translation), kind: "translation" } : null, own, true,
-        (html) => ({ html, outline: withOutline(html).outline }));
+      if (post?.translation || own || videoHtml) reading = readingBody(language, chinese ? { html: own!, kind: "original" } : post?.translation ? { html: textToHtml(post.translation), kind: "translation" } : null, own ?? videoHtml, true,
+        (html) => ({ html: proxyBodyImages(html === videoHtml ? html : html + videoHtml), outline: withOutline(html).outline }));
     }
     if (post) {
       const { text: _text, translation: _translation, quoted, ...shown } = post;
