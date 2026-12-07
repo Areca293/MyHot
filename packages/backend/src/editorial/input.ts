@@ -59,11 +59,11 @@ export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputA
     id: string; revision: number; title: string; url: string; author: string | null; language: string | null; published_at: Date | null; publication_time: string | null; discovered_at: Date;
     body_text: string | null; body_html: string | null; excerpt: string | null; body_status: string; x_post: Record<string, any> | null; x_article: { title?: string; text?: string; html?: string } | null;
     cover: Record<string, any> | null; media: Array<Record<string, any>>; source_name: string; source_kind: string; tier: string; selection_class: string | null; source_tags: string[]; owner_entity_id: string | null;
-    config: Record<string, any>; twitter_summary_only: boolean; translation_zh: string | null;
+    config: Record<string, any>; site_fulltext: boolean; twitter_summary_only: boolean; translation_zh: string | null;
   }[]>`
     SELECT a.id, a.revision, a.title, a.url, a.author, a.language, a.published_at, a.publication_time, a.discovered_at, a.body_text, a.excerpt, a.body_status, a.x_post, a.x_article, a.media,
            ${review ? sql`a.body_html, a.cover` : sql`NULL AS body_html, NULL AS cover`},
-           s.name AS source_name, s.kind AS source_kind, s.tier, s.selection_class, s.tags AS source_tags, s.owner_entity_id, s.config,
+           s.name AS source_name, s.kind AS source_kind, s.tier, s.selection_class, s.tags AS source_tags, s.owner_entity_id, s.config, s.site_fulltext,
            (a.raw ? 'twitter') AND NOT s.site_fulltext AS twitter_summary_only, tr.body_text AS translation_zh
     FROM articles a JOIN sources s ON s.id = a.source_id
     LEFT JOIN translations tr ON tr.article_id = a.id AND tr.lang = 'zh' AND tr.revision >= a.revision
@@ -86,7 +86,7 @@ export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputA
       name: row.source_name, kind: row.source_kind, tier: row.tier, selectionClass: row.selection_class, firstParty: row.tier === "T1", tags: row.source_tags, ownerEntityId: row.owner_entity_id,
       language: typeof row.config.language === "string" ? row.config.language
         : typeof row.config.acceptLanguage === "string" ? row.config.acceptLanguage.split(/[,;]/)[0] : null,
-      fetchesBody: sourceFetchesBody(row.source_kind, row.config),
+      fetchesBody: sourceFetchesBody(row.source_kind, row.config, row.site_fulltext),
     },
     translationZh: row.translation_zh,
   };

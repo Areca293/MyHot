@@ -22,8 +22,8 @@ export function useLabels(): Record<string, string> {
 export const readsWhole = (s: { participation_mode: string; uses: readonly string[] }) => s.participation_mode === "editorial" || s.uses.length > 0;
 
 /** Whether a source is configured to fetch each article's own page body (not just feed excerpts). */
-export function sourceFetchesBody(kind: string, config: Record<string, unknown> | null | undefined): boolean {
-  return config?.fetchPublicContent === true || !!config?.detail || kind === "web_list";
+export function sourceFetchesBody(kind: string, config: Record<string, unknown> | null | undefined, siteFulltext = false): boolean {
+  return siteFulltext || config?.fetchPublicContent === true || !!config?.detail || kind === "web_list";
 }
 
 /** The longest a source may wait between reads for its uses' sake; Infinity when none asks. */

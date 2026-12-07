@@ -32,6 +32,7 @@ interface ArticleRow {
   backfill: boolean;
   body_status: string;
   body_text: string | null;
+  has_body_html: boolean;
   x_post: XPostData | null;
   managed_x: boolean | null;
   x_article: { text?: string } | null;
@@ -216,7 +217,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
 } | null> {
   const [article] = await tx<ArticleRow[]>`
     SELECT id, revision, source_id, url, title, language, published_at, discovered_at, timeline_at, backfill, body_status,
-           body_text, x_post, x_article, grouped_at, grouping_status, selection_adds_value, raw ? 'twitter' AS managed_x
+           body_text, coalesce(btrim(body_html), '') <> '' AS has_body_html, x_post, x_article, grouped_at, grouping_status, selection_adds_value, raw ? 'twitter' AS managed_x
     FROM articles WHERE id = ${articleId} FOR UPDATE`;
   if (!article) return null;
   // Explicit imports carry an already-public editorial decision, not a new pending judgement.
@@ -287,7 +288,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
   const reason = selected ? pickString(f.reason, original ? null : analysis?.reason_zh ?? null) : null;
   const hasXPost = !!article.x_post;
   const channel = channelOf(source.kind, hasXPost);
-  const hasBody = !!article.body_text || !!article.x_post?.text || !!article.x_post?.media?.length || !!article.x_post?.quoted?.text;
+  const hasBody = article.has_body_html || !!article.body_text || !!article.x_post?.text || !!article.x_post?.media?.length || !!article.x_post?.quoted?.text;
   const bodyMode = suppressOriginal ? "summary" : bodyModeOf(source, article.body_status, hasBody);
   const syndicate = suppressOriginal ? false : mayRedistribute(source, bodyMode);
   const originalTitle = !allowOriginal || (isChineseTitle && title === collapseWhitespace(article.title)) ? null : collapseWhitespace(article.title);
@@ -409,10 +410,15 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
 
   // Content-group push: once, for an item that arrives live and becomes selected (never for imports,
   // backfill or stale-on-discovery material).
-  if (selected && !previous?.selected && !options.releasedAt && !article.backfill && visibility === "public") {
+  const newPick = selected && !previous?.selected && !options.releasedAt && !article.backfill && visibility === "public";
+  if (newPick) {
     await enqueue(QUEUES.notifySelected, { articleId }, { singletonKey: `selected:${articleId}`, startAfter: new Date(now.getTime() + 5_000) }, tx);
-    // Prepare its images alongside the newly confirmed selection.
-    if (!suppressOriginal) await enqueue(QUEUES.prepareMedia, { articleId }, { singletonKey: `media:${articleId}` }, tx);
+  }
+  // Full-text articles warm their authorised original images even outside Top Picks.
+  const newOriginal = visibility === "public" && bodyMode === "full"
+    && (previous?.body_mode !== "full" || previous.visibility !== "public");
+  if (!suppressOriginal && (newPick || newOriginal)) {
+    await enqueue(QUEUES.prepareMedia, { articleId }, { singletonKey: `media:${articleId}` }, tx);
   }
 
   // Seats of the fact this article reports (and of the one it left), then its place in the sync ledger.

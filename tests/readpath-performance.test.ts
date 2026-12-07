@@ -4,6 +4,7 @@ import { tag } from './setup.ts';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { closeDb, sql } from '@aihot/backend/db';
+import { stopBoss } from '@aihot/backend/jobs/queue';
 import { loadPool } from '@aihot/backend/publication/pool';
 import { publishArticle } from '@aihot/backend/publication/publish';
 import { searchV1Ids, setFullXorMaxPubsForTest } from '@aihot/backend/publication/search-index';
@@ -40,6 +41,7 @@ before(async () => {
 
 after(async () => {
   await app.close();
+  await stopBoss();
   await closeDb();
 });
 

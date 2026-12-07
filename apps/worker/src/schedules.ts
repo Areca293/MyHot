@@ -10,6 +10,7 @@ import { translatePending } from "@aihot/backend/editorial/translate";
 import { freshAnalysisPending, translateChineseCopy } from "@aihot/backend/editorial/chinese";
 import { translateEnglish } from "@aihot/backend/editorial/english";
 import { ENGLISH } from "@aihot/contracts/english";
+import { POLICY } from "@aihot/site";
 import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/collect";
 import { twitterEnabled } from "@aihot/backend/providers/twitter/config";
 import { brightDataUsageSyncEnabled, syncBrightDataUsage } from "@aihot/backend/providers/twitter/brightdata";
@@ -32,8 +33,8 @@ import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
 
 const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "content.sweep", cron: "*/5 * * * *", run: sweepUnprocessed },
-  // Full-text translations of newly selected items (model calls; off with MODEL_CALLS_ENABLED=false).
-  { name: "content.translate", cron: "*/5 * * * *", run: async () => ENGLISH && await freshAnalysisPending() ? { [skipRun]: true } : translatePending() },
+  // Full-body translation is optional and separate from editorial copy and original capture.
+  { name: "content.translate", cron: "*/5 * * * *", when: () => POLICY.translateArticleBodies, run: async () => ENGLISH && await freshAnalysisPending() ? { [skipRun]: true } : translatePending() },
   // Current Chinese copy first, then old missing English and historical Chinese copy.
   { name: "content.english", cron: "2-59/5 * * * *", when: () => ENGLISH !== null, run: async () => {
     const current = await translateChineseCopy();
