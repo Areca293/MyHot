@@ -4,7 +4,7 @@ import type { PoolResponse, TimelineFilters } from "@aihot/contracts/site";
 import { one, sql, type Db } from "../db.ts";
 import { cachedByKey, sharedSearch } from "../lib/cache.ts";
 import {
-  categoryCondition, channelCondition, ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
+  categoryCondition, channelCondition, FEED_ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
   type ItemRow,
 } from "./items.ts";
 import { browsedCondition, listedCondition } from "./scope.ts";
@@ -154,7 +154,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
           WITH page AS (
             SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
             ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
-          SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
+          SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
           ORDER BY p.timeline_at DESC, p.article_id DESC`,
         query.now ? listedCount(query, now) : poolTotal(query),
       ]);
@@ -174,7 +174,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     });
     if (ids.length === 0) return { rows: [] as ItemRow[], total };
     const hydrated = await db<ItemRow[]>`
-      SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${listedCondition(now)} ${filters}`;
+      SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${listedCondition(now)} ${filters}`;
     const byId = new Map(hydrated.map((r) => [r.id, r]));
     const rows = ids.flatMap((id) => {
       const row = byId.get(id);

@@ -18,9 +18,11 @@ import { fetchDetail } from "@aihot/backend/sources/web-list";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
 import { serverErrorRetryDelaysMs } from "@aihot/backend/providers/socialdata";
 import { loadItemDetail } from "@aihot/backend/publication/detail";
+import { loadPool } from "@aihot/backend/publication/pool";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { prepareArticleMedia } from "@aihot/backend/jobs/media";
 import { ENGLISH } from "@aihot/contracts/english";
+import type { MediaView } from "@aihot/contracts/site";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const sourceId = `extract-consistency-${tag()}`;
@@ -240,6 +242,15 @@ test("licensed originals fetch the page and cache inline and attached images out
   assert.equal(warmed.failed, 0);
   assert.ok(picturesFetched.has("/inline-original.png") && picturesFetched.has("/feed-attachment.png"));
 
+  const card = async () => (await loadPool({ channel: "all", category: null, tag: null, q: "编辑标题", now: new Date() })).items.find(item => item.id === articleId);
+  const urls = (media: MediaView[] | undefined) => media?.map(image => new URL(image.url, base).searchParams.get("u"));
+  const feedCard = await card();
+  assert.ok(feedCard);
+  assert.deepEqual(urls(feedCard.media), [`${base}/feed-attachment.png`, `${base}/inline-original.png`]);
+  // Older RSS entries may have saved their pictures only inside the original HTML.
+  await sql`UPDATE articles SET media='[]'::jsonb WHERE id = ${articleId}`;
+  assert.deepEqual(urls((await card())?.media), [`${base}/inline-original.png`]);
+
   if (ENGLISH) {
     const app = await buildApp();
     try {
@@ -256,6 +267,7 @@ test("licensed originals fetch the page and cache inline and attached images out
   const withheld = await loadItemDetail(articleId, "original");
   assert.equal(withheld.kind, "found");
   assert.equal(withheld.item.body, null);
+  assert.equal((await card())?.media, undefined);
 });
 
 test("an authorised stored plain-text original opens without a translation or HTML attachment", async () => {

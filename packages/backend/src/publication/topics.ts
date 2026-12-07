@@ -19,7 +19,7 @@ import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidato
 import { cached, type Cached } from "../lib/cache.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { serverModules, type ServerModule } from "../modules.ts";
-import { ITEM_COLUMNS, ITEM_FROM, toFeedItemSummary, type ItemRow } from "./items.ts";
+import { FEED_ITEM_COLUMNS, ITEM_FROM, toFeedItemSummary, type ItemRow } from "./items.ts";
 import { evidenceCondition, listedCondition, ownFactEvidenceCondition, seatedCondition, selectedCondition, storyReportCondition } from "./scope.ts";
 
 export interface Topic {
@@ -418,7 +418,7 @@ export async function loadTopicPage(slug: string, page: number, now?: Date, lang
   for (const part of parts) recheck.push(...part.recheck);
   const [rows, pool, brands, live] = await Promise.all([
     ids.length
-      ? sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${seatedCondition(at)} AND ${inTopic(topic)} AND ${readerReady(lang)}
+      ? sql<ItemRow[]>`SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${seatedCondition(at)} AND ${inTopic(topic)} AND ${readerReady(lang)}
           ORDER BY p.timeline_at DESC, p.article_id DESC`
       : [],
     poolTotal(topic, now, lang),

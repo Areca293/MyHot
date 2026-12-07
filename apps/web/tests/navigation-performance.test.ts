@@ -20,6 +20,8 @@ import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit,
 
 const item = feedItem({id:'navigation-fixture',title:'性能检查文章'});
 const sourceIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='teal'/%3E%3C/svg%3E";
+const mediaCard = { ...item, title: "Illustrated release", media: Array.from({ length: 4 }, (_, i) =>
+  ({ url: sourceIcon, kind: "image" as const, width: 16, height: 16, alt: `Chart ${i + 1}`, poster: null })) };
 const detail = itemDetail({id:item.id,title:item.title,originalTitle:'Fixture article'});
 const codeSource='import json\n\nwith open("data.json") as file:\n    data = json.load(file)\n\nfor record in data:\n    print(record["title"])\n';
 const readerBody=Array.from({length:30},(_,i)=>`<p>阅读段落 ${i}：先阅读文章，再查看后面的代码和图片。正文保持可读，图片和代码在需要时增强。</p>`).join('')
@@ -38,6 +40,11 @@ let chrome:Browser;
 let safari:Browser;
 const api=fakeApi((url,res,req)=>{
   const p=url.pathname;
+  if ((p === "/api/site/pool" || p === "/api/site/en/pool") && url.searchParams.get("q") === "media-card") {
+    return { filters: { channel: "all", category: null, tag: null, q: "media-card", tab: "time" },
+      items: [mediaCard, { ...item, id: "text-only", title: "Text-only release" }],
+      page: 1, pageCount: 1, total: 2, todayCountAnchors: [Date.parse(at)], freshness: at };
+  }
   if (p === "/api/site/en/timeline") return {
     filters: { channel: "all", category: url.searchParams.get("category"), tag: null },
     cards: [
@@ -298,6 +305,22 @@ test('phone suggestions load only on opening, use one small read, retry failures
     await page.getByRole('button',{name:'搜索',exact:true}).click();
     await expect(page.getByRole('link',{name:'1 建议版本 3',exact:true})).toBeVisible();
   }finally{failing='';await context.close();}
+});
+
+test("news cards display and open original thumbnails on desktop and phone", async t => {
+  for (const [prefix, width] of [["", 390], ["/en", 1366]] as const) {
+    const page = await chrome.newPage({ viewport: { width, height: 844 } });
+    t.after(() => page.close());
+    await visit(page, `${web.origin}${prefix}/all?q=media-card`);
+    const card = page.getByRole("article").filter({ hasText: "Illustrated release" });
+    const images = card.getByRole("img", { name: /^Chart / });
+    await expect(images).toHaveCount(4);
+    await expect(card.getByRole("img", { name: "Chart 4" })).toBeInViewport();
+    await expect(page.getByRole("article").filter({ hasText: "Text-only release" }).getByRole("img", { name: /^Chart / })).toHaveCount(0);
+    await card.getByRole("button", { name: /Chart 4/ }).click();
+    await expect(page.getByRole("dialog", { name: prefix ? "Image 4 of 4" : "图片 4 / 4" })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${prefix}/all\\?q=media-card$`));
+  }
 });
 
 test('reader enhancements wait for visible code and update only the picture that loaded',async()=>{

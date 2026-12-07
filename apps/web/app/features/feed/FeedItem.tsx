@@ -40,6 +40,7 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
   const t = useT();
   const locale = useLocale();
   const isX = item.channel === "x" && !!item.x;
+  const media = item.x?.media.length ? item.x.media : item.media;
   const open = () => {
     rememberPreview(item);
     onOpen?.(item.id);
@@ -102,7 +103,7 @@ export const FeedItem = memo(function FeedItem({ item, group, filters, read = fa
         </>
       )}
 
-      {isX && item.x!.media.length > 0 && <MediaThumbs media={item.x!.media} className="mt-2.5" />}
+      {!!media?.length && <MediaThumbs media={media} className="mt-2.5" />}
       {isX && item.x!.quoted?.text && <QuotedLine quoted={item.x!.quoted} />}
 
       {(tags.length > 0 || (showTags && item.category)) && (
