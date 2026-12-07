@@ -12,12 +12,21 @@ const xhtml = (html: string) => `<div xmlns="http://www.w3.org/1999/xhtml">${htm
 const pages: Record<string, string> = {
   '/title': `<title type="xhtml">${xhtml('New <em>research</em> result')}</title><summary type="xhtml">${xhtml('First <b>important</b> result, then another.')}</summary>`,
   '/html-title': '<title type="html">New &lt;em&gt;research&lt;/em&gt; result</title><summary type="html">First &lt;b&gt;important&lt;/b&gt; result, then another.</summary>',
+  '/attachments': `<title>Publisher artwork</title><link rel="enclosure" type="image/png" href="attached.png"/><link rel="enclosure" type="audio/mpeg" href="episode.mp3"/><content type="xhtml">${xhtml(body)}</content>`,
   '/body': `<title>New result</title><content type="xhtml">${xhtml(body)}</content>`,
   '/html': `<title>New result</title><content type="html">${escapeXml(body)}</content>`,
   '/cdata': `<title>New result</title><content type="html"><![CDATA[${body}]]></content>`,
   '/unsafe': `<title>New result</title><content type="xhtml">${xhtml(`${body}<script>alert(1)</script><p><a href="javascript:alert(1)" onclick="alert(1)">Unsafe link</a> &lt;img src=x onerror=alert(1)&gt;</p>`)}</content>`,
 };
 const server = http.createServer((req, res) => {
+  if (req.url === '/rss-attachments') {
+    res.setHeader('content-type', 'application/rss+xml');
+    res.end(`<rss xmlns:media="http://search.yahoo.com/mrss/" version="2.0"><channel><title>Test</title><item>
+      <title>Image attachment</title><link>https://example.org/article</link><enclosure type="image/png" url="/photos/attached.png"/>
+      <media:group><media:content medium="image" url="/photos/attached.png"/><media:content medium="image" url="/photos/second.png"/>
+      <media:content medium="audio" url="/episode.mp3"/></media:group></item></channel></rss>`);
+    return;
+  }
   res.setHeader('content-type', 'application/atom+xml');
   res.end(`<feed xmlns="http://www.w3.org/2005/Atom"><id>urn:test:feed</id><title>Test</title><updated>2026-09-29T00:00:00Z</updated><author><name>Test</name></author><entry><id>urn:test:entry</id><updated>2026-09-29T00:00:00Z</updated><link href="https://example.org/article"/>${pages[req.url!]}</entry></feed>`);
 });
@@ -95,3 +104,20 @@ for (const type of ['', ' type="text"']) {
     assert.ok(article!.bodyHtml!.includes('&lt;model&gt;'));
   });
 }
+
+
+test("Atom image enclosures are captured independently of the original body", async () => {
+  const [entry] = await read("/attachments");
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  assert.deepEqual(entry?.media, [{ kind: "image", url: `${origin}/attached.png` }]);
+  assert.match(entry?.bodyHtml ?? "", /A complete research article/);
+});
+
+
+test("RSS resolves and deduplicates image enclosures and Media RSS attachments", async () => {
+  const [entry] = await read("/rss-attachments");
+  assert.deepEqual(entry?.media, [
+    { kind: "image", url: "https://example.org/photos/attached.png" },
+    { kind: "image", url: "https://example.org/photos/second.png" },
+  ]);
+});

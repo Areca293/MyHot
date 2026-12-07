@@ -15,6 +15,8 @@ import { emit } from "../modules.ts";
 import {
   bodyModeOf, channelOf, displayTags, isAwaitingReview, isIndexable, isOriginalSuppressed, isPoolEligible, isSelectable, isIndependentSelectedSource, mayRedistribute, publicSourceName, type SourceFacts,
 } from "./rules.ts";
+import { ENGLISH } from "@aihot/contracts/english";
+import type { ReaderCopy } from "./reader-copy.ts";
 import { foldableSelectionCondition, latestCompositeCondition, ownFactEvidenceCondition } from "./scope.ts";
 
 interface ArticleRow {
@@ -30,6 +32,7 @@ interface ArticleRow {
   backfill: boolean;
   body_status: string;
   body_text: string | null;
+  has_body_html: boolean;
   x_post: XPostData | null;
   managed_x: boolean | null;
   x_article: { text?: string } | null;
@@ -50,7 +53,7 @@ interface AnalysisRow {
   reason_zh: string | null;
   score: number | null;
   selected: boolean | null;
-  output: { suppressOriginal?: boolean; withdrawn?: boolean } | null;
+  output: { suppressOriginal?: boolean; withdrawn?: boolean; copyLocale?: "en" } | null;
 }
 
 interface OverrideRow {
@@ -71,6 +74,7 @@ interface PublicationRow {
   original_title: string | null;
   summary: string | null;
   reason: string | null;
+  reader_copy: ReaderCopy | null;
   category: string | null;
   tags: string[];
   score: number | null;
@@ -213,7 +217,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
 } | null> {
   const [article] = await tx<ArticleRow[]>`
     SELECT id, revision, source_id, url, title, language, published_at, discovered_at, timeline_at, backfill, body_status,
-           body_text, x_post, x_article, grouped_at, grouping_status, selection_adds_value, raw ? 'twitter' AS managed_x
+           body_text, coalesce(btrim(body_html), '') <> '' AS has_body_html, x_post, x_article, grouped_at, grouping_status, selection_adds_value, raw ? 'twitter' AS managed_x
     FROM articles WHERE id = ${articleId} FOR UPDATE`;
   if (!article) return null;
   // Explicit imports carry an already-public editorial decision, not a new pending judgement.
@@ -284,7 +288,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
   const reason = selected ? pickString(f.reason, original ? null : analysis?.reason_zh ?? null) : null;
   const hasXPost = !!article.x_post;
   const channel = channelOf(source.kind, hasXPost);
-  const hasBody = !!article.body_text || !!article.x_post?.text || !!article.x_post?.media?.length || !!article.x_post?.quoted?.text;
+  const hasBody = article.has_body_html || !!article.body_text || !!article.x_post?.text || !!article.x_post?.media?.length || !!article.x_post?.quoted?.text;
   const bodyMode = suppressOriginal ? "summary" : bodyModeOf(source, article.body_status, hasBody);
   const syndicate = suppressOriginal ? false : mayRedistribute(source, bodyMode);
   const originalTitle = !allowOriginal || (isChineseTitle && title === collapseWhitespace(article.title)) ? null : collapseWhitespace(article.title);
@@ -319,10 +323,21 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
     indexable, url: article.url, channel, syndicate, published_at: article.published_at, discovered_at: article.discovered_at,
     timeline_at: article.timeline_at, backfill: article.backfill, sort_at: sortAt, visible_after: visibleAfter,
   };
+  const previousCopy = previous?.reader_copy;
+  const inputRevision = analysis?.input_revision ?? article.revision;
+  let readerCopy: ReaderCopy | null = null;
+  if (ENGLISH && analysis && inputRevision !== article.revision) {
+    readerCopy = { inputRevision, pending: true, ...(analysis.output?.copyLocale !== "en" && { legacy: true }) };
+  } else if (analysis?.output?.copyLocale === "en" && !original) {
+    const sameCopy = previousCopy && previousCopy.inputRevision === inputRevision && !previousCopy.pending
+      && previous.title === next.title && previous.summary === summary && previous.reason === reason;
+    readerCopy = sameCopy ? previousCopy : { inputRevision };
+  }
   const before = previous ? { ...previous, tags: [...previous.tags].sort(), score: previous.score === null ? null : Number(previous.score) } : null;
   const after = { ...next, tags: [...next.tags].sort() };
   const changedFields = (Object.keys(after) as Array<keyof typeof after>).filter((key) => !before || stableJson(after[key]) !== stableJson(before[key]));
-  const changed = changedFields.length > 0;
+  const copyChanged = stableJson(previousCopy ?? null) !== stableJson(readerCopy);
+  const changed = changedFields.length > 0 || copyChanged;
   const admissionFields = new Set<keyof typeof after>(["selected", "reason", "indexable", "story_id", "fact_id", "sort_at", "visible_after"]);
   const admission = previous && !previous.selected && selected
     && (previous.story_id === null || previous.story_id === next.story_id)
@@ -345,11 +360,11 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
   await tx`
     INSERT INTO publications (article_id, analysis_id, revision, visibility, eligible, selected, selection_candidate, title, original_title, summary,
       reason, category, tags, score, source_id, channel, first_party, url, published_at, discovered_at, timeline_at, backfill,
-      selected_ready_at, visible_after, body_mode, suppress_original, syndicate, indexable, story_id, fact_id, search_text, sort_at, updated_at)
+      selected_ready_at, visible_after, body_mode, suppress_original, syndicate, indexable, story_id, fact_id, search_text, sort_at, reader_copy, updated_at)
     VALUES (${articleId}, ${analysis?.id ?? null}, ${revision}, ${visibility}, ${eligible}, ${selected}, ${selectionCandidate}, ${next.title},
       ${originalTitle}, ${summary}, ${reason}, ${category}, ${tags}, ${next.score}, ${source.id}, ${channel}, ${source.tier === "T1"},
       ${article.url}, ${article.published_at}, ${article.discovered_at}, ${article.timeline_at}, ${article.backfill},
-      ${selectedReadyAt}, ${visibleAfter}, ${bodyMode}, ${suppressOriginal}, ${syndicate}, ${indexable}, ${next.story_id}, ${next.fact_id}, ${searchText}, ${sortAt}, now())
+      ${selectedReadyAt}, ${visibleAfter}, ${bodyMode}, ${suppressOriginal}, ${syndicate}, ${indexable}, ${next.story_id}, ${next.fact_id}, ${searchText}, ${sortAt}, ${readerCopy ? tx.json(readerCopy as never) : null}, now())
     ON CONFLICT (article_id) DO UPDATE SET
       analysis_id = EXCLUDED.analysis_id, revision = EXCLUDED.revision, visibility = EXCLUDED.visibility,
       eligible = EXCLUDED.eligible, selected = EXCLUDED.selected, selection_candidate = EXCLUDED.selection_candidate, title = EXCLUDED.title, original_title = EXCLUDED.original_title,
@@ -359,7 +374,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
       timeline_at = EXCLUDED.timeline_at, backfill = EXCLUDED.backfill, selected_ready_at = EXCLUDED.selected_ready_at,
       visible_after = EXCLUDED.visible_after, body_mode = EXCLUDED.body_mode, suppress_original = EXCLUDED.suppress_original, syndicate = EXCLUDED.syndicate,
       indexable = EXCLUDED.indexable, story_id = EXCLUDED.story_id, fact_id = EXCLUDED.fact_id,
-      search_text = EXCLUDED.search_text, sort_at = EXCLUDED.sort_at, updated_at = now()
+      search_text = EXCLUDED.search_text, sort_at = EXCLUDED.sort_at, reader_copy = EXCLUDED.reader_copy, updated_at = now()
     WHERE (publications.analysis_id, publications.revision, publications.visibility, publications.eligible,
         publications.selected, publications.selection_candidate, publications.title, publications.original_title, publications.summary,
         publications.reason, publications.category, publications.tags, publications.score,
@@ -367,7 +382,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
         publications.published_at, publications.discovered_at, publications.timeline_at, publications.backfill,
         publications.selected_ready_at, publications.visible_after, publications.body_mode, publications.suppress_original, publications.syndicate,
         publications.indexable, publications.story_id, publications.fact_id, publications.search_text,
-        publications.sort_at)
+        publications.sort_at, publications.reader_copy)
       IS DISTINCT FROM (EXCLUDED.analysis_id, EXCLUDED.revision, EXCLUDED.visibility, EXCLUDED.eligible,
         EXCLUDED.selected, EXCLUDED.selection_candidate, EXCLUDED.title, EXCLUDED.original_title, EXCLUDED.summary,
         EXCLUDED.reason, EXCLUDED.category, EXCLUDED.tags, EXCLUDED.score,
@@ -375,7 +390,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
         EXCLUDED.published_at, EXCLUDED.discovered_at, EXCLUDED.timeline_at, EXCLUDED.backfill,
         EXCLUDED.selected_ready_at, EXCLUDED.visible_after, EXCLUDED.body_mode, EXCLUDED.suppress_original, EXCLUDED.syndicate,
         EXCLUDED.indexable, EXCLUDED.story_id, EXCLUDED.fact_id, EXCLUDED.search_text,
-        EXCLUDED.sort_at)`;
+        EXCLUDED.sort_at, EXCLUDED.reader_copy)`;
 
   // The pool search row follows eligibility; its body part only covers full text the site may show.
   if (eligible) {
@@ -395,10 +410,15 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
 
   // Content-group push: once, for an item that arrives live and becomes selected (never for imports,
   // backfill or stale-on-discovery material).
-  if (selected && !previous?.selected && !options.releasedAt && !article.backfill && visibility === "public") {
+  const newPick = selected && !previous?.selected && !options.releasedAt && !article.backfill && visibility === "public";
+  if (newPick) {
     await enqueue(QUEUES.notifySelected, { articleId }, { singletonKey: `selected:${articleId}`, startAfter: new Date(now.getTime() + 5_000) }, tx);
-    // Prepare its images alongside the newly confirmed selection.
-    if (!suppressOriginal) await enqueue(QUEUES.prepareMedia, { articleId }, { singletonKey: `media:${articleId}` }, tx);
+  }
+  // Full-text articles warm their authorised original images even outside Top Picks.
+  const newOriginal = visibility === "public" && bodyMode === "full"
+    && (previous?.body_mode !== "full" || previous.visibility !== "public");
+  if (!suppressOriginal && (newPick || newOriginal)) {
+    await enqueue(QUEUES.prepareMedia, { articleId }, { singletonKey: `media:${articleId}` }, tx);
   }
 
   // Seats of the fact this article reports (and of the one it left), then its place in the sync ledger.

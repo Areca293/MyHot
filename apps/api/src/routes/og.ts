@@ -151,7 +151,7 @@ function registerIn(app: FastifyInstance, lang: Locale) {
     const { kind, file } = req.params as { kind: string; file: string };
     const key = file.endsWith(".png") ? file.slice(0, -4) : "";
     if (!isReportKind(kind) || !key || !isReportKey(kind, key)) return notFound(reply);
-    const found = await loadReport(kind, key);
+    const found = await loadReport(kind, key, lang);
     if (!found) return notFound(reply);
     const r = en ? await english.inEnglish(found, english.reportHeading) : found;
     const count = r.sections.reduce((n, s) => n + s.items.length, 0);

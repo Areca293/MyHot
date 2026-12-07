@@ -2,18 +2,21 @@
 // keep their own cards. Each ordinary fact stays at its first appearance.
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
 import type { GroupInfo, TimelineCard, TimelineFilters, TimelineResponse } from "@aihot/contracts/site";
+import type { Locale } from "@aihot/contracts/i18n";
+import { readerReady } from "./reader-copy.ts";
 import { addDays } from "@aihot/contracts/time";
 import { sql } from "../db.ts";
 import { cachedByKey } from "../lib/cache.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeRow } from "./representative.ts";
 import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
 import {
-  ITEM_COLUMNS, ITEM_FROM, categoryCondition, channelCondition, tagCondition, toFeedItemSummary,
+  FEED_ITEM_COLUMNS, ITEM_FROM, categoryCondition, channelCondition, tagCondition, toFeedItemSummary,
   type ItemRow,
 } from "./items.ts";
 import { evidenceCondition, foldableSelectionCondition, listedCondition, ownFactEvidenceCondition, selectedCondition } from "./scope.ts";
 
 export interface TimelineQuery extends TimelineFilters {
+  lang?: Locale;
   cursor?: string | null;
   limit?: number;
   now?: Date;
@@ -25,11 +28,11 @@ interface GroupRow {
 }
 
 function filterSql(q: TimelineQuery) {
-  return sql`${channelCondition(q.channel)} ${categoryCondition(q.category)} ${tagCondition(q.tag)}`;
+  return sql`${channelCondition(q.channel)} ${categoryCondition(q.category)} ${tagCondition(q.tag)} AND ${readerReady(q.lang)}`;
 }
 
 function binding(q: TimelineQuery): string {
-  return queryBinding({ c: q.channel, k: q.category, t: q.tag });
+  return queryBinding({ c: q.channel, k: q.category, t: q.tag, ...(q.lang === "en" ? { l: q.lang } : {}) });
 }
 
 /**
@@ -49,7 +52,7 @@ async function groupPool(q: TimelineQuery, now: Date, factIds: number[]) {
  * The selected set grouped into cards (fact or standalone item) with their anchor times, newest
  * first. Timeline pages and day counts share these anchors until publication changes.
  */
-const groupedAnchors = cachedByKey(binding, (q: TimelineQuery) => queryGroupedAnchors(q, new Date()), { freshMs: 5_000, connectedFreshMs: 30_000, maxStaleMs: 60_000, maxKeys: 50, listenHealthy: isCacheNotifyConnected });
+const groupedAnchors = cachedByKey((q: TimelineQuery) => `${q.lang ?? "canonical"}:${binding(q)}`, (q: TimelineQuery) => queryGroupedAnchors(q, new Date()), { freshMs: 5_000, connectedFreshMs: 30_000, maxStaleMs: 60_000, maxKeys: 50, listenHealthy: isCacheNotifyConnected });
 
 registerLocalCacheInvalidator((scope) => {
   if (matchesCacheScope(scope, ["lists"])) {
@@ -105,7 +108,7 @@ export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineRespo
   let after: { a: number; g: string } | null = null;
   if (q.cursor) {
     const c = decodeCursor<{ a: number; g: string; b: string }>("tl2", q.cursor);
-    if (c.b !== bind || typeof c.a !== "number" || typeof c.g !== "string") throw new InvalidCursorError("cursor does not match this query");
+    if ((c.b !== bind && c.b !== binding({ ...q, lang: undefined })) || typeof c.a !== "number" || typeof c.g !== "string") throw new InvalidCursorError("cursor does not match this query");
     after = { a: c.a, g: c.g };
   }
 
@@ -156,7 +159,7 @@ export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineRespo
 
   // Recheck scope when hydrating: a withdrawal may commit after the narrow representative read.
   const rows = new Map(planned.length ? (await sql<ItemRow[]>`
-    SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN ${sql(planned.map((p) => p.id))}
+    SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN ${sql(planned.map((p) => p.id))}
       AND ${selectedCondition(now)} ${filterSql(q)}`).map((row) => [row.id, row]) : []);
   const cards: TimelineCard[] = planned.flatMap(({ id, key, anchorAt, group }) => {
     const row = rows.get(id);

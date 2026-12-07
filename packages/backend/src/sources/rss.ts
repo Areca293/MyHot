@@ -170,6 +170,24 @@ function feedText(title: string, bodyHtml: string | null, summaryText: string | 
     : { excerpt, bodyHtml: null, bodyText: null, bodyStatus: hasPage ? "pending" : "none" };
 }
 
+type FeedAttachment = Record<string, unknown>;
+type FeedMediaGroup = { "media:content"?: FeedAttachment | FeedAttachment[] };
+
+/** Artwork shipped as an enclosure or a Media RSS image, with the same URL handling as inline art. */
+function feedImages(attachments: FeedAttachment[], html: string | null, base: string): NonNullable<Candidate["media"]> {
+  const images: NonNullable<Candidate["media"]> = [];
+  for (const attachment of attachments) {
+    if (attachment?.["@medium"] !== "image" && !String(attachment["@type"] ?? "").startsWith("image/")) continue;
+    const href = attachment["@url"] ?? attachment["@href"];
+    if (typeof href !== "string" || !href) continue;
+    const parsed = URL.parse(href, base);
+    if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) continue;
+    images.push({ kind: "image", url: parsed.href });
+  }
+  if (html) images.push(...imagesFrom(html, base));
+  return [...new Map(images.map((image) => [image.url, image])).values()].slice(0, 6);
+}
+
 export interface RssRead {
   candidates: Candidate[];
   validator: ListingValidator;
@@ -215,11 +233,10 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
       const videoExcerpt = video ? mediaDescription(it) : null;
       const bodyHtmlRaw = contentEncoded || (summaryIsBody && !video ? description : "");
       const bodyHtml = bodyHtmlRaw ? sanitizeBody(bodyHtmlRaw, link) : null;
-      const enclosure = enclosures.find((e) => /^image\//.test(e?.["@type"] ?? ""));
-      const media = [
-        ...(enclosure ? [{ kind: "image" as const, url: enclosure["@url"]! }] : []),
-        ...(bodyHtml ? imagesFrom(bodyHtml, link) : []),
-      ];
+      const media = feedImages([
+        ...enclosures, ...arr<FeedAttachment>(it["media:content"]),
+        ...arr<FeedMediaGroup>(it["media:group"]).flatMap((group) => arr<FeedAttachment>(group["media:content"])),
+      ], bodyHtml, link);
       out.push({
         url: link,
         ...(mediaFile ? { identityKey: identityKeyFor({ sourceId: source.id, url: guid, title, via: "fetch" }) } : {}),
@@ -228,7 +245,7 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
         ...readPublicationDate((text(it.pubDate) || text(it["dc:date"]) || text(it.published)).replace(/星期[一二三四五六日天]/, ""), source.config.publishedAtUtcOffset),
         ...feedText(title, bodyHtml, description ? stripTags(description) : null, source, !mediaFile && !video),
         ...(videoExcerpt ? { excerpt: videoExcerpt } : {}),
-        media: media.slice(0, 6),
+        media,
         categories: arr(it.category).map((c) => text(c)).filter(Boolean),
         raw: { guid: guid || null },
       });
@@ -261,7 +278,7 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
         sourceUpdatedAt: parseDate(text(e.updated)),
         ...feedText(title, bodyHtml, summary, source, !video, plainBody),
         ...(videoExcerpt ? { excerpt: videoExcerpt } : {}),
-        media: bodyHtml ? imagesFrom(bodyHtml, entryUrl) : [],
+        media: feedImages(arr<FeedAttachment>(e.link).filter((entry) => entry?.["@rel"] === "enclosure"), bodyHtml, entryBase),
         categories: arr(e.category).map((c: any) => c?.["@term"] ?? text(c)).filter(Boolean),
         raw: { id: text(e.id) || null },
       });

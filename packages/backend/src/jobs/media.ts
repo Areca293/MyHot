@@ -1,5 +1,5 @@
-// Images of a newly selected item, prepared as it is selected: every rendition its card and its
-// page ask the image proxy for is fetched and resized once (a first reader otherwise waits seconds
+// Images of newly selected items and newly available originals: every rendition their cards and
+// pages ask the image proxy for is fetched and resized once (a first reader otherwise waits seconds
 // for the source site), animations are re-encoded, AVIF variants are made while the original is at
 // hand, and the share image is rendered before the content push makes chat apps fetch it.
 import { AVIF_MODE_SUFFIX } from "@aihot/contracts/site";

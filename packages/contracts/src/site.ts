@@ -99,6 +99,8 @@ export interface ItemSummary {
 
 /** The fields rendered by a site feed card; full original text lives in the item detail. */
 export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "xSource"> {
+  /** Thumbnails from an authorized article original. X attachments use the post's existing media. */
+  media?: MediaView[];
   x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "media" | "article"> & {
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;
@@ -178,6 +180,19 @@ export interface OutlineEntry {
  * An article page (/api/site/items/:id) in one language: Chinese (the article itself or its translation)
  * unless …/original asks for the original. Only the body shown is sent, with its outline.
  */
+export interface ItemOriginal {
+  html: string | null;
+  media: MediaView[];
+  url: string;
+}
+
+export interface ItemEditionPending {
+  editionPending: true;
+  id: string;
+  availableLanguage: "en" | "zh" | null;
+  original?: ItemOriginal;
+}
+
 export interface SiteItemDetail extends ItemSummary {
   /** The source supplied a calendar day without a time. */
   publishedDay: string | null;

@@ -7,7 +7,11 @@ import { POLICY, SITE } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
 import { isChineseText } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, quotedTweetIdSql, withXArticle } from "../content/posts.ts";
+import { collectImageUrls } from "../content/presentation.ts";
+import type { Cover } from "../content/cover.ts";
+import type { MediaItem } from "../content/materials.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
+import { isXVideoUrl } from "../lib/video-url.ts";
 import { sourceOwnsPost } from "../sources/account.ts";
 import { displayTags, publicSourceName } from "./rules.ts";
 import { foldableSelectionCondition, seatedCondition, storyReportCondition } from "./scope.ts";
@@ -51,6 +55,10 @@ export interface ItemRow {
   zh_text: string | null;
   /** Chinese translation of the post an X post quotes. */
   quoted_zh: string | null;
+  cover?: Cover | null;
+  media?: MediaItem[] | null;
+  body_html?: string | null;
+  x_article_html?: string | null;
 }
 
 /** The article fields shared by the website, API, Agent tools and both RSS formats. */
@@ -69,6 +77,15 @@ export const ITEM_COLUMNS = sql`
   st.public_id::text AS story_public_id, st.title AS story_title,
   CASE WHEN p.channel = 'x' AND NOT p.suppress_original THEN tr.body_text END AS zh_text,
   CASE WHEN NOT p.suppress_original THEN qt.text_zh END AS quoted_zh`;
+
+/** Only the hydrated cards need the original's media. Never select its text into a candidate scan. */
+const cardOriginal = sql`p.visibility = 'public' AND p.body_mode = 'full' AND s.site_fulltext AND NOT p.suppress_original`;
+export const FEED_ITEM_COLUMNS = sql`
+  ${ITEM_COLUMNS},
+  CASE WHEN ${cardOriginal} THEN a.cover END AS cover,
+  CASE WHEN ${cardOriginal} AND p.channel <> 'x' THEN a.media END AS media,
+  CASE WHEN ${cardOriginal} AND a.body_html ~* '<(img|video)([[:space:]]|>)' THEN a.body_html END AS body_html,
+  CASE WHEN ${cardOriginal} AND p.channel = 'x' THEN a.x_article->>'html' END AS x_article_html`;
 
 /** Public API listings never render article bodies, X media or story metadata. */
 export type ApiItemRow = Pick<ItemRow, "id" | "title" | "original_title" | "summary" | "source_name" | "url" | "published_at" | "discovered_at" | "category" | "score" | "selected" | "reason">;
@@ -146,13 +163,14 @@ export function tagCondition(tag: string | null | undefined) {
 
 function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
   const detail = mode === "full" && responsive;
-  const url = proxiedImage(m.url, detail ? "reading" : mode);
+  const image = m.kind === "video" && isXVideoUrl(m.url) ? m.poster : m.url;
+  const url = proxiedImage(image, detail ? "reading" : mode);
   if (!url) return null;
   const srcSet = responsive && !detail ? proxiedImageSet(m.poster ?? m.url, "card") : null;
   return {
     kind: m.kind === "video" ? "video" : "image",
     url,
-    ...(responsive ? { fullUrl: proxiedImage(m.url, "full")! } : {}),
+    ...(responsive ? { fullUrl: proxiedImage(image, "full")! } : {}),
     ...(srcSet ? { srcSet } : {}),
     width: typeof m.width === "number" ? m.width : null,
     height: typeof m.height === "number" ? m.height : null,
@@ -286,17 +304,31 @@ function xSourceMeta(row: ItemRow) {
 export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
   const item = toItemSummary(row);
   const x = showsPost(row) ? xView(row, true) : null;
+  const media = x?.media.length ? [] : originalCardMedia(row);
   return {
     id: item.id, title: item.title, summary: item.summary ?? (x?.text || null), reason: item.reason,
     source: item.source, publishedAt: item.publishedAt, timelineAt: item.timelineAt,
     category: item.category, tags: item.tags, score: item.score, selected: item.selected, channel: item.channel,
     ...(item.xSource ? { xSource: item.xSource } : {}),
+    ...(media.length ? { media } : {}),
     x: x ? {
       authorName: x.authorName, handle: x.handle, avatarUrl: x.avatarUrl,
       ...(x.avatarSrcSet ? { avatarSrcSet: x.avatarSrcSet } : {}), media: x.media, article: x.article,
       quoted: x.quoted ? { authorName: x.quoted.authorName, handle: x.quoted.handle, text: x.quoted.text, translation: x.quoted.translation } : null,
     } : null,
   };
+}
+
+function originalCardMedia(row: ItemRow): MediaView[] {
+  if (row.visibility !== "public" || row.body_mode !== "full" || row.suppress_original) return [];
+  const { cover, media, body_html, x_article_html } = row;
+  // Use one lead image. Some article bodies also carry publisher banners and inline placeholders.
+  const url = collectImageUrls({ cover, html: body_html, xArticleHtml: x_article_html }).find(url => !url.startsWith("data:"))
+    ?? collectImageUrls({ media }).find(url => !url.startsWith("data:"));
+  if (!url) return [];
+  const recorded = cover?.url === url ? cover : media?.find(m => m.kind === "image" && m.url === url);
+  const view = mediaView({ ...recorded, kind: "image", url }, "thumb", true);
+  return view ? [view] : [];
 }
 
 /**

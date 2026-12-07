@@ -5,24 +5,39 @@ import { pollFor } from "./poll.ts";
 import { gate, Reply, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
+import sharp from "sharp";
 import { after, before, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { extractArticleBody, extractFromUrl, pageRules } from "@aihot/backend/content/extract";
 import { upsertMaterial } from "@aihot/backend/content/materials";
-import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
+import { getBoss, QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { queueProcessing, registerExtractionJobs } from "@aihot/backend/jobs/content";
 import { rerun } from "@aihot/backend/admin/content";
 import { fetchDetail } from "@aihot/backend/sources/web-list";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
 import { serverErrorRetryDelaysMs } from "@aihot/backend/providers/socialdata";
+import { loadItemDetail } from "@aihot/backend/publication/detail";
+import { loadPool } from "@aihot/backend/publication/pool";
+import { publishArticle } from "@aihot/backend/publication/publish";
+import { prepareArticleMedia } from "@aihot/backend/jobs/media";
+import { ENGLISH } from "@aihot/contracts/english";
+import type { MediaView } from "@aihot/contracts/site";
+import { buildApp } from "../apps/api/src/app.ts";
 
 const sourceId = `extract-consistency-${tag()}`;
 const body = "This is the original article, with enough substantive text to extract its paragraphs. ".repeat(12);
 let presentationHtml: string | null = null;
 let rssHtml = "";
+const picture = await sharp({ create: { width: 120, height: 80, channels: 3, background: "#123456" } }).png().toBuffer();
+const picturesFetched = new Set<string>();
 let hold: { entered: ReturnType<typeof gate<void>>; release: ReturnType<typeof gate<void>>; count: number; empty: boolean; failed?: boolean };
 const page = http.createServer(async (_req, res) => {
+  if (_req.url === "/inline-original.png" || _req.url === "/feed-attachment.png") {
+    picturesFetched.add(_req.url);
+    res.writeHead(200, { "content-type": "image/png" });
+    return res.end(picture);
+  }
   if (_req.url === "/commit/abc?lang=en") {
     res.writeHead(200, { "content-type": "text/html" });
     return res.end(`<html><head><title>Commit title</title></head><body><article><h1>Commit title</h1><p>${body}</p></article></body></html>`);
@@ -193,4 +208,79 @@ test("an obsolete extraction failure cannot penalize a newer complete report", a
   await pollFor(async () => (await sql`SELECT state FROM pgboss.job WHERE id=${job!}`)[0]?.state === "completed", "extraction worker completion", 12_000);
   const [row] = await sql`SELECT body_status,processing_attempts,processing_error,processing_retry_at FROM articles WHERE id=${articleId}`;
   assert.deepEqual({ ...row }, { body_status: "ok", processing_attempts: 0, processing_error: null, processing_retry_at: null });
+});
+
+
+test("licensed originals fetch the page and cache inline and attached images outside Top Picks", async () => {
+  const licensed = `${sourceId}-licensed`;
+  await sql`INSERT INTO sources (id, name, kind, site_fulltext) VALUES (${licensed}, 'Licensed publisher', 'rss', true)`;
+  reset(); hold.release.open();
+  const original = "发布者在原文中完整解释了新模型的测试流程。".repeat(12);
+  presentationHtml = `<h2>原始段落</h2><p>${original}</p><figure><img src="/inline-original.png" alt="原始示意图"></figure>`;
+  const { articleId } = await upsertMaterial({
+    sourceId: licensed, url: `${base}/licensed-original`, title: "来自发布者的标题", excerpt: "订阅只给了预告", language: "zh",
+    media: [{ kind: "image", url: `${base}/feed-attachment.png`, alt: "信源附图" }, { kind: "image", url: `${base}/inline-original.png` }],
+    via: "fetch", publishedAt: new Date(Date.now() - 3_600_000),
+  });
+  const queued = await queueProcessing(articleId);
+  assert.equal((await sql`SELECT name FROM pgboss.job WHERE id = ${queued!}`)[0]?.name, QUEUES.extractBody);
+  assert.equal(await extractArticleBody(articleId), "ok");
+  const [stored] = await sql`SELECT revision, body_text FROM articles WHERE id = ${articleId}`;
+  assert.ok(stored!.body_text.includes(original));
+  await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, title_zh, summary_zh, selected)
+    VALUES (${articleId}, ${stored!.revision}, 'rule', 'pass', '编辑标题', '编辑摘要', false)`;
+  await publishArticle(articleId);
+  assert.ok((await sql`SELECT 1 FROM pgboss.job WHERE name = ${QUEUES.prepareMedia} AND data->>'articleId' = ${articleId}`).length);
+  const local = await loadItemDetail(articleId, "original");
+  assert.equal(local.kind, "found");
+  const html = local.item.body?.original ?? "";
+  assert.ok(html.includes(original));
+  assert.match(html, /\/api\/img-proxy\?/);
+  assert.equal((html.match(/inline-original\.png/g) ?? []).length, 1);
+  assert.match(html, /feed-attachment\.png/);
+  const warmed = await prepareArticleMedia(articleId);
+  assert.equal(warmed.failed, 0);
+  assert.ok(picturesFetched.has("/inline-original.png") && picturesFetched.has("/feed-attachment.png"));
+
+  const card = async () => (await loadPool({ channel: "all", category: null, tag: null, q: "编辑标题", now: new Date() })).items.find(item => item.id === articleId);
+  const urls = (media: MediaView[] | undefined) => media?.map(image => new URL(image.url, base).searchParams.get("u"));
+  const feedCard = await card();
+  assert.ok(feedCard);
+  assert.deepEqual(urls(feedCard.media), [`${base}/inline-original.png`]);
+  // Older RSS entries may have saved their pictures only inside the original HTML.
+  await sql`UPDATE articles SET media='[]'::jsonb WHERE id = ${articleId}`;
+  assert.deepEqual(urls((await card())?.media), [`${base}/inline-original.png`]);
+
+  if (ENGLISH) {
+    const app = await buildApp();
+    try {
+      const pending = (await app.inject(`/api/site/en/items/${articleId}`)).json();
+      assert.equal(pending.editionPending, true);
+      assert.equal(pending.availableLanguage, "zh");
+      assert.ok(pending.original.html.includes(original));
+      assert.ok(!JSON.stringify(pending).includes("编辑摘要"));
+      assert.ok(!(await app.inject(`/en/feed/full.xml`)).body.includes(original), "site display and RSS rights are independent");
+    } finally { await app.close(); }
+  }
+  await sql`UPDATE sources SET site_fulltext = false WHERE id = ${licensed}`;
+  await publishArticle(articleId);
+  const withheld = await loadItemDetail(articleId, "original");
+  assert.equal(withheld.kind, "found");
+  assert.equal(withheld.item.body, null);
+  assert.equal((await card())?.media, undefined);
+});
+
+test("an authorised stored plain-text original opens without a translation or HTML attachment", async () => {
+  const licensed = `${sourceId}-plain`;
+  await sql`INSERT INTO sources (id, name, kind, site_fulltext) VALUES (${licensed}, 'Plain-text publisher', 'external', true)`;
+  const { articleId } = await upsertMaterial({
+    sourceId: licensed, url: "https://example.org/plain-original", title: "Plain original",
+    bodyText: "The release describes <data> literally.\n\nHere is a second paragraph.",
+    bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 3_600_000),
+  });
+  await publishArticle(articleId);
+  const detail = await loadItemDetail(articleId, "original");
+  assert.equal(detail.kind, "found");
+  assert.match(detail.item.body?.original ?? "", /&lt;data&gt;.*<\/p><p>Here is a second paragraph\./s);
+  assert.equal(detail.item.hasTranslation, false);
 });

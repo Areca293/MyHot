@@ -1,5 +1,15 @@
 import type { CheerioAPI } from "cheerio";
 import { isNonArticleImage } from "../lib/image-url.ts";
+import { escapeXml } from "../lib/text.ts";
+import { isXVideoUrl } from "../lib/video-url.ts";
+import type { MediaItem } from "./materials.ts";
+
+/** Render an authorized X attachment through the shared article player. */
+export function xVideoFigure(media: MediaItem): string {
+  if (media.kind !== "video" || !isXVideoUrl(media.url)) return "";
+  const poster = media.poster ? ` poster="${escapeXml(media.poster)}"` : "";
+  return `<figure><video src="${escapeXml(media.url)}"${poster} controls playsinline preload="none"></video></figure>`;
+}
 
 /** Only video sources survive; a rejected poster must not leave a player with nothing to show. */
 export function normalizeVideos($: CheerioAPI): void {

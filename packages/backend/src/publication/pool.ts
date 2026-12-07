@@ -4,12 +4,15 @@ import type { PoolResponse, TimelineFilters } from "@aihot/contracts/site";
 import { one, sql, type Db } from "../db.ts";
 import { cachedByKey, sharedSearch } from "../lib/cache.ts";
 import {
-  categoryCondition, channelCondition, ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
+  categoryCondition, channelCondition, FEED_ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
   type ItemRow,
 } from "./items.ts";
 import { browsedCondition, listedCondition } from "./scope.ts";
 import { searchPoolIds } from "./search-index.ts";
 import { tagTopics, TOPICS } from "./topics.ts";
+
+import type { Locale } from "@aihot/contracts/i18n";
+import { readerReady } from "./reader-copy.ts";
 
 export const POOL_PAGE_SIZE = 40;
 export const POOL_MAX_PAGES = 50;
@@ -84,19 +87,19 @@ function queryEntityTag(q: string): string | null {
 }
 
 /** The listed items under the filters, up to the pages the pool offers. */
-async function listedCount(f: TimelineFilters, now: Date): Promise<number> {
+async function listedCount(f: PoolQuery, now: Date): Promise<number> {
   return Number(one(await sql<{ n: number }[]>`
     SELECT count(*) AS n FROM (SELECT 1 FROM publications p WHERE ${browsedCondition(now)}
-      ${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}) t`).n);
+      ${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)} LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}) t`).n);
 }
 
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
-const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
+const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.lang]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
 
 type PoolMetaQuery = { filters: PoolQuery; now: Date };
 
 async function readPoolMeta({ filters: f, now }: PoolMetaQuery) {
-  const filters = sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)}`;
+  const filters = sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)}`;
   // Include local dates up to 26 hours either side, including DST changes.
   const dayWindow = 26 * 3_600_000;
   return one(await sql<{ today_anchors: number[]; updated_at: Date | null }[]>`
@@ -105,7 +108,7 @@ async function readPoolMeta({ filters: f, now }: PoolMetaQuery) {
       (SELECT max(p.updated_at) FROM publications p WHERE p.eligible) AS updated_at`);
 }
 
-const poolMeta = cachedByKey(({ filters: f, now }: PoolMetaQuery) => JSON.stringify([Math.floor(now.getTime() / 60_000), f.channel, f.category, f.tag]),
+const poolMeta = cachedByKey(({ filters: f, now }: PoolMetaQuery) => JSON.stringify([Math.floor(now.getTime() / 60_000), f.channel, f.category, f.tag, f.lang]),
   readPoolMeta, { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected, requireListen: true });
 
 registerLocalCacheInvalidator((scope) => {
@@ -116,6 +119,7 @@ registerLocalCacheInvalidator((scope) => {
 });
 
 export interface PoolQuery extends TimelineFilters {
+  lang?: Locale;
   q?: string | null;
   tab?: "time" | "relevance";
   page?: number;
@@ -124,7 +128,7 @@ export interface PoolQuery extends TimelineFilters {
 
 // Identical searches share their read before taking search capacity.
 const searchPool = sharedSearch(
-  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page]),
+  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page, q.lang]),
   queryPool, (q) => !!q.q?.trim(),
 );
 
@@ -138,7 +142,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const tab = q && query.tab === "relevance" ? "relevance" : "time";
   const terms = q ? searchTerms(q) : [];
   const entityTag = q ? queryEntityTag(q) : null;
-  const filters = sql`${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)}`;
+  const filters = sql`${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)} AND ${readerReady(query.lang)}`;
   const offset = (page - 1) * POOL_PAGE_SIZE;
   const cap = POOL_MAX_PAGES * POOL_PAGE_SIZE;
 
@@ -150,7 +154,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
           WITH page AS (
             SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
             ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
-          SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
+          SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
           ORDER BY p.timeline_at DESC, p.article_id DESC`,
         query.now ? listedCount(query, now) : poolTotal(query),
       ]);
@@ -159,6 +163,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
 
     const { ids, total } = await searchPoolIds(db, {
       terms,
+      lang: query.lang,
       entityTag,
       tab,
       filters: { channel: query.channel, category: query.category, tag: query.tag },
@@ -169,7 +174,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     });
     if (ids.length === 0) return { rows: [] as ItemRow[], total };
     const hydrated = await db<ItemRow[]>`
-      SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${listedCondition(now)} ${filters}`;
+      SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${listedCondition(now)} ${filters}`;
     const byId = new Map(hydrated.map((r) => [r.id, r]));
     const rows = ids.flatMap((id) => {
       const row = byId.get(id);

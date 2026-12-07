@@ -2,7 +2,7 @@
 // its own system prompt, rendered from the industry pack, and the thresholds come from the pack too: a
 // test that recognises a request by its whole prompt and scores against the pack's threshold keeps
 // working when a site rewrites the prompts and recalibrates the thresholds for its own industry.
-import { MEND_SYSTEM, SCORE_SYSTEM, selectionThreshold, STRUCTURE_SYSTEM } from "@aihot/backend/editorial/analyze";
+import { ENGLISH_COPY_SYSTEM, MEND_SYSTEM, SCORE_SYSTEM, selectionThreshold, STRUCTURE_SYSTEM } from "@aihot/backend/editorial/analyze";
 import { PREFILTER_SYSTEM, UNDERSTAND_SYSTEM } from "@aihot/backend/editorial/writing";
 
 export type AnalysisStep = "prefilter" | "score" | "structure" | "understand" | "summarize" | "wording";
@@ -15,6 +15,7 @@ const BY_SYSTEM = new Map<string, AnalysisStep>([
 export function analysisStep(body: string): AnalysisStep {
   const { messages } = JSON.parse(body) as { messages: Array<{ role: string; content: unknown }> };
   if (messages[0]?.role !== "system") return "summarize";
+  if (messages[0]?.content === ENGLISH_COPY_SYSTEM) return String(messages.at(-1)?.content).includes("Brief news summary.") ? "summarize" : "understand";
   const step = BY_SYSTEM.get(String(messages[0].content));
   if (!step) throw new Error(`not a request of the article analysis: ${String(messages[0].content).slice(0, 80)}`);
   return step;
@@ -22,3 +23,11 @@ export function analysisStep(body: string): AnalysisStep {
 
 /** Both score calls at the T1 threshold: material from a T1 source is selected, with this mean score. */
 export const SELECTING_SCORE = selectionThreshold({ tier: "T1" })!;
+
+
+export function wantsEnglishCopy(body: string): boolean {
+  return JSON.parse(body).messages[0]?.content === ENGLISH_COPY_SYSTEM;
+}
+
+export const englishCopy = (title: string, summary = "The announcement includes benchmarks and pricing.") =>
+  ({ itemType: "product_launch", authorRole: "principal", title, summary, reason: "The release adds information about the product." });

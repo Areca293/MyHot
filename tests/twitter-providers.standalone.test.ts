@@ -70,12 +70,15 @@ test("Weir refuses purchased balances and unknown grants", async t => {
 });
 
 test("Bright Data reads official credits, submits capped account URLs and normalizes a completed snapshot", async t => {
+  const clip = "https://video.twimg.com/ext_tw_video/123/pu/vid/avc1/720x480/demo.mp4";
+  const photo = "https://pbs.twimg.com/media/photo.jpg";
   const { calls, config } = await server(t, [
     { data: { is_enabled: true, included_credits: 20, used_credits: 7, left_credits: 13 } },
     { data: { snapshot_id: "sd_mock" } },
     { data: { status: "running" } },
     { data: { status: "ready" } },
-    { data: [brightRow, { url: "https://twitter.com/GitHub/status/123" }, { error: "dead page" }] },
+    { data: [{ ...brightRow, photos: [photo], videos: [clip, "https://video.twimg.com.example/movie.mp4"] },
+      { url: "https://twitter.com/GitHub/status/123" }, { error: "dead page" }] },
     { data: { status: "failed" } },
   ]);
   const provider = brightDataProvider(config("brightdata"));
@@ -94,6 +97,7 @@ test("Bright Data reads official credits, submits capped account URLs and normal
   assert.equal(page?.posts[0]?.createdAt, published);
   assert.equal(page?.posts[0]?.likes, 0);
   assert.equal(page?.posts[0]?.views, undefined);
+  assert.deepEqual(page?.posts[0]?.media, [{ kind: "image", url: photo }, { kind: "video", url: clip }]);
   assert.deepEqual(page?.urls, ["https://x.com/GitHub/status/123"]);
   assert.equal(await provider.poll(snapshot), "failed");
 });

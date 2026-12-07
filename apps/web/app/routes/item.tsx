@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNo
 import { Await, useLoaderData, type ClientLoaderFunctionArgs } from "react-router";
 import type { Route } from "./+types/item";
 import { REPORT_NAMES, reportDateLabel } from "@aihot/contracts/reports";
-import type { FeedItemSummary, SiteItemDetail, StoryFollowupsResponse } from "@aihot/contracts/site";
+import type { FeedItemSummary, ItemEditionPending, SiteItemDetail, StoryFollowupsResponse } from "@aihot/contracts/site";
 import { categoryLabel, displayTagIn, topicName } from "@aihot/contracts/taxonomy";
 import { monthDayEn } from "@aihot/contracts/time";
 import { ITEM_COPY, SITE, withSubject } from "@aihot/site";
@@ -50,7 +50,8 @@ export function loader({ params, request, pattern }: Route.LoaderArgs) {
 }
 
 type Loaded = { item: SiteItemDetail; followups: StoryFollowupsResponse | null };
-type Preview = { item: null; preview: FeedItemSummary; detail: Promise<Loaded> };
+type Pending = { item: ItemEditionPending; followups: null };
+type Preview = { item: null; preview: FeedItemSummary; detail: Promise<Loaded | Pending> };
 
 /**
  * Phones: an article tapped in a list opens at once with what the card showed (title, summary, reason),
@@ -72,6 +73,7 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
   if (!loaderData) return [{ title: titled(t("内容不存在", "Article not found")) }, { name: "robots", content: "noindex" }];
   const { item } = loaderData;
   if (!item) return [{ title: titled(loaderData.preview.title) }];
+  if ("editionPending" in item) return [{ title: titled(t("中文版准备中", "English edition pending")) }, { name: "robots", content: "noindex" }];
   const section = [...new Set([...(item.category ? [categoryLabel(item.category, locale)] : []), ...item.topics.map((topic) => topicName(topic.slug, topic.name, locale))])];
   return pageMeta({
     locale,
@@ -168,14 +170,44 @@ function tagChips(item: SiteItemDetail, locale: Locale): Array<{ tag: string; la
 }
 
 export default function ItemPage() {
-  const data = useLoaderData<typeof clientLoader>() as Loaded | Preview;
-  if (data.item) return <ItemView key={data.item.id} item={data.item} followups={data.followups} />;
+  const data = useLoaderData<typeof clientLoader>() as Loaded | Pending | Preview;
+  if (data.item) return <EditionView article={data} />;
   return (
     <Suspense fallback={<ItemPreview preview={data.preview} />}>
       <Await resolve={data.detail} errorElement={<ItemGone />}>
-        {(loaded) => <ItemView key={loaded.item.id} item={loaded.item} followups={loaded.followups} arrived />}
+        {(loaded) => <EditionView article={loaded} arrived />}
       </Await>
     </Suspense>
+  );
+}
+
+function EditionView({ article, arrived }: { article: Loaded | Pending; arrived?: boolean }) {
+  const t = useT();
+  const { item } = article;
+  if (!("editionPending" in item)) return <ItemView key={item.id} item={item} followups={article.followups} arrived={arrived} />;
+  return (
+    <div className={item.original ? "mx-auto max-w-3xl px-4 pb-8" : "mx-auto max-w-sm px-4 pb-8"}>
+      <PhoneBar back={{ to: "/", label: t("精选", "Top Picks") }} />
+      <div className={item.original ? "pb-8 pt-12" : "py-24"}>
+        <h1 className="text-ui-heading font-bold text-ink">{t("中文版准备中", "English edition pending")}</h1>
+        {item.availableLanguage && (
+          <a className="mt-4 inline-block text-ui-body-sm text-accent underline underline-offset-4"
+            href={localizePath(`/items/${item.id}`, item.availableLanguage)}>
+            {t("阅读英文版", "Read the Chinese edition")}
+          </a>
+        )}
+      </div>
+      {item.original && (
+        <section className="border-t border-line pt-4">
+          <h2 className="mb-6 text-ui-caption text-ink-4">{t("正文 · 原文", "Full text · Original")}</h2>
+          {item.original.html && <ArticleBody html={item.original.html} />}
+          {item.original.media.length > 0 && <MediaGallery media={item.original.media} postUrl={item.original.url} />}
+          <a className="mt-8 inline-block text-ui-label text-ink-3 hover:text-accent" href={item.original.url} target="_blank" rel="noopener noreferrer">
+            {t("阅读出处", "Read at the source")}
+          </a>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -499,7 +531,15 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
             </div>
           )}
 
-          {summaryOnly && <p className="mt-7 rounded-control bg-bg-sunk px-4 py-3 text-ui-label-lg leading-relaxed text-ink-3">{t("本站只提供摘要与原文链接。", "Only a summary and a link to the original are available here.")}</p>}
+          {(summaryOnly || (!bodyHtml && !isX)) && (
+            <p className="mt-7 rounded-control bg-bg-sunk px-4 py-3 text-ui-label-lg leading-relaxed text-ink-3">
+              {t("完整内容请查看", "For the full story, ")}
+              <a href={item.links.original} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-4">
+                {t("原始出处", "read at the source")}
+              </a>
+              {t("。", ".")}
+            </p>
+          )}
 
           {item.body && bodyHtml && (
             <section className="mt-9 border-t border-line pt-4 xl:mt-10">
@@ -512,8 +552,8 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
                     label={t("正文语言", "Full text language")}
                     active={lang}
                     items={[
-                      { key: "zh", label: t("中文", "Chinese"), prefetchOnPress: true, replace: true, to: `/items/${item.id}` },
-                      { key: "original", label: t("原文", "Original"), prefetchOnPress: true, replace: true, to: `/items/${item.id}/original` },
+                      { key: "zh", label: t("中文", "Chinese"), prefetchOnPress: true, replace: true, to: `/items/${item.id}?body=zh` },
+                      { key: "original", label: t("原文", "Original"), prefetchOnPress: true, replace: true, to: `/items/${item.id}` },
                     ]}
                   />
                 )}

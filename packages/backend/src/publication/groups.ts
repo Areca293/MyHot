@@ -2,6 +2,8 @@
 // eligibility and parent-page filters as the card they open under.
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
 import { cachedByKey } from "../lib/cache.ts";
+import type { Locale } from "@aihot/contracts/i18n";
+import { readerReady } from "./reader-copy.ts";
 import type { CategoryKey, ChannelKey } from "@aihot/contracts/taxonomy";
 import type { GroupReportsResponse } from "@aihot/contracts/site";
 import { sql } from "../db.ts";
@@ -11,6 +13,7 @@ import { publicSourceName } from "./rules.ts";
 
 export interface GroupReportsQuery {
   factPublicId: string;
+  lang?: Locale;
   channel: ChannelKey;
   category: CategoryKey | null;
   tag: string | null;
@@ -24,7 +27,7 @@ export async function loadGroupReports(q: GroupReportsQuery, now?: Date): Promis
   return now ? read(q, now) : current(q);
 }
 
-const current = cachedByKey((id: GroupReportsQuery) => JSON.stringify([id.factPublicId, id.channel, id.category, id.tag]), (id) => read(id, new Date()), {
+const current = cachedByKey((id: GroupReportsQuery) => JSON.stringify([id.factPublicId, id.channel, id.category, id.tag, id.lang]), (id) => read(id, new Date()), {
   freshMs: 60_000, maxStaleMs: 120_000, maxKeys: 500, listenHealthy: isCacheNotifyConnected, requireListen: true,
 });
 
@@ -36,10 +39,10 @@ registerLocalCacheInvalidator((scope) => {
 
 async function read(q: GroupReportsQuery, now: Date): Promise<GroupReportsResponse | null> {
   const members = await sql<{ id: string; title: string; timeline_at: Date; url: string; source_id: string; source_name: string }[]>`
-    SELECT p.article_id AS id, p.title, p.timeline_at, p.url, s.id AS source_id, s.name AS source_name
+    SELECT p.article_id AS id, ${q.lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title, p.timeline_at, p.url, s.id AS source_id, s.name AS source_name
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
     JOIN sources s ON s.id = p.source_id
-    WHERE f.public_id = ${q.factPublicId} AND ${evidenceCondition()} AND ${listedCondition(now)}
+    WHERE f.public_id = ${q.factPublicId} AND ${evidenceCondition()} AND ${listedCondition(now)} AND ${readerReady(q.lang)}
       ${channelCondition(q.channel)} ${categoryCondition(q.category)} ${tagCondition(q.tag)}
     ORDER BY p.timeline_at DESC, p.article_id ASC
     LIMIT ${MAX_REPORTS}`;

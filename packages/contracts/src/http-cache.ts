@@ -182,6 +182,7 @@ export function shouldEvictPath(pathname: string, scope: string): boolean {
 
 const QUERYLESS_FILES = /^\/(?:robots\.txt|manifest\.webmanifest|openapi-v1\.json|openapi\.yaml|llms\.txt|sitemap\.xml|favicon\.ico|icon\.png|apple-icon\.png|aihot-logo\.svg|\.well-known\/(?:security\.txt|ai-plugin\.json|skills\/index\.json)|(?:en\/)?feed\.xml|(?:en\/)?feed\/.*|(?:aihot-skill|sitemaps|contact)\/.*)$/;
 const SITE_QUERYLESS = /^\/(?:meta|contact|stats|changelog|topics|hot|search\/suggestions|items\/(?!availability$)[^/]+(?:\/original)?|stories\/[^/]+(?:\/followups)?|reports\/.+)$/;
+const ITEM_DETAIL = /^\/items\/(?!availability$)[^/]+$/;
 const HOME_PARAMS = new Set(["channel", "category", "tag", "q"]);
 const POOL_PARAMS = new Set([...HOME_PARAMS, "tab", "page"]);
 const TIMELINE_PARAMS = new Set(["channel", "category", "tag", "limit", "cursor"]);
@@ -207,6 +208,11 @@ export function originCacheKey(path: string, search: string): string | null {
     // Let the route handle NULs before dropping any parameters from the cache key.
     for (const [key, value] of params) if (key.includes("\0") || value.includes("\0")) return null;
     const route = path.replace(/^\/api\/site(?:\/en)?\//, "/");
+    if (path.startsWith("/api/site/items/") && ITEM_DETAIL.test(route)) {
+      const body = params.getAll("body");
+      if (body.length > 1) return path + search;
+      return body[0] === "original" ? path + "?body=original" : path;
+    }
     if (SITE_QUERYLESS.test(route)) return path;
     if (route === "/timeline") return sortedKey(path, params, TIMELINE_PARAMS);
     if (route === "/pool") return sortedKey(path, params, POOL_PARAMS);
@@ -219,6 +225,9 @@ export function originCacheKey(path: string, search: string): string | null {
 export function pageCacheKey(path: string, search: string): string {
   if (!search) return path;
   const route = path.replace(/\.data$/, "").replace(/^\/en(?=\/|$)/, "") || "/";
+  if (path.startsWith("/items/") && ITEM_DETAIL.test(route)) {
+    return new URLSearchParams(search).get("body") === "zh" ? path + "?body=zh" : path;
+  }
   if (/^\/(?:hot|about|changelog|privacy|terms|more|starred|feedback|(?:items|story)\/.+|(?:daily|weekly|monthly|topics)(?:\/.*)?)$/.test(route)) return path;
   const allow = route === "/" || route === "/_" ? HOME_PARAMS : route === "/all" ? POOL_PARAMS : undefined;
   return sortedKey(path, new URLSearchParams(search), allow, true);

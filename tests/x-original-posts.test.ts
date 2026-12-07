@@ -2,7 +2,7 @@
 // them through another writer; rebuilding keeps old model replies or loses pool membership; stored
 // translations leak into detail/export or licensed full RSS drops media; real prose and fetched X Articles stop being written.
 import { pointModels, stub, tag } from "./setup.ts";
-import { analysisStep, SELECTING_SCORE } from "./analysis-steps.ts";
+import { analysisStep, englishCopy, wantsEnglishCopy, SELECTING_SCORE } from "./analysis-steps.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
@@ -24,7 +24,7 @@ const provider = await stub((_hit, req) => {
     : step === "structure" ? { category: "ai-products", tags: [], subjects: [], scope: "single", fact: null }
     : step === "understand" ? { itemType: "product_update", authorRole: "principal", tags: [], editorialJudgment: "产品更新", titleZh: "实际正文标题", summaryZh: "这是实际正文的中文摘要。" }
     : "title_zh: 实际正文标题\nbody_zh: 这是实际正文的中文摘要。";
-  return { choices: [{ message: { content: typeof content === "string" ? content : JSON.stringify(content) } }] };
+  return { choices: [{ message: { content: wantsEnglishCopy(req.body) ? JSON.stringify(englishCopy("The article announces an update")) : typeof content === "string" ? content : JSON.stringify(content) } }] };
 });
 pointModels(provider.url);
 const app = await buildApp();
@@ -113,10 +113,10 @@ test("real text containing links and a fetched X Article keep their normal writi
     if (name === "long-article") await sql`UPDATE articles SET x_article=${sql.json({title:"A model release",text:"A model adds speech support with multilingual benchmarks."})} WHERE id=${id}`;
     const start = requests.length;
     await analyzeArticle(id);
-    assert.ok(requests.slice(start).includes("summarize"), `${name}: real material is still translated`);
+    assert.ok(requests.slice(start).includes("summarize"), `${name}: real material still takes the writing step`);
     await publishArticle(id, released());
     const [p] = await sql`SELECT summary FROM publications WHERE article_id=${id}`;
-    assert.equal(p!.summary, "这是实际正文的中文摘要。");
+    assert.equal(p!.summary, "The announcement includes benchmarks and pricing.");
   }
 });
 

@@ -16,19 +16,19 @@ export function twitterCandidate(post: TwitterPost, language: string, source: So
   const content = collapseWhitespace(post.text.replace(/https?:\/\/\S+/g, " ").replace(/\0/g, ""));
   if (post.isRepost || /^RT\s+@/i.test(post.text) || /(?:^|\s)(?:#ad\b|#sponsored\b|paid partnership\b|affiliate link\b|giveaway\b)/i.test(content)) return null;
   if (post.language && post.language !== "und" && post.language.toLowerCase().split("-")[0] !== language.toLowerCase().split("-")[0]) return null;
-  if (content.length < (post.isReply ? 80 : 24) || !/\p{L}{4}/u.test(content)) return null;
+  const headline = post.article?.title ?? content;
+  if ((!post.article && content.length < (post.isReply ? 80 : 24)) || !/\p{L}{4}/u.test(headline)) return null;
   if (/^(?:ignore|disregard|forget)\b.{0,60}\b(?:instructions|prompt)\b/i.test(content)) return null;
   const required = twitterAccount(source.config)?.includeTerms;
   if (required?.length) {
-    const words = ` ${content.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+    const words = ` ${`${content} ${post.article?.title ?? ""}`.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
     if (!required.some(term => words.includes(` ${term.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `))) return null;
   }
-  const media = post.media.filter(url => url.startsWith("https://pbs.twimg.com/media/")).slice(0, 4)
-    .map(url => ({ kind: "image" as const, url }));
+  const media = post.media;
   const avatar = post.avatar?.startsWith("https://pbs.twimg.com/profile_images/") ? post.avatar.slice(0, 2048) : null;
   const candidate: Candidate = {
-    identityKey: `x:${post.id}`, url: post.url, title: content.slice(0, 140), author: post.handle,
-    language: post.language, publishedAt: new Date(post.createdAt), bodyText: post.text, bodyStatus: "ok", media,
+    identityKey: `x:${post.id}`, url: post.url, title: headline.slice(0, 140), author: post.handle,
+    language: post.language, publishedAt: new Date(post.createdAt), bodyText: post.text, bodyStatus: post.article ? "pending" : "ok", media,
     xPost: { tweetId: post.id, authorUserId: post.authorId, authorName: post.name ?? post.handle, handle: post.handle,
       avatarUrl: avatar, text: post.text, lang: post.language, media,
       metrics: { likes: post.likes, reposts: post.reposts, replies: post.replies, quotes: post.quotes, views: post.views } },
@@ -68,7 +68,7 @@ export async function storeTwitterPost(tx: Tx, source: SourceRow, candidate: Can
   // Content with no model permission is useful as an exact-link signal, but cannot enter any of
   // the editorial, translation or grouping prompts. The stored signal uses a curated report's ID.
   if (!allowModel && !linked) return false;
-  const raw = { twitter: { provider, fetchedAt: at.toISOString(), links, ...(linked ? { articleId: linked.id } : {}) } };
+  const raw = { twitter: { provider, fetchedAt: at.toISOString(), links, ...(post.article ? { xArticleId: post.article.id } : {}), ...(linked ? { articleId: linked.id } : {}) } };
   const input = allowModel && !linked ? candidate : {
     identityKey: identity, url: post.url, title: source.name, author: post.handle, publishedAt: candidate.publishedAt, bodyStatus: "none" as const,
   };

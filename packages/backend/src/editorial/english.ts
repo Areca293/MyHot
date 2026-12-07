@@ -7,13 +7,14 @@
 // A text is its own key, so an edited one is translated again and an unchanged one never. A text the model leaves
 // out or answers unusably goes alone the next time a source still shows it; one whose request may have been billed
 // (its outcome unknown) waits until that request is released (operations/recover.ts), then goes alone once more and
-// no more: a lost answer is paid for again at most once, as everywhere else. After three attempts it stays Chinese.
+// no more: a lost answer is paid for again at most once, as everywhere else. After three failures the English copy stays pending.
 import { forEachConcurrent } from "../lib/http-fetch.ts";
 import { z } from "zod";
 import { ENGLISH } from "@aihot/contracts/english";
 import { sql, type Db } from "../db.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt, failedReceiptId, failureKind, stopsBatchRun } from "../providers/receipts.ts";
+import { notifyPublicCache } from "../lib/cache-notify.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import * as english from "../publication/english.ts";
 import { copyKey, HAN, needsEnglish, originalShown, usableCopy, wantedIn, type Wanted, type WantedText } from "../publication/english.ts";
@@ -26,6 +27,7 @@ import { storyReportCondition } from "../publication/scope.ts";
 import { loadHot, loadStoryDetail } from "../publication/stories.ts";
 import { storyTexts } from "../publication/story-text.ts";
 import { listTopicSummaries } from "../publication/topics.ts";
+import { freshAnalysisPending } from "./chinese.ts";
 import { modelFor } from "./models.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 
@@ -94,6 +96,7 @@ async function items(window: "recent" | "reachable", limit: number): Promise<Tex
     SELECT p.article_id AS id, p.title, p.summary, ${SHOWN_REASON} AS reason
     FROM publications p JOIN sources s ON s.id = p.source_id
     WHERE p.visibility IN ('public', 'summary-only') AND s.participation_mode = 'editorial' AND ${scope}
+      AND NOT coalesce(p.reader_copy ? 'pending', false)
       AND (${missing(sql`p.title`)} OR ${missing(sql`p.summary`)} OR ${missing(SHOWN_REASON)})
     ORDER BY p.selected DESC, p.discovered_at DESC LIMIT ${limit}`;
   return rows.flatMap(itemTexts);
@@ -342,6 +345,7 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     if (rejected.length) await failed(tx, rejected, null);
     totals.failed += rejected.length;
     totals.stored += acceptedRows.length;
+    if (acceptedRows.length) await notifyPublicCache("all", tx);
     await completeReceipt(tx, res.receiptId);
   });
 }
@@ -397,7 +401,7 @@ export function invalidateEnglishIdleMark(): void {
  * each translated before the next is read, until the time budget is spent (no request starts that could outlast it).
  * Model calls switched off, a full budget or an outage end the run; the next one carries on.
  */
-export async function translateEnglish(opts: { budgetMs?: number } = {}): Promise<Totals> {
+export async function translateEnglish(opts: { budgetMs?: number; yieldToAnalysis?: boolean } = {}): Promise<Totals> {
   const totals: Totals = { stored: 0, failed: 0, calls: 0 };
   if (!ENGLISH) return totals;
   const generation = idleGeneration;
@@ -405,7 +409,7 @@ export async function translateEnglish(opts: { budgetMs?: number } = {}): Promis
   const budgetMs = opts.budgetMs ?? 4 * 60_000;
   const left = () => budgetMs - (Date.now() - started) > REQUEST_MS && !shutdownSignal.signal.aborted;
   // Check indexed high-water marks and the two small tables between full scans.
-  const mark = Object.keys(opts).length ? null : JSON.stringify((await sql`SELECT
+  const mark = opts.budgetMs !== undefined ? null : JSON.stringify((await sql`SELECT
     (SELECT max(updated_at)::text FROM publications) AS publications,
     (SELECT max(id) FROM stories) AS story_id,
     (SELECT max(latest_at)::text FROM stories WHERE merged_into IS NULL) AS latest_story,
@@ -421,7 +425,7 @@ export async function translateEnglish(opts: { budgetMs?: number } = {}): Promis
   const send = async (texts: Text[]) => {
     let exhausted = false;
     await forEachConcurrent(batches((await due(texts)).filter(t => !sent.has(t.zh))), 3, async batch => {
-      if (!left()) { exhausted = true; return; }
+      if (!left() || (opts.yieldToAnalysis && await freshAnalysisPending())) { exhausted = true; return; }
       for (const t of batch) sent.add(t.zh);
       await translateBatch(batch, totals);
     });

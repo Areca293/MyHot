@@ -23,6 +23,7 @@ import { quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
 import { PUBLIC_ITEM_COLUMNS, publicCategoryCondition, exportTranslation, xView, type ItemRow } from "./items.ts";
 import { publicSourceName } from "./rules.ts";
 import { browsedCondition, seatedCondition } from "./scope.ts";
+import { inChineseItems, readerReady } from "./reader-copy.ts";
 import { siteUrl } from "./links.ts";
 
 /** A feed's language: Chinese at /feed…, English at /en/feed… (on a site with an English edition). */
@@ -121,7 +122,7 @@ ${items.join("\n")}
 `;
 }
 
-type FeedRow = Pick<ItemRow, "id" | "title" | "summary" | "url" | "category" | "published_at" | "source_name"> &
+type FeedRow = Pick<ItemRow, "id" | "title" | "summary" | "reason" | "url" | "category" | "published_at" | "source_name"> &
   Partial<Pick<ItemRow, "channel" | "x_post" | "x_article" | "zh_text" | "quoted_zh" | "language"> & {
     syndicate: boolean; body_text: string | null; body_html: string | null; cover: Cover | null; tr_html: string | null; tr_complete: boolean | null;
   }>;
@@ -192,7 +193,7 @@ function itemXml(r: FeedRow, includeContent: boolean, lang: FeedLanguage): strin
 
 /** An English feed's articles as the English pages show them: the title and summary together, the source's name. */
 const feedRows: english.Overlay<FeedRow[]> = (rows, c) => rows.map((r) => {
-  const [title, summary] = c.all([["headline", r.title], ["text", r.summary]]);
+  const [title, summary] = c.all([["headline", r.title], ["text", r.summary]], r.id);
   return { ...r, title, summary, source_name: c.one("name", r.source_name) };
 });
 
@@ -210,10 +211,10 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
         ${category ? sql`AND coalesce(p.published_at, p.discovered_at) >= ${new Date(now.getTime() - 7 * 86400_000)}` : sql``}`;
   const rows = await sql<FeedRow[]>`
     WITH page AS MATERIALIZED (
-      SELECT p.article_id FROM publications p WHERE ${scope}
+      SELECT p.article_id FROM publications p WHERE ${scope} AND ${readerReady(lang)}
       ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC LIMIT ${ITEMS_KEPT}
     )
-    SELECT ${PUBLIC_ITEM_COLUMNS}
+    SELECT ${PUBLIC_ITEM_COLUMNS}, p.reason
       ${includeContent ? sql`, p.channel, p.syndicate, a.language, a.x_post, a.x_article,
         CASE WHEN p.channel = 'x' THEN tr.body_text END AS zh_text, qt.text_zh AS quoted_zh,
         a.body_text, a.body_html, a.cover, tr.body_html AS tr_html, tr.complete AS tr_complete` : sql``}
@@ -223,8 +224,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
       LEFT JOIN quote_translations qt ON p.channel = 'x' AND qt.tweet_id = ${quotedTweetIdSql()}` : sql``}
     ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC`;
   const named = rows.map((r) => ({ ...r, source_name: publicSourceName(r.source_name) }));
-  // In English, an article whose title or summary is not yet is left out.
-  const shown = lang === "en" ? (await english.inEnglish(named, feedRows)).filter((r) => !needsEnglish(r.title) && !needsEnglish(r.summary)) : named;
+  const shown = lang === "en" ? (await english.inEnglish(named, feedRows)).filter((r) => r.title) : await inChineseItems(named);
   const m = feedMeta(kind, lang);
   let meta = { title: m.title, description: m.description, homePath: m.homePath, selfPath: m.path, ttl: m.pollHintMinutes };
   if (category) {
@@ -272,11 +272,10 @@ function issueXml(kind: ReportKind, r: FeedIssue, lang: FeedLanguage): string {
 export async function reportFeed(kind: ReportKind, lang: FeedLanguage = "zh"): Promise<string> {
   const m = feedMeta(kind, lang);
   const meta = { title: m.title, description: m.description, homePath: m.homePath, selfPath: m.path, ttl: m.pollHintMinutes };
-  let issues = await feedIssues(kind, ISSUES_KEPT[kind]);
+  let issues = await feedIssues(kind, ISSUES_KEPT[kind], lang);
   if (lang === "en") {
     // An issue enters once its headline and lead are in English; an entry or section still in Chinese waits.
     issues = (await english.inEnglish(issues, english.feedIssues(kind)))
-      .filter((r) => !needsEnglish(r.headline) && !needsEnglish(r.leadParagraph))
       .map((r) => ({
         ...r,
         sections: r.sections.filter((s) => !needsEnglish(s.label))

@@ -1,4 +1,5 @@
 import { ProviderRejectedError } from "../receipts.ts";
+import type { MediaItem } from "../../content/materials.ts";
 
 export const TWITTER_PROVIDERS = ["weir", "brightdata"] as const;
 export type TwitterProviderName = (typeof TWITTER_PROVIDERS)[number];
@@ -39,11 +40,20 @@ export interface TwitterPost {
   reposts?: number;
   quotes?: number;
   views?: number;
-  media: string[];
+  media: MediaItem[];
+  article?: { id: string; title: string };
+  articleBody?: TwitterArticle;
   links: string[];
   isReply?: boolean;
   isRepost?: boolean;
   isQuote?: boolean;
+}
+
+export interface TwitterArticle {
+  title: string;
+  text: string;
+  markdown?: string;
+  media: MediaItem[];
 }
 
 export interface TwitterUsage {
@@ -83,6 +93,7 @@ interface Provider {
 export interface SearchProvider extends Provider {
   name: "weir";
   search(input: TwitterSearch): Promise<TwitterPage>;
+  readPost(id: string): Promise<TwitterPage>;
 }
 
 export interface SnapshotProvider extends Provider {

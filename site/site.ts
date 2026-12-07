@@ -120,6 +120,8 @@ export const POLICY = {
    * 不算的话总是显示，和标题、摘要一样。
    */
   xPostIsFullText: true,
+  /** Original articles are collected even when automatic full-body translation is disabled. */
+  translateArticleBodies: false,
 } as const;
 
 /** 导航（电脑侧栏、手机底栏、“我的”页）。 */
