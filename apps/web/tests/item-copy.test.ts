@@ -25,7 +25,8 @@ before(async () => {
       : itemDetail({ id: "waiting-english", title: "此文章已发布中文版" });
     if (route === "/api/site/items/publisher-original" || route === "/api/site/items/publisher-original/original") {
       const original = en || url.searchParams.get("body") === "original" || route.endsWith("/original");
-      const html = '<p>发布者书写的原文正文。</p><figure><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="原文图示"></figure>';
+      const html = '<p>发布者书写的原文正文。</p><figure><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="原文图示"></figure>'
+        + '<figure><video src="/fixture.mp4" controls preload="none" playsinline></video></figure><p><a href="https://www.youtube.com/watch?v=COJAZQM1aeQ">外部演示</a></p>';
       const translated = { zh: "<p>以前保存的译文。</p>", original: null, zhKind: "translation" as const, complete: true };
       return itemDetail({ id: "publisher-original", title: en ? "Publisher update" : "编辑标题",
         bodyLanguage: original ? "original" : "zh", hasTranslation: !en,
@@ -173,6 +174,7 @@ test("summary-only X posts show their handle, original link and only metrics act
   await expect(page.getByText("23 转发", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(page.getByText(/^\d+ 回复$/).filter({ visible: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /原推/ }).filter({ visible: true }).first()).toHaveAttribute("href", originalXUrl);
+  await expect(page.getByRole("link", { name: "原始出处" })).toHaveAttribute("href", originalXUrl);
 });
 
 
@@ -190,7 +192,7 @@ test("an English permalink with unfinished copy offers the available Chinese edi
 });
 
 
-test("the article opens on the publisher's words and picture in either reader language", async (t) => {
+test("the article opens on the publisher's words, picture and video in either reader language", async (t) => {
   const page = await chrome.newPage({ viewport: { width: 390, height: 844 } });
   t.after(() => page.close());
   for (const prefix of ["", "/en"]) {
@@ -198,6 +200,11 @@ test("the article opens on the publisher's words and picture in either reader la
     await expect(page.getByText(prefix ? "Full text · Original" : "正文 · 原文", { exact: true })).toBeVisible();
     await expect(page.getByText("发布者书写的原文正文。")).toBeVisible();
     await expect(page.getByAltText("原文图示", { exact: true })).toBeVisible();
+    const video = page.locator("video");
+    await expect(video).toBeVisible();
+    await expect(video).toHaveJSProperty("controls", true);
+    await expect(video).toHaveJSProperty("preload", "none");
+    await expect(page.getByRole("link", { name: "外部演示" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=COJAZQM1aeQ");
     await expect(page.getByText("以前保存的译文。")).toHaveCount(0);
   }
   await visit(page, web.origin + "/items/publisher-original?body=zh");

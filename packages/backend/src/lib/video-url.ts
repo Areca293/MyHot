@@ -5,6 +5,21 @@ export function isXVideoUrl(input: string): boolean {
     && /^\/(?:amplify_video|ext_tw_video|tweet_video)\/.+\.mp4$/i.test(url.pathname);
 }
 
+/** A publisher's external player becomes a link to the same video on its platform. */
+export function embeddedVideoLink(src: string, pageUrl?: string): { url: string; label: string } | null {
+  const url = URL.parse(src, pageUrl);
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.port) return null;
+  if (["www.youtube.com", "youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com"].includes(url.hostname)) {
+    const id = /^\/embed\/([\w-]{11})\/?$/.exec(url.pathname)?.[1];
+    return id ? { url: `https://www.youtube.com/watch?v=${id}`, label: "YouTube" } : null;
+  }
+  if (url.hostname !== "player.vimeo.com") return null;
+  const id = /^\/video\/(\d+)\/?$/.exec(url.pathname)?.[1];
+  if (!id) return null;
+  const share = url.searchParams.get("h");
+  return { url: `https://vimeo.com/${id}${share && /^[\da-f]{10}$/i.test(share) ? `/${share}` : ""}`, label: "Vimeo" };
+}
+
 // Video watch/share/embed addresses name players, whose controls and recommendations are not articles.
 export function isVideoPageUrl(input: string): boolean {
   let url: URL;

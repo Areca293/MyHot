@@ -531,7 +531,15 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
             </div>
           )}
 
-          {summaryOnly && <p className="mt-7 rounded-control bg-bg-sunk px-4 py-3 text-ui-label-lg leading-relaxed text-ink-3">{t("本站只提供摘要与原文链接。", "Only a summary and a link to the original are available here.")}</p>}
+          {(summaryOnly || (!bodyHtml && !isX)) && (
+            <p className="mt-7 rounded-control bg-bg-sunk px-4 py-3 text-ui-label-lg leading-relaxed text-ink-3">
+              {t("完整内容请查看", "For the full story, ")}
+              <a href={item.links.original} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-4">
+                {t("原始出处", "read at the source")}
+              </a>
+              {t("。", ".")}
+            </p>
+          )}
 
           {item.body && bodyHtml && (
             <section className="mt-9 border-t border-line pt-4 xl:mt-10">

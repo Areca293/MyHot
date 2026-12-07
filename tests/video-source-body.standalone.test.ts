@@ -87,3 +87,22 @@ test("manual extraction makes no video request, and an ordinary link redirected 
   assert.equal(videoReads, 0, "video pages are rejected before a network request or paid fallback");
   assert.equal(await extractFromUrl("https://publisher.example/video-link", "test-redirect"), null);
 });
+
+test("an article keeps its inline pictures, native video and links to known external players", () => {
+  const body = readable(`<html><body><article>
+    <p>${feedBody}</p>
+    <figure><img src="/chart.png" alt="Experimental results"></figure>
+    <video data-poster="/demo.png"><source data-src="/demo.mp4" type="video/mp4"></video>
+    <iframe src="about:blank" data-src="//www.youtube-nocookie.com/embed/COJAZQM1aeQ?autoplay=1" title="Recorded demo"></iframe>
+    <iframe src="https://player.vimeo.com/video/1105244173?h=12a3b4c5d6"></iframe>
+    <iframe src="https://www.youtube.com.example/embed/COJAZQM1aeQ" title="Untrusted player"></iframe>
+    <p>${feedBody}</p>
+  </article></body></html>`, "https://publisher.example/article");
+  assert.ok(body);
+  assert.deepEqual(body.images.map(image => image.url), ["https://publisher.example/chart.png"]);
+  assert.match(body.html, /<video[^>]+poster="https:\/\/publisher.example\/demo.png"/);
+  assert.match(body.html, /<source[^>]+src="https:\/\/publisher.example\/demo.mp4"/);
+  assert.ok(body.html.includes(`href="${watch}">Recorded demo`));
+  assert.ok(body.html.includes('href="https://vimeo.com/1105244173/12a3b4c5d6">Vimeo'));
+  assert.doesNotMatch(body.html, /<iframe|autoplay|Untrusted player/);
+});

@@ -3,7 +3,7 @@ import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { assertPageContent, contentDocument, UnavailablePageError } from "../lib/page-content.ts";
 import { stripTags } from "../lib/text.ts";
-import { isVideoPageUrl } from "../lib/video-url.ts";
+import { embeddedVideoLink, isVideoPageUrl } from "../lib/video-url.ts";
 import { articleUtcOffset, readPublicationDate, type PublicationDate } from "../sources/dates.ts";
 import type { SourceRow } from "../sources/types.ts";
 import { sanitizeBody, trimTrailingChrome } from "./sanitize.ts";
@@ -743,6 +743,16 @@ export function readableDocument(document: Doc, url: string, rules: PageRules = 
     // no head
   }
   settleStreamedContent(document);
+  // Readability drops many iframe containers. Preserve known players as links before it scores them.
+  for (const frame of document.querySelectorAll("iframe[src], iframe[data-src]")) {
+    const src = frame.getAttribute("data-src")?.trim() || frame.getAttribute("src")?.trim();
+    const target = src && embeddedVideoLink(src, url);
+    if (!target) continue;
+    const link = document.createElement("a");
+    link.setAttribute("href", target.url);
+    link.textContent = frame.getAttribute("title")?.trim() || target.label;
+    frame.replaceWith(link);
+  }
   settleInlineVisibility(document);
   preserveWidgets(document, rules.preserve ?? []);
   describeFigureDrawings(document);
