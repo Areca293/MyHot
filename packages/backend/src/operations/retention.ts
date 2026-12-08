@@ -15,6 +15,7 @@ import { serverModules } from "../modules.ts";
 import { pruneAcceptedAgentEvents } from "../notify/agent.ts";
 import { pruneExpiredEmbeddings } from "../providers/embeddings.ts";
 import { pruneCompletedReceiptResponses } from "../providers/receipts.ts";
+import { pruneTranslationCache } from "../editorial/translation-cache.ts";
 
 const DAY_MS = 86_400_000;
 /** Proxied images and share cards are derived disk caches behind the CDN; older items rebuild on demand. */
@@ -79,6 +80,7 @@ export async function pruneOperationalData(now: Date) {
   // Derived caches (proxied images, share cards and posters) are rebuilt on demand.
   const prunedCache = (await removeOlderThan(path.join(config.dataDir, "imgcache"), derivedCacheMs, now.getTime())) + (await removeOlderThan(path.join(config.dataDir, "ogcache"), derivedCacheMs, now.getTime()));
   const prunedReceiptPayloads = await pruneCompletedReceiptResponses(new Date(now.getTime() - RECEIPT_PAYLOAD_DAYS * DAY_MS));
+  const prunedTranslationCache = await pruneTranslationCache(monthAgo);
   const prunedEmbeddings = await pruneExpiredEmbeddings({
     candidateBefore: new Date(now.getTime() - (RECALL_DAYS + 7) * DAY_MS),
     selectedBefore: new Date(now.getTime() - (READING_DAYS + 5) * DAY_MS),
@@ -98,6 +100,7 @@ export async function pruneOperationalData(now: Date) {
     deletedScreenshots,
     prunedCache,
     prunedReceiptPayloads,
+    prunedTranslationCache,
     prunedEmbeddings,
   };
 }

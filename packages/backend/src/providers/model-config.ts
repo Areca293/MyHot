@@ -67,7 +67,7 @@ export function aiInt(name: string, fallback: number, min = 1): number {
   return number;
 }
 
-export function managedCredentials(model: ManagedModel): { baseUrl: string; apiKey: string | null } {
+export function managedCredentials(model: ManagedModel, freeOnly = managedFreeOnly()): { baseUrl: string; apiKey: string | null } {
   if (model.service === "openrouter") {
     const enabled = OPENROUTER_ROUTES[0].id === model.model || enabledOpenRouterBackups().some(route => route.id === model.model);
     return { baseUrl: OPENROUTER_ENDPOINT, apiKey: enabled && !openRouterBlockReason() ? openRouterKey() : null };
@@ -77,7 +77,7 @@ export function managedCredentials(model: ManagedModel): { baseUrl: string; apiK
   // Billing can only be verified in the provider console. Never send a managed key to a proxy in free-only mode.
   const freeModels = model.service === "gemini" ? ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
     : ["openai/gpt-oss-20b", "openai/gpt-oss-120b"];
-  if (managedFreeOnly() && (process.env[confirmation] !== "true" || baseUrl !== official || !freeModels.includes(model.model))) {
+  if (freeOnly && (process.env[confirmation] !== "true" || baseUrl !== official || !freeModels.includes(model.model))) {
     return { baseUrl, apiKey: null };
   }
   const legacyGroq = model.service === "groq" && credential("models", "LLM_BASE_URL")?.replace(/\/+$/, "") === official && baseUrl === official;

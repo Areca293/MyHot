@@ -433,6 +433,13 @@ export async function annotateReceiptAttempt(
     WHERE id = ${attemptId}`;
 }
 
+/** Record the translation validation result against the most recent response for this receipt. */
+export async function recordTranslationResult(receiptId: number, translated: number) {
+  const usage = translated ? { translated_items: translated } : { translation_unusable: true };
+  await sql`UPDATE receipt_attempts a SET usage = coalesce(a.usage, '{}'::jsonb) || ${sql.json(usage as never)}
+    FROM receipts r WHERE r.id = ${receiptId} AND a.receipt_id = r.id AND a.attempt = r.attempts AND a.status = 'received'`;
+}
+
 async function markUnknown(tx: Db, receiptId: number, reason: string) {
   await tx`UPDATE receipts SET status = 'unknown', error = ${reason}, updated_at = now() WHERE id = ${receiptId}`;
   await tx`UPDATE receipt_attempts SET status = 'unknown', error = ${reason}, finished_at = now() WHERE receipt_id = ${receiptId} AND status = 'pending'`;

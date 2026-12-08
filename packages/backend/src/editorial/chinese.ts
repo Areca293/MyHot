@@ -4,20 +4,21 @@ import { modelCallsEnabled } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
-import { chatJson } from "../providers/llm.ts";
+import { chatTranslation, type ChatJsonResult } from "../providers/llm.ts";
+import { cloudflareTranslationEnabled, countTranslationCacheHits } from "../providers/cloudflare.ts";
 import { completeReceipt, failedReceiptId, failureKind, stopsBatchRun } from "../providers/receipts.ts";
 import { saveChineseCopy, type EditorialCopy, type ReaderCopy } from "../publication/reader-copy.ts";
 import { modelRoute } from "./models.ts";
 import { promptText, promptVersion } from "./prompts.ts";
+import { translationAnswers, translationNumbers, translationText } from "./translation-cache.ts";
 
 const SYSTEM = promptText("translate-copy-zh");
 const VERSION = promptVersion("translate-copy-zh");
 const MAX_FAILURES = 3;
 
 const translation = z.string().trim().min(1).max(4000);
-const Output = z.object({ copies: z.array(z.object({
-  id: z.string(), title: translation, summary: translation.nullable(), reason: translation.nullable(),
-})) });
+const Copy = z.object({ title: translation, summary: translation.nullable(), reason: translation.nullable() });
+const Output = z.object({ copies: z.array(Copy.extend({ id: z.string() }).catch({ id: "", title: "", summary: null, reason: null })) });
 
 type Pending = EditorialCopy & { id: string; revision: number; state: ReaderCopy };
 
@@ -62,44 +63,75 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
     if (row.state.failures) break;
   }
   const copies = work.map(({ id, title, summary, reason }) => ({ id, title, summary, reason }));
+  const protectedRoute = cloudflareTranslationEnabled();
+  const cacheKeys = new Map(copies.map(({ id, ...copy }) => [id, sha256(JSON.stringify([VERSION, "en", "zh-CN", copy]))]));
+  const templates = new Map(copies.map(copy => [cacheKeys.get(copy.id)!, copy]));
+  const cached = new Map<string, EditorialCopy>();
+  if (protectedRoute) {
+    const saved = await sql<{ cache_key: string; translated_text: string }[]>`
+      SELECT cache_key, translated_text FROM translation_segment_cache WHERE cache_key = ANY(${[...templates.keys()]}::text[])`;
+    for (const { cache_key, translated_text } of saved) {
+      const source = templates.get(cache_key)!;
+      let raw: unknown;
+      try { raw = JSON.parse(translated_text); } catch { continue; }
+      const answer = Copy.safeParse(raw);
+      if (answer.success && validCopy(source, answer.data, true)) cached.set(cache_key, answer.data);
+    }
+  }
+  const missing = protectedRoute ? [...templates].filter(([key]) => !cached.has(key)).map(([, copy]) => copy) : copies;
+  if (protectedRoute) await countTranslationCacheHits(copies.length - missing.length);
+  const requested = new Map(missing.map(copy => [copy.id, copy]));
+  const answersOf = (data: z.infer<typeof Output>) => new Map([...translationAnswers(new Set(requested.keys()), data.copies, copy => copy.id)]
+    .filter(([id, copy]) => validCopy(requested.get(id)!, copy, protectedRoute)));
   const subject = sha256(JSON.stringify(work.map(({ id, revision, state }) => [id, revision, state.inputRevision, state.failures ?? 0])));
-  let response;
+  let response: ChatJsonResult<z.infer<typeof Output>> | undefined;
+  let deferred = false;
+  let held: number | null = null;
+  let failed = false;
   try {
-    response = await chatJson({
+    if (missing.length) response = await chatTranslation({
       ...await modelRoute("translateCopy"), purpose: "translate_copy_zh", subject: `chinese:${subject}`,
-      promptVersion: VERSION, system: SYSTEM, user: JSON.stringify({ copies }), schema: Output,
+      promptVersion: VERSION, system: SYSTEM, user: JSON.stringify({ copies: missing }), schema: Output,
       temperature: 0.2, maxTokens: Math.min(4096, chars * 2 + 400), timeoutMs: 90_000,
+      ...(protectedRoute ? { batchSize: missing.length, countTranslations: (data: z.infer<typeof Output>) => answersOf(data).size } : {}),
     });
   } catch (error) {
-    if (shutdownSignal.signal.aborted || stopsBatchRun(error)) return { stored: 0, deferred: true };
-    const held = failureKind(error) === "unknown" ? failedReceiptId(error) : null;
-    await sql.begin(async (tx) => {
-      for (const row of work) await saveChineseCopy(tx, row, retry(row, held));
-    });
-    return { stored: 0, deferred: false };
+    if (shutdownSignal.signal.aborted) return { stored: 0, deferred: true };
+    deferred = stopsBatchRun(error);
+    failed = !deferred;
+    held = failureKind(error) === "unknown" ? failedReceiptId(error) : null;
   }
 
+  const answers = response ? answersOf(response.data) : new Map<string, EditorialCopy>();
   return sql.begin(async (tx) => {
     let stored = 0;
+    const translated = new Map<string, EditorialCopy>();
+    if (protectedRoute) for (const [id, { title, summary, reason }] of answers) translated.set(cacheKeys.get(id)!, { title, summary, reason });
     for (const row of work) {
-      const matches = response.data.copies.filter((copy) => copy.id === row.id);
-      const copy = matches.length === 1 ? matches[0] : undefined;
-      const complete = copy && localizedField(row.title, copy.title)
-        && localizedField(row.summary, copy.summary) && localizedField(row.reason, copy.reason);
-      const state = complete
+      const key = cacheKeys.get(row.id)!;
+      const copy = cached.get(key) ?? translated.get(key) ?? answers.get(row.id);
+      if (!copy && deferred) continue;
+      const state = copy
         ? { inputRevision: row.state.inputRevision, zh: { title: copy.title, summary: copy.summary, reason: copy.reason } }
-        : retry(row);
+        : retry(row, failed ? held : null);
       const updated = await saveChineseCopy(tx, row, state);
-      if (updated && complete) stored++;
+      if (updated && copy) stored++;
     }
-    await completeReceipt(tx, response.receiptId);
-    return { stored, deferred: false };
+    if (translated.size) await tx`INSERT INTO translation_segment_cache ${tx([...translated].map(([cache_key, copy]) => ({ cache_key, translated_text: JSON.stringify(copy) })), "cache_key", "translated_text")}
+      ON CONFLICT (cache_key) DO UPDATE SET translated_text = EXCLUDED.translated_text, created_at = now()`;
+    if (response) await completeReceipt(tx, response.receiptId);
+    return { stored, deferred };
   });
 }
 
-function localizedField(english: string | null, chinese: string | null): boolean {
+function validCopy(source: EditorialCopy, copy: EditorialCopy, protectedRoute: boolean) {
+  return (["title", "summary", "reason"] as const).every(field => localizedField(source[field], copy[field], protectedRoute)
+    && (!protectedRoute || source[field] === null || translationText(copy[field], source[field])));
+}
+
+function localizedField(english: string | null, chinese: string | null, protectedRoute: boolean): boolean {
   if (english === null || chinese === null) return english === chinese;
-  const numbers = (text: string) => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).sort().join(" ");
+  const numbers = protectedRoute ? translationNumbers : (text: string) => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).sort().join(" ");
   return numbers(english) === numbers(chinese) && (needsEnglish(chinese) || (/^[\p{Lu}\d ._+/-]+$/u.test(english) && chinese === english));
 }
 

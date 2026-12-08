@@ -15,6 +15,7 @@ import { sql } from "../db.ts";
 import { sanitizeBody, textToHtml } from "../content/sanitize.ts";
 import { htmlAltText, rebaseTranslation } from "../content/presentation.ts";
 import { chatJson } from "../providers/llm.ts";
+import { cloudflareTranslationEnabled } from "../providers/cloudflare.ts";
 import { completeReceipt, failureKind, providerContentRefused, rejectReceivedResponse, stopsBatchRun } from "../providers/receipts.ts";
 import { collapseWhitespace, htmlBlockText, isChineseText, mergeDistinctText } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
@@ -24,13 +25,16 @@ import { shutdownSignal } from "../lib/shutdown.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { editorialPolicy, emit } from "../modules.ts";
 import { republishTx } from "../publication/publish.ts";
+import { translateSegments } from "./translation-cache.ts";
 
 export const TRANSLATE_PROMPT_VERSION = promptVersion("translate-body", "translate-body-retry", "translate-post");
 const BATCH_CHARS = 3500;
+const BATCH_SEGMENTS = 16;
 /** Longer bodies (as sent to the model) get their first part translated and are marked incomplete. */
 const MAX_CHARS = 60_000;
 /** X posts shorter than this carry their meaning in the Chinese title and summary. */
 const X_MIN_CHARS = 60;
+const TRANSLATION_DEFERRED = "free translation providers temporarily unavailable";
 
 const BLOCK = new Set(["p", "h2", "h3", "h4", "h5", "li", "blockquote", "figcaption", "td", "th", "dt", "dd", "caption"]);
 const CONTAINER = /^(p|h[2-5]|li|blockquote|figcaption|td|th|dt|dd|caption|ul|ol|table|pre|figure|div)$/;
@@ -99,6 +103,7 @@ async function translateBatch(articleId: string, revision: number, index: number
 /** Translates batches, retaining every paid receipt used before the final body is committed. */
 async function translateAll(
   articleId: string, revision: number, parts: string[], system: string, concurrency: number, signal: AbortSignal, attemptTag?: string,
+  cloudflare?: { sourceLanguage: string | null; valid: (text: string, index: number) => boolean },
 ): Promise<{ translations: Array<string | null>; receiptIds: number[] }> {
   const out: Array<string | null> = new Array(parts.length).fill(null);
   const receiptIds: number[] = [];
@@ -107,7 +112,8 @@ async function translateAll(
   while (start < parts.length) {
     let end = start;
     let chars = 0;
-    while (end < parts.length && (end === start || chars + parts[end]!.length <= BATCH_CHARS)) chars += parts[end++]!.length;
+    while (end < parts.length && (end === start || (chars + parts[end]!.length <= BATCH_CHARS
+      && (!cloudflare || end - start < BATCH_SEGMENTS)))) chars += parts[end++]!.length;
     const batch = parts.slice(start, end);
     batches.push({ start, batch });
     start = end;
@@ -117,6 +123,17 @@ async function translateAll(
     return translateBatch(articleId, revision, index, batch, system, attemptTag);
   };
   const translate = async ({ start, batch }: { start: number; batch: string[] }, index: number) => {
+    if (cloudflare) {
+      signal.throwIfAborted();
+      const { translated, receiptIds: received } = await translateSegments({
+        model: await modelFor("translate"), purpose: "translate_body", subject: `article:${articleId}@${revision}#${index}`,
+        attemptTag, sourceLanguage: cloudflare.sourceLanguage, targetLanguage: "zh-CN", parts: batch,
+        valid: (text, offset) => cloudflare.valid(text, start + offset),
+      });
+      receiptIds.push(...received);
+      translated.forEach((text, i) => { out[start + i] = text; });
+      return;
+    }
     const first = await send(index, batch);
     receiptIds.push(first.receiptId);
     let done = first.translated;
@@ -230,7 +247,8 @@ export async function translateArticle(articleId: string, expectedRevision?: num
     if (meaningful.length < X_MIN_CHARS) return result({ status: "skipped", reason: "short post" });
     let translated;
     try {
-      translated = await translateAll(articleId, row.revision, [text], SYSTEM_POST, concurrency, signal);
+      translated = await translateAll(articleId, row.revision, [text], SYSTEM_POST, concurrency, signal, undefined,
+        cloudflareTranslationEnabled() ? { sourceLanguage: row.language, valid: () => true } : undefined);
     } catch (error) {
       if (reviewer && providerContentRefused(error)) {
         const verdict = await reviewer({ subject: `article:${articleId}@${row.revision}`, title: row.title, sourceText: text, translatedText: "", contentRefused: true });
@@ -284,15 +302,21 @@ export async function translateArticle(articleId: string, expectedRevision?: num
   if (!chosen.length) return result({ status: "skipped", reason: "no batch translated" });
   const restore = (answers: Array<string | null>) => answers.map((t, i) => (t === null ? null : unshield(t, shielded[i]!)));
   const receiptIds: number[] = [];
+  const protectedRoute = cloudflareTranslationEnabled();
+  const validation = (indices: number[]) => protectedRoute ? {
+    sourceLanguage: row.language,
+    valid: (text: string, index: number) => unshield(text, shielded[indices[index]!]!) !== null,
+  } : undefined;
   let translations: Array<string | null>;
   try {
-    const first = await translateAll(articleId, row.revision, shielded.map((b) => b.html), SYSTEM_BODY, concurrency, signal);
+    const first = await translateAll(articleId, row.revision, shielded.map((b) => b.html), SYSTEM_BODY, concurrency, signal, undefined,
+      validation(shielded.map((_, i) => i)));
     receiptIds.push(...first.receiptIds);
     translations = restore(first.translations);
     // Blocks whose answer dropped a link or an image are asked once more, on their own receipt, with the retry prompt.
     const missing = translations.flatMap((t, i) => (t === null ? [i] : []));
     if (missing.length) {
-      const again = await translateAll(articleId, row.revision, missing.map((i) => shielded[i]!.html), SYSTEM_RETRY, concurrency, signal, "retry");
+      const again = await translateAll(articleId, row.revision, missing.map((i) => shielded[i]!.html), SYSTEM_RETRY, concurrency, signal, "retry", validation(missing));
       receiptIds.push(...again.receiptIds);
       missing.forEach((i, k) => (translations[i] = again.translations[k] ? unshield(again.translations[k]!, shielded[i]!) : null));
     }
@@ -433,13 +457,20 @@ export async function translateQuotes(opts: { days?: number; limit?: number; bud
     if (!zh) {
       origin = "model";
       try {
-        const res = await chatJson({
-          model: await modelFor("translate"), purpose: "translate_quoted", subject: `quote:${r.tweet_id}`, promptVersion: TRANSLATE_PROMPT_VERSION,
-          system: SYSTEM_POST, user: JSON.stringify({ segments: [r.text] }), schema: Output, temperature: 0.2,
-          maxTokens: Math.min(4000, Math.ceil(r.text.length * 1.5) + 200), timeoutMs: 120_000,
-        });
-        receiptId = res.receiptId;
-        zh = res.data.t.length === 1 ? res.data.t[0]!.trim() : null;
+        if (cloudflareTranslationEnabled()) {
+          const res = await translateSegments({ model: await modelFor("translate"), purpose: "translate_quoted", subject: `quote:${r.tweet_id}`,
+            sourceLanguage: null, targetLanguage: "zh-CN", parts: [r.text], valid: () => true });
+          receiptId = res.receiptIds[0] ?? null;
+          zh = res.translated[0] ?? null;
+        } else {
+          const res = await chatJson({
+            model: await modelFor("translate"), purpose: "translate_quoted", subject: `quote:${r.tweet_id}`, promptVersion: TRANSLATE_PROMPT_VERSION,
+            system: SYSTEM_POST, user: JSON.stringify({ segments: [r.text] }), schema: Output, temperature: 0.2,
+            maxTokens: Math.min(4000, Math.ceil(r.text.length * 1.5) + 200), timeoutMs: 120_000,
+          });
+          receiptId = res.receiptId;
+          zh = res.data.t.length === 1 ? res.data.t[0]!.trim() : null;
+        }
       } catch (error) {
         if (reviewer && providerContentRefused(error)) {
           const verdict = await reviewer({ subject: `quote:${r.tweet_id}`, title: "", sourceText: r.text, translatedText: "", contentRefused: true });
@@ -493,6 +524,7 @@ export async function translateQuotes(opts: { days?: number; limit?: number; bud
  */
 export async function translatePending(opts: { limit?: number; budgetMs?: number } = {}): Promise<{ done: TranslateResult[]; quotes: number }> {
   const started = Date.now();
+  const protectedRoute = cloudflareTranslationEnabled();
   const pending = await sql<{ article_id: string; revision: number; language: string | null; text: string | null }[]>`
     SELECT p.article_id, a.revision, a.language,
       CASE WHEN p.channel = 'x' THEN coalesce(nullif(a.x_article->>'text', ''), a.x_post->>'text', a.body_text)
@@ -502,6 +534,8 @@ export async function translatePending(opts: { limit?: number; budgetMs?: number
     WHERE p.selected AND p.visibility = 'public' AND p.body_mode = 'full'
       AND (p.channel='x' OR a.body_html IS NOT NULL)
       AND (p.discovered_at > now() - interval '3 days'
+           OR (${protectedRoute} AND EXISTS (SELECT 1 FROM translation_attempts held WHERE held.article_id = a.id
+                 AND held.revision = a.revision AND held.reason = ${TRANSLATION_DEFERRED}))
            OR EXISTS (SELECT 1 FROM article_revisions r WHERE r.article_id = a.id AND r.revision = a.revision AND r.revision > 1
                       AND r.created_at > now() - interval '3 days'))
       AND (tr.article_id IS NULL OR (tr.origin <> 'source' AND tr.revision < a.revision))
@@ -530,7 +564,18 @@ export async function translatePending(opts: { limit?: number; budgetMs?: number
       // A deploy stops between paid fragments, never aborts a sent request. Received answers stay
       // in receipts and are reused next run; do not mark an interrupted article terminal/partial.
       // Any error once the stop began is that interruption, also a sent batch the provider then refused.
-      if (shutdownSignal.signal.aborted || stopsBatchRun(error)) { batchStop.abort(error); return; }
+      if (shutdownSignal.signal.aborted || stopsBatchRun(error)) {
+        batchStop.abort(error);
+        if (protectedRoute && !shutdownSignal.signal.aborted) await sql`
+          INSERT INTO translation_attempts (article_id, revision, attempts, outcome, reason)
+          SELECT id, revision, 0, 'failed', ${TRANSLATION_DEFERRED} FROM articles WHERE id = ${r.article_id} AND revision = ${revision}
+          ON CONFLICT (article_id) DO UPDATE SET revision = EXCLUDED.revision,
+            attempts = CASE WHEN translation_attempts.revision = EXCLUDED.revision THEN translation_attempts.attempts ELSE 0 END,
+            outcome = EXCLUDED.outcome, reason = EXCLUDED.reason, updated_at = now()
+          WHERE translation_attempts.revision < EXCLUDED.revision OR (translation_attempts.revision = EXCLUDED.revision
+            AND translation_attempts.outcome = 'failed')`;
+        return;
+      }
       // A request that may have been billed waits for its release (operations/recover.ts), which lets
       // the item's next attempt call again; meanwhile the other items go on.
       if (failureKind(error) === "unknown") return;

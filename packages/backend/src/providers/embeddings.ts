@@ -8,6 +8,7 @@
 import { managedFreeOnly } from "./model-config.ts";
 import { isOpenRouterUrl, openRouterKey } from "./openrouter-policy.ts";
 import { rejectConnectFailure } from "./llm.ts";
+import { usesCloudflare } from "./cloudflare.ts";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
@@ -35,6 +36,7 @@ async function embedBatch(texts: string[], subject: string, attemptTag?: string)
   const key = own ? credential("models", "EMBEDDING_API_KEY") : credential("models", "DASHSCOPE_API_KEY");
   if (!key) throw new ModelUnavailableError("EMBEDDING_API_KEY (or DASHSCOPE_API_KEY) missing");
   if (isOpenRouterUrl(base) || key === openRouterKey()) throw new ModelUnavailableError("OpenRouter embeddings are outside the guarded ERNIE route");
+  if (usesCloudflare(base, key, EMBEDDING_MODEL)) throw new ModelUnavailableError("Cloudflare is reserved for translation");
   const request = { service: SERVICE, model: EMBEDDING_MODEL, purpose: "embedding", subject, identity: { model: EMBEDDING_MODEL, dims: EMBEDDING_DIMS, texts: texts.map((t) => sha256(t)) }, requestSummary: { count: texts.length }, attemptTag };
   const call = async () => {
     const res = await fetch(`${base.replace(/\/$/, "")}/embeddings`, {

@@ -1,0 +1,94 @@
+import { z } from "zod";
+import { inBatches, sql } from "../db.ts";
+import { sha256 } from "../lib/ids.ts";
+import { chatTranslation } from "../providers/llm.ts";
+import { countTranslationCacheHits } from "../providers/cloudflare.ts";
+import { promptText, promptVersion } from "./prompts.ts";
+
+const SYSTEM = promptText("translate-segments");
+const VERSION = promptVersion("translate-segments");
+const Output = z.object({ translations: z.array(z.object({ id: z.number().int(), text: z.string() }).catch({ id: -1, text: "" })) });
+
+/** Reject obvious reasoning leaks while preserving source code and markup intentionally being translated. */
+export function translationText(text: string | null | undefined, source: string | null | undefined): text is string {
+  if (!text?.trim() || source == null || text.length > source.length * 8 + 200) return false;
+  if (/<\/?(?:think|thinking|analysis|reasoning)\b|<\|(?:analysis|reasoning|channel|start|end)\|>/i.test(text)) return false;
+  if (/^\s*```/.test(text) && !/^\s*```/.test(source)) return false;
+  const anchors = (s: string) => (s.match(/https?:\/\/[^\s<>"'`]+|`[^`\n]+`|(?<!\w)@[\w]+/g) ?? [])
+    .map(anchor => anchor.replace(/[.,;:!?，。；：！？)）]+$/u, "")).sort().join("\n");
+  return anchors(text) === anchors(source);
+}
+
+const SCALES: Record<string, number> = { k: 3, m: 6, b: 9, million: 6, billion: 9, trillion: 12, 万: 4, 亿: 8 };
+
+/** Compare quantities without float rounding or mistaking a change of notation for a change in value. */
+export function translationNumbers(text: string) {
+  const values = /(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*(million\b|billion\b|trillion\b|[kmb]\b|万|亿|%))?/gi;
+  const quantities = Array.from(text.matchAll(values), ([match, unit]) => {
+    const [digits, fraction = ""] = match!.trim().replace(/\D+$/u, "").replaceAll(",", "").split(".");
+    const scale = SCALES[unit?.toLowerCase() ?? ""] ?? 0;
+    const mantissa = `${digits}${fraction}`.replace(/^0+(?=\d)/, "");
+    if (/^0+$/.test(mantissa)) return unit === "%" ? "0%" : "0";
+    const significant = mantissa.replace(/0+$/, "");
+    return `${significant}e${scale - fraction.length + mantissa.length - significant.length}${unit === "%" ? "%" : ""}`;
+  });
+  const currencies: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", "€": "EUR", 欧元: "EUR", "£": "GBP", 英镑: "GBP", "CA$": "CAD", 加元: "CAD", "A$": "AUD", 澳元: "AUD" };
+  for (const [currency] of text.matchAll(/(?:US|CA|A)?\$|€|£|美元|欧元|英镑|加元|澳元|\b(?:USD|EUR|GBP|CAD|AUD)\b/g)) {
+    quantities.push(currencies[currency!] ?? currency!);
+  }
+  return quantities.sort().join(" ");
+}
+
+/** Duplicate and unknown IDs cannot overwrite a valid result. The caller retries only missing IDs. */
+export function translationAnswers<K, V>(ids: ReadonlySet<K>, rows: V[], key: (value: V) => K) {
+  const answers = new Map<K, V>();
+  const seen = new Set<K>();
+  for (const row of rows) {
+    const id = key(row);
+    if (!ids.has(id)) continue;
+    if (seen.has(id)) answers.delete(id);
+    else answers.set(id, row);
+    seen.add(id);
+  }
+  return answers;
+}
+
+export async function pruneTranslationCache(before: Date) {
+  await sql`DELETE FROM settings WHERE key LIKE 'model.translation.cache_hits.%' AND updated_at < ${before}`;
+  return inBatches(1000, limit => sql`DELETE FROM translation_segment_cache WHERE cache_key IN (
+    SELECT cache_key FROM translation_segment_cache WHERE created_at < ${before} LIMIT ${limit})`);
+}
+
+export async function translateSegments(opts: {
+  model: string; purpose: "translate_body" | "translate_quoted"; subject: string; attemptTag?: string;
+  sourceLanguage: string | null; targetLanguage: string; parts: string[]; valid: (text: string, index: number) => boolean;
+}) {
+  const language = opts.sourceLanguage?.trim().toLowerCase().replaceAll("_", "-") || "auto";
+  const sourceLanguage = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/.test(language) ? language : "auto";
+  const keys = opts.parts.map(text => sha256(JSON.stringify([VERSION, sourceLanguage, opts.targetLanguage, text])));
+  const uniques = new Map(keys.map((key, index) => [key, index]));
+  const saved = await sql<{ cache_key: string; translated_text: string }[]>`
+    SELECT cache_key, translated_text FROM translation_segment_cache WHERE cache_key = ANY(${[...uniques.keys()]}::text[])`;
+  const valid = (text: string, index: number) => translationText(text, opts.parts[index])
+    && translationNumbers(text) === translationNumbers(opts.parts[index]!) && opts.valid(text, index);
+  const results = new Map(saved.filter(r => valid(r.translated_text, uniques.get(r.cache_key)!)).map(r => [r.cache_key, r.translated_text]));
+  const missing = [...uniques].filter(([key]) => !results.has(key));
+  await countTranslationCacheHits(keys.length - missing.length);
+  if (!missing.length) return { translated: keys.map(key => results.get(key)!), receiptIds: [] };
+  const segments = missing.map(([, index], id) => ({ id, text: opts.parts[index]! }));
+  const ids = new Set(segments.map(segment => segment.id));
+  const accepted = (data: z.infer<typeof Output>) => [...translationAnswers(ids, data.translations, answer => answer.id)]
+    .filter(([id, answer]) => valid(answer.text, missing[id]![1]));
+  const chars = segments.reduce((n, row) => n + row.text.length, 0);
+  const res = await chatTranslation({
+    model: opts.model, purpose: opts.purpose, subject: opts.subject, promptVersion: VERSION, system: SYSTEM,
+    user: JSON.stringify({ sourceLanguage, targetLanguage: opts.targetLanguage, segments }), schema: Output,
+    maxTokens: Math.min(8000, Math.ceil(chars * 1.2) + 400), temperature: 0.2, attemptTag: opts.attemptTag,
+    batchSize: segments.length, countTranslations: data => accepted(data).length,
+  });
+  const translated = accepted(res.data).map(([id, answer]) => ({ cache_key: missing[id]![0], translated_text: answer.text.trim() }));
+  if (translated.length) await sql`INSERT INTO translation_segment_cache ${sql(translated, "cache_key", "translated_text")}
+    ON CONFLICT (cache_key) DO UPDATE SET translated_text = EXCLUDED.translated_text, created_at = now()`;
+  for (const row of translated) results.set(row.cache_key, row.translated_text);
+  return { translated: keys.map(key => results.get(key) ?? null), receiptIds: [res.receiptId] };
+}

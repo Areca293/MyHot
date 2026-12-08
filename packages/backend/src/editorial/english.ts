@@ -12,7 +12,8 @@ import { forEachConcurrent } from "../lib/http-fetch.ts";
 import { z } from "zod";
 import { ENGLISH } from "@aihot/contracts/english";
 import { sql, type Db } from "../db.ts";
-import { chatJson } from "../providers/llm.ts";
+import { chatTranslation } from "../providers/llm.ts";
+import { cloudflareTranslationEnabled } from "../providers/cloudflare.ts";
 import { completeReceipt, failedReceiptId, failureKind, stopsBatchRun } from "../providers/receipts.ts";
 import { notifyPublicCache } from "../lib/cache-notify.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
@@ -30,6 +31,7 @@ import { listTopicSummaries } from "../publication/topics.ts";
 import { freshAnalysisPending } from "./chinese.ts";
 import { modelFor } from "./models.ts";
 import { promptText, promptVersion } from "./prompts.ts";
+import { translationAnswers, translationText } from "./translation-cache.ts";
 
 export const ENGLISH_PROMPT_VERSION = promptVersion("translate-copy-en");
 const GLOSSARY = Object.entries(ENGLISH?.glossary ?? {});
@@ -49,7 +51,7 @@ const POOL_DAYS = 30;
 /** The leading events of the hot ranking, whose pages readers open most. */
 const HOT_STORIES = 10;
 
-const Output = z.object({ t: z.array(z.object({ id: z.number().int(), en: z.string() })) });
+const Output = z.object({ t: z.array(z.object({ id: z.number().int(), en: z.string() }).catch({ id: -1, en: "" })) });
 
 /** A text to translate, with the article it belongs to (its original title and source lend names their spelling). */
 interface Text extends WantedText {
@@ -299,12 +301,22 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     return { id, kind: t.kind, zh: t.zh, ...(original ? { original } : {}), ...(c ? { source: publicSourceName(c.source_name) } : {}) };
   });
   const names = await namesIn(texts);
+  const protectedRoute = cloudflareTranslationEnabled();
+  const requested = new Set(input.map(row => row.id));
+  const acceptedRowsOf = (data: z.infer<typeof Output>) => {
+    const answers = translationAnswers(requested, data.t, row => row.id);
+    return texts.flatMap((t, i) => {
+      const answer = answers.get(i)?.en;
+      const en = (!protectedRoute || translationText(answer, t.zh)) ? accepted(t, answer) : null;
+      return en ? [{ ...t, en, original: input[i]!.original ? t.item : null }] : [];
+    });
+  };
   const chars = texts.reduce((n, t) => n + t.zh.length, 0);
   const retry = texts.find((t) => t.attempts)?.attempts;
   totals.calls += 1;
   let res;
   try {
-    res = await chatJson({
+    res = await chatTranslation({
       model: await modelFor("translateCopy"),
       purpose: "translate_copy_en",
       subject: `english:${copyKey(texts[0]!.zh).slice(0, 16)}${texts.length > 1 ? `+${texts.length - 1}` : ""}`,
@@ -315,6 +327,7 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
       temperature: 0.2,
       maxTokens: Math.min(8000, chars * 3 + 400),
       timeoutMs: REQUEST_MS,
+      ...(protectedRoute ? { batchSize: texts.length, countTranslations: (data: z.infer<typeof Output>) => acceptedRowsOf(data).length } : {}),
       ...(retry ? { attemptTag: `retry${retry}` } : {}),
     });
   } catch (error) {
@@ -327,12 +340,8 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     totals.failed += texts.length;
     return;
   }
-  const answers = new Map(res.data.t.map((a) => [a.id, a.en]));
   await sql.begin(async (tx) => {
-    const acceptedRows = texts.flatMap((t, i) => {
-      const en = accepted(t, answers.get(i));
-      return en ? [{ ...t, en, original: input[i]!.original ? t.item : null }] : [];
-    });
+    const acceptedRows = acceptedRowsOf(res.data);
     const saved = new Set(acceptedRows.map(r => r.zh));
     const rejected = texts.filter(t => !saved.has(t.zh));
     if (acceptedRows.length) await tx`
@@ -369,12 +378,13 @@ function batches(texts: Text[]): Text[][] {
   const out: Text[][] = [];
   let current: Text[] = [];
   let chars = 0;
+  const maxTexts = cloudflareTranslationEnabled() ? 16 : BATCH_TEXTS;
   for (const t of texts) {
     if (t.attempts) {
       out.push([t]);
       continue;
     }
-    if (current.length && (chars + t.zh.length > BATCH_CHARS || current.length >= BATCH_TEXTS)) {
+    if (current.length && (chars + t.zh.length > BATCH_CHARS || current.length >= maxTexts)) {
       out.push(current);
       current = [];
       chars = 0;
