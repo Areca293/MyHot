@@ -62,6 +62,10 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 ### 更新
 
+#### Cloudflare Workers AI 免费翻译
+
+升级时应用迁移 `0266` 创建译文片段缓存。已有译文与回执继续保留。配置默认关闭。启用前确认 Cloudflare 账户的 Workers Free 套餐、创建推理与账单只读令牌，并按 [Cloudflare 免费翻译](cloudflare-translation.md) 核对用量与做真实接口验收。
+
 #### Gemini 与 Groq 免费档路由
 
 可选的免费档路由、账户配置、限额诊断和升级步骤见 [Gemini 与 Groq 免费档路由](ai-routing.md)。升级会新建预筛结果表；既有站点可在准备好密钥与套餐配置后单独启用。
