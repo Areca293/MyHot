@@ -10,6 +10,7 @@ import { MANAGED_MODELS, managedDefault, managedRouting } from "../providers/mod
 import { cachedTokensSql, estimatedCharge, freshTokens, priceFor } from "../providers/prices.ts";
 import { modelCircuits } from "../providers/circuit.ts";
 import { audit } from "../audit.ts";
+import { cloudflareOverview, cloudflareTranslationPurpose, translationCacheHits } from "../providers/cloudflare.ts";
 
 interface UsageRow {
   purpose: string;
@@ -26,6 +27,12 @@ interface UsageRow {
   /** Prompt tokens served from the provider's cache, among those without a cost of their own. */
   tokens_cached: string | null;
   tokens_out: string | null;
+  reasoning_tokens: string | null;
+  total_tokens: string | null;
+  translated: number;
+  average_batch: number | null;
+  failovers: number;
+  neurons: number | null;
   /** Of calls without a cost of their own. */
   tokens_in_uncosted: string | null;
   tokens_out_uncosted: string | null;
@@ -35,23 +42,31 @@ interface UsageRow {
 
 export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>> {
   const since = new Date(Date.now() - days * 86400_000);
-  const [sources, circuits, usage, prices, history, benches] = await Promise.all([
+  const [sources, circuits, usage, prices, history, benches, cloudflare, cacheHits, recent] = await Promise.all([
     modelSources(),
     modelCircuits(),
     sql<UsageRow[]>`
       SELECT r.purpose, a.service, a.model, r.request->>'promptVersion' AS prompt_version, count(*)::int AS calls,
-             count(*) FILTER (WHERE a.status = 'received')::int AS ok,
-             count(*) FILTER (WHERE a.status = 'failed')::int AS failed,
+             count(*) FILTER (WHERE a.status = 'received' AND NOT coalesce(a.usage ? 'translation_unusable', false))::int AS ok,
+             count(*) FILTER (WHERE a.status = 'failed' OR a.usage ? 'translation_unusable')::int AS failed,
              count(*) FILTER (WHERE a.status = 'unknown')::int AS unknown,
              percentile_disc(0.5) WITHIN GROUP (ORDER BY a.latency_ms) AS p50,
              percentile_disc(0.95) WITHIN GROUP (ORDER BY a.latency_ms) AS p95,
              sum((a.usage->>'prompt_tokens')::bigint) AS tokens_in, sum((a.usage->>'completion_tokens')::bigint) AS tokens_out,
+             sum((a.usage#>>'{completion_tokens_details,reasoning_tokens}')::bigint) AS reasoning_tokens,
+             sum(coalesce((a.usage->>'total_tokens')::bigint,
+                 (a.usage->>'prompt_tokens')::bigint + (a.usage->>'completion_tokens')::bigint)) AS total_tokens,
+             coalesce(sum((a.usage->>'translated_items')::int), 0)::float8 AS translated,
+             avg((r.request->>'batchSize')::int)::float8 AS average_batch,
+             count(*) FILTER (WHERE a.usage ? 'cloudflare_fallback')::int AS failovers,
+             sum(coalesce((a.usage->>'cloudflare_settled_micro')::bigint, (a.usage->>'cloudflare_reserved_micro')::bigint))::float8 / 1000000 AS neurons,
              sum((a.usage->>'prompt_tokens')::bigint) FILTER (WHERE a.cost IS NULL) AS tokens_in_uncosted,
              sum((a.usage->>'completion_tokens')::bigint) FILTER (WHERE a.cost IS NULL) AS tokens_out_uncosted,
              sum(${cachedTokensSql(sql`a.usage`)}) FILTER (WHERE a.cost IS NULL) AS tokens_cached,
              sum(a.cost) FILTER (WHERE a.cost_basis = 'actual') AS actual_cost, max(a.currency) AS currency
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
       WHERE a.started_at >= ${since} AND a.origin = 'live' AND a.model IS NOT NULL
+        AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
       GROUP BY 1, 2, 3, 4 ORDER BY 1, 5 DESC`,
     sql<{ service: string; model: string; currency: string; input_per_mtok: string | null; cached_per_mtok: string | null; output_per_mtok: string | null }[]>`
       SELECT service, model, currency, input_per_mtok, cached_per_mtok, output_per_mtok FROM service_prices`,
@@ -61,6 +76,16 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       SELECT id, label, sample_size, prompt_version, models,
              (SELECT coalesce(jsonb_object_agg(key, value - 'sweep'), '{}'::jsonb) FROM jsonb_each(r.summary)) AS summary,
              created_at FROM selectbench_runs r ORDER BY created_at DESC LIMIT 8`,
+    cloudflareOverview(),
+    translationCacheHits(since),
+    sql<BeforeJson<NonNullable<AdminModels["cloudflare"]>["recent"][number]>[]>`
+      SELECT a.id, a.started_at AS at, r.purpose,
+             CASE WHEN a.usage ? 'translation_unusable' THEN 'failed' ELSE a.status END AS status,
+             a.latency_ms AS latency, (r.request->>'batchSize')::int AS batch, (a.usage->>'translated_items')::int AS translated
+      FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
+      WHERE a.service = 'cloudflare' AND a.origin = 'live' AND a.started_at >= ${since}
+        AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
+      ORDER BY a.started_at DESC, a.id DESC LIMIT 20`,
   ]);
   // Cached prompt tokens at the cache price, the rest at the input price; calls that carry their own cost
   // are not estimated again. Match directly on the attempt's recorded service, never by guessing from MODELS.
@@ -100,6 +125,11 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
           p95: u.p95,
           tokensIn: Number(u.tokens_in ?? 0),
           tokensOut: Number(u.tokens_out ?? 0),
+          ...(cloudflareTranslationPurpose(u.purpose) ? { translation: {
+            reasoningTokens: u.reasoning_tokens === null ? null : Number(u.reasoning_tokens),
+            totalTokens: u.total_tokens === null ? null : Number(u.total_tokens),
+            translated: u.translated, averageBatch: u.average_batch, failovers: u.failovers, neurons: u.neurons,
+          } } : {}),
           actualCost: u.actual_cost === null ? null : Number(u.actual_cost),
           currency: u.currency,
           estimate: priced(u),
@@ -107,7 +137,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
     };
   });
   const choices = Object.values(MODELS).filter(m => managedRouting() || !Object.hasOwn(MANAGED_MODELS, m.key)).map((m) => ({ key: m.key, service: m.service, vision: !!m.vision }));
-  return { days, capabilities: steps, choices, history, benches };
+  return { days, capabilities: steps, choices, history, benches, cloudflare: cloudflare ? { ...cloudflare, cacheHits, recent } : null };
 }
 
 /** Switches a capability to another registered model (or back to the environment/default when null). */

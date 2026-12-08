@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { after, test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { modelsOverview } from "@aihot/backend/admin/models";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { ENGLISH } from "@aihot/contracts/english";
 import { closeDb, sql } from "@aihot/backend/db";
@@ -107,6 +108,14 @@ test("Cloudflare uses the pinned direct chat route; meters reasoning inside comp
   const overview = await cloudflareOverview();
   assert.equal(overview?.used, cloudflareMicroNeurons(40, 20) / 1e6);
   assert.equal(overview?.checkedToday, true);
+  const admin = await modelsOverview(1);
+  assert.equal(admin.cloudflare?.cacheHits, 1);
+  assert.equal(admin.cloudflare?.recent[0]?.batch, 1);
+  assert.equal(admin.cloudflare?.recent[0]?.translated, 1);
+  const stats = admin.capabilities.flatMap(step => step.usage).find(r => r.service === "cloudflare");
+  assert.deepEqual(stats?.translation, { reasoningTokens: 8, totalTokens: 60, translated: 1, averageBatch: 1, failovers: 0,
+    neurons: cloudflareMicroNeurons(40, 20) / 1e6 });
+  assert.equal(stats?.actualCost, null);
 });
 
 test("Workers AI subscriptions and the explicit matching confirmation are required before inference", async t => {

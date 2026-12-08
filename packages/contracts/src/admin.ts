@@ -429,6 +429,7 @@ export interface AdminModelUsage {
   p95: number | null;
   tokensIn: number;
   tokensOut: number;
+  translation?: { reasoningTokens: number | null; totalTokens: number | null; translated: number; averageBatch: number | null; failovers: number; neurons: number | null };
   actualCost: number | null;
   currency: string | null;
   estimate: { amount: number; currency: string } | null;
@@ -436,6 +437,13 @@ export interface AdminModelUsage {
 
 export interface AdminModels {
   days: number;
+  cloudflare: {
+    model: string; enabled: boolean; block: string | null; billingStop: string | null;
+    checkedToday: boolean; cooldown: { reason: string; until: string } | null; circuitUntil: string | null;
+    free: number; soft: number | null; hard: number | null; used: number; held: number; remaining: number;
+    resetAt: string; valueAtListPrice: number; cacheHits: number;
+    recent: Array<{ id: number; at: Timestamp; purpose: string; status: string; latency: number | null; batch: number | null; translated: number | null }>;
+  } | null;
   capabilities: Array<{ key: string; label: string; env: string; defaultModel: string; vision: boolean; current: { model: string; source: "admin" | "env" | "default"; invalid?: string }; fallback: { model: string; primaryPaused: boolean; backupPaused: boolean; nextProbeAt: string | null } | null; usage: AdminModelUsage[] }>;
   choices: Array<{ key: string; service: string; vision: boolean }>;
   history: Array<{ id: number; at: Timestamp; actor: string; subject: string; reason: string | null; before: { model: string; source: string } | null; after: { model: string; source: string } | null }>;
