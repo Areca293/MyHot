@@ -22,6 +22,12 @@ const Output = z.object({ copies: z.array(Copy.extend({ id: z.string() }).catch(
 
 type Pending = EditorialCopy & { id: string; revision: number; state: ReaderCopy };
 const FIELDS = ["title", "summary", "reason"] as const;
+const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December".split("|");
+const MONTH_NUMBER = new Map(MONTHS.flatMap((month, i) => [[month, i + 1], [month.slice(0, 3), i + 1]] as const));
+const NAMED_MONTH = [...MONTH_NUMBER.keys(), "Sept"].join("|");
+const NAMED_DATE = new RegExp(`\\b(${NAMED_MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "g");
+const DAY_FIRST_DATE = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${NAMED_MONTH})\\.?\\s+(\\d{4})\\b`, "g");
+const MONTH_ONLY = new RegExp(`\\b(${MONTHS.filter(month => month !== "May").join("|")})\\b|\\b(?:in|since|by|from|until|after|before) (May)\\b|\\b(May)(?=\\s+\\d)`, "g");
 
 /** Leave ordinary model slots for recent original analysis, including minute-quota retries. */
 export async function freshAnalysisPending(): Promise<boolean> {
@@ -37,11 +43,11 @@ export async function freshAnalysisPending(): Promise<boolean> {
 
 export async function translateChineseCopy(period: "current" | "history" = "current") {
   if (!ENGLISH || !modelCallsEnabled() || shutdownSignal.signal.aborted) {
-    return { stored: 0, deferred: true };
+    return { stored: 0, attempted: 0, deferred: true };
   }
   const protectedRoute = cloudflareTranslationEnabled();
   const analysisPending = await freshAnalysisPending();
-  if (analysisPending && !protectedRoute) return { stored: 0, deferred: true };
+  if (analysisPending && !protectedRoute) return { stored: 0, attempted: 0, deferred: true };
   const pending = await sql<Pending[]>`
     SELECT p.article_id AS id, p.revision, p.reader_copy AS state, p.title, p.summary, p.reason
     FROM publications p
@@ -55,7 +61,7 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
         ? sql`NOT p.backfill AND p.discovered_at > now() - interval '3 days'`
         : sql`(p.backfill OR p.discovered_at <= now() - interval '3 days')`}
     ORDER BY p.selected DESC, p.timeline_at DESC, p.article_id DESC LIMIT 8`;
-  if (!pending.length) return { stored: 0, deferred: false };
+  if (!pending.length) return { stored: 0, attempted: 0, deferred: false };
 
   const work: Pending[] = [];
   let chars = 0;
@@ -115,7 +121,7 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
       ...(protectedRoute ? { batchSize: missing.length, countTranslations: (data: z.infer<typeof Output>) => answersOf(data).size } : {}),
     }, { allowFallback: !analysisPending });
   } catch (error) {
-    if (shutdownSignal.signal.aborted) return { stored: 0, deferred: true };
+    if (shutdownSignal.signal.aborted) return { stored: 0, attempted: 0, deferred: true };
     deferred = stopsBatchRun(error);
     failed = !deferred;
     held = failureKind(error) === "unknown" ? failedReceiptId(error) : null;
@@ -139,7 +145,7 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
     if (translated.size) await tx`INSERT INTO translation_segment_cache ${tx([...translated].map(([cache_key, copy]) => ({ cache_key, translated_text: JSON.stringify(copy) })), "cache_key", "translated_text")}
       ON CONFLICT (cache_key) DO UPDATE SET translated_text = EXCLUDED.translated_text, created_at = now()`;
     if (response) await completeReceipt(tx, response.receiptId);
-    return { stored, deferred };
+    return { stored, attempted: deferred ? stored : work.length, deferred };
   });
 }
 
@@ -150,8 +156,26 @@ function validCopy(source: EditorialCopy, copy: EditorialCopy, protectedRoute: b
 
 function localizedField(english: string | null, chinese: string | null, protectedRoute: boolean): boolean {
   if (english === null || chinese === null) return english === chinese;
-  const numbers = protectedRoute ? translationNumbers : (text: string) => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).sort().join(" ");
+  const numbers = protectedRoute ? copyNumbers : (text: string) => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).sort().join(" ");
   return numbers(english) === numbers(chinese) && (needsEnglish(chinese) || (/^[\p{Lu}\d ._+/-]+$/u.test(english) && chinese === english));
+}
+
+/** Treat complete calendar dates as a unit and allow Chinese numeric month names. */
+function copyNumbers(text: string) {
+  const dates: string[] = [];
+  const monthNumber = (name: string) => MONTH_NUMBER.get(name === "Sept" ? "Sep" : name)!;
+  const date = (year: string, month: string | number, day: string) => {
+    dates.push(`${year}-${Number(month)}-${Number(day)}`);
+    return " ";
+  };
+  const rest = text
+    .replace(NAMED_DATE, (_match, month: string, day: string, year: string) => date(year, monthNumber(month), day))
+    .replace(DAY_FIRST_DATE, (_match, day: string, month: string, year: string) => date(year, monthNumber(month), day))
+    .replace(/(?<![\d.])(\d{4})-(\d{2})-(\d{2})(?!\d)/g, (_match, year: string, month: string, day: string) => date(year, month, day))
+    .replace(/(?<![\d.])(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/g, (_match, year: string, month: string, day: string) => date(year, month, day))
+    .replace(MONTH_ONLY, (_match, name: string | undefined, afterPreposition: string | undefined, beforeDay: string | undefined) =>
+      ` ${monthNumber((name ?? afterPreposition ?? beforeDay)!)} `);
+  return `${dates.sort().join(" ")}|${translationNumbers(rest)}`;
 }
 
 function attemptCount(row: Pending, protectedRoute: boolean) {

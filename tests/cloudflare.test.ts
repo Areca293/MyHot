@@ -387,7 +387,8 @@ test("the worker uses Cloudflare during an analysis backlog and reuses a correct
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at)
     VALUES (${source}, 'Cloudflare copy fixture', 'rss', 'T1', 'editorial', '2100-01-01')`;
   const title = "The open-source project raised $12 million";
-  const summary = "The API can process 128K tokens on 2026-12-08.";
+  const summary = "The API can process 128K tokens on Dec. 8, 2026, following the October pilot.";
+  const reason = "This is the project's first official announcement.";
   const ids = [];
   for (const slug of ["github-release", "hacker-news", "later-github-release"]) {
     const { articleId } = await upsertMaterial({ sourceId: source, url: `https://example.com/${slug}`, title: `${slug} discussion`,
@@ -396,7 +397,7 @@ test("the worker uses Cloudflare during an analysis backlog and reuses a correct
       VALUES (${articleId},1,'rule','pass','ai-models','项目新闻','摘要',90,true)`;
     await publishArticle(articleId, { releasedAt: new Date("2026-11-25T12:00:00Z") });
     await sql`UPDATE articles SET processing_state = 'analyzed' WHERE id = ${articleId}`;
-    await sql`UPDATE publications SET title = ${title}, summary = ${summary}, reason = NULL,
+    await sql`UPDATE publications SET title = ${title}, summary = ${summary}, reason = ${reason},
       reader_copy = ${ids.length === 0 ? '{"inputRevision":1,"failures":3}' : '{"inputRevision":1}'}::jsonb, backfill = false, eligible = ${ids.length < 2}
       WHERE article_id = ${articleId}`;
     ids.push(articleId);
@@ -406,22 +407,23 @@ test("the worker uses Cloudflare during an analysis backlog and reuses a correct
     bodyText: "The latest editorial item is still in the analysis queue.", bodyStatus: "ok", via: "fetch" });
   await sql`UPDATE articles SET backfill=false WHERE id=${pending.articleId}`;
   process.env.CLOUDFLARE_KILL_SWITCH = "true";
-  assert.deepEqual(await translateChineseCopy(), { stored: 0, deferred: true });
+  assert.deepEqual(await translateChineseCopy(), { stored: 0, attempted: 0, deferred: true });
   assert.equal(sent.length, 0, "analysis backlog still has priority on shared free routes");
   process.env.CLOUDFLARE_KILL_SWITCH = "false";
   mock.post = body => {
     const { copies } = input(body);
     assert.equal(copies.length, 1);
     assert.equal(copies[0].title, title);
-    assert.equal(copies[0].summary, "The API can process ⟪N0⟫ tokens on 2026-12-08.");
+    assert.equal(copies[0].summary, "The API can process ⟪N0⟫ tokens on Dec. 8, 2026, following the October pilot.");
+    assert.equal(copies[0].reason, reason);
     return Response.json(answer({ copies: [{ id: copies[0].id, title: "开源项目筹集了 1,200 万美元",
-      summary: "该 API 可在 2026 年 12 月 8 日处理 ⟪N0⟫ Tokens。", reason: null }] }));
+      summary: "继 10 月试点后，该 API 可在 2026 年 12 月 8 日处理 ⟪N0⟫ Tokens。", reason: "这是该项目的首份官方公告。" }] }));
   };
-  assert.deepEqual(await translateChineseCopy(), { stored: 2, deferred: false });
+  assert.deepEqual(await translateChineseCopy(), { stored: 2, attempted: 2, deferred: false });
   await sql`UPDATE publications SET eligible = true WHERE article_id = ${ids[2]!}`;
   assert.equal((await translateChineseCopy()).stored, 1);
   const saved = await sql`SELECT reader_copy->'zh' AS zh FROM publications WHERE article_id = ANY(${ids}::text[])`;
   assert.equal(saved.length, 3);
-  assert.ok(saved.every(row => row.zh?.title === "开源项目筹集了 1,200 万美元" && row.zh.reason === null));
+  assert.ok(saved.every(row => row.zh?.title === "开源项目筹集了 1,200 万美元" && row.zh.reason === "这是该项目的首份官方公告。"));
   assert.equal(sent.length, 1);
 });
