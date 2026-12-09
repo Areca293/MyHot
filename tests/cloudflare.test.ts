@@ -327,6 +327,9 @@ test("identified translation batches retain only correct entries, deduplicate an
   assert.equal(translationNumbers("128K tokens"), translationNumbers("12.8 万 Tokens"));
   assert.equal(translationNumbers("1.1T parameters and a 1-million-token window"), translationNumbers("1.1 万亿参数和 100 万 Token 的窗口"));
   assert.notEqual(translationNumbers("1.1 trillion"), translationNumbers("1.1 万"));
+  assert.equal(translationNumbers("a multibillion-dollar case"), translationNumbers("涉及数十亿美元的案件"));
+  assert.equal(translationNumbers("12 million Canadian dollars"), translationNumbers("1,200 万加元"));
+  assert.notEqual(translationNumbers("12 million Canadian dollars"), translationNumbers("1,200 万美元"));
   assert.equal(translationText("<think>analysis</think>正文", "Text"), false);
   assert.equal(translationText("译文 https://example.com/other", "Original https://example.com/abc"), false);
 });

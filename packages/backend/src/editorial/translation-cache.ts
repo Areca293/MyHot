@@ -55,9 +55,14 @@ export function translationNumbers(text: string) {
     const significant = mantissa.replace(/0+$/, "");
     return `${significant}e${scale - fraction.length + mantissa.length - significant.length}${notation}`;
   });
-  const currencies: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", "€": "EUR", 欧元: "EUR", "£": "GBP", 英镑: "GBP", "CA$": "CAD", 加元: "CAD", "A$": "AUD", 澳元: "AUD" };
-  for (const [currency] of text.matchAll(/(?:US|CA|A)?\$|€|£|美元|欧元|英镑|加元|澳元|\b(?:USD|EUR|GBP|CAD|AUD)\b/g)) {
+  const currencies: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", "€": "EUR", 欧元: "EUR", "£": "GBP", 英镑: "GBP", "CA$": "CAD", 加元: "CAD", "A$": "AUD", 澳元: "AUD",
+    "HK$": "HKD", 港元: "HKD", 港币: "HKD", "S$": "SGD", 新加坡元: "SGD", "NZ$": "NZD", 新西兰元: "NZD", "NT$": "TWD", 新台币: "TWD" };
+  for (const [currency] of text.matchAll(/(?:US|CA|A|HK|S|NZ|NT)?\$|€|£|美元|欧元|英镑|加元|澳元|港元|港币|新加坡元|新西兰元|新台币|\b(?:USD|EUR|GBP|CAD|AUD|HKD|SGD|NZD|TWD)\b/g)) {
     quantities.push(currencies[currency!] ?? currency!);
+  }
+  const dollars: Record<string, string> = { canadian: "CAD", australian: "AUD", "hong kong": "HKD", singapore: "SGD", "new zealand": "NZD", taiwan: "TWD" };
+  for (const [, region] of text.matchAll(/\b(?:(U\.S\.|US|American|Canadian|Australian|Hong Kong|Singapore|New Zealand|Taiwan)[\s-]+)?dollars?\b/gi)) {
+    quantities.push(dollars[region?.toLowerCase() ?? ""] ?? "USD");
   }
   return quantities.sort().join(" ");
 }
