@@ -192,6 +192,7 @@ test("ambiguous transport retains its reservation across recovery and old UTC wi
   await sql`UPDATE receipts SET status = 'failed' WHERE id = ${attempt!.receipt_id}`;
   assert.equal((await cloudflareOverview())!.held, overview.held);
   await sql`UPDATE receipt_attempts SET started_at = '2026-12-01 23:59:50+00', finished_at = NULL WHERE id = ${attempt!.id}`;
+  assert.equal((await cloudflareOverview(new Date("2026-11-30T23:59:59Z")))!.used, 0, "a later quota cycle cannot change the prior day's total");
   assert.equal((await cloudflareOverview(new Date("2026-12-01T23:59:59Z")))!.held, overview.held);
   assert.equal((await cloudflareOverview(new Date("2026-12-02T00:00:00Z")))!.held, overview.held, "an in-flight request may be charged in the new cycle");
   await sql`UPDATE receipt_attempts SET started_at = '2026-12-01 20:00:00+00' WHERE id = ${attempt!.id}`;

@@ -99,11 +99,15 @@ export function modelRetrySeconds(error: BudgetExceededError): number {
     ? Math.min(error.retryAfterSeconds, MODEL_RECHECK_SECONDS) : error.retryAfterSeconds;
 }
 
+/** Use the receipt ledger's clock and preserve its precision through PostgreSQL comparisons. */
+export async function modelQuotaClock(db: Db) {
+  const [clock] = await db<{ now: Date; exact: string }[]>`SELECT now, now::text AS exact FROM (SELECT clock_timestamp() AS now) clock`;
+  return clock!;
+}
+
 /** Called under the receipt transaction's provider lock, immediately before inserting the attempt. */
 export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean): Promise<void> {
-  // Keep the database's microseconds for comparisons against attempts inserted in the same millisecond.
-  const [clock] = await tx<{ now: Date; exact: string }[]>`SELECT now, now::text AS exact FROM (SELECT clock_timestamp() AS now) clock`;
-  const { now, exact } = clock!;
+  const { now, exact } = await modelQuotaClock(tx);
   const [paused] = await tx<{ until: number }[]>`
     SELECT max((value->>'until')::bigint)::float8 AS until FROM settings
     WHERE key IN (${coolKey(model)}, ${coolKey(model, true)})
@@ -159,10 +163,11 @@ export function estimateModelInput(wire: string): number {
   return Math.ceil(Buffer.byteLength(wire) / 2) + 32;
 }
 
-export async function modelQuotaOverview(now = new Date()) {
+export async function modelQuotaOverview(at?: Date) {
+  const { now, exact } = at ? { now: at, exact: at.toISOString() } : await modelQuotaClock(sql);
   return Promise.all(Object.entries(MANAGED_MODELS).map(async ([role, model]) => {
     const [used, shared, cooldown] = await Promise.all([
-      windowUsage(sql, model, false, now), windowUsage(sql, model, true, now),
+      windowUsage(sql, model, false, exact), windowUsage(sql, model, true, exact),
       sql<{ key: string; value: { until: number; reason: string } }[]>`SELECT key, value FROM settings
         WHERE key IN (${coolKey(model)}, ${coolKey(model, true)}) AND (value->>'until')::bigint > ${now.getTime()}
           AND (${model.service !== "openrouter"} OR value->>'reason' = 'provider configuration')`,

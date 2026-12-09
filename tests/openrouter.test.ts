@@ -249,7 +249,10 @@ test("RPD/RPM count across roles and attempts, with UTC midnight and soft headro
   await chatJson({ ...opts("quota-three"), priority: true });
   await assert.rejects(chatJson({ ...opts("hard-day"), priority: true }), /daily hard quota/);
   assert.equal(hits.posts.length, 3);
-  const overview = (await modelQuotaOverview()).find(row => row.provider === "openrouter");
+  // The admin overview follows the database's receipt clock even when the API clock is skewed.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-01-02T00:00:00Z") });
+  const snapshot = await modelQuotaOverview().finally(() => t.mock.timers.reset());
+  const overview = snapshot.find(row => row.provider === "openrouter");
   assert.equal(overview?.shared.used.rpd, 3);
   assert.equal(overview?.shared.used.dayReset?.toISOString().slice(11), "00:00:00.000Z");
   await sql`UPDATE receipt_attempts SET started_at = date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second' WHERE receipt_id = ${one.receiptId}`;

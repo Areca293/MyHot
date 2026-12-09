@@ -4,6 +4,7 @@ import { sql, type Db } from "../db.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { BudgetExceededError, ModelUnavailableError, ProviderRejectedError, annotateReceiptAttempt, rejectionDetail } from "./receipts.ts";
 import { managedUsage } from "./managed-transport.ts";
+import { modelQuotaClock } from "./model-quota.ts";
 import { isZero, record } from "./openrouter-policy.ts";
 
 export const CLOUDFLARE_ROLE = "cloudflare-translation";
@@ -93,7 +94,7 @@ async function dailyUsage(db: Db, account: string, now: Date) {
            count(*) FILTER (WHERE started_at > ${new Date(now.getTime() - 60_000)})::int AS rpm,
            min(started_at) FILTER (WHERE started_at > ${new Date(now.getTime() - 60_000)}) + interval '1 minute' AS "minuteReset"
     FROM receipt_attempts
-    WHERE service = 'cloudflare' AND origin = 'live' AND started_at >= ${crossing}
+    WHERE service = 'cloudflare' AND origin = 'live' AND started_at >= ${crossing} AND started_at < ${reset}
       AND (started_at >= ${start} OR finished_at IS NULL OR finished_at >= ${start} OR status = 'unknown')
       AND usage->>'cloudflare_account' = ${account}`;
   return { ...row!, start, reset };
@@ -111,8 +112,7 @@ function deferred(reason: string, until: Date, now: Date) {
 
 /** Called under paidRequest's PostgreSQL service lock. The attempt and reservation commit together. */
 export async function reserveCloudflare(tx: Db, config: Config, micro: number, priority = false, at?: Date) {
-  const [clock] = await tx<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
-  const now = at ?? clock!.now;
+  const now = at ?? (await modelQuotaClock(tx)).now;
   if (await providerState(tx, cloudflareBillingStopKey(config.account))) throw new ModelUnavailableError("Cloudflare billing safety stop requires review");
   const pause = await providerState(tx, cooldownKey(config.account));
   if (pause?.until && Date.parse(pause.until) > now.getTime()) throw deferred(pause.reason, new Date(pause.until), now);
@@ -265,8 +265,9 @@ export async function cloudflareResponse(config: Config, attempt: number, respon
   throw new CloudflareHttpError(status);
 }
 
-export async function cloudflareOverview(now = new Date()) {
+export async function cloudflareOverview(at?: Date) {
   if (!cloudflareTranslationEnabled() && !validAccount(accountId())) return null;
+  const now = at ?? (await modelQuotaClock(sql)).now;
   const blocked = configurationBlock();
   const account = accountId();
   const caps = limits();
