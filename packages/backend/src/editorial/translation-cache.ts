@@ -23,14 +23,16 @@ const SCALES: Record<string, number> = { k: 3, m: 6, b: 9, million: 6, billion: 
 
 /** Compare quantities without float rounding or mistaking a change of notation for a change in value. */
 export function translationNumbers(text: string) {
-  const values = /(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*(million\b|billion\b|trillion\b|[kmb]\b|万|亿|%))?/gi;
-  const quantities = Array.from(text.matchAll(values), ([match, unit]) => {
-    const [digits, fraction = ""] = match!.trim().replace(/\D+$/u, "").replaceAll(",", "").split(".");
-    const scale = SCALES[unit?.toLowerCase() ?? ""] ?? 0;
+  const values = /(百分之\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(million\b|billion\b|trillion\b|[kmb]\b|万|亿|percentage points?\b|个百分点|百分点|percent\b|per\s+cent\b|%))?/gi;
+  const quantities = Array.from(text.matchAll(values), ([, percentPrefix, amount, unit = ""]) => {
+    const [digits, fraction = ""] = amount!.replaceAll(",", "").split(".");
+    const scale = SCALES[unit.toLowerCase()] ?? 0;
+    const notation = /^(?:percentage points?|个百分点|百分点)$/i.test(unit) ? "pp"
+      : percentPrefix || /^(?:percent|per\s+cent|%)$/i.test(unit) ? "%" : "";
     const mantissa = `${digits}${fraction}`.replace(/^0+(?=\d)/, "");
-    if (/^0+$/.test(mantissa)) return unit === "%" ? "0%" : "0";
+    if (/^0+$/.test(mantissa)) return `0${notation}`;
     const significant = mantissa.replace(/0+$/, "");
-    return `${significant}e${scale - fraction.length + mantissa.length - significant.length}${unit === "%" ? "%" : ""}`;
+    return `${significant}e${scale - fraction.length + mantissa.length - significant.length}${notation}`;
   });
   const currencies: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", "€": "EUR", 欧元: "EUR", "£": "GBP", 英镑: "GBP", "CA$": "CAD", 加元: "CAD", "A$": "AUD", 澳元: "AUD" };
   for (const [currency] of text.matchAll(/(?:US|CA|A)?\$|€|£|美元|欧元|英镑|加元|澳元|\b(?:USD|EUR|GBP|CAD|AUD)\b/g)) {

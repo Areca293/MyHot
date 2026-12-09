@@ -56,7 +56,7 @@ npm run build -w @aihot/web && npm run test:web
 node scripts/smoke.ts --base http://localhost:3000
 ```
 
-`tests/cloudflare.test.ts` 使用本地模拟，核对固定 REST 请求、推理参数、用量、软硬限额、跨日、限流、熔断、免费切换、批次和发布。质量回归对照模拟译文，覆盖 `$12 million`、`$1.5 billion`、`128K tokens`、`550B parameters`、`0.5%`、日期、HTML 内的链接和代码、乱序 ID、注入式原文与错误输出。Mock 能验证数据校验和保存逻辑。它不能测量 GPT-OSS-20B 的实际译文质量、推理参数是否确实生效或实际计费。
+`tests/cloudflare.test.ts` 使用本地模拟，核对固定 REST 请求、推理参数、用量、软硬限额、跨日、限流、熔断、免费切换、批次和发布。质量回归对照模拟译文，覆盖 `$12 million`、`$1.5 billion`、`128K tokens`、`550B parameters`、`0.5%`、日期、HTML 内的链接和代码、乱序 ID、注入式原文与错误输出。用 MyHot 已公开的 57 条历史双语文案、139 个字段做了离线比对。加入 `88 percent` 和 `88%` 的等价校验后，同一批样本通过数字及受保护文本校验。真实 GPT-OSS-20B 译文、推理参数实际效果和计费仍须实测。
 
 实际验收时，先确认控制台使用 Workers Free。暂停后台 Worker，使用同一份账本和 `AI_FALLBACK_ENABLED=false`，将两个应用上限设为 500，最多执行 10 次推理。通过保护路由提交小批样本，同时核对模型 ID、温度和低推理参数、结构、输出中的数值、Cloudflare 用量和账单。下面是一次小批请求的示例。应用层上限包含已发生的当日用量。每次逻辑调用因 5xx 最多产生两次推理请求，使用不同批次测试时应把重试计入 10 次上限。
 

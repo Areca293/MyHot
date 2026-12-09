@@ -308,6 +308,10 @@ test("identified translation batches retain only correct entries, deduplicate an
   await translateSegments({ ...options, targetLanguage: "fr", parts: [parts[1]!] });
   assert.equal(sent.length, 3);
   assert.notEqual(translationNumbers("0.5%"), translationNumbers("5%"));
+  assert.equal(translationNumbers("up to 88 percent"), translationNumbers("最多 88%"));
+  assert.equal(translationNumbers("0.5 per cent"), translationNumbers("百分之 0.5"));
+  assert.equal(translationNumbers("2 percentage points"), translationNumbers("2 个百分点"));
+  assert.notEqual(translationNumbers("2 percentage points"), translationNumbers("2%"));
   assert.equal(translationText("<think>analysis</think>正文", "Text"), false);
   assert.equal(translationText("译文 https://example.com/other", "Original https://example.com/abc"), false);
 });
