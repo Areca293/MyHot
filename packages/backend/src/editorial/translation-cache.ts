@@ -20,6 +20,27 @@ export function translationText(text: string | null | undefined, source: string 
 }
 
 const SCALES: Record<string, number> = { k: 3, m: 6, b: 9, million: 6, billion: 9, trillion: 12, 万: 4, 亿: 8 };
+const MODEL_SIZE = /(?<![\w./])\d+(?:[.,]\d+)*[KMB](?=[\s-]+(?:parameters?|tokens?)\b)/gi;
+const MODEL_SIZE_MARKER = /⟪N(\d+)⟫/g;
+
+/** Preserve abbreviated model sizes and contexts exactly, including their scale suffixes. */
+function shieldModelSizes(text: string) {
+  const sizes: string[] = [];
+  // Source text that already uses this notation still goes through ordinary numeric validation.
+  if (text.includes("⟪N")) return { text, restore: (answer: string) => answer };
+  const shielded = text.replace(MODEL_SIZE, size => `⟪N${sizes.push(size) - 1}⟫`);
+  return { text: shielded, restore: (answer: string) => {
+    const seen = new Set<number>();
+    let intact = true;
+    const restored = answer.replace(MODEL_SIZE_MARKER, (_marker, index: string) => {
+      const id = Number(index);
+      if (seen.has(id) || sizes[id] === undefined || index !== String(id)) intact = false;
+      seen.add(id);
+      return sizes[id] ?? "";
+    });
+    return intact && seen.size === sizes.length && !restored.includes("⟪N") ? restored : null;
+  } };
+}
 
 /** Compare quantities without float rounding or mistaking a change of notation for a change in value. */
 export function translationNumbers(text: string) {
@@ -77,10 +98,15 @@ export async function translateSegments(opts: {
   const missing = [...uniques].filter(([key]) => !results.has(key));
   await countTranslationCacheHits(keys.length - missing.length);
   if (!missing.length) return { translated: keys.map(key => results.get(key)!), receiptIds: [] };
-  const segments = missing.map(([, index], id) => ({ id, text: opts.parts[index]! }));
+  const protectedParts = missing.map(([, index]) => shieldModelSizes(opts.parts[index]!));
+  const segments = protectedParts.map(({ text }, id) => ({ id, text }));
   const ids = new Set(segments.map(segment => segment.id));
   const accepted = (data: z.infer<typeof Output>) => [...translationAnswers(ids, data.translations, answer => answer.id)]
-    .filter(([id, answer]) => valid(answer.text, missing[id]![1]));
+    .flatMap(([id, answer]) => {
+      const text = protectedParts[id]!.restore(answer.text);
+      const [cache_key, index] = missing[id]!;
+      return text && valid(text, index) ? [{ cache_key, translated_text: text.trim() }] : [];
+    });
   const chars = segments.reduce((n, row) => n + row.text.length, 0);
   const res = await chatTranslation({
     model: opts.model, purpose: opts.purpose, subject: opts.subject, promptVersion: VERSION, system: SYSTEM,
@@ -88,7 +114,7 @@ export async function translateSegments(opts: {
     maxTokens: Math.min(8000, Math.ceil(chars * 1.2) + 400), temperature: 0.2, attemptTag: opts.attemptTag,
     batchSize: segments.length, countTranslations: data => accepted(data).length,
   });
-  const translated = accepted(res.data).map(([id, answer]) => ({ cache_key: missing[id]![0], translated_text: answer.text.trim() }));
+  const translated = accepted(res.data);
   if (translated.length) await sql`INSERT INTO translation_segment_cache ${sql(translated, "cache_key", "translated_text")}
     ON CONFLICT (cache_key) DO UPDATE SET translated_text = EXCLUDED.translated_text, created_at = now()`;
   for (const row of translated) results.set(row.cache_key, row.translated_text);

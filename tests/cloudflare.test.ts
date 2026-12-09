@@ -287,14 +287,14 @@ test("identified translation batches retain only correct entries, deduplicate an
     assert.equal(input(body).sourceLanguage, "en");
     assert.equal(input(body).segments.length, 3);
     return Response.json(answer({ translations: [
-      { id: 2, text: "有 5,500 亿参数" }, { id: 1, text: "2026 年 12 月 8 日的 15 亿美元" },
-      { id: 1, text: "重复项" }, { id: 0, text: "1,200 万美元，0.5%，对应 12.8 万 Tokens" }, { id: 18, text: "未知项" },
+      { id: 2, text: "有 ⟪N0⟫ 参数" }, { id: 1, text: "2026 年 12 月 8 日的 15 亿美元" },
+      { id: 1, text: "重复项" }, { id: 0, text: "1,200 万美元，0.5%，对应 ⟪N0⟫ Tokens" }, { id: 18, text: "未知项" },
     ] }));
   };
   const options = { model: "default", purpose: "translate_body" as const, subject: "fixture:batch", sourceLanguage: "EN", targetLanguage: "zh-CN", parts,
     valid: () => true };
   const first = await translateSegments(options);
-  assert.deepEqual(first.translated, ["1,200 万美元，0.5%，对应 12.8 万 Tokens", null, "1,200 万美元，0.5%，对应 12.8 万 Tokens", "有 5,500 亿参数"]);
+  assert.deepEqual(first.translated, ["1,200 万美元，0.5%，对应 128K Tokens", null, "1,200 万美元，0.5%，对应 128K Tokens", "有 550B 参数"]);
   mock.post = body => {
     assert.deepEqual(input(body).segments, [{ id: 0, text: parts[1] }]);
     return Response.json(answer({ translations: [{ id: 0, text: "2026 年 12 月 8 日的 15 亿美元" }] }));
@@ -313,8 +313,29 @@ test("identified translation batches retain only correct entries, deduplicate an
   assert.equal(translationNumbers("0.5 per cent"), translationNumbers("百分之 0.5"));
   assert.equal(translationNumbers("2 percentage points"), translationNumbers("2 个百分点"));
   assert.notEqual(translationNumbers("2 percentage points"), translationNumbers("2%"));
+  assert.equal(translationNumbers("550B parameters"), translationNumbers("5,500 亿参数"));
+  assert.equal(translationNumbers("128K tokens"), translationNumbers("12.8 万 Tokens"));
   assert.equal(translationText("<think>analysis</think>正文", "Text"), false);
   assert.equal(translationText("译文 https://example.com/other", "Original https://example.com/abc"), false);
+});
+
+test("abbreviated model sizes survive the round trip, with dropped markers retried without resending valid segments", async t => {
+  const { sent, mock } = setup(t);
+  const options = { model: "default", purpose: "translate_body" as const, subject: "fixture:model-size", sourceLanguage: "en", targetLanguage: "zh-CN",
+    parts: ["The release has 550B parameters and a 128K-token context window.", "The project is open source."], valid: () => true };
+  const protectedText = "The release has ⟪N0⟫ parameters and a ⟪N1⟫-token context window.";
+  mock.post = body => {
+    assert.equal(input(body).segments[0].text, protectedText);
+    return Response.json(answer({ translations: [{ id: 0, text: "该版本有 5.5 亿参数和 128K Token 上下文窗口。" }, { id: 1, text: "该项目开源。" }] }));
+  };
+  assert.deepEqual((await translateSegments(options)).translated, [null, "该项目开源。"]);
+  mock.post = body => {
+    assert.deepEqual(input(body).segments, [{ id: 0, text: protectedText }]);
+    return Response.json(answer({ translations: [{ id: 0, text: "该版本有 ⟪N0⟫ 参数和 ⟪N1⟫ Token 上下文窗口。" }] }));
+  };
+  assert.deepEqual((await translateSegments({ ...options, attemptTag: "retry" })).translated,
+    ["该版本有 550B 参数和 128K Token 上下文窗口。", "该项目开源。"]);
+  assert.equal(sent.length, 2);
 });
 
 test("stored body is published with links and code, and unavailable free routes leave untranslated news eligible", async t => {

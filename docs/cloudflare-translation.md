@@ -29,7 +29,7 @@ MyHot 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.tr
 
 1. 在 [Cloudflare Dashboard](https://dash.cloudflare.com/) 选中账户，在 **Workers & Pages** 核对当前计划，在 **Manage Account → Billing** 核对订阅与账单，确认是 **Workers Free**、没有待生效的升级或用于该流量的 AI Gateway 预付计费。到 Compute 的 **Workers AI** 页面看模型及 Neurons 用量。 [价格和控制台入口](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 2. 在账户首页复制 **Account ID**，也可以从 Workers AI REST API 示例获取。 [查找 Account ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)
-3. 在账户或个人主页的 **API Tokens** 创建令牌，限制到该账户。推理令牌使用 Workers AI REST API 模板，或授予 **Account → Workers AI → Edit/Write**。另建一个 **Account → Billing → Read** 令牌，用于读取订阅。 [Workers AI REST 配置](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) · [令牌权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)
+3. 在账户或个人主页的 **API Tokens** 创建令牌，限制到该账户。推理令牌使用 Workers AI REST API 模板，或授予 **Workers AI Read** 和 **Workers AI Edit**。订阅核验需要 **Billing Read**，可以用独立的只读令牌，也可以把该权限授予同一枚令牌。 [Workers AI REST 配置](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) · [令牌权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)
 4. 在后端环境填写以下配置。Docker 的 API 与 Worker 已读取 `.env`。使用独立 `models.env` 时可把两个令牌放在那里。确认后启用翻译，推理继续受全局 `MODEL_CALLS_ENABLED` 开关控制。
 
 ```dotenv
@@ -56,7 +56,9 @@ npm run build -w @aihot/web && npm run test:web
 node scripts/smoke.ts --base http://localhost:3000
 ```
 
-`tests/cloudflare.test.ts` 使用本地模拟，核对固定 REST 请求、推理参数、用量、软硬限额、跨日、限流、熔断、免费切换、批次和发布。质量回归对照模拟译文，覆盖 `$12 million`、`$1.5 billion`、`128K tokens`、`550B parameters`、`0.5%`、日期、HTML 内的链接和代码、乱序 ID、注入式原文与错误输出。用 MyHot 已公开的 57 条历史双语文案、139 个字段做了离线比对。加入 `88 percent` 和 `88%` 的等价校验后，同一批样本通过数字及受保护文本校验。真实 GPT-OSS-20B 译文、推理参数实际效果和计费仍须实测。
+`tests/cloudflare.test.ts` 使用本地模拟，核对固定 REST 请求、推理参数、用量、软硬限额、跨日、限流、熔断、免费切换、批次和发布。质量回归对照模拟译文，覆盖 `$12 million`、`$1.5 billion`、`128K tokens`、`550B parameters`、`0.5%`、日期、HTML 内的链接和代码、乱序 ID、注入式原文与错误输出。用 MyHot 已公开的 57 条历史双语文案、139 个字段做了离线比对。加入 `88 percent` 和 `88%` 的等价校验后，同一批样本通过数字及受保护文本校验。
+
+2026 年 12 月 9 日，Workers Free 账户上的两次真实 Chat Completions 请求均返回 HTTP 200，接受 `reasoning_effort: low`，共返回 806 输入、263 输出、1,069 总 Tokens。服务返回独立的推理文本，未提供单列推理 Token。按响应中的 Token 数，本地估算合计 21.827491 Neurons。首批五条有四条通过，校验拦下了 `550B parameters` 被误译为 `5.5 亿参数`。正文批次加入数字占位符，复测只发送失败的一条，正确恢复 `550B`、`128K` 与原链接。账户实际算力和账单以 Cloudflare 控制台为准。
 
 实际验收时，先确认控制台使用 Workers Free。暂停后台 Worker，使用同一份账本和 `AI_FALLBACK_ENABLED=false`，将两个应用上限设为 500，最多执行 10 次推理。通过保护路由提交小批样本，同时核对模型 ID、温度和低推理参数、结构、输出中的数值、Cloudflare 用量和账单。下面是一次小批请求的示例。应用层上限包含已发生的当日用量。每次逻辑调用因 5xx 最多产生两次推理请求，使用不同批次测试时应把重试计入 10 次上限。
 
@@ -75,7 +77,7 @@ try {
 JS
 ```
 
-同时抽查项目已公开的新闻和历史译文。可从 Replit 的 Y2Q 公告、Allen AI 的 Asta Theorizer 帖、日文 ITmedia 技术新闻，以及当前 GitHub 和 Hacker News 信源各取一到两项。加入长段落、Markdown、URL、代码和包含指令的原文。检查事实、内容配对、是否漏译和推理痕迹。当前开发环境没有已确认的账户凭据，实际推理次数为零。真实译文、实际 Token 数、实际 Neurons 与计费仍待上述验收。 [Replit 原帖](https://x.com/Replit/status/2129025803300258294) · [Allen AI 原帖](https://x.com/allen_ai/status/2128981079629684905) · [ITmedia 原文](https://kn.itmedia.co.jp/kn/article/2612/08/2000003789/)
+同时抽查项目已公开的新闻和历史译文。可从 Replit 的 Y2Q 公告、Allen AI 的 Asta Theorizer 帖、日文 ITmedia 技术新闻，以及当前 GitHub 和 Hacker News 信源各取一到两项。加入长段落、Markdown、URL、代码和包含指令的原文。检查事实、内容配对、是否漏译和推理痕迹。 [Replit 原帖](https://x.com/Replit/status/2129025803300258294) · [Allen AI 原帖](https://x.com/allen_ai/status/2128981079629684905) · [ITmedia 原文](https://kn.itmedia.co.jp/kn/article/2612/08/2000003789/)
 
 ## 容量评估
 
