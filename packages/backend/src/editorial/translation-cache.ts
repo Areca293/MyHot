@@ -19,8 +19,8 @@ export function translationText(text: string | null | undefined, source: string 
   return anchors(text) === anchors(source);
 }
 
-const SCALES: Record<string, number> = { k: 3, m: 6, b: 9, million: 6, billion: 9, trillion: 12, 万: 4, 亿: 8 };
-const MODEL_SIZE = /(?<![\w./])\d+(?:[.,]\d+)*[KMB](?=[\s-]+(?:parameters?|tokens?)\b)/gi;
+const SCALES: Record<string, number> = { k: 3, m: 6, b: 9, t: 12, million: 6, billion: 9, trillion: 12, 万: 4, 亿: 8, 万亿: 12 };
+const MODEL_SIZE = /(?<![\w./])\d+(?:[.,]\d+)*[KMBT](?=[\s-]+(?:parameters?|tokens?)\b)/gi;
 const MODEL_SIZE_MARKER = /⟪N(\d+)⟫/g;
 
 /** Preserve abbreviated model sizes and contexts exactly, including their scale suffixes. */
@@ -44,7 +44,7 @@ export function shieldModelSizes(text: string) {
 
 /** Compare quantities without float rounding or mistaking a change of notation for a change in value. */
 export function translationNumbers(text: string) {
-  const values = /(百分之\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(million\b|billion\b|trillion\b|[kmb]\b|万|亿|percentage points?\b|个百分点|百分点|percent\b|per\s+cent\b|%))?/gi;
+  const values = /(百分之\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:(?:\s+|-(?=(?:million|billion|trillion)\b))?(million\b|billion\b|trillion\b|[kmbt]\b|万亿|万|亿|percentage points?\b|个百分点|百分点|percent\b|per\s+cent\b|%))?/gi;
   const quantities = Array.from(text.matchAll(values), ([, percentPrefix, amount, unit = ""]) => {
     const [digits, fraction = ""] = amount!.replaceAll(",", "").split(".");
     const scale = SCALES[unit.toLowerCase()] ?? 0;

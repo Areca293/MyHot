@@ -64,12 +64,13 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
   if (!pending.length) return { stored: 0, attempted: 0, deferred: false };
 
   const work: Pending[] = [];
+  const maxBatchChars = protectedRoute ? 5500 : 3000;
   let chars = 0;
   for (const row of pending) {
     const failures = attemptCount(row, protectedRoute);
     if (failures && work.length) break;
     const size = row.title.length + (row.summary?.length ?? 0) + (row.reason?.length ?? 0);
-    if (work.length && chars + size > 3000) break;
+    if (work.length && chars + size > maxBatchChars) break;
     work.push(row);
     chars += size;
     if (failures) break;

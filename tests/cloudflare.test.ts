@@ -315,6 +315,8 @@ test("identified translation batches retain only correct entries, deduplicate an
   assert.notEqual(translationNumbers("2 percentage points"), translationNumbers("2%"));
   assert.equal(translationNumbers("550B parameters"), translationNumbers("5,500 亿参数"));
   assert.equal(translationNumbers("128K tokens"), translationNumbers("12.8 万 Tokens"));
+  assert.equal(translationNumbers("1.1T parameters and a 1-million-token window"), translationNumbers("1.1 万亿参数和 100 万 Token 的窗口"));
+  assert.notEqual(translationNumbers("1.1 trillion"), translationNumbers("1.1 万"));
   assert.equal(translationText("<think>analysis</think>正文", "Text"), false);
   assert.equal(translationText("译文 https://example.com/other", "Original https://example.com/abc"), false);
 });
