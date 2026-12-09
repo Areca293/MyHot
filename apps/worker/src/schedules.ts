@@ -8,6 +8,7 @@ import { serverModules, type Scheduled } from "@aihot/backend/modules";
 import { sweepUnprocessed } from "@aihot/backend/jobs/content";
 import { translatePending } from "@aihot/backend/editorial/translate";
 import { freshAnalysisPending, translateChineseCopy } from "@aihot/backend/editorial/chinese";
+import { cloudflareTranslationEnabled } from "@aihot/backend/providers/cloudflare";
 import { translateEnglish } from "@aihot/backend/editorial/english";
 import { ENGLISH } from "@aihot/contracts/english";
 import { POLICY } from "@aihot/site";
@@ -36,8 +37,15 @@ const ENGINE_SCHEDULES: Scheduled[] = [
   // Full-body translation is optional and separate from editorial copy and original capture.
   { name: "content.translate", cron: "*/5 * * * *", when: () => POLICY.translateArticleBodies, run: async () => ENGLISH && await freshAnalysisPending() ? { [skipRun]: true } : translatePending() },
   // Current Chinese copy first, then old missing English and historical Chinese copy.
-  { name: "content.english", cron: "2-59/5 * * * *", when: () => ENGLISH !== null, run: async () => {
+  { name: "content.english", cron: cloudflareTranslationEnabled() ? "* * * * *" : "2-59/5 * * * *", when: () => ENGLISH !== null, run: async () => {
     const current = await translateChineseCopy();
+    if (cloudflareTranslationEnabled() && current.stored) {
+      for (let n = 1; n < 6; n++) {
+        const next = await translateChineseCopy();
+        current.stored += next.stored;
+        if (next.deferred || !next.stored) break;
+      }
+    }
     if (current.deferred || current.stored) return { current, [skipRun]: current.deferred };
     const legacy = await translateEnglish({ yieldToAnalysis: true });
     const history = await translateChineseCopy("history");

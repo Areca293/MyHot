@@ -24,7 +24,7 @@ const MODEL_SIZE = /(?<![\w./])\d+(?:[.,]\d+)*[KMB](?=[\s-]+(?:parameters?|token
 const MODEL_SIZE_MARKER = /⟪N(\d+)⟫/g;
 
 /** Preserve abbreviated model sizes and contexts exactly, including their scale suffixes. */
-function shieldModelSizes(text: string) {
+export function shieldModelSizes(text: string) {
   const sizes: string[] = [];
   // Source text that already uses this notation still goes through ordinary numeric validation.
   if (text.includes("⟪N")) return { text, restore: (answer: string) => answer };

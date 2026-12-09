@@ -241,14 +241,14 @@ export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): P
 }
 
 /** Only explicit translation entry points can select the fixed Cloudflare route. */
-export async function chatTranslation<S extends z.ZodType>(opts: ChatJsonOptions<S>): Promise<ChatJsonResult<z.infer<S>>> {
+export async function chatTranslation<S extends z.ZodType>(opts: ChatJsonOptions<S>, { allowFallback = true } = {}): Promise<ChatJsonResult<z.infer<S>>> {
   if (!cloudflareTranslationPurpose(opts.purpose)) throw new ModelUnavailableError("Expected a translation purpose");
   if (!cloudflareTranslationEnabled()) return chatJson(opts);
   if (!modelCallsEnabled()) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");
   const primary = { ...opts, model: CLOUDFLARE_ROLE, temperature: 0.1 };
   const fallbackFor = logicalKeyFor(requestFor(primary, cloudflareSpec).request);
   const configured = MANAGED_MODELS[opts.model] ? opts.model : managedDefault(opts.purpose.startsWith("translate_copy_") ? "translateCopy" : "translate", "default");
-  const roles = process.env.AI_FALLBACK_ENABLED === "false" || !managedRouting() ? []
+  const roles = !allowFallback || process.env.AI_FALLBACK_ENABLED === "false" || !managedRouting() ? []
     : [...new Set([configured, ...managedFallbacks(configured, opts.fallbackModel), ...managedFallbacks(configured)])]
       .filter(role => MANAGED_MODELS[role] && managedPurposeAllowed(MODELS[role]!, opts.purpose));
   for (const role of roles) {

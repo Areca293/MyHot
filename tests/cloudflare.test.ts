@@ -381,8 +381,8 @@ test("stored body is published with links and code, and unavailable free routes 
   assert.equal(sent.length, 2);
 });
 
-test("the worker translates existing headlines and summaries once even when distinct articles share the copy", { skip: !ENGLISH }, async t => {
-  const { sent, mock } = setup(t);
+test("the worker uses Cloudflare during an analysis backlog and reuses a corrected translation", { skip: !ENGLISH }, async t => {
+  const { sent, mock } = setup(t, { AI_FALLBACK_ENABLED: "true", GEMINI_API_KEY: "fixture-gemini", GEMINI_FREE_TIER_CONFIRMED: "true" });
   const source = "cloudflare-fixture-copy";
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at)
     VALUES (${source}, 'Cloudflare copy fixture', 'rss', 'T1', 'editorial', '2100-01-01')`;
@@ -396,18 +396,26 @@ test("the worker translates existing headlines and summaries once even when dist
       VALUES (${articleId},1,'rule','pass','ai-models','项目新闻','摘要',90,true)`;
     await publishArticle(articleId, { releasedAt: new Date("2026-11-25T12:00:00Z") });
     await sql`UPDATE articles SET processing_state = 'analyzed' WHERE id = ${articleId}`;
-    await sql`UPDATE publications SET title = ${title}, summary = ${summary}, reason = NULL, reader_copy = '{"inputRevision":1}', backfill = false, eligible = ${ids.length < 2}
+    await sql`UPDATE publications SET title = ${title}, summary = ${summary}, reason = NULL,
+      reader_copy = ${ids.length === 0 ? '{"inputRevision":1,"failures":3}' : '{"inputRevision":1}'}::jsonb, backfill = false, eligible = ${ids.length < 2}
       WHERE article_id = ${articleId}`;
     ids.push(articleId);
   }
   await sql`UPDATE articles SET processing_state = 'analyzed' WHERE source_id = 'cloudflare-fixture-source'`;
+  const pending = await upsertMaterial({ sourceId: source, url: "https://example.com/pending-editorial", title: "Pending analysis",
+    bodyText: "The latest editorial item is still in the analysis queue.", bodyStatus: "ok", via: "fetch" });
+  await sql`UPDATE articles SET backfill=false WHERE id=${pending.articleId}`;
+  process.env.CLOUDFLARE_KILL_SWITCH = "true";
+  assert.deepEqual(await translateChineseCopy(), { stored: 0, deferred: true });
+  assert.equal(sent.length, 0, "analysis backlog still has priority on shared free routes");
+  process.env.CLOUDFLARE_KILL_SWITCH = "false";
   mock.post = body => {
     const { copies } = input(body);
     assert.equal(copies.length, 1);
     assert.equal(copies[0].title, title);
-    assert.equal(copies[0].summary, summary);
+    assert.equal(copies[0].summary, "The API can process ⟪N0⟫ tokens on 2026-12-08.");
     return Response.json(answer({ copies: [{ id: copies[0].id, title: "开源项目筹集了 1,200 万美元",
-      summary: "该 API 可在 2026 年 12 月 8 日处理 12.8 万 Tokens。", reason: null }] }));
+      summary: "该 API 可在 2026 年 12 月 8 日处理 ⟪N0⟫ Tokens。", reason: null }] }));
   };
   assert.deepEqual(await translateChineseCopy(), { stored: 2, deferred: false });
   await sql`UPDATE publications SET eligible = true WHERE article_id = ${ids[2]!}`;
