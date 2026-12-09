@@ -67,7 +67,7 @@ function setup(t: TestContext, env: Record<string, string> = {}) {
     assert.equal(init?.redirect, "error");
     if (url === `${BASE}/subscriptions`) {
       assert.equal(init?.method ?? "GET", "GET");
-      assert.equal(headers.get("authorization"), "Bearer fixture-billing");
+      assert.equal(headers.get("authorization"), env.CLOUDFLARE_BILLING_API_KEY === "${CLOUDFLARE_API_KEY}" ? "Bearer fixture-inference" : "Bearer fixture-billing");
       return mock.billing();
     }
     assert.equal(init?.method, "POST");
@@ -144,6 +144,16 @@ test("Workers AI subscriptions and the explicit matching confirmation are requir
   assert.equal(freeSubscriptionState({ success: true, result: [], result_info: { total_pages: 2 } }), false);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("WORKERS_FUTURE", 0)] }), false);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("AI_GATEWAY_UNIFIED", 0)] }), false);
+});
+
+test("literal dotenv aliases reuse the token and still verify Workers Free before inference", async t => {
+  const { sent, mock } = setup(t, {
+    CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID: "${CLOUDFLARE_ACCOUNT_ID}", CLOUDFLARE_BILLING_API_KEY: "${CLOUDFLARE_API_KEY}",
+  });
+  assert.equal(cloudflareConfig().billingKey, "fixture-inference");
+  mock.billing = () => Response.json({ success: true, result: [sub("WORKERS_PAID", 5)] });
+  await assert.rejects(chatTranslation(request("aliases-paid")), ModelUnavailableError);
+  assert.equal(sent.length, 0);
 });
 
 test("non-translation entry points, arbitrary model overrides and the kill switch cannot dispatch Cloudflare", async t => {

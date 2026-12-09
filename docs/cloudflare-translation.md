@@ -45,6 +45,8 @@ CLOUDFLARE_SOFT_NEURON_LIMIT=8000
 CLOUDFLARE_DAILY_NEURON_LIMIT=10000
 ```
 
+账户已核对为 Workers Free 且同一令牌同时拥有 Workers AI 与 Billing Read 权限时，可以设置 `CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}` 和 `CLOUDFLARE_BILLING_API_KEY=${CLOUDFLARE_API_KEY}`。Docker Compose 与本地 `npm run dev:worker` 均支持这两个引用，启用开关填写字面值 `CLOUDFLARE_ENABLED=true`。Worker 仍在推理前查询 Cloudflare 的订阅状态。
+
 `AI_ROUTING_ENABLED=true` 和 `AI_FALLBACK_ENABLED=true` 允许已有托管免费备用。紧急停止可设 `CLOUDFLARE_KILL_SWITCH=true`，继续保留免费备用。`CLOUDFLARE_ENABLED=false` 则使用原有翻译路由。账单熔断后，人工核对 Cloudflare 套餐、账单及令牌，关闭推理后由数据库管理员清除对应账户的 `settings` 键 `model.cloudflare.billing.<小写账户ID>`，再复查和启用。重启不会清除该记录。
 
 按照 [部署文档](deploy.md) 更新并运行迁移。Compose 可用 `docker compose up -d --build`。本机使用 `npm run db:migrate`，再分别启动 `npm run dev:api`、`npm run dev:worker` 和 `npm run dev:web`。在 `/admin/models` 的「模型与评测」查看 Cloudflare 卡片、近期单次延迟、任务和批大小、所选周期的请求与 Token 汇总、免费切换计数。今日 Neurons、剩余额度、预留和折算金额使用本地 UTC 账本。缓存指标统计运行中实际复用或合并的条目。账户级实际 Neurons 与账单在 **Workers AI** 与 **Billing** 分别查看。
