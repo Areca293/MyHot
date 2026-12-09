@@ -503,6 +503,7 @@ test("English search, report links and missing content stay in English", async (
     await search.fill("fixture");
     await search.press("Enter");
     await expect(page).toHaveURL(origin + "/en/all?q=fixture");
+    await expect(page.getByRole("heading", { name: "Search: “fixture”" })).toBeVisible();
     await expect(page.getByRole("link", { name: "English fixture headline" })).toHaveAttribute("href", /\/en\/items\/navigation-fixture/);
     await search.fill("absent");
     await search.press("Enter");
