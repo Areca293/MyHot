@@ -8,6 +8,7 @@ import { serverModules, type Scheduled } from "@aihot/backend/modules";
 import { sweepUnprocessed } from "@aihot/backend/jobs/content";
 import { translatePending } from "@aihot/backend/editorial/translate";
 import { freshAnalysisPending, translateChineseCopy } from "@aihot/backend/editorial/chinese";
+import { cloudflareTranslationEnabled } from "@aihot/backend/providers/cloudflare";
 import { translateEnglish } from "@aihot/backend/editorial/english";
 import { ENGLISH } from "@aihot/contracts/english";
 import { POLICY } from "@aihot/site";
@@ -31,16 +32,29 @@ import { forwardPendingFeedback } from "@aihot/backend/operations/feedback";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
 
+async function runChineseBatches(period: "current" | "history") {
+  const result = await translateChineseCopy(period);
+  if (!cloudflareTranslationEnabled()) return result;
+  let batch = result;
+  for (let n = 1; n < 6 && batch.attempted && !batch.deferred; n++) {
+    batch = await translateChineseCopy(period);
+    result.stored += batch.stored;
+    result.attempted += batch.attempted;
+    result.deferred = batch.deferred;
+  }
+  return result;
+}
+
 const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "content.sweep", cron: "*/5 * * * *", run: sweepUnprocessed },
   // Full-body translation is optional and separate from editorial copy and original capture.
   { name: "content.translate", cron: "*/5 * * * *", when: () => POLICY.translateArticleBodies, run: async () => ENGLISH && await freshAnalysisPending() ? { [skipRun]: true } : translatePending() },
   // Current Chinese copy first, then old missing English and historical Chinese copy.
-  { name: "content.english", cron: "2-59/5 * * * *", when: () => ENGLISH !== null, run: async () => {
-    const current = await translateChineseCopy();
-    if (current.deferred || current.stored) return { current, [skipRun]: current.deferred };
+  { name: "content.english", cron: cloudflareTranslationEnabled() ? "* * * * *" : "2-59/5 * * * *", when: () => ENGLISH !== null, run: async () => {
+    const current = await runChineseBatches("current");
+    if (current.deferred || current.stored) return { current, [skipRun]: current.deferred && !current.attempted };
     const legacy = await translateEnglish({ yieldToAnalysis: true });
-    const history = await translateChineseCopy("history");
+    const history = await runChineseBatches("history");
     return { current, legacy, history };
   } },
   { name: "hot.rank", cron: "*/5 * * * *", run: () => computeHotRanking() },

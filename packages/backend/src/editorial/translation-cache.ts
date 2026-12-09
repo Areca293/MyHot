@@ -19,11 +19,32 @@ export function translationText(text: string | null | undefined, source: string 
   return anchors(text) === anchors(source);
 }
 
-const SCALES: Record<string, number> = { k: 3, m: 6, b: 9, million: 6, billion: 9, trillion: 12, 万: 4, 亿: 8 };
+const SCALES: Record<string, number> = { k: 3, m: 6, b: 9, t: 12, million: 6, billion: 9, trillion: 12, 万: 4, 亿: 8, 万亿: 12 };
+const MODEL_SIZE = /(?<![\w./])\d+(?:[.,]\d+)*[KMBT](?=[\s-]+(?:parameters?|tokens?)\b)/gi;
+const MODEL_SIZE_MARKER = /⟪N(\d+)⟫/g;
+
+/** Preserve abbreviated model sizes and contexts exactly, including their scale suffixes. */
+export function shieldModelSizes(text: string) {
+  const sizes: string[] = [];
+  // Source text that already uses this notation still goes through ordinary numeric validation.
+  if (text.includes("⟪N")) return { text, restore: (answer: string) => answer };
+  const shielded = text.replace(MODEL_SIZE, size => `⟪N${sizes.push(size) - 1}⟫`);
+  return { text: shielded, restore: (answer: string) => {
+    const seen = new Set<number>();
+    let intact = true;
+    const restored = answer.replace(MODEL_SIZE_MARKER, (_marker, index: string) => {
+      const id = Number(index);
+      if (seen.has(id) || sizes[id] === undefined || index !== String(id)) intact = false;
+      seen.add(id);
+      return sizes[id] ?? "";
+    });
+    return intact && seen.size === sizes.length && !restored.includes("⟪N") ? restored : null;
+  } };
+}
 
 /** Compare quantities without float rounding or mistaking a change of notation for a change in value. */
 export function translationNumbers(text: string) {
-  const values = /(百分之\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(million\b|billion\b|trillion\b|[kmb]\b|万|亿|percentage points?\b|个百分点|百分点|percent\b|per\s+cent\b|%))?/gi;
+  const values = /(百分之\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:(?:\s+|-(?=(?:million|billion|trillion)\b))?(million\b|billion\b|trillion\b|[kmbt]\b|万亿|万|亿|percentage points?\b|个百分点|百分点|percent\b|per\s+cent\b|%))?/gi;
   const quantities = Array.from(text.matchAll(values), ([, percentPrefix, amount, unit = ""]) => {
     const [digits, fraction = ""] = amount!.replaceAll(",", "").split(".");
     const scale = SCALES[unit.toLowerCase()] ?? 0;
@@ -34,9 +55,14 @@ export function translationNumbers(text: string) {
     const significant = mantissa.replace(/0+$/, "");
     return `${significant}e${scale - fraction.length + mantissa.length - significant.length}${notation}`;
   });
-  const currencies: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", "€": "EUR", 欧元: "EUR", "£": "GBP", 英镑: "GBP", "CA$": "CAD", 加元: "CAD", "A$": "AUD", 澳元: "AUD" };
-  for (const [currency] of text.matchAll(/(?:US|CA|A)?\$|€|£|美元|欧元|英镑|加元|澳元|\b(?:USD|EUR|GBP|CAD|AUD)\b/g)) {
+  const currencies: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", "€": "EUR", 欧元: "EUR", "£": "GBP", 英镑: "GBP", "CA$": "CAD", 加元: "CAD", "A$": "AUD", 澳元: "AUD",
+    "HK$": "HKD", 港元: "HKD", 港币: "HKD", "S$": "SGD", 新加坡元: "SGD", "NZ$": "NZD", 新西兰元: "NZD", "NT$": "TWD", 新台币: "TWD" };
+  for (const [currency] of text.matchAll(/(?:US|CA|A|HK|S|NZ|NT)?\$|€|£|美元|欧元|英镑|加元|澳元|港元|港币|新加坡元|新西兰元|新台币|\b(?:USD|EUR|GBP|CAD|AUD|HKD|SGD|NZD|TWD)\b/g)) {
     quantities.push(currencies[currency!] ?? currency!);
+  }
+  const dollars: Record<string, string> = { canadian: "CAD", australian: "AUD", "hong kong": "HKD", singapore: "SGD", "new zealand": "NZD", taiwan: "TWD" };
+  for (const [, region] of text.matchAll(/\b(?:(U\.S\.|US|American|Canadian|Australian|Hong Kong|Singapore|New Zealand|Taiwan)[\s-]+)?dollars?\b/gi)) {
+    quantities.push(dollars[region?.toLowerCase() ?? ""] ?? "USD");
   }
   return quantities.sort().join(" ");
 }
@@ -77,10 +103,15 @@ export async function translateSegments(opts: {
   const missing = [...uniques].filter(([key]) => !results.has(key));
   await countTranslationCacheHits(keys.length - missing.length);
   if (!missing.length) return { translated: keys.map(key => results.get(key)!), receiptIds: [] };
-  const segments = missing.map(([, index], id) => ({ id, text: opts.parts[index]! }));
+  const protectedParts = missing.map(([, index]) => shieldModelSizes(opts.parts[index]!));
+  const segments = protectedParts.map(({ text }, id) => ({ id, text }));
   const ids = new Set(segments.map(segment => segment.id));
   const accepted = (data: z.infer<typeof Output>) => [...translationAnswers(ids, data.translations, answer => answer.id)]
-    .filter(([id, answer]) => valid(answer.text, missing[id]![1]));
+    .flatMap(([id, answer]) => {
+      const text = protectedParts[id]!.restore(answer.text);
+      const [cache_key, index] = missing[id]!;
+      return text && valid(text, index) ? [{ cache_key, translated_text: text.trim() }] : [];
+    });
   const chars = segments.reduce((n, row) => n + row.text.length, 0);
   const res = await chatTranslation({
     model: opts.model, purpose: opts.purpose, subject: opts.subject, promptVersion: VERSION, system: SYSTEM,
@@ -88,7 +119,7 @@ export async function translateSegments(opts: {
     maxTokens: Math.min(8000, Math.ceil(chars * 1.2) + 400), temperature: 0.2, attemptTag: opts.attemptTag,
     batchSize: segments.length, countTranslations: data => accepted(data).length,
   });
-  const translated = accepted(res.data).map(([id, answer]) => ({ cache_key: missing[id]![0], translated_text: answer.text.trim() }));
+  const translated = accepted(res.data);
   if (translated.length) await sql`INSERT INTO translation_segment_cache ${sql(translated, "cache_key", "translated_text")}
     ON CONFLICT (cache_key) DO UPDATE SET translated_text = EXCLUDED.translated_text, created_at = now()`;
   for (const row of translated) results.set(row.cache_key, row.translated_text);

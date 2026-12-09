@@ -27,11 +27,17 @@ const utcReset = (now: Date) => new Date(Math.floor(now.getTime() / DAY_MS) * DA
 export function usesCloudflare(base: string, key: string, model: string) {
   const host = URL.canParse(base) ? new URL(base).hostname : "";
   return host === "api.cloudflare.com" || host === "gateway.ai.cloudflare.com" || model.startsWith("@cf/")
-    || key === credential("models", "CLOUDFLARE_API_KEY") || key === credential("models", "CLOUDFLARE_BILLING_API_KEY");
+    || key === credential("models", "CLOUDFLARE_API_KEY") || key === billingToken();
 }
 
 const accountId = () => (process.env.CLOUDFLARE_ACCOUNT_ID ?? "").toLowerCase();
 const validAccount = (account: string) => /^[0-9a-f]{32}$/.test(account);
+
+// Compose expands these explicit aliases, while Node's --env-file passes them through literally.
+function billingToken() {
+  const token = credential("models", "CLOUDFLARE_BILLING_API_KEY");
+  return token === "${CLOUDFLARE_API_KEY}" ? credential("models", "CLOUDFLARE_API_KEY") : token;
+}
 
 function limits() {
   const hard = process.env.CLOUDFLARE_DAILY_NEURON_LIMIT || "10000";
@@ -45,10 +51,11 @@ function configurationBlock() {
   if (!cloudflareTranslationEnabled()) return "disabled";
   if (process.env.CLOUDFLARE_KILL_SWITCH === "true") return "kill switch";
   if (!validAccount(accountId())) return "invalid account ID";
-  if (process.env.CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID?.toLowerCase() !== accountId()) return "Workers Free unconfirmed";
+  const confirmed = process.env.CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID;
+  if (confirmed !== "${CLOUDFLARE_ACCOUNT_ID}" && confirmed?.toLowerCase() !== accountId()) return "Workers Free unconfirmed";
   if (!limits()) return "invalid Neuron caps";
   if (!credential("models", "CLOUDFLARE_API_KEY")) return "missing inference token";
-  if (!credential("models", "CLOUDFLARE_BILLING_API_KEY")) return "missing Billing Read token";
+  if (!billingToken()) return "missing Billing Read token";
   return null;
 }
 
@@ -57,7 +64,7 @@ export function cloudflareConfig() {
   if (blocked) throw new ModelUnavailableError(`Cloudflare translation: ${blocked}`);
   const account = accountId();
   return { account, baseUrl: `${ORIGIN}/client/v4/accounts/${account}`, apiKey: credential("models", "CLOUDFLARE_API_KEY")!,
-    billingKey: credential("models", "CLOUDFLARE_BILLING_API_KEY")!, ...limits()! };
+    billingKey: billingToken()!, ...limits()! };
 }
 
 type Config = ReturnType<typeof cloudflareConfig>;

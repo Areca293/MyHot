@@ -16,6 +16,7 @@ export interface ReaderCopy {
   legacy?: true;
   zh?: EditorialCopy;
   failures?: number;
+  retryPromptVersion?: string;
   retryAfter?: string;
   heldBy?: number;
 }

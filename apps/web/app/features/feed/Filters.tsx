@@ -203,13 +203,17 @@ function useSlashFocus(ref: React.RefObject<HTMLInputElement | null>) {
 /** Desktop search field (GET /all?q=…): at the end of the filter row as the same grey track, at the height of md tabs, with a "/" hint. */
 export function SearchField({ defaultValue = "", keep = {} }: { defaultValue?: string; keep?: Record<string, string | null> }) {
   const [value, setValue] = useState(defaultValue);
+  const [syncedDefault, setSyncedDefault] = useState(defaultValue);
+  if (syncedDefault !== defaultValue) {
+    setSyncedDefault(defaultValue);
+    setValue(defaultValue);
+  }
   const navigation = useNavigation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const t = useT();
   const locale = useLocale();
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => setValue(defaultValue), [defaultValue]);
   useSlashFocus(inputRef);
   const searching = navigation.state === "loading" && !!navigation.location && pagePath(navigation.location.pathname) === "/all" && !!new URLSearchParams(navigation.location.search).get("q");
   const hidden = Object.entries(keep).map(([k, v]) => (v ? <input key={k} type="hidden" name={k} value={v} /> : null));

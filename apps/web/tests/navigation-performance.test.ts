@@ -123,28 +123,38 @@ after(async()=>{
 // One engine per behaviour: WebKit for what phone readers do (iPhone Safari), Chromium for desktop-only
 // pointer behaviour such as hover and mouse presses. The router and caches are the same code in both.
 test('SSR list and visited query variants return offline without another read',async()=>{
-  const context=await safari.newContext({viewport:{width:390,height:844}});
+  const context=await safari.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
   const page=await context.newPage();
+  const releaseDetail=Promise.withResolvers<void>();
   try{
+    // Let the phone render the card preview before releasing its article response.
+    await page.route('**/items/navigation-fixture.data*',async route=>{
+      await releaseDetail.promise;
+      await route.continue();
+    });
     await visit(page,origin+"/");
     await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible();
-    await page.getByRole('link',{name:'性能检查文章',exact:true}).click();
+    await page.getByRole('link',{name:'性能检查文章',exact:true}).tap();
+    await expect(page.locator('article[aria-busy="true"]').getByRole('heading',{name:'性能检查文章'})).toBeVisible();
+    const detailResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/items/navigation-fixture.data');
+    releaseDetail.resolve();
+    assert.equal((await detailResponse).status(),200);
     await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
     await context.setOffline(true);
     await page.goBack();
     await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible({timeout:1500});
     await context.setOffline(false);
-    await page.getByRole('button',{name:/^筛选/}).click();
-    await page.getByRole('link',{name:'模型',exact:true}).click();
+    await page.getByRole('button',{name:/^筛选/}).tap();
+    await page.getByRole('link',{name:'模型',exact:true}).tap();
     await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible();
-    await page.getByRole('button',{name:/^筛选/}).click();
-    await page.getByRole('link',{name:'产品',exact:true}).click();
+    await page.getByRole('button',{name:/^筛选/}).tap();
+    await page.getByRole('link',{name:'产品',exact:true}).tap();
     await expect(page.getByRole('link',{name:'分类 ai-products',exact:true})).toBeVisible();
     await context.setOffline(true);
     await page.goBack();
     await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible({timeout:1500});
     await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+"/"+'?category=ai-models');
-  }finally{await context.close();}
+  }finally{releaseDetail.resolve();await context.close();}
 });
 
 test('hover downloads nothing, a press fetches article data once for its click, touches that move do not, and failed prefetch does not replace the current page',async()=>{
@@ -493,6 +503,7 @@ test("English search, report links and missing content stay in English", async (
     await search.fill("fixture");
     await search.press("Enter");
     await expect(page).toHaveURL(origin + "/en/all?q=fixture");
+    await expect(page.getByRole("heading", { name: "Search: “fixture”" })).toBeVisible();
     await expect(page.getByRole("link", { name: "English fixture headline" })).toHaveAttribute("href", /\/en\/items\/navigation-fixture/);
     await search.fill("absent");
     await search.press("Enter");

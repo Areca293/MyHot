@@ -67,7 +67,7 @@ function setup(t: TestContext, env: Record<string, string> = {}) {
     assert.equal(init?.redirect, "error");
     if (url === `${BASE}/subscriptions`) {
       assert.equal(init?.method ?? "GET", "GET");
-      assert.equal(headers.get("authorization"), "Bearer fixture-billing");
+      assert.equal(headers.get("authorization"), env.CLOUDFLARE_BILLING_API_KEY === "${CLOUDFLARE_API_KEY}" ? "Bearer fixture-inference" : "Bearer fixture-billing");
       return mock.billing();
     }
     assert.equal(init?.method, "POST");
@@ -144,6 +144,16 @@ test("Workers AI subscriptions and the explicit matching confirmation are requir
   assert.equal(freeSubscriptionState({ success: true, result: [], result_info: { total_pages: 2 } }), false);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("WORKERS_FUTURE", 0)] }), false);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("AI_GATEWAY_UNIFIED", 0)] }), false);
+});
+
+test("literal dotenv aliases reuse the token and still verify Workers Free before inference", async t => {
+  const { sent, mock } = setup(t, {
+    CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID: "${CLOUDFLARE_ACCOUNT_ID}", CLOUDFLARE_BILLING_API_KEY: "${CLOUDFLARE_API_KEY}",
+  });
+  assert.equal(cloudflareConfig().billingKey, "fixture-inference");
+  mock.billing = () => Response.json({ success: true, result: [sub("WORKERS_PAID", 5)] });
+  await assert.rejects(chatTranslation(request("aliases-paid")), ModelUnavailableError);
+  assert.equal(sent.length, 0);
 });
 
 test("non-translation entry points, arbitrary model overrides and the kill switch cannot dispatch Cloudflare", async t => {
@@ -287,14 +297,14 @@ test("identified translation batches retain only correct entries, deduplicate an
     assert.equal(input(body).sourceLanguage, "en");
     assert.equal(input(body).segments.length, 3);
     return Response.json(answer({ translations: [
-      { id: 2, text: "有 5,500 亿参数" }, { id: 1, text: "2026 年 12 月 8 日的 15 亿美元" },
-      { id: 1, text: "重复项" }, { id: 0, text: "1,200 万美元，0.5%，对应 12.8 万 Tokens" }, { id: 18, text: "未知项" },
+      { id: 2, text: "有 ⟪N0⟫ 参数" }, { id: 1, text: "2026 年 12 月 8 日的 15 亿美元" },
+      { id: 1, text: "重复项" }, { id: 0, text: "1,200 万美元，0.5%，对应 ⟪N0⟫ Tokens" }, { id: 18, text: "未知项" },
     ] }));
   };
   const options = { model: "default", purpose: "translate_body" as const, subject: "fixture:batch", sourceLanguage: "EN", targetLanguage: "zh-CN", parts,
     valid: () => true };
   const first = await translateSegments(options);
-  assert.deepEqual(first.translated, ["1,200 万美元，0.5%，对应 12.8 万 Tokens", null, "1,200 万美元，0.5%，对应 12.8 万 Tokens", "有 5,500 亿参数"]);
+  assert.deepEqual(first.translated, ["1,200 万美元，0.5%，对应 128K Tokens", null, "1,200 万美元，0.5%，对应 128K Tokens", "有 550B 参数"]);
   mock.post = body => {
     assert.deepEqual(input(body).segments, [{ id: 0, text: parts[1] }]);
     return Response.json(answer({ translations: [{ id: 0, text: "2026 年 12 月 8 日的 15 亿美元" }] }));
@@ -313,8 +323,34 @@ test("identified translation batches retain only correct entries, deduplicate an
   assert.equal(translationNumbers("0.5 per cent"), translationNumbers("百分之 0.5"));
   assert.equal(translationNumbers("2 percentage points"), translationNumbers("2 个百分点"));
   assert.notEqual(translationNumbers("2 percentage points"), translationNumbers("2%"));
+  assert.equal(translationNumbers("550B parameters"), translationNumbers("5,500 亿参数"));
+  assert.equal(translationNumbers("128K tokens"), translationNumbers("12.8 万 Tokens"));
+  assert.equal(translationNumbers("1.1T parameters and a 1-million-token window"), translationNumbers("1.1 万亿参数和 100 万 Token 的窗口"));
+  assert.notEqual(translationNumbers("1.1 trillion"), translationNumbers("1.1 万"));
+  assert.equal(translationNumbers("a multibillion-dollar case"), translationNumbers("涉及数十亿美元的案件"));
+  assert.equal(translationNumbers("12 million Canadian dollars"), translationNumbers("1,200 万加元"));
+  assert.notEqual(translationNumbers("12 million Canadian dollars"), translationNumbers("1,200 万美元"));
   assert.equal(translationText("<think>analysis</think>正文", "Text"), false);
   assert.equal(translationText("译文 https://example.com/other", "Original https://example.com/abc"), false);
+});
+
+test("abbreviated model sizes survive the round trip, with dropped markers retried without resending valid segments", async t => {
+  const { sent, mock } = setup(t);
+  const options = { model: "default", purpose: "translate_body" as const, subject: "fixture:model-size", sourceLanguage: "en", targetLanguage: "zh-CN",
+    parts: ["The release has 550B parameters and a 128K-token context window.", "The project is open source."], valid: () => true };
+  const protectedText = "The release has ⟪N0⟫ parameters and a ⟪N1⟫-token context window.";
+  mock.post = body => {
+    assert.equal(input(body).segments[0].text, protectedText);
+    return Response.json(answer({ translations: [{ id: 0, text: "该版本有 5.5 亿参数和 128K Token 上下文窗口。" }, { id: 1, text: "该项目开源。" }] }));
+  };
+  assert.deepEqual((await translateSegments(options)).translated, [null, "该项目开源。"]);
+  mock.post = body => {
+    assert.deepEqual(input(body).segments, [{ id: 0, text: protectedText }]);
+    return Response.json(answer({ translations: [{ id: 0, text: "该版本有 ⟪N0⟫ 参数和 ⟪N1⟫ Token 上下文窗口。" }] }));
+  };
+  assert.deepEqual((await translateSegments({ ...options, attemptTag: "retry" })).translated,
+    ["该版本有 550B 参数和 128K Token 上下文窗口。", "该项目开源。"]);
+  assert.equal(sent.length, 2);
 });
 
 test("stored body is published with links and code, and unavailable free routes leave untranslated news eligible", async t => {
@@ -360,13 +396,14 @@ test("stored body is published with links and code, and unavailable free routes 
   assert.equal(sent.length, 2);
 });
 
-test("the worker translates existing headlines and summaries once even when distinct articles share the copy", { skip: !ENGLISH }, async t => {
-  const { sent, mock } = setup(t);
+test("the worker uses Cloudflare during an analysis backlog and reuses a corrected translation", { skip: !ENGLISH }, async t => {
+  const { sent, mock } = setup(t, { AI_FALLBACK_ENABLED: "true", GEMINI_API_KEY: "fixture-gemini", GEMINI_FREE_TIER_CONFIRMED: "true" });
   const source = "cloudflare-fixture-copy";
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at)
     VALUES (${source}, 'Cloudflare copy fixture', 'rss', 'T1', 'editorial', '2100-01-01')`;
   const title = "The open-source project raised $12 million";
-  const summary = "The API can process 128K tokens on 2026-12-08.";
+  const summary = "The API can process 128K tokens on Dec. 8, 2026, following the October pilot.";
+  const reason = "This is the project's first official announcement.";
   const ids = [];
   for (const slug of ["github-release", "hacker-news", "later-github-release"]) {
     const { articleId } = await upsertMaterial({ sourceId: source, url: `https://example.com/${slug}`, title: `${slug} discussion`,
@@ -375,24 +412,33 @@ test("the worker translates existing headlines and summaries once even when dist
       VALUES (${articleId},1,'rule','pass','ai-models','项目新闻','摘要',90,true)`;
     await publishArticle(articleId, { releasedAt: new Date("2026-11-25T12:00:00Z") });
     await sql`UPDATE articles SET processing_state = 'analyzed' WHERE id = ${articleId}`;
-    await sql`UPDATE publications SET title = ${title}, summary = ${summary}, reason = NULL, reader_copy = '{"inputRevision":1}', backfill = false, eligible = ${ids.length < 2}
+    await sql`UPDATE publications SET title = ${title}, summary = ${summary}, reason = ${reason},
+      reader_copy = ${ids.length === 0 ? '{"inputRevision":1,"failures":3}' : '{"inputRevision":1}'}::jsonb, backfill = false, eligible = ${ids.length < 2}
       WHERE article_id = ${articleId}`;
     ids.push(articleId);
   }
   await sql`UPDATE articles SET processing_state = 'analyzed' WHERE source_id = 'cloudflare-fixture-source'`;
+  const pending = await upsertMaterial({ sourceId: source, url: "https://example.com/pending-editorial", title: "Pending analysis",
+    bodyText: "The latest editorial item is still in the analysis queue.", bodyStatus: "ok", via: "fetch" });
+  await sql`UPDATE articles SET backfill=false WHERE id=${pending.articleId}`;
+  process.env.CLOUDFLARE_KILL_SWITCH = "true";
+  assert.deepEqual(await translateChineseCopy(), { stored: 0, attempted: 0, deferred: true });
+  assert.equal(sent.length, 0, "analysis backlog still has priority on shared free routes");
+  process.env.CLOUDFLARE_KILL_SWITCH = "false";
   mock.post = body => {
     const { copies } = input(body);
     assert.equal(copies.length, 1);
     assert.equal(copies[0].title, title);
-    assert.equal(copies[0].summary, summary);
+    assert.equal(copies[0].summary, "The API can process ⟪N0⟫ tokens on Dec. 8, 2026, following the October pilot.");
+    assert.equal(copies[0].reason, reason);
     return Response.json(answer({ copies: [{ id: copies[0].id, title: "开源项目筹集了 1,200 万美元",
-      summary: "该 API 可在 2026 年 12 月 8 日处理 12.8 万 Tokens。", reason: null }] }));
+      summary: "继 10 月试点后，该 API 可在 2026 年 12 月 8 日处理 ⟪N0⟫ Tokens。", reason: "这是该项目的首份官方公告。" }] }));
   };
-  assert.deepEqual(await translateChineseCopy(), { stored: 2, deferred: false });
+  assert.deepEqual(await translateChineseCopy(), { stored: 2, attempted: 2, deferred: false });
   await sql`UPDATE publications SET eligible = true WHERE article_id = ${ids[2]!}`;
   assert.equal((await translateChineseCopy()).stored, 1);
   const saved = await sql`SELECT reader_copy->'zh' AS zh FROM publications WHERE article_id = ANY(${ids}::text[])`;
   assert.equal(saved.length, 3);
-  assert.ok(saved.every(row => row.zh?.title === "开源项目筹集了 1,200 万美元" && row.zh.reason === null));
+  assert.ok(saved.every(row => row.zh?.title === "开源项目筹集了 1,200 万美元" && row.zh.reason === "这是该项目的首份官方公告。"));
   assert.equal(sent.length, 1);
 });
