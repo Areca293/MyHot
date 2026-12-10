@@ -25,10 +25,10 @@ import { Link } from "./lib/link";
 import { feedPath, localeOf, translator, useLocale, useT } from "./lib/i18n";
 
 export const links: Route.LinksFunction = () => [
-  { rel: "icon", href: "/favicon.ico", sizes: "any" },
-  { rel: "icon", type: "image/png", href: "/icon.png" },
-  { rel: "apple-touch-icon", href: "/apple-icon.png" },
-  { rel: "manifest", href: "/manifest.webmanifest" },
+  { rel: "icon", href: "/favicon.ico?v=myhot", sizes: "any" },
+  { rel: "icon", type: "image/png", href: "/icon.png?v=myhot" },
+  { rel: "apple-touch-icon", href: "/apple-icon.png?v=myhot" },
+  { rel: "manifest", href: "/manifest.webmanifest?v=myhot" },
 ];
 
 /** The release rendering this document: once a newer one is deployed, a render error reloads the page (entry.client). */

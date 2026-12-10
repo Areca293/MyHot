@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="318" height="318" viewBox="33 -51 318 318">
+  <defs>
+    <linearGradient id="myhot-left-fold" gradientUnits="userSpaceOnUse" x1="75" y1="25" x2="190" y2="115">
+      <stop offset="0" stop-color="#6fe5e9"/>
+      <stop offset=".44" stop-color="#56bfc9"/>
+      <stop offset=".76" stop-color="#3b8c99"/>
+      <stop offset="1" stop-color="#28636f"/>
+    </linearGradient>
+    <linearGradient id="myhot-front-fold" gradientUnits="userSpaceOnUse" x1="264" y1="28" x2="179" y2="174">
+      <stop offset="0" stop-color="#7af3f5"/>
+      <stop offset=".42" stop-color="#6bdde4"/>
+      <stop offset="1" stop-color="#48a4b3"/>
+    </linearGradient>
+    <linearGradient id="myhot-left-end" gradientUnits="userSpaceOnUse" x1="110" y1="104" x2="70" y2="207">
+      <stop offset="0" stop-color="#14333d"/>
+      <stop offset=".43" stop-color="#2a6573"/>
+      <stop offset="1" stop-color="#59c2cc"/>
+    </linearGradient>
+    <linearGradient id="myhot-right-end" gradientUnits="userSpaceOnUse" x1="291" y1="89" x2="320" y2="204">
+      <stop offset="0" stop-color="#23515c"/>
+      <stop offset=".39" stop-color="#317987"/>
+      <stop offset="1" stop-color="#65d5dd"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <path fill="url(#myhot-left-end)" d="M37 154C47 125 64 92 91 89C110 87 125 100 135 118L113 178C106 197 92 206 71 206C49 206 33 193 33 175C33 168 35 161 37 154Z"/>
+    <path fill="url(#myhot-right-end)" d="M259 108C273 87 294 76 312 78C327 80 334 92 337 106L349 170C354 192 337 206 313 206C294 206 279 197 275 178Z"/>
+    <path fill="url(#myhot-left-fold)" d="M37 154L55 91C65 55 80 30 104 24C127 17 146 26 161 43L201 94L179 124C166 141 148 140 135 125L125 113C115 101 106 95 94 95C74 95 53 119 37 154Z"/>
+    <path fill="url(#myhot-front-fold)" d="M128 116C139 130 146 135 157 135C169 135 175 128 184 117L236 47C250 28 265 14 283 14C309 13 329 32 332 58L337 106C332 93 324 82 310 82C296 82 283 92 271 106L222 164C207 182 187 186 172 173C166 168 161 162 156 155Z"/>
+  </g>
+</svg>
