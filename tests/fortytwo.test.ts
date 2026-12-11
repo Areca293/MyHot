@@ -261,6 +261,19 @@ test("policy-only cost stays null, an overdue reconciliation stops requests, and
   assert.equal(sent.length, 2);
 });
 
+test("an unrelated reconciliation conflict cannot discard confirmed nonzero billing evidence", async t => {
+  const { sent } = setup(t);
+  await chatJson(request("pending official charge"));
+  const [pending] = await fortytwoPendingAudit(account);
+  assert.equal(typeof pending!.id, "number");
+  await assert.rejects(reconcileFortytwo(account, [
+    { id: pending!.id + 1, requestId: "unmatched-request", cost: "0" },
+    { id: pending!.id, requestId: pending!.requestId!, cost: "0.000006" },
+  ]), /conflicts/);
+  await assert.rejects(chatJson(request("logs found a charge")), /Logs confirmed a nonzero cost/);
+  assert.equal(sent.length, 1);
+});
+
 const tierEnv = {
   AI_FALLBACK_ENABLED: "true", OPENROUTER_ENABLED: "true", OPENROUTER_WORKSPACE_CONFIRMED: "true", OPENROUTER_API_KEY: "or-fixture",
   GEMINI_API_KEY: "gemini-fixture", GEMINI_FREE_TIER_CONFIRMED: "true", GROQ_API_KEY: "groq-fixture", GROQ_FREE_TIER_CONFIRMED: "true",

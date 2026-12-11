@@ -5,7 +5,7 @@ import { modelQuotaClock, ModelCapacityError } from "./model-quota.ts";
 import { managedUsage } from "./managed-transport.ts";
 import { isZero, money, parseOpenRouterJson, record } from "./openrouter-policy.ts";
 import { FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason } from "./fortytwo-policy.ts";
-import { annotateReceiptAttempt, BudgetExceededError, ModelUnavailableError, ProviderRejectedError, rejectionDetail, type CallOutcome } from "./receipts.ts";
+import { annotateReceiptAttempt, BudgetExceededError, ModelUnavailableError, ProviderRejectedError, rejectionDetail } from "./receipts.ts";
 
 const lock = "budget:fortytwo";
 const PRICE_TTL = 300_000;
@@ -228,7 +228,7 @@ export async function recordFortytwoLoss(attemptId: number, requestId: string | 
 }
 
 type FortytwoOutcome = {
-  usage: Record<string, unknown> | null; requestId: string | null; cost: CallOutcome["cost"];
+  usage: Record<string, unknown> | null; requestId: string | null;
   rejection?: ProviderRejectedError; cooldown?: BudgetExceededError;
 };
 
@@ -252,9 +252,9 @@ export async function auditFortytwo(account: string, attemptId: number, response
     : refused ? "refused" : response.ok && reply?.model === FORTYTWO_MODEL && usage && requestId
       ? "policy_zero" : "unverified";
   const actual = charge !== undefined ? String(charge) : null;
-  const fallback = { usage, requestId, cost: null };
+  const fallback = { usage, requestId };
   const outcome = await transaction(async tx => {
-    await annotateReceiptAttempt(tx, attemptId, { ...usage, fortytwo_state: state }, { requestId, cost: actual });
+    await annotateReceiptAttempt(tx, attemptId, { ...usage, fortytwo_state: state, ...(actual ? { fortytwo_cost_source: "response" } : {}) }, { requestId, cost: actual });
     if (charge !== undefined) await set(tx, setting(account, "billing"), { reason: "provider reported a nonzero cost", attemptId });
     if (state === "charged" || state === "unverified" || response.ok) return fallback;
     const classification: { scope: Scope; reason: string; min: number } | null = code === "concurrency_limit_exceeded" && status === 429 ? { scope: "concurrency", reason: "provider concurrency limit", min: 1000 }
@@ -276,7 +276,7 @@ export async function auditFortytwo(account: string, attemptId: number, response
 
 export async function fortytwoPendingAudit(account: string) {
   return sql<{ id: number; requestId: string | null; at: Date; state: string }[]>`
-    SELECT id, request_id AS "requestId", started_at AS at, usage->>'fortytwo_state' AS state
+    SELECT id::float8 AS id, request_id AS "requestId", started_at AS at, usage->>'fortytwo_state' AS state
     FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live' AND cost IS NULL
       AND usage->>'fortytwo_account' = ${account} AND usage->>'fortytwo_state' IN ('policy_zero', 'unverified', 'dispatched')
       AND (status <> 'pending' OR started_at <= clock_timestamp() - make_interval(secs => ${LEASE_SECONDS}))
@@ -285,24 +285,28 @@ export async function fortytwoPendingAudit(account: string) {
 
 /** Match operator-supplied official Logs rows to this account and attempt without storing API keys. */
 export async function reconcileFortytwo(account: string, entries: Array<{ id: number; requestId: string; cost: string }>) {
-  await transaction(async tx => {
-    for (const { id, requestId, cost } of entries) {
-      if (!Number.isSafeInteger(id) || id < 1 || !/^[\w.-]{1,160}$/.test(requestId) || !/^\d{1,20}(?:\.\d{1,6})?$/.test(cost)) {
-        throw new Error("Expected attempt ID, official request ID and USD cost (up to six decimal places)");
-      }
+  const conflicts: number[] = [];
+  for (const { id, requestId, cost } of entries) {
+    if (!Number.isSafeInteger(id) || id < 1 || !/^[\w.-]{1,160}$/.test(requestId) || !/^\d{1,20}(?:\.\d{1,6})?$/.test(cost)) {
+      conflicts.push(id);
+      continue;
+    }
+    const matched = await transaction(async tx => {
       const [row] = await tx<{ request_id: string | null; cost: string | null }[]>`
         SELECT request_id, cost FROM receipt_attempts WHERE id = ${id} AND service = 'fortytwo' AND origin = 'live'
           AND usage->>'fortytwo_account' = ${account} AND usage->>'fortytwo_state' IN ('policy_zero','unverified','dispatched','audited','charged')
           AND (status <> 'pending' OR started_at <= clock_timestamp() - make_interval(secs => ${LEASE_SECONDS})) FOR UPDATE`;
+      if (!row || (row.request_id && row.request_id !== requestId) || (row.cost && !isZero(row.cost) && isZero(cost))) return false;
       const [duplicate] = await tx`SELECT id FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live' AND id <> ${id}
         AND request_id = ${requestId} AND usage->>'fortytwo_account' = ${account} LIMIT 1`;
-      if (!row || duplicate || (row.request_id && row.request_id !== requestId) || (row.cost && !isZero(row.cost) && isZero(cost))) {
-        throw new Error(`Account Logs row conflicts with Fortytwo attempt ${id}`);
-      }
+      if (duplicate) return false;
       await annotateReceiptAttempt(tx, id, { fortytwo_state: isZero(cost) ? "audited" : "charged", fortytwo_cost_source: "account_logs" }, { requestId, cost });
       if (!isZero(cost)) await set(tx, setting(account, "billing"), { reason: "account Logs confirmed a nonzero cost", attemptId: id });
-    }
-  });
+      return true;
+    });
+    if (!matched) conflicts.push(id);
+  }
+  if (conflicts.length) throw new Error(`Account Logs row conflicts with Fortytwo attempts: ${conflicts.join(", ")}`);
 }
 
 export async function fortytwoOverview() {

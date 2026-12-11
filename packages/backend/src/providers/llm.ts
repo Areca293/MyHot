@@ -673,7 +673,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         response: { ...(managed || cloudflare ? { choices: [{ finish_reason: finishReason, message: { content: typeof first?.message?.content === "string" ? first.message.content : null } }], usage } : json), _latencyMs: Math.round(performance.now() - started) },
         requestId: fortytwoBilling ? fortytwoBilling.requestId : billing ? billing.requestId : (json.id as string | undefined) ?? res.headers.get("x-request-id"),
         usage,
-        cost: fortytwoBilling?.cost ?? billing?.cost ?? null,
+        cost: billing?.cost ?? null,
       };
     },
     circuit || openRouter ? async tx => {
