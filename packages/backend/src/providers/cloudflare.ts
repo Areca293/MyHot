@@ -168,8 +168,14 @@ async function settle(attempt: number, micro: number, evidence: Record<string, u
   });
 }
 
+function retryAfterMs(response: Response, now: number) {
+  const header = response.headers.get("retry-after")?.trim();
+  const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? "") - now;
+  return Number.isFinite(delay) ? Math.max(1000, Math.min(delay, DAY_MS * 365)) : 0;
+}
+
 /** Verify the account through the read-only Billing endpoint immediately before dispatch. Free can be implicit. */
-export async function checkCloudflareDispatch(config: Config, attempt: number) {
+export async function checkCloudflareDispatch(config: Config, attempt: number): Promise<BudgetExceededError | null> {
   const checkActive = async () => {
     if (shutdownSignal.signal.aborted || !modelCallsEnabled() || configurationBlock() || accountId() !== config.account
       || await providerState(sql, cloudflareBillingStopKey(config.account))) {
@@ -178,13 +184,28 @@ export async function checkCloudflareDispatch(config: Config, attempt: number) {
     }
   };
   await checkActive();
-  let confirmed = false;
+  let response: Response;
+  let text: string;
   try {
-    const response = await fetch(`${config.baseUrl}/subscriptions`, {
+    response = await fetch(`${config.baseUrl}/subscriptions`, {
       headers: { authorization: `Bearer ${config.billingKey}` }, redirect: "error", signal: AbortSignal.timeout(BILLING_TIMEOUT_MS),
     });
-    confirmed = response.ok && freeSubscriptionState(await response.json());
-  } catch { /* No billing evidence means no inference. */ }
+    text = await response.text();
+  } catch {
+    await settle(attempt, 0, { cloudflare_unsent: true });
+    if (shutdownSignal.signal.aborted) throw new ProviderRejectedError("Cloudflare dispatch stopped before inference", null, false, true);
+    return cooldown(config, "billing verification temporarily unavailable", new Date(Date.now() + 15_000), true);
+  }
+  if (response.status === 429 || response.status >= 500) {
+    await settle(attempt, 0, { cloudflare_unsent: true });
+    const now = Date.now();
+    const delay = response.status === 429 ? retryAfterMs(response, now) : 0;
+    return cooldown(config, "billing verification temporarily unavailable", new Date(now + Math.max(15_000, delay)), true);
+  }
+  let confirmed = false;
+  if (response.ok) {
+    try { confirmed = freeSubscriptionState(JSON.parse(text)); } catch { confirmed = false; }
+  }
   if (!confirmed) {
     await stopBilling(config.account, "Workers Free could not be verified against account subscriptions");
     await settle(attempt, 0, { cloudflare_unsent: true });
@@ -192,6 +213,7 @@ export async function checkCloudflareDispatch(config: Config, attempt: number) {
   }
   await checkActive();
   await annotateReceiptAttempt(sql, attempt, { cloudflare_billing_checked: true });
+  return null;
 }
 
 async function cooldown(config: Config, reason: string, requestedUntil: Date, rateLimited = false) {
@@ -260,9 +282,7 @@ export async function cloudflareResponse(config: Config, attempt: number, respon
   const now = new Date();
   if (codes.includes("3036")) throw await cooldown(config, "account daily free allocation exhausted", utcReset(now));
   if (status === 429 || codes.includes("3040")) {
-    const header = response.headers.get("retry-after")?.trim();
-    const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? "") - now.getTime();
-    const until = new Date(now.getTime() + (Number.isFinite(delay) ? Math.max(1000, Math.min(delay, DAY_MS * 365)) : 0));
+    const until = new Date(now.getTime() + retryAfterMs(response, now.getTime()));
     throw await cooldown(config, "upstream rate limit", until, true);
   }
   if ([401, 403, 404, 410].includes(status) || codes.includes("5007")) {

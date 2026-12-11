@@ -146,6 +146,32 @@ test("Workers AI subscriptions and the explicit matching confirmation are requir
   assert.equal(freeSubscriptionState({ success: true, result: [sub("AI_GATEWAY_UNIFIED", 0)] }), false);
 });
 
+test("transient billing verification errors cool down without persisting a permanent billing stop", async t => {
+  const { sent, mock } = setup(t);
+  mock.billing = () => { throw new DOMException("fixture timeout", "TimeoutError"); };
+  await assert.rejects(chatTranslation(request("billing-timeout")), BudgetExceededError);
+  let overview = (await cloudflareOverview())!;
+  assert.equal(sent.length, 0);
+  assert.equal(overview.used, 0);
+  assert.equal(overview.billingStop, null);
+  assert.match(overview.cooldown?.reason ?? "", /billing verification temporarily unavailable/);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  mock.billing = () => new Response(null, { status: 503 });
+  await assert.rejects(chatTranslation(request("billing-503")), BudgetExceededError);
+  overview = (await cloudflareOverview())!;
+  assert.equal(sent.length, 0);
+  assert.equal(overview.billingStop, null);
+  assert.match(overview.cooldown?.reason ?? "", /billing verification temporarily unavailable/);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  mock.billing = free;
+  assert.equal((await chatTranslation(request("billing-recovered"))).model, CLOUDFLARE_ROLE);
+  assert.equal(sent.length, 1);
+  mock.billing = () => new Response(null, { status: 403 });
+  await assert.rejects(chatTranslation(request("billing-denied")), ModelUnavailableError);
+  assert.match((await cloudflareOverview())!.billingStop!, /could not be verified/);
+  assert.equal(sent.length, 1);
+});
+
 test("literal dotenv aliases reuse the token and still verify Workers Free before inference", async t => {
   const { sent, mock } = setup(t, {
     CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID: "${CLOUDFLARE_ACCOUNT_ID}", CLOUDFLARE_BILLING_API_KEY: "${CLOUDFLARE_API_KEY}",

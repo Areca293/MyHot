@@ -310,6 +310,38 @@ test("tier order keeps OpenRouter ahead of Gemini, Cloudflare translation-only, 
     cloudflare + "/ai/v1/chat/completions", groq]);
 });
 
+test("local concurrency and minute pacing defer without spilling to lower tiers while hourly exhaustion falls back", async t => {
+  const { sent, mock } = setup(t, { ...tierEnv, FORTYTWO_REASONING_EFFORT: "none",
+    FORTYTWO_LIMITS: '{"hard":{"rpm":2,"rph":2},"soft":{"rpm":1,"rph":2}}' });
+  assert.equal((await chatJson(request("pace-1"))).model, FORTYTWO_ROLE);
+  await assert.rejects(chatJson(request("pace-2")), error => error instanceof BudgetExceededError && /rpm soft quota/.test(error.message));
+  assert.equal(sent.length, 1, "ordinary RPM pacing must not spill over to OpenRouter, Gemini, or Groq");
+  assert.equal((await chatJson({ ...request("pace-priority"), priority: true })).model, FORTYTWO_ROLE);
+  assert.equal((await chatJson(request("hourly-overflow"))).model, OPENROUTER_ROLE, "exhausted hourly quota still falls back");
+  assert.equal(sent.length, 3);
+  await sql`UPDATE receipt_attempts SET started_at = clock_timestamp() - interval '61 minutes', finished_at = clock_timestamp() - interval '61 minutes' WHERE service = 'fortytwo'`;
+  process.env.FORTYTWO_LIMITS = "{}";
+  const reached = Array.from({ length: 4 }, () => Promise.withResolvers<void>());
+  const release = Promise.withResolvers<void>();
+  let inflight = 0;
+  mock.post = async () => {
+    reached[inflight++]?.resolve();
+    await release.promise;
+    return response();
+  };
+  const running = [1, 2, 3, 4].map(n => chatJson(request(`slot-${n}`)));
+  await Promise.all(reached.map(gate => gate.promise));
+  try {
+    await assert.rejects(chatJson(request("slot-5")), error => error instanceof BudgetExceededError && /concurrency reservation/.test(error.message));
+    assert.equal(sent.length, 7, "local concurrency pacing must not spill over while hourly and daily quotas remain");
+  } finally {
+    release.resolve();
+    await Promise.all(running);
+  }
+  mock.post = () => response();
+  assert.equal((await chatJson(request("slot-after-release"))).model, FORTYTWO_ROLE);
+});
+
 test("configured tiers change the automatic primary while keeping eligibility checks", async t => {
   const { sent } = setup(t, { ...tierEnv, AI_PROVIDER_TIERS: "openrouter,fortytwo;cloudflare,gemini;groq" });
   const primary = managedDefault("summarize", "default");

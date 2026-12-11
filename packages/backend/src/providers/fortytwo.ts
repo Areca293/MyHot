@@ -1,6 +1,8 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { load } from "cheerio";
 import { z } from "zod";
 import { sql, type Db } from "../db.ts";
+import { shutdownSignal } from "../lib/shutdown.ts";
 import { modelQuotaClock, ModelCapacityError } from "./model-quota.ts";
 import { managedUsage } from "./managed-transport.ts";
 import { isZero, money, parseOpenRouterJson, record } from "./openrouter-policy.ts";
@@ -38,6 +40,30 @@ const scopes = ["account", "model", "concurrency", "provider"] as const;
 type Scope = typeof scopes[number];
 const coolKey = (account: string, scope: Scope) => setting(account, `cooldown.${scope}`);
 const deferred = (reason: string, seconds = 300) => new BudgetExceededError("fortytwo", reason, Math.max(1, Math.ceil(seconds)));
+const longerMetrics = ["rph", "hourlyInput", "hourlyOutput", "dailyInput", "dailyOutput"] as const;
+
+export class FortytwoShortWindowError extends BudgetExceededError {
+  readonly scope: "concurrency" | "rpm";
+  constructor(scope: "concurrency" | "rpm", reason: string, retryAfterSeconds: number) {
+    super("fortytwo", reason, Math.max(1, Math.ceil(retryAfterSeconds)));
+    this.scope = scope;
+  }
+}
+
+export function isFortytwoShortWindowBudget(error: unknown): error is FortytwoShortWindowError {
+  return error instanceof FortytwoShortWindowError;
+}
+
+/** Briefly wait inline when the 1-minute window is about to open, without spilling over to lower tiers. */
+export async function paceFortytwo<T>(send: () => Promise<T>): Promise<T> {
+  try {
+    return await send();
+  } catch (error) {
+    if (!(error instanceof FortytwoShortWindowError) || error.scope !== "rpm" || error.retryAfterSeconds > 8) throw error;
+    await sleep(error.retryAfterSeconds * 1000, undefined, { signal: shutdownSignal.signal });
+    return send();
+  }
+}
 
 async function get<T>(db: Db, key: string): Promise<T | undefined> {
   const [row] = await db<{ value: T }[]>`SELECT value FROM settings WHERE key = ${key}`;
@@ -98,7 +124,7 @@ function activeCap(cooldown: Cooldown | undefined, now: number) {
 
 async function usageWindow(db: Db, account: string, exact: string) {
   const clock = db`${exact}::text::timestamptz`;
-  const [row] = await db<Array<Quota & { reserved: number; inFlight: number }>>`
+  const [row] = await db<Array<Quota & { reserved: number; inFlight: number; minuteReset: Date | null }>>`
     WITH recent AS (
       SELECT started_at, coalesce(finished_at, started_at) AS settled_at, status, usage,
         coalesce((usage->>'uncached_input_tokens')::bigint, (usage->>'estimated_prompt_tokens')::bigint, 0) AS input,
@@ -115,7 +141,8 @@ async function usageWindow(db: Db, account: string, exact: string) {
            coalesce(sum(input) FILTER (WHERE settled_at > ${clock} - interval '24 hours'), 0)::float8 AS "dailyInput",
            coalesce(sum(output) FILTER (WHERE settled_at > ${clock} - interval '24 hours'), 0)::float8 AS "dailyOutput",
            count(*) FILTER (WHERE NOT (usage ? 'uncached_input_tokens'))::int AS reserved,
-           count(*) FILTER (WHERE status = 'pending' AND started_at > ${clock} - make_interval(secs => ${LEASE_SECONDS}))::int AS "inFlight"
+           count(*) FILTER (WHERE status = 'pending' AND started_at > ${clock} - make_interval(secs => ${LEASE_SECONDS}))::int AS "inFlight",
+           min(started_at) FILTER (WHERE started_at > ${clock} - interval '1 minute') + interval '1 minute' AS "minuteReset"
     FROM recent`;
   return row!;
 }
@@ -157,13 +184,30 @@ export async function reserveFortytwo(tx: Db, account: string, key: string, inpu
   const concurrency = await checkState(tx, account, now.getTime());
   const caps = limits();
   const used = await usageWindow(tx, account, exact);
-  if (used.inFlight >= concurrency) throw deferred("concurrency reservation", 5);
   const needed = { rpm: 1, rph: 1, hourlyInput: input, hourlyOutput: output, dailyInput: input, dailyOutput: output };
-  const retrySeconds: Quota = { rpm: 10, rph: 60, hourlyInput: 60, hourlyOutput: 60, dailyInput: 300, dailyOutput: 300 };
+  const longerWindowAvailable = longerMetrics.every(metric => {
+    const cap = priority ? caps.hard[metric] : caps.soft[metric];
+    return used[metric] + needed[metric] <= cap;
+  });
+  if (used.inFlight >= concurrency) {
+    throw longerWindowAvailable
+      ? new FortytwoShortWindowError("concurrency", "concurrency reservation", 5)
+      : deferred("concurrency reservation", 5);
+  }
+  const rpmSeconds = used.minuteReset ? Math.max(1, Math.ceil((used.minuteReset.getTime() - now.getTime()) / 1000)) : 10;
+  const retrySeconds: Quota = { rpm: rpmSeconds, rph: 60, hourlyInput: 60, hourlyOutput: 60, dailyInput: 300, dailyOutput: 300 };
   for (const metric of quotaKeys) {
     if (needed[metric] > caps.hard[metric]) throw new ModelCapacityError(`Fortytwo request exceeds ${metric} hard quota`);
-    if (used[metric] + needed[metric] > caps.hard[metric]) throw deferred(`${metric} hard quota`, retrySeconds[metric]);
-    if (!priority && used[metric] + needed[metric] > caps.soft[metric]) throw deferred(`${metric} soft quota`, retrySeconds[metric]);
+    if (used[metric] + needed[metric] > caps.hard[metric]) {
+      throw metric === "rpm" && longerWindowAvailable
+        ? new FortytwoShortWindowError("rpm", `${metric} hard quota`, retrySeconds[metric])
+        : deferred(`${metric} hard quota`, retrySeconds[metric]);
+    }
+    if (!priority && used[metric] + needed[metric] > caps.soft[metric]) {
+      throw metric === "rpm" && longerWindowAvailable
+        ? new FortytwoShortWindowError("rpm", `${metric} soft quota`, retrySeconds[metric])
+        : deferred(`${metric} soft quota`, retrySeconds[metric]);
+    }
   }
   return verifyPrice(tx, account, key, now);
 }
@@ -322,9 +366,10 @@ export async function fortytwoOverview() {
   let caps;
   let blocked = fortytwoBlockReason();
   try { caps = limits(); } catch { blocked ??= "invalid quota configuration"; }
+  const { minuteReset: _minuteReset, ...usedSummary } = used;
   return { model: FORTYTWO_MODEL, blocked, billing, priceVerifiedAt: price ? new Date(price.verifiedAt).toISOString() : null,
     priceCurrent: Boolean(price && now.getTime() >= price.verifiedAt && now.getTime() - price.verifiedAt < PRICE_TTL),
-    pendingBilling: pending[0]!.count, used, limits: caps ?? null,
+    pendingBilling: pending[0]!.count, used: usedSummary, limits: caps ?? null,
     remaining: caps ? quota(metric => Math.max(0, caps.hard[metric] - used[metric])) : null,
     concurrency: cooldown.cap, cooldowns: cooldown.active.map(({ value }) => ({ reason: value.reason, until: new Date(value.until).toISOString() })),
   };

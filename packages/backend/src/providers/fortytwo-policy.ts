@@ -9,7 +9,8 @@ export const FORTYTWO_MODEL = "deepseek/deepseek-v4.1-flash-1017:free";
 export const FORTYTWO_ROLE = "fortytwo-deepseek-free";
 export const FORTYTWO_CONTEXT = 1_048_576;
 export const FORTYTWO_OUTPUT = 262_144;
-export const FORTYTWO_TIMEOUT_MS = 60_000;
+// Real free-route replies can take more than a minute even for small structured outputs.
+export const FORTYTWO_TIMEOUT_MS = 120_000;
 
 const Effort = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const effortDefaults = {

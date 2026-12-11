@@ -18,7 +18,7 @@ import { estimateModelInput, ModelCapacityError, reserveModelQuota } from "./mod
 import { ManagedHttpError, managedRejection, managedUsage } from "./managed-transport.ts";
 import { isOpenRouterUrl, openRouterKey, openRouterRoute, openRouterWire, parseOpenRouterJson, record, requireOpenRouter } from "./openrouter-policy.ts";
 import { admitOpenRouter, auditOpenRouter, checkOpenRouterDispatch, claimOpenRouter, inOpenRouterDispatchOrder, recordOpenRouterTransportLoss } from "./openrouter.ts";
-import { auditFortytwo, claimFortytwo, dispatchFortytwo, fortytwoRequestId, recordFortytwoLoss, reserveFortytwo } from "./fortytwo.ts";
+import { auditFortytwo, claimFortytwo, dispatchFortytwo, fortytwoRequestId, isFortytwoShortWindowBudget, paceFortytwo, recordFortytwoLoss, reserveFortytwo } from "./fortytwo.ts";
 import { FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason, fortytwoEffort, fortytwoWire, isFortytwoRoute } from "./fortytwo-policy.ts";
 import { OpenRouterRouteLimitError } from "./openrouter-throttle.ts";
 import {
@@ -342,6 +342,7 @@ async function chatManagedRoutes<S extends z.ZodType>(
         if (possiblyBilled) throw error;
         possiblyBilled = error;
       } else if (error instanceof BudgetExceededError) {
+        if (isFortytwoShortWindowBudget(error) && !opts.priority) throw error;
         if (error.service === "openrouter" && !(error instanceof OpenRouterRouteLimitError)) openRouterAccountBlocked = true;
         if (!deferred || error.retryAfterSeconds < deferred.retryAfterSeconds) deferred = error;
       } else if (!(error instanceof ModelCapacityError) && !["off", "outage"].includes(kind)
@@ -573,7 +574,10 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       let headerGenerationId: string | null = null;
       let fortytwoId: string | null = null;
       if (openRouter) await checkOpenRouterDispatch(attemptId, openRouter, priceVerifiedAt);
-      if (cloudflare) await checkCloudflareDispatch(cloudflare, attemptId);
+      if (cloudflare) {
+        cloudflareCooldown = (await checkCloudflareDispatch(cloudflare, attemptId)) ?? undefined;
+        if (cloudflareCooldown) throw new ProviderRejectedError(cloudflareCooldown.message, null, false);
+      }
       if (fortytwoAccountId) {
         fortytwoCooldown = (await dispatchFortytwo(attemptId, fortytwoAccountId, fortytwoVerifiedAt)) ?? undefined;
         if (fortytwoCooldown) throw new ProviderRejectedError(fortytwoCooldown.message, null, false);
@@ -697,6 +701,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   let receipt: ReceiptResult;
   try {
     receipt = openRouter ? await inOpenRouterDispatchOrder(send)
+      : fortytwo ? await paceFortytwo(send)
       : groq && !managed ? await groqCall(spec, Math.ceil((Buffer.byteLength(opts.system) + Buffer.byteLength(userText)) / 3.5) + 640, send)
         : await send();
   } catch (error) {

@@ -1,6 +1,6 @@
 # MyHot 的 Fortytwo 免费路线
 
-MyHot 通过 `https://api.fortytwo.network/v1/chat/completions` 直连 `deepseek/deepseek-v4.1-flash-1017:free`。截至 2026 年 12 月 11 日，输入、缓存输入和输出的官方单价均为 $0。上下文为 1,048,576 Tokens，最大模型输出为 262,144 Tokens。MyHot 沿用各任务原有的提示、Zod 校验和输出预算，结构化请求发送 `response_format.json_schema.strict=true`。请求使用 `max_tokens`、顶层 `reasoning_effort` 和 `stream:false`，超时最多 60 秒。推理文本留在供应商响应中，回执只保留答案和用量。 [接口](https://docs.fortytwo.network/apis/chat-completions) · [模型](https://docs.fortytwo.network/docs/models) · [定价](https://docs.fortytwo.network/docs/pricing)
+MyHot 通过 `https://api.fortytwo.network/v1/chat/completions` 直连 `deepseek/deepseek-v4.1-flash-1017:free`。截至 2026 年 12 月 11 日，输入、缓存输入和输出的官方单价均为 $0。上下文为 1,048,576 Tokens，最大模型输出为 262,144 Tokens。MyHot 沿用各任务原有的提示、Zod 校验和输出预算，结构化请求发送 `response_format.json_schema.strict=true`。请求使用 `max_tokens`、顶层 `reasoning_effort` 和 `stream:false`，超时最多 120 秒。推理文本留在供应商响应中，回执只保留答案和用量。 [接口](https://docs.fortytwo.network/apis/chat-completions) · [模型](https://docs.fortytwo.network/docs/models) · [定价](https://docs.fortytwo.network/docs/pricing)
 
 ## 启用
 
@@ -39,7 +39,7 @@ MODEL_CALLS_ENABLED=true
 
 PostgreSQL 在回执事务中按供应商串行预留，输入先按 UTF-8 字节加聊天模板余量估算，输出预留整个上限。服务端返回后按实际完成 Tokens 和扣除缓存的输入校正。缺少缓存字段时保守保留全部输入，推理 Tokens 属于完成 Tokens。明确在准入前拒绝的请求释放额度。502、504、可能送达的网络中断和用量缺失保留相应预留。供应商控制台同时包含其他应用的用量。
 
-`rate_limit_exceeded` 暂停该账户模型，`concurrency_limit_exceeded` 降低共享本地并发并在冷却后恢复。鉴权与账单限制作用于账户，模型下架重新查目录，容量告警作用于该供应商路线。冷却遵守 `Retry-After`，无明确间隔时使用有限退避。已可能到达供应商的请求立即审计，健康故障和半开探测沿用现有熔断。免费路线全部耗尽时，任务按现有队列重试计划延期，或返回可控错误。 [错误码](https://docs.fortytwo.network/docs/errors)
+`rate_limit_exceeded` 暂停该账户模型，`concurrency_limit_exceeded` 降低共享本地并发并在冷却后恢复。当 Fortytwo 仍有小时与日额度余量时，普通请求遇到本地并发预留或 1 分钟 RPM 软/硬上限会短暂等待或按重置时间延期重排，避免直接泄洪消耗下层供应商的日额度；小时或日额度用尽、优先请求、用途/能力不匹配或服务商异常时继续沿三档路由回退。鉴权与账单限制作用于账户，模型下架重新查目录，容量告警作用于该供应商路线。冷却遵守 `Retry-After`，无明确间隔时使用有限退避。已可能到达供应商的请求立即审计，健康故障和半开探测沿用现有熔断。免费路线全部耗尽时，任务按现有队列重试计划延期，或返回可控错误。 [错误码](https://docs.fortytwo.network/docs/errors)
 
 ## 费用核对
 
