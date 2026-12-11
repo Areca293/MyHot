@@ -4,7 +4,7 @@ import { z } from "zod";
 import { closeDb, sql } from "@aihot/backend/db";
 import { modelsOverview } from "@aihot/backend/admin/models";
 import { fortytwoOverview, fortytwoPendingAudit, fortytwoPricingIsFree, fortytwoUsage, reconcileFortytwo } from "@aihot/backend/providers/fortytwo";
-import { FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_ROLE, fortytwoWire } from "@aihot/backend/providers/fortytwo-policy";
+import { FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_ROLE, fortytwoInputFingerprint, fortytwoWire } from "@aihot/backend/providers/fortytwo-policy";
 import { chatJson, chatTranslation } from "@aihot/backend/providers/llm";
 import { managedDefault, managedTiers } from "@aihot/backend/providers/model-config";
 import { OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE } from "@aihot/backend/providers/openrouter-policy";
@@ -128,6 +128,17 @@ test("guard blocks paid IDs, extra tools, private-purpose content, and imported 
   assert.throws(() => fortytwoWire({ model: FORTYTWO_MODEL, messages: [{ role: "user", content: "public" }], temperature: 0,
     max_tokens: 512, tools: [{ type: "web_search" }], stream: false }, "summarize_article", "low"), /requires approved public text/);
   assert.equal(sent.length, 0);
+});
+
+test("an input review is bound to the exact public content, purpose, prompt, and subject", async t => {
+  const approved = request("reviewed public article");
+  const { sent } = setup(t, { FORTYTWO_REVIEWED_INPUTS: fortytwoInputFingerprint(approved.purpose, approved.subject, approved.system, approved.user) });
+  await assert.rejects(chatJson({ ...approved, user: `${approved.user} changed` }), /public-content review/);
+  await assert.rejects(chatJson({ ...approved, subject: "different article" }), /public-content review/);
+  await assert.rejects(chatJson({ ...approved, system: "Different prompt" }), /public-content review/);
+  await assert.rejects(chatJson({ ...approved, purpose: "score_article" }), /public-content review/);
+  assert.equal((await chatJson(approved)).model, FORTYTWO_ROLE);
+  assert.equal(sent.length, 1);
 });
 
 test("a changed or unavailable price or catalog stops dispatch after the verified snapshot expires", async t => {

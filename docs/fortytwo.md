@@ -22,6 +22,8 @@ MODEL_CALLS_ENABLED=true
 
 用途检查以回执 `purpose` 为单位。例如独立审核过的中文短文案可配置 `translate_copy_zh`，预筛单条和批次分别为 `prefilter_article,prefilter_batch`，摘要为 `summarize_article`。完整登记见 `fortytwo-policy.ts`。选填 `FORTYTWO_REASONING_BY_PURPOSE` 可按 JSON 指定个别用途的推理等级。`FORTYTWO_REASONING_EFFORT` 可提供统一默认。省略时，翻译和预筛用 `none`，结构抽取、摘要和写作用 `low`，评分、归组与综述用 `medium`，归组复核和周月报用 `high`。每档包含有限的推理输出余量，仍受请求输出和额度约束。`FORTYTWO_INPUT_LIMIT`、`FORTYTWO_OUTPUT_LIMIT` 可下调模型容量。`FORTYTWO_MODEL` 和 `FORTYTWO_BASE_URL` 如填写，值须与官方固定值一致。
 
+需要逐条审核一批积压材料时，可设置 `FORTYTWO_REVIEWED_INPUTS`。它接受逗号分隔的 `fortytwoInputFingerprint(purpose, subject, system, user)`。只有用途也已获准、且完整提示和输入匹配指纹的请求才发给 Fortytwo。原文更新后需重新审核。显式设为空会挡住该供应商的所有推理请求。未匹配的稿件沿既有免费路由继续处理。
+
 ## 额度与恢复
 
 | 计量 | 软限额 | 硬限额 |

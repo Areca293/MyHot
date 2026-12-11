@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { credential, modelCallsEnabled } from "../config.ts";
+import { sha256 } from "../lib/ids.ts";
 import { ModelUnavailableError } from "./receipts.ts";
 
 export const FORTYTWO_ENDPOINT = "https://api.fortytwo.network/v1";
@@ -75,11 +76,25 @@ const Wire = z.strictObject({
 // Reject common contact details and credentials even for explicitly reviewed purposes.
 const sensitiveText = /[\w.%+-]+@[\w.-]+\.[a-z]{2,}|(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)|\b\d{3})[ .-]\d{3}[ .-]\d{4}\b|\b1[3-9]\d{9}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk[-_](?:proj[-_])?|gh[pousr]_|github_pat_|AKIA)[a-zA-Z0-9_-]{12,}\b|\bBearer\s+[\w./+-]{12,}|\bhttps?:\/\/[^\s/@]+@|\b(?:password|passwd|api[-_ ]?key|access[-_ ]?token|secret)\s*[:=]\s*["']?[^\s"',;]{8,}/i;
 
-export function fortytwoWire(body: unknown, purpose: string, effort: z.infer<typeof Effort> | null) {
+/** Bind review to the exact prompt, material, and task, even if a stored article changes in place. */
+export function fortytwoInputFingerprint(purpose: string, subject: string, system: string, user: string) {
+  return sha256(JSON.stringify([purpose, subject, system, user]));
+}
+
+export function fortytwoWire(body: unknown, purpose: string, effort: z.infer<typeof Effort> | null, subject = "") {
   if (!effort) throw new ModelUnavailableError("Fortytwo reasoning effort is invalid");
   const checked = Wire.safeParse(body);
   if (!fortytwoPurposeAllowed(purpose) || !checked.success || checked.data.messages.some(message => sensitiveText.test(message.content))) {
     throw new ModelUnavailableError("Fortytwo requires approved public text without personal data or secrets");
+  }
+  const reviewed = process.env.FORTYTWO_REVIEWED_INPUTS;
+  if (reviewed !== undefined) {
+    const system = checked.data.messages.find(message => message.role === "system")?.content ?? "";
+    const user = checked.data.messages.find(message => message.role === "user");
+    const fingerprint = user && fortytwoInputFingerprint(purpose, subject, system, user.content);
+    if (!fingerprint || !reviewed.split(",").some(value => value.trim() === fingerprint)) {
+      throw new ModelUnavailableError("Fortytwo input has no matching public-content review");
+    }
   }
   return JSON.stringify({ ...checked.data, reasoning_effort: effort, stream: false });
 }

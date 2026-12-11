@@ -528,7 +528,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   if (!fortytwo && isFortytwoRoute(baseUrl, apiKey, body.model)) {
     throw new ModelUnavailableError("Fortytwo credentials, models and endpoints require the protected free route");
   }
-  const wire = openRouter ? openRouterWire(body) : fortytwo ? fortytwoWire(body, opts.purpose, effort) : JSON.stringify(body);
+  const wire = openRouter ? openRouterWire(body) : fortytwo ? fortytwoWire(body, opts.purpose, effort, opts.subject) : JSON.stringify(body);
   let cloudflareReservation = 0;
   if (cloudflare) {
     // At most one token per UTF-8 byte in the submitted text plus chat framing. Reserve the full
