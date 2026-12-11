@@ -19,7 +19,10 @@ export function translationText(text: string | null | undefined, source: string 
   return anchors(text) === anchors(source);
 }
 
-const SCALES: Record<string, number> = { k: 3, m: 6, b: 9, t: 12, million: 6, billion: 9, trillion: 12, 万: 4, 亿: 8, 万亿: 12 };
+const SCALES: Record<string, number> = {
+  k: 3, m: 6, mn: 6, b: 9, bn: 9, t: 12, million: 6, billion: 9, trillion: 12,
+  千: 3, 万: 4, 百万: 6, 千万: 7, 亿: 8, 十亿: 9, 百亿: 10, 千亿: 11, 万亿: 12,
+};
 const MODEL_SIZE = /(?<![\w./])\d+(?:[.,]\d+)*[KMBT](?=[\s-]+(?:parameters?|tokens?)\b)/gi;
 const MODEL_SIZE_MARKER = /⟪N(\d+)⟫/g;
 
@@ -44,7 +47,7 @@ export function shieldModelSizes(text: string) {
 
 /** Compare quantities without float rounding or mistaking a change of notation for a change in value. */
 export function translationNumbers(text: string) {
-  const values = /(百分之\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:(?:\s+|-(?=(?:million|billion|trillion)\b))?(million\b|billion\b|trillion\b|[kmbt]\b|万亿|万|亿|percentage points?\b|个百分点|百分点|percent\b|per\s+cent\b|%))?/gi;
+  const values = /(百分之\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:(?:\s+|-(?=(?:million|billion|trillion)\b))?(million\b|billion\b|trillion\b|mn\b|bn\b|[kmbt]\b|万亿|千亿|百亿|十亿|千万|百万|亿|万|千|percentage points?\b|个百分点|百分点|percent\b|per\s+cent\b|%))?/gi;
   const quantities = Array.from(text.matchAll(values), ([, percentPrefix, amount, unit = ""]) => {
     const [digits, fraction = ""] = amount!.replaceAll(",", "").split(".");
     const scale = SCALES[unit.toLowerCase()] ?? 0;
@@ -57,13 +60,16 @@ export function translationNumbers(text: string) {
   });
   const currencies: Record<string, string> = { "$": "USD", "US$": "USD", 美元: "USD", "€": "EUR", 欧元: "EUR", "£": "GBP", 英镑: "GBP", "CA$": "CAD", 加元: "CAD", "A$": "AUD", 澳元: "AUD",
     "HK$": "HKD", 港元: "HKD", 港币: "HKD", "S$": "SGD", 新加坡元: "SGD", "NZ$": "NZD", 新西兰元: "NZD", "NT$": "TWD", 新台币: "TWD" };
+  const foundCurrencies = new Set<string>();
   for (const [currency] of text.matchAll(/(?:US|CA|A|HK|S|NZ|NT)?\$|€|£|美元|欧元|英镑|加元|澳元|港元|港币|新加坡元|新西兰元|新台币|\b(?:USD|EUR|GBP|CAD|AUD|HKD|SGD|NZD|TWD)\b/g)) {
-    quantities.push(currencies[currency!] ?? currency!);
+    foundCurrencies.add(currencies[currency!] ?? currency!);
   }
+  if (/\beuros?\b/i.test(text)) foundCurrencies.add("EUR");
   const dollars: Record<string, string> = { canadian: "CAD", australian: "AUD", "hong kong": "HKD", singapore: "SGD", "new zealand": "NZD", taiwan: "TWD" };
   for (const [, region] of text.matchAll(/\b(?:(U\.S\.|US|American|Canadian|Australian|Hong Kong|Singapore|New Zealand|Taiwan)[\s-]+)?dollars?\b/gi)) {
-    quantities.push(dollars[region?.toLowerCase() ?? ""] ?? "USD");
+    foundCurrencies.add(dollars[region?.toLowerCase() ?? ""] ?? "USD");
   }
+  quantities.push(...foundCurrencies);
   return quantities.sort().join(" ");
 }
 

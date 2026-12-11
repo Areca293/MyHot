@@ -4,11 +4,12 @@
 
 | 档位 | 优先顺序 | 用途 |
 | --- | --- | --- |
+| 翻译专线 | Cloudflare GPT-OSS-20B | 默认作为翻译入口首选，充分利用每日专用免费 Neurons；耗尽或不可用且分析空闲时回退至下方三档。 |
 | Tier 1 | Fortytwo → OpenRouter | 合规公开文本走 Fortytwo，OpenRouter 沿用已验证的免费池。 |
-| Tier 2 | Gemini → Cloudflare | Gemini 按任务选 Flash 或 Flash-Lite，支持图片。Cloudflare 只由翻译入口使用。 |
+| Tier 2 | Gemini | 按任务选 Flash 或 Flash-Lite，支持图片。 |
 | Tier 3 | Groq | 前两档无合格可用路线时尝试免费 GPT-OSS。 |
 
-默认顺序可通过 `AI_PROVIDER_TIERS=fortytwo,openrouter;gemini,cloudflare;groq` 配置。三组须各含至少一家，五家各出现一次。已有每步环境变量和后台手动选择仍可指定该步主模型，后续候选按档位选择。已验证的缓存和回执优先复用。额度、能力、供应商状态与内容资格会让当前请求跳过不符合条件的模型。`AI_FREE_TIER_ONLY=true` 时只允许官方端点及各家受保护的免费模型。用 `AI_FALLBACK_ENABLED=false` 可停用自动备用尝试。关闭某家供应商时，其余厂商仍按档位运行。
+默认通用顺序由 `AI_PROVIDER_TIERS=fortytwo,openrouter;gemini,cloudflare;groq` 控制（未显式自定义 `AI_PROVIDER_TIERS` 且启用了 Cloudflare 时，翻译入口自动将 Cloudflare 置为第一优先；显式配置 `AI_PROVIDER_TIERS` 时按配置顺序执行）。三组须各含至少一家，五家各出现一次。已有每步环境变量和后台手动选择仍可指定该步主模型，后续候选按档位选择。已验证的缓存和回执优先复用。额度、能力、供应商状态与内容资格会让当前请求跳过不符合条件的模型。`AI_FREE_TIER_ONLY=true` 时只允许官方端点及各家受保护的免费模型。用 `AI_FALLBACK_ENABLED=false` 可停用自动备用尝试。关闭某家供应商时，其余厂商仍按档位运行。
 
 ## 启用
 

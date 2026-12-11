@@ -154,7 +154,10 @@ export function managedTranslationRoles(primary: string, purpose: string) {
   const roles = tierRoles(primary, purpose, true);
   const defaultRole = roles.find(role => role !== CLOUDFLARE_ROLE && managedCredentials(MANAGED_MODELS[role]!, true).apiKey);
   const explicit = MANAGED_MODELS[primary] && defaultRole && primary !== defaultRole && managedCredentials(MANAGED_MODELS[primary]!, true).apiKey;
-  const first = explicit ? primary : roles.find(role => role === CLOUDFLARE_ROLE || managedCredentials(MANAGED_MODELS[role]!, true).apiKey) ?? primary;
+  const dedicatedCloudflare = !process.env.AI_PROVIDER_TIERS && roles.includes(CLOUDFLARE_ROLE);
+  const first = explicit ? primary
+    : dedicatedCloudflare ? CLOUDFLARE_ROLE
+    : roles.find(role => role === CLOUDFLARE_ROLE || managedCredentials(MANAGED_MODELS[role]!, true).apiKey) ?? primary;
   return [first, ...managedTierFallbacks(first, purpose, true)];
 }
 

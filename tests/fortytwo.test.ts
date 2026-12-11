@@ -342,6 +342,16 @@ test("local concurrency and minute pacing defer without spilling to lower tiers 
   assert.equal((await chatJson(request("slot-after-release"))).model, FORTYTWO_ROLE);
 });
 
+test("default translation routing prefers dedicated Cloudflare before falling back to the general tiers", async t => {
+  const { sent } = setup(t, tierEnv);
+  assert.equal((await chatTranslation(request("cf-first", "translate_copy_zh"))).model, "cloudflare-translation");
+  assert.equal(sent.at(-1)?.url, cloudflare + "/ai/v1/chat/completions");
+  process.env.CLOUDFLARE_KILL_SWITCH = "true";
+  t.after(() => { process.env.CLOUDFLARE_KILL_SWITCH = "false"; });
+  assert.equal((await chatTranslation(request("cf-fallback", "translate_copy_zh"))).model, FORTYTWO_ROLE);
+  assert.equal(sent.at(-1)?.url, FORTYTWO_ENDPOINT + "/chat/completions");
+});
+
 test("configured tiers change the automatic primary while keeping eligibility checks", async t => {
   const { sent } = setup(t, { ...tierEnv, AI_PROVIDER_TIERS: "openrouter,fortytwo;cloudflare,gemini;groq" });
   const primary = managedDefault("summarize", "default");

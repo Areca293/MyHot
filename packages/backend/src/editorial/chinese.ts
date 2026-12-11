@@ -25,9 +25,14 @@ const FIELDS = ["title", "summary", "reason"] as const;
 const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December".split("|");
 const MONTH_NUMBER = new Map(MONTHS.flatMap((month, i) => [[month, i + 1], [month.slice(0, 3), i + 1]] as const));
 const NAMED_MONTH = [...MONTH_NUMBER.keys(), "Sept"].join("|");
+const ABBREV_MONTH = [...MONTHS.filter(month => month !== "May").map(month => month.slice(0, 3)), "Sept"].join("|");
 const NAMED_DATE = new RegExp(`\\b(${NAMED_MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "g");
 const DAY_FIRST_DATE = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${NAMED_MONTH})\\.?\\s+(\\d{4})\\b`, "g");
-const MONTH_ONLY = new RegExp(`\\b(${MONTHS.filter(month => month !== "May").join("|")})\\b|\\b(?:in|since|by|from|until|after|before) (May)\\b|\\b(May)(?=\\s+\\d)`, "g");
+const MONTH_ONLY = new RegExp(`\\b(${MONTHS.filter(month => month !== "May").join("|")})\\b|\\b(?:in|since|by|from|until|after|before) (May)\\b|\\b(May)(?=\\s+\\d)|\\b(${ABBREV_MONTH})\\.?(?=\\s+\\d{1,2}\\b)`, "g");
+const ZH_MONTH_NUMBER: Record<string, number> = {
+  一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12,
+};
+const ZH_QUARTER: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4 };
 
 /** Leave ordinary model slots for recent original analysis, including minute-quota retries. */
 export async function freshAnalysisPending(): Promise<boolean> {
@@ -161,7 +166,7 @@ function localizedField(english: string | null, chinese: string | null, protecte
   return numbers(english) === numbers(chinese) && (needsEnglish(chinese) || (/^[\p{Lu}\d ._+/-]+$/u.test(english) && chinese === english));
 }
 
-/** Treat complete calendar dates as a unit and allow Chinese numeric month names. */
+/** Treat complete calendar dates as a unit and allow Chinese numeric/character month names. */
 function copyNumbers(text: string) {
   const dates: string[] = [];
   const monthNumber = (name: string) => MONTH_NUMBER.get(name === "Sept" ? "Sep" : name)!;
@@ -170,13 +175,22 @@ function copyNumbers(text: string) {
     return " ";
   };
   const rest = text
+    .replace(/[\u00a0\u202f]/g, " ")
     .replace(NAMED_DATE, (_match, month: string, day: string, year: string) => date(year, monthNumber(month), day))
     .replace(DAY_FIRST_DATE, (_match, day: string, month: string, year: string) => date(year, monthNumber(month), day))
     .replace(/(?<![\d.])(\d{4})-(\d{2})-(\d{2})(?!\d)/g, (_match, year: string, month: string, day: string) => date(year, month, day))
     .replace(/(?<![\d.])(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/g, (_match, year: string, month: string, day: string) => date(year, month, day))
-    .replace(MONTH_ONLY, (_match, name: string | undefined, afterPreposition: string | undefined, beforeDay: string | undefined) =>
-      ` ${monthNumber((name ?? afterPreposition ?? beforeDay)!)} `);
-  return `${dates.sort().join(" ")}|${translationNumbers(rest)}`;
+    .replace(MONTH_ONLY, (_match, name: string | undefined, afterPreposition: string | undefined, beforeDay: string | undefined, abbrev: string | undefined) =>
+      ` ${monthNumber((name ?? afterPreposition ?? beforeDay ?? abbrev)!)} `)
+    .replace(/(?<![\d一二三四五六七八九十百千万亿])(十二|十一|十|[一二三四五六七八九])月/g, (_match, month: string) => ` ${ZH_MONTH_NUMBER[month]!} `)
+    .replace(/第([一二三四])季度/g, (_match, q: string) => ` Q${ZH_QUARTER[q]!} `)
+    .replace(/一百万/g, " 1000000 ")
+    .replace(/前十/g, " 前 10 ")
+    .replace(/十周年/g, " 10 周年 ")
+    .replace(/三维/g, " 3 维 ")
+    .replace(/每千/g, " 每 1000 ");
+  // Short editorial copy often writes "15 points" in English and "15 个百分点" in Chinese; keep "%" distinct.
+  return `${dates.sort().join(" ")}|${translationNumbers(rest).replace(/(?<=e-?\d+)pp\b/g, "")}`;
 }
 
 function attemptCount(row: Pending, protectedRoute: boolean) {
