@@ -66,9 +66,13 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 升级时应用迁移 `0266` 创建译文片段缓存。已有译文与回执继续保留。配置默认关闭。启用前确认 Cloudflare 账户的 Workers Free 套餐、创建推理与账单只读令牌，并按 [Cloudflare 免费翻译](cloudflare-translation.md) 核对用量与做真实接口验收。
 
-#### Gemini 与 Groq 免费档路由
+#### Fortytwo 与三档免费路由
 
-可选的免费档路由、账户配置、限额诊断和升级步骤见 [Gemini 与 Groq 免费档路由](ai-routing.md)。升级会新建预筛结果表；既有站点可在准备好密钥与套餐配置后单独启用。
+此版本无需新的数据库迁移，额度、账单核对和熔断沿用现有回执与 settings。Fortytwo 默认关闭。原 `AI_PRIMARY_PROVIDER` 配置已由 `AI_PROVIDER_TIERS` 取代，可从本地配置移除。启用仅免费托管路由时，Cloudflare 进入第二档翻译路线，Groq 移到最后。现有译文与历史用量保留。 [Fortytwo 接入](fortytwo.md) · [三档路由](ai-routing.md)
+
+#### Gemini 与 Groq 免费档配置
+
+可选的免费档路由、账户配置、限额诊断和升级步骤见 [三档免费模型路由](ai-routing.md)。升级会新建预筛结果表；既有站点可在准备好密钥与套餐配置后单独启用。
 
 OpenRouter ERNIE 的 Key、只读诊断、当前启用条件与应急操作见 [OpenRouter 免费路线](openrouter.md)。
 
