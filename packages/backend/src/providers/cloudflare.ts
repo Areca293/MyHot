@@ -7,10 +7,11 @@ import { managedUsage } from "./managed-transport.ts";
 import { modelQuotaClock } from "./model-quota.ts";
 import { isZero, record } from "./openrouter-policy.ts";
 
-export const CLOUDFLARE_ROLE = "cloudflare-translation";
+import { cloudflareTranslationEnabled } from "./cloudflare-policy.ts";
+export { CLOUDFLARE_ROLE, cloudflareTranslationEnabled, cloudflareTranslationPurpose } from "./cloudflare-policy.ts";
+
 export const CLOUDFLARE_MODEL = "@cf/openai/gpt-oss-20b";
 const ORIGIN = "https://api.cloudflare.com";
-const PURPOSES = new Set(["translate_body", "translate_quoted", "translate_copy_en", "translate_copy_zh"]);
 const RPM = 300; // Workers AI Text Generation, standard billing.
 export const CLOUDFLARE_TIMEOUT_MS = 90_000;
 const BILLING_TIMEOUT_MS = 8_000;
@@ -18,8 +19,6 @@ const DAY_MS = 86_400_000;
 const MICRO = 1_000_000;
 const FREE = 10_000;
 
-export const cloudflareTranslationEnabled = () => process.env.CLOUDFLARE_ENABLED === "true";
-export const cloudflareTranslationPurpose = (purpose: string) => PURPOSES.has(purpose);
 export const cloudflareBillingStopKey = (account: string) => `model.cloudflare.billing.${account}`;
 const cooldownKey = (account: string) => `model.cloudflare.cooldown.${account}`;
 const utcReset = (now: Date) => new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS + DAY_MS);

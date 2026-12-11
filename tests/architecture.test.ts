@@ -601,10 +601,11 @@ test("paid providers route through receipts and restrict unknown-outcome re-bill
   const providerFiles = sources(`${BACKEND}/providers`).filter(({ file }) =>
     !file.endsWith("/receipts.ts") && !file.endsWith("/circuit.ts") && !file.endsWith("/prices.ts"));
   const fetchCallNames = new Set(["fetch", "httpFetch", "guardedFetch"]);
-  // OpenRouter metadata and Cloudflare subscription checks are read-only. The shared X transport is also used for balance and
+  // Fortytwo pricing/catalog, OpenRouter metadata and Cloudflare subscription checks are read-only. The shared X transport is also used for balance and
   // snapshot reads. Twitter collection integration tests exercise the paid admission boundary.
   const transports = new Map([
     [`${BACKEND}/providers/openrouter.ts`, "metadata"],
+    [`${BACKEND}/providers/fortytwo.ts`, "verifyPrice"],
     [`${BACKEND}/providers/cloudflare.ts`, "checkCloudflareDispatch"],
     [`${BACKEND}/providers/twitter/http.ts`, "request"],
   ]);

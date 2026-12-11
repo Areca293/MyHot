@@ -125,8 +125,8 @@ function modelChoice(key: string, c: Capability, held: Record<string, string>) {
   const configured = env ?? (inherited ? process.env[CAPABILITIES.translate.env] : undefined);
   if (pick && activeModel(pick, c)) return { model: pick, source: "admin" as const };
   const invalid = pick ?? (configured && !activeModel(configured, c) ? configured : undefined);
-  const fallback = managedDefault(key, c.default);
-  const model = activeModel(fallback, c) ? fallback : managedDefault(key, "default");
+  const fallback = managedDefault(key, c.default, c.purposes);
+  const model = activeModel(fallback, c) ? fallback : managedDefault(key, "default", c.purposes);
   return { ...(configured && activeModel(configured, c) ? { model: configured, source: "env" as const }
     : { model, source: "default" as const }), ...(invalid ? { invalid } : {}) };
 }
@@ -145,7 +145,7 @@ export async function modelSources(): Promise<Record<string, { model: string; so
 }
 
 export function fallbackModelFor(capability: string, primary: string): string | undefined {
-  return managedFallback(primary) ?? Object.values(MODELS).find(model => model.fallbackFor?.[capability] === primary && model.service !== MODELS[primary]!.service)?.key;
+  return managedFallback(primary, capabilities()[capability]?.purposes[0]) ?? Object.values(MODELS).find(model => model.fallbackFor?.[capability] === primary && model.service !== MODELS[primary]!.service)?.key;
 }
 
 /** Preserve an explicit primary choice and expose its first eligible fallback. */

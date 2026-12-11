@@ -45,7 +45,7 @@ const opts = (name: string) => ({
 
 function configure(t: TestContext, overrides: Record<string, string> = {}) {
   const values = {
-    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "true", AI_FALLBACK_ENABLED: "true", AI_MAX_RETRIES: "0", AI_PRIMARY_PROVIDER: "openrouter",
+    AI_ROUTING_ENABLED: "true", AI_FREE_TIER_ONLY: "true", AI_FALLBACK_ENABLED: "true", AI_MAX_RETRIES: "0",
     OPENROUTER_ENABLED: "true", OPENROUTER_API_KEY: "local-openrouter-test-key", OPENROUTER_KILL_SWITCH: "false",
     OPENROUTER_WORKSPACE_CONFIRMED: "true", OPENROUTER_FALLBACK_MODELS: "", GEMINI_API_KEY: "", GROQ_API_KEY: "", LLM_API_KEY: "",
     ...overrides,
@@ -180,7 +180,7 @@ test("OpenRouter shares verified prices and receipts while preserving the origin
   configure(t);
   const { hits } = transport(t);
   assert.equal((await modelRoute("score")).model, OPENROUTER_ROLE);
-  assert.deepEqual(await modelRoute("report"), { model: "gemini-flash", fallbackModel: OPENROUTER_ROLE });
+  assert.deepEqual(await modelRoute("report"), { model: OPENROUTER_ROLE, fallbackModel: "gemini-flash" });
   const first = await chatJson(opts("first"));
   assert.equal(first.data.value, "ernie");
   assert.equal(first.usage?.prompt_tokens, 19);
@@ -439,11 +439,13 @@ test("shared daily 429 honors Retry-After and switches only to confirmed free mo
   assert.equal((await chatJson(opts("429"))).model, "gemini-flash-lite");
   process.env.GEMINI_FLASH_LITE_MODEL = "paid-gemini";
   t.after(() => { delete process.env.GEMINI_FLASH_LITE_MODEL; });
+  assert.equal((await chatJson(opts("429-small-gemini"))).model, "gemini-flash-lite-small");
+  process.env.GEMINI_FREE_TIER_CONFIRMED = "false";
   assert.equal((await chatJson(opts("429-groq"))).model, "groq-routine");
   const status = await openRouterStatus();
   assert.ok(status.cooldowns.some(({ value }) => value.scope === "account" && value.until >= Date.now() + 110_000));
   assert.equal(hits.posts.length, 1);
-  assert.equal(hits.gemini, 1);
+  assert.equal(hits.gemini, 2);
   assert.equal(hits.groq, 1);
   process.env.GROQ_FREE_TIER_CONFIRMED = "false";
   process.env.GEMINI_FREE_TIER_CONFIRMED = "false";
