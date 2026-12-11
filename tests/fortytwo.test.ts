@@ -248,7 +248,15 @@ test("accepted failure, transport loss and an unexpected charge persist independ
   await reconcileFortytwo(account, [{ id: Number(held!.id), requestId: held!.requestId!, cost: "0.000000" }]);
   mock.post = async () => { throw new Error("socket closed after dispatch"); };
   await assert.rejects(chatJson(request("socket-lost")), ReceiptUnknownError);
-  const [lost] = await fortytwoPendingAudit(account);
+  const afterLoss = await fortytwoOverview();
+  assert.equal(afterLoss?.billing, null, "transient transport loss must cool down rather than latch a permanent billing circuit");
+  assert.match(afterLoss?.cooldowns[0]?.reason ?? "", /transport outcome/);
+  assert.equal(afterLoss?.priceCurrent, false);
+  await assert.rejects(chatJson(request("during-transport-cooldown")), /transport outcome/);
+  await expire();
+  mock.post = () => response();
+  assert.equal((await chatJson(request("resumed-after-transport-loss"))).model, FORTYTWO_ROLE);
+  const lost = (await fortytwoPendingAudit(account)).find(row => row.state === "transport_loss");
   assert.equal(lost?.requestId, null);
   await reconcileFortytwo(account, [{ id: Number(lost!.id), requestId: "confirmed-official-log-id", cost: "0" }]);
   mock.post = () => response(result(FORTYTWO_MODEL, "paid", { ...metering, cost: 0.00001 }));
@@ -256,7 +264,7 @@ test("accepted failure, transport loss and an unexpected charge persist independ
   await assert.rejects(chatJson(request("blocked after charge")), /nonzero cost/);
   const [actual] = await sql`SELECT cost::float8 AS cost FROM receipt_attempts WHERE service = 'fortytwo' ORDER BY id DESC LIMIT 1`;
   assert.equal(actual?.cost, 0.00001);
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 4);
 });
 
 test("policy-only cost stays null, an overdue reconciliation stops requests, and account Logs restore zero proof", async t => {

@@ -267,8 +267,15 @@ export const fortytwoRequestId = (response?: Response) => {
   return /^[\w.-]{1,160}$/.test(id) ? id : null;
 };
 
-export async function recordFortytwoLoss(attemptId: number, requestId: string | null, unsent: boolean) {
-  await transaction(tx => annotateReceiptAttempt(tx, attemptId, { fortytwo_state: unsent ? "unsent" : "unverified" }, { requestId, cost: null }));
+export async function recordFortytwoLoss(account: string, attemptId: number, requestId: string | null, unsent: boolean) {
+  await transaction(async tx => {
+    await annotateReceiptAttempt(tx, attemptId, { fortytwo_state: unsent ? "unsent" : "transport_loss" }, { requestId, cost: null });
+    if (!unsent) {
+      // Force live zero-price re-verification and pause briefly instead of latching a permanent stop on sleep/disconnect.
+      await tx`DELETE FROM settings WHERE key = ${setting(account, "pricing")}`;
+      await setCooldown(tx, account, "provider", "transport outcome could not be verified", 0, 60_000);
+    }
+  });
 }
 
 type FortytwoOutcome = {
@@ -322,7 +329,7 @@ export async function fortytwoPendingAudit(account: string) {
   return sql<{ id: number; requestId: string | null; at: Date; state: string }[]>`
     SELECT id::float8 AS id, request_id AS "requestId", started_at AS at, usage->>'fortytwo_state' AS state
     FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live' AND cost IS NULL
-      AND usage->>'fortytwo_account' = ${account} AND usage->>'fortytwo_state' IN ('policy_zero', 'unverified', 'dispatched')
+      AND usage->>'fortytwo_account' = ${account} AND usage->>'fortytwo_state' IN ('policy_zero', 'unverified', 'transport_loss', 'dispatched')
       AND (status <> 'pending' OR started_at <= clock_timestamp() - make_interval(secs => ${LEASE_SECONDS}))
     ORDER BY id`;
 }
@@ -338,7 +345,7 @@ export async function reconcileFortytwo(account: string, entries: Array<{ id: nu
     const matched = await transaction(async tx => {
       const [row] = await tx<{ request_id: string | null; cost: string | null }[]>`
         SELECT request_id, cost FROM receipt_attempts WHERE id = ${id} AND service = 'fortytwo' AND origin = 'live'
-          AND usage->>'fortytwo_account' = ${account} AND usage->>'fortytwo_state' IN ('policy_zero','unverified','dispatched','audited','charged')
+          AND usage->>'fortytwo_account' = ${account} AND usage->>'fortytwo_state' IN ('policy_zero','unverified','transport_loss','dispatched','audited','charged')
           AND (status <> 'pending' OR started_at <= clock_timestamp() - make_interval(secs => ${LEASE_SECONDS})) FOR UPDATE`;
       if (!row || (row.request_id && row.request_id !== requestId) || (row.cost && !isZero(row.cost) && isZero(cost))) return false;
       const [duplicate] = await tx`SELECT id FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live' AND id <> ${id}
@@ -361,7 +368,7 @@ export async function fortytwoOverview() {
     usageWindow(sql, account, exact), billingBlock(sql, account), get<Price>(sql, setting(account, "pricing")),
     cooldowns(sql, account, now.getTime()),
     sql<{ count: number }[]>`SELECT count(*)::int AS count FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live'
-      AND usage->>'fortytwo_account' = ${account} AND cost IS NULL AND usage->>'fortytwo_state' IN ('policy_zero','unverified','dispatched')`,
+      AND usage->>'fortytwo_account' = ${account} AND cost IS NULL AND usage->>'fortytwo_state' IN ('policy_zero','unverified','transport_loss','dispatched')`,
   ]);
   let caps;
   let blocked = fortytwoBlockReason();

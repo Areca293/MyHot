@@ -595,7 +595,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         text = await res.text();
       } catch (error) {
         if (openRouter) await recordOpenRouterTransportLoss(attemptId, openRouter, headerGenerationId);
-        if (fortytwoAccountId) await recordFortytwoLoss(attemptId, fortytwoId, isConnectFailure(error));
+        if (fortytwoAccountId) await recordFortytwoLoss(fortytwoAccountId, attemptId, fortytwoId, isConnectFailure(error));
         const failure = !openRouter && !cloudflare && isConnectFailure(error) ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
         if (circuit) await recordModelHealth(circuitKey, permit!, true);
         if (openRouter) throw new Error("OpenRouter transport outcome could not be verified");
