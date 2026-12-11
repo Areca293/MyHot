@@ -74,6 +74,72 @@ function CloudflareUsage({ usage }: { usage: NonNullable<AdminModels["cloudflare
   );
 }
 
+const FORTYTWO_METRICS = {
+  rpm: "请求 · 滚动 1 分钟", rph: "请求 · 滚动 1 小时",
+  hourlyInput: "未缓存输入 · 滚动 1 小时", hourlyOutput: "输出 · 滚动 1 小时",
+  dailyInput: "未缓存输入 · 本地近 24 小时", dailyOutput: "输出 · 本地近 24 小时",
+} as const;
+
+const FORTYTWO_REASONS: Record<string, string> = {
+  disabled: "已关闭", "missing API key": "缺少 API Key", "missing stable account label": "缺少账户标识",
+  "managed free-only routing is required": "需要启用仅免费托管路由",
+  "only the exact free model and official endpoint are allowed": "模型或接口未通过免费路线检查",
+  "account billing and web search controls are unconfirmed": "待确认账户计费和联网设置",
+  "invalid quota configuration": "额度配置无效", "provider reported a nonzero cost": "供应商报告非零费用",
+  "account Logs confirmed a nonzero cost": "账户账单确认非零费用", "account Logs reconciliation is overdue": "账户账单逾期未核对",
+  "request cost could not be confirmed": "请求费用待核对", "dispatched request has no audit result": "已发请求缺少核账结果",
+  "account/model rate limit": "账户与模型共享额度限流", "provider concurrency limit": "供应商并发限流",
+  "account authentication or billing restriction": "账户鉴权或账单限制", "provider capacity unavailable": "供应商容量暂不可用",
+  "provider model unavailable": "模型暂不可用", budget: "限额或冷却", off: "路线不可用", outage: "供应商故障", unknown: "结果待核对", unusable: "输出未通过校验",
+};
+
+function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> }) {
+  const stamp = useAdminTime();
+  const reason = usage.billing ?? usage.blocked;
+  return (
+    <Card title="Fortytwo 免费额度" right={<span className="font-mono text-ui-caption text-ink-3 [overflow-wrap:anywhere]">{usage.model}</span>}>
+      <p className="mb-3 text-ui-body-sm">
+        {reason ? <span className={usage.billing ? "text-hot" : ""}>{usage.billing && "费用熔断 · "}{FORTYTWO_REASONS[reason] ?? reason}</span>
+          : usage.priceCurrent ? "官方零价已核验" : "等待核验官方零价"}
+        {usage.priceVerifiedAt && ` · 上次核验 ${stamp(usage.priceVerifiedAt)}`}
+      </p>
+      {usage.circuitUntil && <p className="mb-2 text-ui-body-sm">健康熔断 · {stamp(usage.circuitUntil)} 后复查</p>}
+      {usage.cooldowns.map(cooldown => <p key={cooldown.reason} className="mb-2 text-ui-body-sm">{FORTYTWO_REASONS[cooldown.reason] ?? cooldown.reason} · {stamp(cooldown.until)} 后复查</p>)}
+      <div className="sm:hidden">
+        <p className="mb-1 text-ui-caption text-ink-3">用量含预留 / 硬限额余量</p>
+        <dl className="divide-y divide-line">
+          {(Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>).map(key => (
+            <div key={key} className="flex items-baseline justify-between gap-2 py-2 text-ui-caption">
+              <dt>{FORTYTWO_METRICS[key]}</dt>
+              <dd className="num shrink-0 text-right">{num(usage.used[key])} / {num(usage.remaining?.[key])}<br />
+                <span className="text-ink-3">软限额 {num(usage.limits?.soft[key])}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="hidden sm:block">
+        <DataTable dense rows={Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>} rowKey={key => key} columns={[
+          { key: "window", label: "本地额度窗口", render: key => FORTYTWO_METRICS[key] },
+          { key: "used", label: "已用含预留", align: "right", render: key => num(usage.used[key]) },
+          { key: "cap", label: "软 / 硬上限", align: "right", render: key => `${num(usage.limits?.soft[key])} / ${num(usage.limits?.hard[key])}` },
+          { key: "remaining", label: "硬限额余量", align: "right", render: key => num(usage.remaining?.[key]) },
+        ]} />
+      </div>
+      <p className="mt-3 text-ui-body-sm text-ink-3">并发 {num(usage.used.inFlight)} / {num(usage.concurrency)} · 计量未结算 {num(usage.used.reserved)} 次 · 账单待核对 {num(usage.pendingBilling)} 次</p>
+      {!!usage.failovers.length && <details className="mt-4">
+        <summary className="cursor-pointer text-ui-body-sm">Fortytwo 切换记录</summary>
+        <DataTable dense rows={usage.failovers} rowKey={row => `${row.purpose}|${row.provider}|${row.model}|${row.reason}`} columns={[
+          { key: "purpose", label: "用途", render: row => row.purpose },
+          { key: "model", label: "接续模型", render: row => <span className="[overflow-wrap:anywhere]">{row.provider} · {row.model}</span> },
+          { key: "reason", label: "原因", render: row => FORTYTWO_REASONS[row.reason] ?? row.reason },
+          { key: "calls", label: "尝试", align: "right", render: row => num(row.calls) },
+        ]} />
+      </details>}
+    </Card>
+  );
+}
+
 export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
   const stamp = useAdminTime();
   const { run, pending } = useAdminAction();
@@ -88,17 +154,18 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
       actions={<FilterChips param="days" options={[{ value: "1", label: "24 小时" }, { value: "", label: "7 天" }, { value: "30", label: "30 天" }]} />}
     >
       <div className="grid grid-cols-1 gap-5">
+        {m.fortytwo && <FortytwoUsage usage={m.fortytwo} />}
         {m.cloudflare && <CloudflareUsage usage={m.cloudflare} />}
         {m.capabilities.map((c) => {
           const total = c.usage.reduce((a, u) => a + u.calls, 0);
-          const cloudflarePrimary = m.cloudflare?.enabled && (c.key === "translate" || c.key === "translateCopy");
+          const cloudflareTranslation = m.cloudflare?.enabled && (c.key === "translate" || c.key === "translateCopy");
           return (
             <Card
               key={c.key}
               title={
                 <span className="inline-flex flex-wrap items-center gap-2">
                   {c.label}
-                  <span className="font-mono text-ui-caption font-normal text-ink-3 [overflow-wrap:anywhere]">{cloudflarePrimary ? `备用配置 ${c.current.model}` : c.current.model}</span>
+                  <span className="font-mono text-ui-caption font-normal text-ink-3 [overflow-wrap:anywhere]">{c.current.model}{cloudflareTranslation && " · Cloudflare 翻译优先"}</span>
                   <Badge tone={c.current.source === "admin" ? "accent" : "muted"}>{SOURCE_LABEL[c.current.source]}</Badge>
                   {c.current.invalid && <Badge tone="bad">配置的 {c.current.invalid} 不存在，未生效</Badge>}
                   {c.fallback && <span className="text-xs font-normal text-ink-3">
@@ -128,7 +195,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                   rows={c.usage}
                   rowKey={(u) => `${u.purpose}|${u.service}|${u.model}|${u.promptVersion}`}
                   columns={[
-                    { key: "m", label: "模型", render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption">{u.model}{m.cloudflare && u.translation && <small className="block text-ink-3">{u.service}</small>}</span> },
+                    { key: "m", label: "模型", render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption">{u.model}{(u.fortytwo || (m.cloudflare && u.translation)) && <small className="block text-ink-3">{u.service}</small>}</span> },
                     { key: "v", label: "提示版本", render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption-md text-ink-3">{u.promptVersion ?? "—"}</span> },
                     { key: "p", label: "用途", render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption-md text-ink-3">{u.purpose}</span> },
                     { key: "c", label: "调用", align: "right", render: (u) => num(u.calls) },
@@ -143,6 +210,10 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                     },
                     { key: "l", label: "耗时 p50 / p95", align: "right", render: (u) => <span className="whitespace-nowrap">{`${secs(u.p50)} / ${secs(u.p95)}`}</span> },
                     { key: "t", label: "输入 / 输出 token", align: "right", render: (u) => <span className="whitespace-nowrap">{`${num(u.tokensIn)} / ${num(u.tokensOut)}`}</span> },
+                    ...(c.usage.some(u => u.fortytwo) ? [
+                      { key: "ft-cache", label: "缓存 / 未缓存输入", align: "right" as const, render: (u: Usage) => u.fortytwo ? `${num(u.fortytwo.cachedInputTokens)} / ${num(u.fortytwo.uncachedInputTokens)}` : "—" },
+                      { key: "ft-total", label: "推理 / 总 token", align: "right" as const, render: (u: Usage) => u.fortytwo ? `${num(u.fortytwo.reasoningTokens)} / ${num(u.fortytwo.totalTokens)}` : "—" },
+                    ] : []),
                     ...(m.cloudflare && c.usage.some(u => u.translation) ? [
                       { key: "tt", label: "推理 / 总 token", align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.reasoningTokens)} / {num(u.translation?.totalTokens)}</span> },
                       { key: "batch", label: "译成 / 平均批次 / 切换", align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.translated)} / {num(u.translation?.averageBatch, 1)} / {num(u.translation?.failovers)}</span> },
@@ -152,8 +223,9 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                       key: "$",
                       label: "费用",
                       align: "right",
-                      render: (u) =>
-                        u.actualCost !== null ? (
+                      render: (u) => u.fortytwo ? u.actualCost === null ? "待核对" : (
+                        <span className="whitespace-nowrap" title={`已有 ${u.fortytwo.billedCalls} 笔费用记录`}>${num(u.actualCost, 6)}</span>
+                      ) : u.actualCost !== null ? (
                           `${money(u.actualCost, u.service === "cloudflare" && u.currency === "USD" ? "USD" : "CNY")}${u.currency && u.currency !== "CNY" ? ` ${u.currency}` : ""}`
                         ) : u.estimate ? (
                           <span title="按用量 × 单价推算">≈ {money(u.estimate.amount)}{u.estimate.currency !== "CNY" ? ` ${u.estimate.currency}` : ""}</span>

@@ -123,6 +123,8 @@ docker compose up -d --build
 
 打开 <http://localhost:3000>。后台在 `/admin`，管理员密码在 `.env` 的 `ADMIN_PASSWORD` 里。一两分钟后开始有内容，第一次导入的资料大约半小时处理完。
 
+MyHot 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试 Fortytwo 的免费 DeepSeek 与 OpenRouter 免费模型池，然后使用 Gemini 或仅供翻译的 Cloudflare，最后由 Groq 接续。启用 Fortytwo 前按接入指南核对账户、允许发送的公开文本和控制台费用。 [Fortytwo 配置与核账](docs/fortytwo.md)
+
 可选的 [Twitter/X 双 Provider 采集](docs/twitter-sources.md) 默认关闭。启用前，在 Weir 确认工作区只有当月免费额度。在 Bright Data 确认免费 Scraper 权限和账单保护。无付款方式的账户可配置一把具备双权限的 Key，由 Worker 检查账单条件并预留免费额度。两家账户余额都在采集前查询，密钥只填写在后端的 `.env`。 [Weir 套餐](https://weirapp.io/pricing) · [Bright Data 免费计划](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
 
 机器上没有 Node、服务器在中国大陆、要配域名和 HTTPS，或者不用 Docker、直接在 Linux、macOS 上跑（Windows 用 WSL2），见 [部署](docs/deploy.md)。
@@ -164,6 +166,7 @@ docker compose up -d --build
 | [事件归组与关系评测](docs/grouping.md) | 事件关系怎么判断，怎么用自己标注的成对样本评测 |
 | [综述评测](docs/story-digest-evaluation.md) | 改事件综述提示词前，怎么在同一批事件上并排比较 |
 | [部署](docs/deploy.md) | Docker、域名和 HTTPS、中国大陆、更新、备份、花多少钱，不用 Docker 时在 Linux、macOS（Windows 用 WSL2）上怎么跑 |
+| [Fortytwo 免费路线](docs/fortytwo.md) | DeepSeek 接入、官方价格核验、额度、账单与容量 |
 | [Cloudflare 免费翻译](docs/cloudflare-translation.md) | GPT-OSS-20B 翻译接入、账户核对、Neurons 保护和容量估算 |
 | [架构](docs/architecture.md) | 三个进程、几条不变的规则、目录、模块、数据库迁移、对外出口、测试 |
 

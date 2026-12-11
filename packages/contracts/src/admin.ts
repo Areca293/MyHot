@@ -416,6 +416,8 @@ export interface AdminSettings {
 
 // Models and evaluation
 
+export type FortytwoQuota = Record<"rpm" | "rph" | "hourlyInput" | "hourlyOutput" | "dailyInput" | "dailyOutput", number>;
+
 export interface AdminModelUsage {
   purpose: string;
   service: string;
@@ -430,6 +432,7 @@ export interface AdminModelUsage {
   tokensIn: number;
   tokensOut: number;
   translation?: { reasoningTokens: number | null; totalTokens: number | null; translated: number; averageBatch: number | null; failovers: number; neurons: number | null };
+  fortytwo?: { cachedInputTokens: number | null; uncachedInputTokens: number | null; reasoningTokens: number | null; totalTokens: number | null; billedCalls: number };
   actualCost: number | null;
   currency: string | null;
   estimate: { amount: number; currency: string } | null;
@@ -437,6 +440,12 @@ export interface AdminModelUsage {
 
 export interface AdminModels {
   days: number;
+  fortytwo: {
+    model: string; blocked: string | null; billing: string | null; priceVerifiedAt: string | null; priceCurrent: boolean;
+    pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
+    remaining: FortytwoQuota | null; concurrency: number; cooldowns: Array<{ reason: string; until: string }>; circuitUntil: string | null;
+    failovers: Array<{ purpose: string; provider: string; model: string; reason: string; calls: number }>;
+  } | null;
   cloudflare: {
     model: string; enabled: boolean; block: string | null; billingStop: string | null;
     checkedToday: boolean; cooldown: { reason: string; until: string } | null; circuitUntil: string | null;

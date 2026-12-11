@@ -7,10 +7,11 @@ import { managedUsage } from "./managed-transport.ts";
 import { modelQuotaClock } from "./model-quota.ts";
 import { isZero, record } from "./openrouter-policy.ts";
 
-export const CLOUDFLARE_ROLE = "cloudflare-translation";
+import { cloudflareTranslationEnabled } from "./cloudflare-policy.ts";
+export { CLOUDFLARE_ROLE, cloudflareTranslationEnabled, cloudflareTranslationPurpose } from "./cloudflare-policy.ts";
+
 export const CLOUDFLARE_MODEL = "@cf/openai/gpt-oss-20b";
 const ORIGIN = "https://api.cloudflare.com";
-const PURPOSES = new Set(["translate_body", "translate_quoted", "translate_copy_en", "translate_copy_zh"]);
 const RPM = 300; // Workers AI Text Generation, standard billing.
 export const CLOUDFLARE_TIMEOUT_MS = 90_000;
 const BILLING_TIMEOUT_MS = 8_000;
@@ -18,8 +19,6 @@ const DAY_MS = 86_400_000;
 const MICRO = 1_000_000;
 const FREE = 10_000;
 
-export const cloudflareTranslationEnabled = () => process.env.CLOUDFLARE_ENABLED === "true";
-export const cloudflareTranslationPurpose = (purpose: string) => PURPOSES.has(purpose);
 export const cloudflareBillingStopKey = (account: string) => `model.cloudflare.billing.${account}`;
 const cooldownKey = (account: string) => `model.cloudflare.cooldown.${account}`;
 const utcReset = (now: Date) => new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS + DAY_MS);
@@ -120,7 +119,6 @@ function deferred(reason: string, until: Date, now: Date) {
 /** Called under paidRequest's PostgreSQL service lock. The attempt and reservation commit together. */
 export async function reserveCloudflare(tx: Db, config: Config, micro: number, priority = false, at?: Date) {
   const now = at ?? (await modelQuotaClock(tx)).now;
-  if (await providerState(tx, cloudflareBillingStopKey(config.account))) throw new ModelUnavailableError("Cloudflare billing safety stop requires review");
   const pause = await providerState(tx, cooldownKey(config.account));
   if (pause?.until && Date.parse(pause.until) > now.getTime()) throw deferred(pause.reason, new Date(pause.until), now);
   const used = await dailyUsage(tx, config.account, now);
@@ -153,15 +151,6 @@ export function freeSubscriptionState(body: unknown): boolean {
   });
 }
 
-async function stopBilling(account: string, reason: string) {
-  await sql.begin(async tx => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext('budget:cloudflare'))`;
-    await tx`INSERT INTO settings (key, value, updated_by) VALUES (${cloudflareBillingStopKey(account)}, ${tx.json({ reason })}, 'cloudflare')
-      ON CONFLICT (key) DO NOTHING`;
-  });
-  console.warn(JSON.stringify({ event: "ai.cloudflare.billing_stop", reason }));
-}
-
 async function settle(attempt: number, micro: number, evidence: Record<string, unknown> = {}, cost?: number) {
   await sql.begin(async tx => {
     await annotateReceiptAttempt(tx, attempt, { cloudflare_settled_micro: micro, ...evidence },
@@ -169,30 +158,52 @@ async function settle(attempt: number, micro: number, evidence: Record<string, u
   });
 }
 
+function retryAfterMs(response: Response, now: number) {
+  const header = response.headers.get("retry-after")?.trim();
+  const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? "") - now;
+  return Number.isFinite(delay) ? Math.max(1000, Math.min(delay, DAY_MS * 365)) : 0;
+}
+
 /** Verify the account through the read-only Billing endpoint immediately before dispatch. Free can be implicit. */
-export async function checkCloudflareDispatch(config: Config, attempt: number) {
+export async function checkCloudflareDispatch(config: Config, attempt: number): Promise<BudgetExceededError | null> {
   const checkActive = async () => {
-    if (shutdownSignal.signal.aborted || !modelCallsEnabled() || configurationBlock() || accountId() !== config.account
-      || await providerState(sql, cloudflareBillingStopKey(config.account))) {
+    if (shutdownSignal.signal.aborted || !modelCallsEnabled() || configurationBlock() || accountId() !== config.account) {
       await settle(attempt, 0, { cloudflare_unsent: true });
       throw new ProviderRejectedError("Cloudflare dispatch stopped before inference", null, false, true);
     }
   };
   await checkActive();
-  let confirmed = false;
+  let response: Response;
+  let text: string;
   try {
-    const response = await fetch(`${config.baseUrl}/subscriptions`, {
+    response = await fetch(`${config.baseUrl}/subscriptions`, {
       headers: { authorization: `Bearer ${config.billingKey}` }, redirect: "error", signal: AbortSignal.timeout(BILLING_TIMEOUT_MS),
     });
-    confirmed = response.ok && freeSubscriptionState(await response.json());
-  } catch { /* No billing evidence means no inference. */ }
-  if (!confirmed) {
-    await stopBilling(config.account, "Workers Free could not be verified against account subscriptions");
+    text = await response.text();
+  } catch {
     await settle(attempt, 0, { cloudflare_unsent: true });
-    throw new ProviderRejectedError("Cloudflare billing safety stop before inference", null, false, true);
+    if (shutdownSignal.signal.aborted) throw new ProviderRejectedError("Cloudflare dispatch stopped before inference", null, false, true);
+    return cooldown(config, "billing verification temporarily unavailable", new Date(Date.now() + 15_000), true);
+  }
+  if (response.status === 429 || response.status >= 500) {
+    await settle(attempt, 0, { cloudflare_unsent: true });
+    const now = Date.now();
+    const delay = response.status === 429 ? retryAfterMs(response, now) : 0;
+    return cooldown(config, "billing verification temporarily unavailable", new Date(now + Math.max(15_000, delay)), true);
+  }
+  let confirmed = false;
+  if (response.ok) {
+    try { confirmed = freeSubscriptionState(JSON.parse(text)); } catch { confirmed = false; }
+  }
+  if (!confirmed) {
+    const reason = "Workers Free could not be verified against account subscriptions";
+    console.warn(JSON.stringify({ event: "ai.cloudflare.billing_cooldown", reason }));
+    await settle(attempt, 0, { cloudflare_unsent: true });
+    return cooldown(config, reason, new Date(Date.now() + 15 * 60_000));
   }
   await checkActive();
   await annotateReceiptAttempt(sql, attempt, { cloudflare_billing_checked: true });
+  return null;
 }
 
 async function cooldown(config: Config, reason: string, requestedUntil: Date, rateLimited = false) {
@@ -244,12 +255,13 @@ export async function cloudflareResponse(config: Config, attempt: number, respon
   const codes = errors.map(e => record(e)?.code).concat(rejectionDetail(JSON.stringify(reply)).code).map(String);
   const status = response.status;
   if (positiveCost || status === 402 || codes.includes("5035") || (reply?.model && reply.model !== CLOUDFLARE_MODEL) || (micro !== null && micro > reserved)) {
-    await stopBilling(config.account, positiveCost ? "provider returned unexpected inference cost" : status === 402 || codes.includes("5035")
-      ? "provider requested paid access" : "provider model or metering exceeded the request policy");
+    const reason = positiveCost ? "provider returned unexpected inference cost" : status === 402 || codes.includes("5035")
+      ? "provider requested paid access" : "provider model or metering exceeded the request policy";
+    console.warn(JSON.stringify({ event: "ai.cloudflare.billing_cooldown", reason }));
     if (micro !== null || (positiveCost && cost !== null && Number.isFinite(cost) && cost > 0)) {
       await settle(attempt, micro ?? reserved, usage ?? {}, positiveCost && cost !== null && Number.isFinite(cost) && cost > 0 ? cost : undefined);
     }
-    throw new ProviderRejectedError("Cloudflare billing safety stop requires review", status, false, true);
+    throw await cooldown(config, reason, new Date(Date.now() + 15 * 60_000));
   }
   if (micro !== null) await settle(attempt, micro, usage ?? {});
   const rejected = !response.ok || Boolean(reply?.error) || (reply?.success === false) || errors.length > 0;
@@ -261,9 +273,7 @@ export async function cloudflareResponse(config: Config, attempt: number, respon
   const now = new Date();
   if (codes.includes("3036")) throw await cooldown(config, "account daily free allocation exhausted", utcReset(now));
   if (status === 429 || codes.includes("3040")) {
-    const header = response.headers.get("retry-after")?.trim();
-    const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? "") - now.getTime();
-    const until = new Date(now.getTime() + (Number.isFinite(delay) ? Math.max(1000, Math.min(delay, DAY_MS * 365)) : 0));
+    const until = new Date(now.getTime() + retryAfterMs(response, now.getTime()));
     throw await cooldown(config, "upstream rate limit", until, true);
   }
   if ([401, 403, 404, 410].includes(status) || codes.includes("5007")) {
@@ -279,7 +289,6 @@ export async function cloudflareOverview(at?: Date) {
   const account = accountId();
   const caps = limits();
   const used = validAccount(account) ? await dailyUsage(sql, account, now) : null;
-  const stop = validAccount(account) ? await providerState(sql, cloudflareBillingStopKey(account)) : undefined;
   const pause = validAccount(account) ? await providerState(sql, cooldownKey(account)) : undefined;
   const [health] = validAccount(account) ? await sql<{ open_until: number | null }[]>`
     SELECT (value->>'openUntil')::float8 AS open_until FROM settings WHERE key = ${`model.circuit.cloudflare:${account}`}` : [];
@@ -288,7 +297,7 @@ export async function cloudflareOverview(at?: Date) {
     SELECT EXISTS (SELECT 1 FROM receipt_attempts WHERE service = 'cloudflare' AND origin = 'live'
       AND started_at >= ${used!.start} AND usage->>'cloudflare_account' = ${account} AND usage ? 'cloudflare_billing_checked') AS checked` : [];
   return {
-    model: CLOUDFLARE_MODEL, enabled: cloudflareTranslationEnabled(), block: blocked, billingStop: stop?.reason ?? null,
+    model: CLOUDFLARE_MODEL, enabled: cloudflareTranslationEnabled(), block: blocked, billingStop: null,
     cooldown: pause?.until && Date.parse(pause.until) > now.getTime() ? { reason: pause.reason, until: pause.until } : null,
     circuitUntil: health?.open_until && health.open_until > now.getTime() ? new Date(health.open_until).toISOString() : null,
     checkedToday: billing?.checked ?? false, free: FREE, soft: caps?.soft ?? null, hard: caps?.hard ?? null,

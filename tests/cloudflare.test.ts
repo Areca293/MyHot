@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { after, test, type TestContext } from "node:test";
-import { promisify } from "node:util";
 import { z } from "zod";
 import { modelsOverview } from "@aihot/backend/admin/models";
 import { upsertMaterial } from "@aihot/backend/content/materials";
@@ -12,7 +10,7 @@ import { translateArticle, translatePending } from "@aihot/backend/editorial/tra
 import { translateSegments, translationNumbers, translationText } from "@aihot/backend/editorial/translation-cache";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import {
-  CLOUDFLARE_MODEL, CLOUDFLARE_ROLE, cloudflareBillingStopKey, cloudflareConfig, cloudflareMicroNeurons, cloudflareOverview,
+  CLOUDFLARE_MODEL, CLOUDFLARE_ROLE, cloudflareConfig, cloudflareMicroNeurons, cloudflareOverview,
   cloudflareUsage, freeSubscriptionState, reserveCloudflare,
 } from "@aihot/backend/providers/cloudflare";
 import { chatJson, chatTranslation } from "@aihot/backend/providers/llm";
@@ -44,7 +42,7 @@ function setup(t: TestContext, env: Record<string, string> = {}) {
   const values = { CLOUDFLARE_ENABLED: "true", CLOUDFLARE_ACCOUNT_ID: ACCOUNT, CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID: ACCOUNT,
     CLOUDFLARE_API_KEY: "fixture-inference", CLOUDFLARE_BILLING_API_KEY: "fixture-billing", CLOUDFLARE_KILL_SWITCH: "false",
     CLOUDFLARE_DAILY_NEURON_LIMIT: "10000", CLOUDFLARE_SOFT_NEURON_LIMIT: "8000", AI_ROUTING_ENABLED: "true", AI_FALLBACK_ENABLED: "false",
-    AI_FREE_TIER_ONLY: "false", AI_PRIMARY_PROVIDER: "gemini", OPENROUTER_ENABLED: "false", MODEL_CALLS_ENABLED: "true",
+    AI_FREE_TIER_ONLY: "false", OPENROUTER_ENABLED: "false", MODEL_CALLS_ENABLED: "true",
     GEMINI_BASE_URL: "", GEMINI_API_KEY: "", GEMINI_FREE_TIER_CONFIRMED: "false", GEMINI_SMALL_MODEL: "gemini-3.1-flash-lite",
     GROQ_BASE_URL: "", GROQ_API_KEY: "", GROQ_FREE_TIER_CONFIRMED: "false", AI_MAX_RETRIES: "0", LLM_BASE_URL: "", LLM_API_KEY: "", LLM_MODEL: "",
     ...env };
@@ -52,7 +50,7 @@ function setup(t: TestContext, env: Record<string, string> = {}) {
   Object.assign(process.env, values);
   t.after(async () => {
     for (const [name, value] of Object.entries(original)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
-    await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.%' OR key LIKE 'model.circuit.%' OR key LIKE 'model.translation.cache_hits.%'`;
+    await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.%' OR key LIKE 'model.circuit.%' OR key LIKE 'model.translation.cache_hits.%' OR key LIKE 'provider.stop.%'`;
     await sql`DELETE FROM receipts WHERE service IN ('cloudflare', 'gemini', 'groq')`;
     await sql`DELETE FROM translation_segment_cache`;
   });
@@ -127,23 +125,49 @@ test("Workers AI subscriptions and the explicit matching confirmation are requir
   await assert.rejects(chatTranslation(request("unconfirmed")), ModelUnavailableError);
   process.env.CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID = ACCOUNT;
   mock.billing = () => Response.json({ success: true, result: [sub("WORKERS_PAID", 5, "Paid")] });
-  await assert.rejects(chatTranslation(request("paid")), ModelUnavailableError);
+  await assert.rejects(chatTranslation(request("paid")), BudgetExceededError);
   assert.equal(sent.length, 0);
   mock.billing = free;
-  await assert.rejects(chatTranslation(request("latched")), ModelUnavailableError);
+  await assert.rejects(chatTranslation(request("cooling-after-paid")), BudgetExceededError);
   assert.equal(sent.length, 0);
-  const [state] = await sql`SELECT value FROM settings WHERE key = ${cloudflareBillingStopKey(ACCOUNT)}`;
-  assert.match(state!.value.reason, /could not be verified/);
-  const out = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
-    import { cloudflareOverview } from './packages/backend/src/providers/cloudflare.ts';
-    import { closeDb } from './packages/backend/src/db.ts';
-    const state = await cloudflareOverview(); console.log(state.billingStop); await closeDb();
-  `], { env: { ...process.env, NODE_TEST_CONTEXT: "" } });
-  assert.match(out.stdout, /could not be verified/);
+  const overview = (await cloudflareOverview())!;
+  assert.equal(overview.billingStop, null);
+  assert.match(overview.cooldown?.reason ?? "", /could not be verified/);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  assert.equal((await chatTranslation(request("recovered-after-cooldown"))).model, CLOUDFLARE_ROLE);
+  assert.equal(sent.length, 1);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("WORKERS_FREE", 0), sub("WORKERS_PAID", 5, "Expired")] }), true);
   assert.equal(freeSubscriptionState({ success: true, result: [], result_info: { total_pages: 2 } }), false);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("WORKERS_FUTURE", 0)] }), false);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("AI_GATEWAY_UNIFIED", 0)] }), false);
+});
+
+test("transient billing verification errors cool down without persisting a permanent billing stop", async t => {
+  const { sent, mock } = setup(t);
+  mock.billing = () => { throw new DOMException("fixture timeout", "TimeoutError"); };
+  await assert.rejects(chatTranslation(request("billing-timeout")), BudgetExceededError);
+  let overview = (await cloudflareOverview())!;
+  assert.equal(sent.length, 0);
+  assert.equal(overview.used, 0);
+  assert.equal(overview.billingStop, null);
+  assert.match(overview.cooldown?.reason ?? "", /billing verification temporarily unavailable/);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  mock.billing = () => new Response(null, { status: 503 });
+  await assert.rejects(chatTranslation(request("billing-503")), BudgetExceededError);
+  overview = (await cloudflareOverview())!;
+  assert.equal(sent.length, 0);
+  assert.equal(overview.billingStop, null);
+  assert.match(overview.cooldown?.reason ?? "", /billing verification temporarily unavailable/);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  mock.billing = free;
+  assert.equal((await chatTranslation(request("billing-recovered"))).model, CLOUDFLARE_ROLE);
+  assert.equal(sent.length, 1);
+  mock.billing = () => new Response(null, { status: 403 });
+  await assert.rejects(chatTranslation(request("billing-denied")), BudgetExceededError);
+  overview = (await cloudflareOverview())!;
+  assert.equal(overview.billingStop, null);
+  assert.match(overview.cooldown?.reason ?? "", /could not be verified/);
+  assert.equal(sent.length, 1);
 });
 
 test("literal dotenv aliases reuse the token and still verify Workers Free before inference", async t => {
@@ -152,7 +176,7 @@ test("literal dotenv aliases reuse the token and still verify Workers Free befor
   });
   assert.equal(cloudflareConfig().billingKey, "fixture-inference");
   mock.billing = () => Response.json({ success: true, result: [sub("WORKERS_PAID", 5)] });
-  await assert.rejects(chatTranslation(request("aliases-paid")), ModelUnavailableError);
+  await assert.rejects(chatTranslation(request("aliases-paid")), BudgetExceededError);
   assert.equal(sent.length, 0);
 });
 
@@ -266,12 +290,14 @@ test("payment required or an unexpected nonzero cost persists a stop; credential
     await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
   }
   mock.post = () => new Response(null, { status: 402 });
-  await assert.rejects(chatTranslation(request("payment-required")), ModelUnavailableError);
-  assert.match((await cloudflareOverview())!.billingStop!, /paid access/);
-  await sql`DELETE FROM settings WHERE key = ${cloudflareBillingStopKey(ACCOUNT)}`;
+  await assert.rejects(chatTranslation(request("payment-required")), BudgetExceededError);
+  assert.equal((await cloudflareOverview())!.billingStop, null);
+  assert.match((await cloudflareOverview())!.cooldown?.reason ?? "", /paid access/);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%' OR key LIKE 'provider.stop.%'`;
   mock.post = () => Response.json(answer(undefined, { usage: { ...answer().usage as object, cost: 0.003 } }));
-  await assert.rejects(chatTranslation(request("unexpected money")), ModelUnavailableError);
-  assert.match((await cloudflareOverview())!.billingStop!, /unexpected inference cost/);
+  await assert.rejects(chatTranslation(request("unexpected money")), BudgetExceededError);
+  assert.equal((await cloudflareOverview())!.billingStop, null);
+  assert.match((await cloudflareOverview())!.cooldown?.reason ?? "", /unexpected inference cost/);
   const [cost] = await sql`SELECT cost, cost_basis FROM receipt_attempts WHERE service = 'cloudflare' AND cost IS NOT NULL`;
   assert.equal(cost!.cost, 0.003);
   assert.equal(cost!.cost_basis, "actual");
@@ -330,6 +356,11 @@ test("identified translation batches retain only correct entries, deduplicate an
   assert.equal(translationNumbers("a multibillion-dollar case"), translationNumbers("涉及数十亿美元的案件"));
   assert.equal(translationNumbers("12 million Canadian dollars"), translationNumbers("1,200 万加元"));
   assert.notEqual(translationNumbers("12 million Canadian dollars"), translationNumbers("1,200 万美元"));
+  assert.equal(translationNumbers("7.27bn"), translationNumbers("72.7 亿"));
+  assert.equal(translationNumbers("1 million"), translationNumbers("1 百万"));
+  assert.equal(translationNumbers("59 euros"), translationNumbers("59 欧元"));
+  assert.equal(translationNumbers("millions to billions of dollars"), translationNumbers("数亿美元到数十亿美元"));
+  assert.notEqual(translationNumbers("55 billion"), translationNumbers("55 亿"));
   assert.equal(translationText("<think>analysis</think>正文", "Text"), false);
   assert.equal(translationText("译文 https://example.com/other", "Original https://example.com/abc"), false);
 });
@@ -401,8 +432,8 @@ test("the worker uses Cloudflare during an analysis backlog and reuses a correct
   const source = "cloudflare-fixture-copy";
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at)
     VALUES (${source}, 'Cloudflare copy fixture', 'rss', 'T1', 'editorial', '2100-01-01')`;
-  const title = "The open-source project raised $12 million";
-  const summary = "The API can process 128K tokens on Dec. 8, 2026, following the October pilot.";
+  const title = "The open-source project raised $12 million and reached the top 10";
+  const summary = "The API can process 128K tokens on Dec\u202f8, 2026, rising 15 points until January.";
   const reason = "This is the project's first official announcement.";
   const ids = [];
   for (const slug of ["github-release", "hacker-news", "later-github-release"]) {
@@ -429,16 +460,16 @@ test("the worker uses Cloudflare during an analysis backlog and reuses a correct
     const { copies } = input(body);
     assert.equal(copies.length, 1);
     assert.equal(copies[0].title, title);
-    assert.equal(copies[0].summary, "The API can process ⟪N0⟫ tokens on Dec. 8, 2026, following the October pilot.");
+    assert.equal(copies[0].summary, "The API can process ⟪N0⟫ tokens on Dec\u202f8, 2026, rising 15 points until January.");
     assert.equal(copies[0].reason, reason);
-    return Response.json(answer({ copies: [{ id: copies[0].id, title: "开源项目筹集了 1,200 万美元",
-      summary: "继 10 月试点后，该 API 可在 2026 年 12 月 8 日处理 ⟪N0⟫ Tokens。", reason: "这是该项目的首份官方公告。" }] }));
+    return Response.json(answer({ copies: [{ id: copies[0].id, title: "开源项目筹集了 1,200 万美元并进入前十",
+      summary: "该 API 可在 2026 年 12 月 8 日处理 ⟪N0⟫ Tokens，至一月前上升 15 个百分点。", reason: "这是该项目的首份官方公告。" }] }));
   };
   assert.deepEqual(await translateChineseCopy(), { stored: 2, attempted: 2, deferred: false });
   await sql`UPDATE publications SET eligible = true WHERE article_id = ${ids[2]!}`;
   assert.equal((await translateChineseCopy()).stored, 1);
   const saved = await sql`SELECT reader_copy->'zh' AS zh FROM publications WHERE article_id = ANY(${ids}::text[])`;
   assert.equal(saved.length, 3);
-  assert.ok(saved.every(row => row.zh?.title === "开源项目筹集了 1,200 万美元" && row.zh.reason === "这是该项目的首份官方公告。"));
+  assert.ok(saved.every(row => row.zh?.title === "开源项目筹集了 1,200 万美元并进入前十" && row.zh.reason === "这是该项目的首份官方公告。"));
   assert.equal(sent.length, 1);
 });

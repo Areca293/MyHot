@@ -20,6 +20,7 @@ process.env.FEISHU_CONTENT_PUSH_ENABLED = "false";
 process.env.INDEXNOW_SUBMIT_ENABLED = "false";
 process.env.BAIDU_PUSH_ENABLED = "false";
 process.env.CLOUDFLARE_ENABLED = "false";
+process.env.FORTYTWO_ENABLED = "false";
 process.env.LOG_LEVEL ??= "error";
 // Paid providers are local stubs in these tests: calls and collection may run (the valves default off).
 process.env.MODEL_CALLS_ENABLED ??= "true";

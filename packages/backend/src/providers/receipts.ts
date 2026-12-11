@@ -500,8 +500,15 @@ export async function completeReceipt(db: Db, receiptId: number, storedElsewhere
 }
 
 /** Marks a received response that could not be used (e.g. unparsable) so a fresh attempt can be made. */
-export async function rejectReceivedResponse(receiptId: number, reason: string): Promise<void> {
-  await sql`UPDATE receipts SET status = 'failed', error = ${reason.slice(0, 2000)}, updated_at = now() WHERE id = ${receiptId}`;
+export async function rejectReceivedResponse(receiptId: number, reason: string, attemptUsage?: Record<string, unknown>): Promise<void> {
+  await sql.begin(async tx => {
+    const [row] = await tx<{ attempts: number }[]>`UPDATE receipts SET status = 'failed', error = ${reason.slice(0, 2000)}, updated_at = now()
+      WHERE id = ${receiptId} RETURNING attempts`;
+    if (attemptUsage && row) {
+      await tx`UPDATE receipt_attempts SET usage = coalesce(usage, '{}'::jsonb) || ${tx.json(attemptUsage as never)}
+        WHERE receipt_id = ${receiptId} AND attempt = ${row.attempts} AND status = 'received'`;
+    }
+  });
 }
 
 /**

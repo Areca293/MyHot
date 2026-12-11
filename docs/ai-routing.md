@@ -1,6 +1,19 @@
-# Gemini 与 Groq 免费档路由
+# MyHot 三档免费模型路由
+
+## 路由顺序
+
+| 档位 | 优先顺序 | 用途 |
+| --- | --- | --- |
+| 翻译专线 | Cloudflare GPT-OSS-20B | 默认作为翻译入口首选，充分利用每日专用免费 Neurons；耗尽或不可用且分析空闲时回退至下方三档。 |
+| Tier 1 | Fortytwo → OpenRouter | 合规公开文本走 Fortytwo，OpenRouter 沿用已验证的免费池。 |
+| Tier 2 | Gemini | 按任务选 Flash 或 Flash-Lite，支持图片。 |
+| Tier 3 | Groq | 前两档无合格可用路线时尝试免费 GPT-OSS。 |
+
+默认通用顺序由 `AI_PROVIDER_TIERS=fortytwo,openrouter;gemini,cloudflare;groq` 控制（未显式自定义 `AI_PROVIDER_TIERS` 且启用了 Cloudflare 时，翻译入口自动将 Cloudflare 置为第一优先；显式配置 `AI_PROVIDER_TIERS` 时按配置顺序执行）。三组须各含至少一家，五家各出现一次。已有每步环境变量和后台手动选择仍可指定该步主模型，后续候选按档位选择。已验证的缓存和回执优先复用。额度、能力、供应商状态与内容资格会让当前请求跳过不符合条件的模型。`AI_FREE_TIER_ONLY=true` 时只允许官方端点及各家受保护的免费模型。用 `AI_FALLBACK_ENABLED=false` 可停用自动备用尝试。关闭某家供应商时，其余厂商仍按档位运行。
 
 ## 启用
+
+Fortytwo 默认关闭。先在账户控制台确认费用保护、核对允许发送的数据，再按接入文档配置。OpenRouter 和 Cloudflare 各自保留原有免费账户验证。 [Fortytwo](fortytwo.md) · [OpenRouter](openrouter.md) · [Cloudflare](cloudflare-translation.md)
 
 在 [Google AI Studio](https://aistudio.google.com/apikey) 创建或选择一个项目，为 Gemini Developer API 创建 Key，确认项目仍处于 Free 档且未关联活跃的 Cloud Billing 账户。在 [AI Studio Rate Limits](https://aistudio.google.com/rate-limit) 核对三个模型的实际额度。Groq 在 [账户 Limits](https://console.groq.com/settings/limits) 核对套餐和额度，在 [API Keys](https://console.groq.com/keys) 管理密钥。Google 按项目计量，多把同项目的 Key 共用额度。Groq 按组织计量。所有运行同一站点的 Worker 都要使用同一个 PostgreSQL 和同一套限额配置。
 
@@ -32,12 +45,12 @@ docker compose exec -T worker node scripts/ai-usage.ts
 
 ## 模型与额度
 
-| 能力 | 默认模型 | 备用顺序 |
+| 能力 | Tier 2 的 Gemini 首选 | Tier 3 的 Groq 角色 |
 | --- | --- | --- |
-| 单条及批量预筛、英文标题摘要与导读等短文案翻译 | `gemini-flash-lite-small` → `gemini-3.1-flash-lite` | `groq-routine`、Gemini 3.5 Flash-Lite |
-| 两次独立评分、结构抽取（含标签）、标题和摘要、改词、归组与复核、常规事件综述、全文或引用帖的中文翻译 | `gemini-flash-lite` → `gemini-3.5-flash-lite` | `groq-routine`、Gemini 3.1 Flash-Lite |
-| 周报和月报的总述与栏目导读 | `gemini-flash` → `gemini-3.8-flash` | `groq-advanced`、Gemini 3.5 Flash-Lite、Gemini 3.1 Flash-Lite |
-| 日报、采集、只读页面 | 使用规则与既有读取流程 | — |
+| 单条及批量预筛、双语短文案翻译 | `gemini-flash-lite-small`，可切 3.5 Flash-Lite | `groq-routine` |
+| 评分、结构抽取、标题摘要、改词、归组与复核、事件综述、全文或引用帖翻译 | `gemini-flash-lite`，可切 3.1 Flash-Lite | `groq-routine` |
+| 周报和月报总述与栏目导读 | `gemini-flash`，可切两种 Flash-Lite | `groq-advanced` |
+| 日报、采集、只读页面 | 既有规则和读取流程 | — |
 
 三个 Gemini 档共用官方 OpenAI-compatible API。供应商负责结构化输出，应用继续按原有 Zod schema 校验结果。各任务仍可通过后台或 `PREFILTER_MODEL`、`DIGEST_MODEL` 等已有变量选择。英文短文案可用 `TRANSLATE_COPY_MODEL` 单独选择，既有的显式 `TRANSLATE_MODEL` 覆盖仍适用于没有单独配置的英文文案。3.8 档只接受 `report_weekly`、`report_monthly`。旧的 `DIGEST_MODEL=gemini-flash` 或后台选择会回到 3.5 档默认路线。Groq 默认使用 `openai/gpt-oss-120b`，含图请求会跳过不支持图片的模型。反馈仍走现有无模型转发，严格免费档使用文字重合度归组。 [Gemini 结构化输出](https://aistudio.google.com/docs/openai#structured-output) · [Groq 结构化输出](https://console.groq.com/docs/structured-outputs)
 
@@ -66,7 +79,9 @@ Groq 的单篇预筛通过提示词传入 JSON Schema，并在本地校验完整
 
 后台 **模型与评测** 查看各步骤实发调用、输入输出量和延迟，**运行** 查看回执、失败原因和请求 ID。`scripts/ai-usage.ts` 按模型和任务汇总过去 24 小时的尝试、结果、重试、备用尝试、输入、完成及推理 Tokens、批次大小和 P95 延迟，同时给出模型及项目/组织级的本地余量。Worker 的 `ai.cache_hit` 事件可用于统计复用次数。额度诊断中 `actual_completion` 是服务商上报的完成 Tokens，若推理在其中则无需再加一遍 `reported_reasoning`。
 
-## AIHOT 当前负载与额度估算
+## 较早负载样本（11 月至 12 月 3 日）
+
+三档路由上线前较新的七天样本与容量估算见 [Fortytwo 容量核对](fortytwo.md#七天容量核对)。
 
 ### 数据库实测（北京时间）
 

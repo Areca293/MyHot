@@ -4,13 +4,13 @@
 
 MyHot 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.translate` 翻译允许展示全文的精选文章和 X 引用帖。`content.english` 处理现有标题、摘要、推荐理由、事件及报告的双语文案。有英文版时，编辑流程先生成原始英文文案，Worker 再翻译它。全文任务会保护链接、代码、图片与排版。重复采集沿用来源和文章判重。打开网页只读取已经保存的内容。
 
-启用后，这些纯翻译入口预先读取已存译文和回执，未命中时调用 Cloudflare：
+启用后，这些纯翻译入口预先读取已存译文和回执，未命中时按免费档路由：
 
 ```text
-已存译文、片段缓存或回执 → Cloudflare GPT-OSS-20B → 现有免费备用 → 延期
+已存译文、片段缓存或回执 → Cloudflare GPT-OSS-20B（默认翻译首选） → Fortytwo / OpenRouter → Gemini → Groq → 延期
 ```
 
-中文文案 Worker 每分钟检查标题、摘要和推荐理由，每次最多处理六批近期文案。单批没有合格译文时，未通过的文章按退避规则重试，Worker 继续处理其他就绪文案。分析队列积压时，中文文案仍可使用独立的 Cloudflare 配额，共享备用模型留给分析。升级中文文案提示词后，之前用尽尝试次数的未译文案有一次新的重试周期，已有译文和结果未知的回执继续保留。
+中文文案 Worker 每分钟检查标题、摘要和推荐理由，每次最多处理六批近期文案。单批没有合格译文时，未通过的文章按退避规则重试，Worker 继续处理其他就绪文案。分析队列积压时，中文补稿仍可直接用独立的 Cloudflare 配额，共享模型留给分析。独立启用 Cloudflare 翻译时也可沿用直连。升级中文文案提示词后，之前用尽尝试次数的未译文案有一次新的重试周期，已有译文和结果未知的回执继续保留。
 
 英文已有的按文本哈希去重、全文已有的文章修订和 X 引用帖 ID 去重继续生效。新版正文片段按原文哈希、源语言、目标语言和提示版本复用。新版英文转中文文案也按内容与版本复用，具体发布仍写回文章修订。缓存保留 30 天。已有译文按原正常路径读取，没有迁移后批量重译。正文每批最多 16 段，通常限制在 3,500 字符以内。英文短文本每批最多 16 条、3,000 字符。Cloudflare 中文文案每批最多 8 条、多条合计最多 5,500 字符，仍受 4,096 输出 Tokens 上限和 Neurons 预留约束。重试的文案单独发送。长文保留分段和现有 60,000 字符上限。短文案原有双语方向保留，现有正文译入简体中文，仍使用信源语言提示或自动判断。
 
@@ -23,7 +23,7 @@ MyHot 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.tr
 - 后端重用 OpenAI 兼容 HTTP 客户端，直连 `https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1/chat/completions`。模型固定为 `@cf/openai/gpt-oss-20b`，128,000 Tokens 上下文，发送 `reasoning_effort: low`、`temperature: 0.1`、`stream: false` 和 `max_tokens`。输出通过提示词约定 JSON 并在本地校验。Cloudflare 的通用 JSON 模式列表没有承诺该模型的严格 Schema。Responses API 支持 GPT-OSS，使用嵌套的 `reasoning.effort`，留作有真实兼容性证据后评估。 [模型](https://developers.cloudflare.com/workers-ai/models/gpt-oss-20b/) · [接口](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/) · [JSON 模式](https://developers.cloudflare.com/workers-ai/features/json-mode/) · [Cloudflare SDK 的推理参数](https://github.com/cloudflare/agents/blob/main/docs/agents/models.md)
 - 官方价格为每百万输入 18,182 Neurons、每百万输出 27,273 Neurons，相当于 $0.20／$0.30。Workers Free 每天 10,000 Neurons，UTC 00:00 重置。GPT-OSS-20B 属于 Text Generation，官方默认 300 RPM。耗光账户免费额度后，Workers Free 会拒绝推理。 [价格](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [限流](https://developers.cloudflare.com/workers-ai/platform/limits/) · [错误码](https://developers.cloudflare.com/workers-ai/platform/errors/)
 - PostgreSQL 用账户 ID 将全部该账户的 Worker 归入同一消耗范围。每次通过回执的事务加锁，按 UTF-8 字节加聊天模板余量估算输入，以整个输出上限预留输出和推理。应用默认 8,000／10,000 Neurons 软硬限额。成功返回后用 Token 用量校正。正常输出 Token 已含推理时只算一次。只有 `total_tokens` 能确认某个适配器单列推理时才合并。缺数、无法核对、超时和 5xx 保留预留。午夜前未结算且可能跨日的请求会在两边保守计入。服务重启后从同一份回执继续计数。
-- 账户必须在控制台确认 Workers Free。每次实际推理前还会通过只读的账户订阅 API 排查 Workers Paid 或 AI Gateway 订阅。Free 的订阅可能是隐式的，空列表只有在控制台已确认且两个账户 ID 一致时才接受。查询失败、格式不明确、要求付费、非零费用或异常计量会在数据库持久熔断。套餐核验和推理之间仍可能发生账户变更，账户所有者应维持 Workers Free。 [订阅 API](https://developers.cloudflare.com/api/accounts/subscriptions/methods/get/) · [Workers 套餐](https://developers.cloudflare.com/workers/platform/pricing/)
+- 账户必须在控制台确认 Workers Free。每次实际推理前还会通过只读的账户订阅 API 排查 Workers Paid 或 AI Gateway 订阅。Free 的订阅可能是隐式的，空列表只有在控制台已确认且两个账户 ID 一致时才接受。网络超时、429 或 5xx 等临时前检失败会拒绝本次推理、释放预留并短暂冷却（15 秒起）；非 Free 订阅、格式不明确、鉴权拒绝、要求付费、非零费用或异常计量会记录日志并进入 15 分钟冷却后重新核验，不再写入需要人工清空的永久账单熔断（仅 OpenRouter 保留永久账单熔断）。套餐核验和推理之间仍可能发生账户变更，账户所有者应维持 Workers Free。 [订阅 API](https://developers.cloudflare.com/api/accounts/subscriptions/methods/get/) · [Workers 套餐](https://developers.cloudflare.com/workers/platform/pricing/)
 - 临时 429 按 `Retry-After` 和有上限的退避停止给该账户发新请求。明确的 3036 冷却到下一个 UTC 额度周期。鉴权或模型不可用冷却 15 分钟。5xx 最多重试一次，并进入现有健康熔断统计。超时和连接中断不在同一请求中重新向 Cloudflare 发送。格式错误、截断或全部译文无效可以切到免费备用。备用顺序复用该步骤原有模型选择和托管策略。只有官方端点、已确认免费套餐和现有允许列表中的 Gemini、Groq 路由可用。OpenRouter 仍执行原有零价元数据检查、精确模型与端点限制和请求的零价上限。所有路线不可用时保留原始资料，现有 Worker 继续处理抓取与其他任务。
 - 本地 Neurons 仅覆盖共用本数据库的 MyHot Worker。其他应用、Playground、其他数据库及当前账户已有的用量应在 Cloudflare 控制台核对。标准直连接口的推理响应未承诺返回账户每日 Neurons 总账或账单。通过 Free 套餐的供应商硬停止保护共享额度，收到 3036 后 MyHot 当天停止该账户的推理。使用专门的 Workers Free 账户可避免别的应用挤占翻译额度。
 
@@ -47,7 +47,7 @@ CLOUDFLARE_DAILY_NEURON_LIMIT=10000
 
 账户已核对为 Workers Free 且同一令牌同时拥有 Workers AI 与 Billing Read 权限时，可以设置 `CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}` 和 `CLOUDFLARE_BILLING_API_KEY=${CLOUDFLARE_API_KEY}`。Docker Compose 与本地 `npm run dev:worker` 均支持这两个引用，启用开关填写字面值 `CLOUDFLARE_ENABLED=true`。Worker 仍在推理前查询 Cloudflare 的订阅状态。
 
-`AI_ROUTING_ENABLED=true` 和 `AI_FALLBACK_ENABLED=true` 允许已有托管免费备用。紧急停止可设 `CLOUDFLARE_KILL_SWITCH=true`，继续保留免费备用。`CLOUDFLARE_ENABLED=false` 则使用原有翻译路由。账单熔断后，人工核对 Cloudflare 套餐、账单及令牌，关闭推理后由数据库管理员清除对应账户的 `settings` 键 `model.cloudflare.billing.<小写账户ID>`，再复查和启用。重启不会清除该记录。
+`AI_ROUTING_ENABLED=true`、`AI_FREE_TIER_ONLY=true` 和 `AI_FALLBACK_ENABLED=true` 使用三档免费路由。紧急停止可设 `CLOUDFLARE_KILL_SWITCH=true`，继续保留免费备用。`CLOUDFLARE_ENABLED=false` 则使用原有翻译路由。账单熔断后，人工核对 Cloudflare 套餐、账单及令牌，关闭推理后由数据库管理员清除对应账户的 `settings` 键 `model.cloudflare.billing.<小写账户ID>`，再复查和启用。重启不会清除该记录。
 
 按照 [部署文档](deploy.md) 更新并运行迁移。Compose 可用 `docker compose up -d --build`。本机使用 `npm run db:migrate`，再分别启动 `npm run dev:api`、`npm run dev:worker` 和 `npm run dev:web`。在 `/admin/models` 的「模型与评测」查看 Cloudflare 卡片、近期单次延迟、任务和批大小、所选周期的请求与 Token 汇总、免费切换计数。今日 Neurons、剩余额度、预留和折算金额使用本地 UTC 账本。缓存指标统计运行中实际复用或合并的条目。账户级实际 Neurons 与账单在 **Workers AI** 与 **Billing** 分别查看。
 

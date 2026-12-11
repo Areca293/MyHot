@@ -4,7 +4,7 @@
 
 后端已注册 `openrouter-ernie-free`。本地在 `.env` 的 `OPENROUTER_API_KEY` 填写密钥，地址和模型 ID 由适配器提供。请直接编辑服务器上的文件，避免在聊天、命令参数或 Git 中传递密钥。既有 Docker 部署需要重新构建、重建 Worker，才能读取新的后端代码和环境变量。
 
-设置 `AI_ROUTING_ENABLED=true`、`OPENROUTER_ENABLED=true` 和 `AI_PRIMARY_PROVIDER=openrouter`。完成下文的工作区检查后设置 `OPENROUTER_WORKSPACE_CONFIRMED=true`，Worker 会在模型调用已启用时使用配置的 Key。
+设置 `AI_ROUTING_ENABLED=true`和 `OPENROUTER_ENABLED=true`。完成下文的工作区检查后设置 `OPENROUTER_WORKSPACE_CONFIRMED=true`，Worker 会在模型调用已启用时使用配置的 Key。
 
 OpenRouter 的免费目录和端点 API 确认以下模型的输入和输出均为零。对清单内的精确 ID 和固定免费端点，允许省略官方标为可选的 `pricing.request`。只要出现已列出的非零费用，应用就拒绝调用。发送时固定三项 `provider.max_price` 为零，`prompt` 和 `completion` 以美元／百万 Tokens 计，`request` 以美元／次计。 [官方免费模型目录](https://openrouter.ai/collections/free-models) · [价格过滤](https://openrouter.ai/docs/guides/routing/provider-selection#max-price)
 
@@ -18,7 +18,7 @@ OpenRouter 的免费目录和端点 API 确认以下模型的输入和输出均�
 
 ## 路由与额度
 
-`AI_PRIMARY_PROVIDER=openrouter` 将常规文本任务优先交给 ERNIE，再尝试已启用的 Nemotron 与 Gemma，随后是 Gemini 3.5 Flash-Lite、Groq、Gemini 3.1 Flash-Lite。`OPENROUTER_FALLBACK_MODELS` 填写逗号分隔的精确备用 ID，只启用已在本部署完成费用与输出验证的路线。周月报优先走 Gemini 3.8 Flash，图片继续走支持图片的路线。Gemini 与 Groq 仍要求官方 HTTPS 地址和账号免费档确认。 [Gemini 与 Groq 路由](ai-routing.md)
+OpenRouter 是 Tier 1 的第二个供应商。可用时先尝试 ERNIE，再试本部署在 `OPENROUTER_FALLBACK_MODELS` 登记的精确备用 ID。保留仅经过费用及输出验证的路线。Tier 1 不足后，Gemini 在第二档，Cloudflare 仅供翻译，Groq 作为最终保底。图片由支持图像的路线处理。 [三档路由](ai-routing.md)
 
 `OPENROUTER_LIMITS` 复用额度 JSON 格式。三个模型和所有 Worker 共享滚动一分钟 18/20、UTC 自然日 990/1,000，计入失败及重试，配置只能下调这两个硬限制。普通任务在账户计数达到 `softRpd`（默认 990 次）后让出额度。标记为高优先级的任务可用剩余次数，并受 1,000 次日硬上限约束。多个独立部署若共用账户，应共用 PostgreSQL 配额。本地统计只包含本站请求，供应商的账户级 429 仍具权威性。 [免费模型限额](https://openrouter.ai/collections/free-models) · [账户级限流与 UTC 重置](https://openrouter.ai/blog/tutorials/llm-api-rate-limits/)
 
