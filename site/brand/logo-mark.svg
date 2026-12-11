@@ -1,25 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="318" height="318" viewBox="33 -51 318 318">
+<svg xmlns="http://www.w3.org/2000/svg" width="318" height="318" viewBox="33 -51 318 318" role="img" aria-label="MyHot">
   <defs>
     <linearGradient id="myhot-left-fold" gradientUnits="userSpaceOnUse" x1="75" y1="25" x2="190" y2="115">
-      <stop offset="0" stop-color="#6fe5e9"/>
-      <stop offset=".44" stop-color="#56bfc9"/>
-      <stop offset=".76" stop-color="#3b8c99"/>
-      <stop offset="1" stop-color="#28636f"/>
+      <stop offset="0" stop-color="#60eff5"/>
+      <stop offset=".45" stop-color="#28c7d4"/>
+      <stop offset=".78" stop-color="#178897"/>
+      <stop offset="1" stop-color="#105966"/>
     </linearGradient>
-    <linearGradient id="myhot-front-fold" gradientUnits="userSpaceOnUse" x1="264" y1="28" x2="179" y2="174">
-      <stop offset="0" stop-color="#7af3f5"/>
-      <stop offset=".42" stop-color="#6bdde4"/>
-      <stop offset="1" stop-color="#48a4b3"/>
+    <linearGradient id="myhot-front-fold" gradientUnits="userSpaceOnUse" x1="264" y1="22" x2="176" y2="178">
+      <stop offset="0" stop-color="#84f9fb"/>
+      <stop offset=".42" stop-color="#2ee0e8"/>
+      <stop offset="1" stop-color="#1598a8"/>
     </linearGradient>
     <linearGradient id="myhot-left-end" gradientUnits="userSpaceOnUse" x1="110" y1="104" x2="70" y2="207">
-      <stop offset="0" stop-color="#14333d"/>
-      <stop offset=".43" stop-color="#2a6573"/>
-      <stop offset="1" stop-color="#59c2cc"/>
+      <stop offset="0" stop-color="#103844"/>
+      <stop offset=".44" stop-color="#1b6b7a"/>
+      <stop offset="1" stop-color="#3cd0dc"/>
     </linearGradient>
     <linearGradient id="myhot-right-end" gradientUnits="userSpaceOnUse" x1="291" y1="89" x2="320" y2="204">
-      <stop offset="0" stop-color="#23515c"/>
-      <stop offset=".39" stop-color="#317987"/>
-      <stop offset="1" stop-color="#65d5dd"/>
+      <stop offset="0" stop-color="#144856"/>
+      <stop offset=".42" stop-color="#1f7f8f"/>
+      <stop offset="1" stop-color="#48dce6"/>
     </linearGradient>
   </defs>
   <g>

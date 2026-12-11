@@ -4,7 +4,7 @@ import wordmark from "./wordmark.svg?no-inline";
 import wordmarkDark from "./wordmark-dark.svg?no-inline";
 
 export function Wordmark({ size = 24, className = "", title = SITE.name }: { size?: number; className?: string; title?: string }) {
-  const width = Math.round(size * 404 / 106);
+  const width = Math.round(size * 400 / 92);
   return (
     <span className={`inline-flex shrink-0 ${className}`} aria-label={title} role="img">
       <img src={wordmark} width={width} height={size} alt="" className="block dark:hidden" />
