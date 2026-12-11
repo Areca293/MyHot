@@ -11,7 +11,6 @@ import { annotateReceiptAttempt, BudgetExceededError, ModelUnavailableError, Pro
 
 const lock = "budget:fortytwo";
 const PRICE_TTL = 300_000;
-const AUDIT_HOURS = 24;
 const LEASE_SECONDS = FORTYTWO_TIMEOUT_MS / 1000 + 15;
 const PRICE_HEADERS = ["Model", "Model ID", "Input / 1M tokens", "Cached input / 1M tokens", "Output / 1M tokens"];
 const hardDefaults = { rpm: 10, rph: 250, hourlyInput: 500_000, hourlyOutput: 100_000, dailyInput: 3_000_000, dailyOutput: 1_000_000 };
@@ -147,23 +146,6 @@ async function usageWindow(db: Db, account: string, exact: string) {
   return row!;
 }
 
-async function billingBlock(db: Db, account: string) {
-  const stop = await get<{ reason: string }>(db, setting(account, "billing"));
-  if (stop) return stop.reason;
-  const [row] = await db<{ reason: string }[]>`
-    SELECT CASE usage->>'fortytwo_state'
-             WHEN 'unverified' THEN 'request cost could not be confirmed'
-             WHEN 'dispatched' THEN 'dispatched request has no audit result'
-             ELSE 'account Logs reconciliation is overdue' END AS reason
-    FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live' AND cost IS NULL
-      AND usage->>'fortytwo_account' = ${account}
-      AND (usage->>'fortytwo_state' = 'unverified'
-           OR (usage->>'fortytwo_state' = 'dispatched' AND started_at <= clock_timestamp() - make_interval(secs => ${LEASE_SECONDS}))
-           OR (usage->>'fortytwo_state' = 'policy_zero' AND started_at <= clock_timestamp() - make_interval(hours => ${AUDIT_HOURS})))
-    ORDER BY id DESC LIMIT 1`;
-  return row?.reason ?? null;
-}
-
 async function cooldowns(db: Db, account: string, now: number) {
   const rows = await db<{ key: string; value: Cooldown }[]>`SELECT key, value FROM settings WHERE key IN ${db(scopes.map(scope => coolKey(account, scope)))}`;
   const active = rows.filter(row => row.value.until > now).sort((a, b) => b.value.until - a.value.until);
@@ -171,8 +153,6 @@ async function cooldowns(db: Db, account: string, now: number) {
 }
 
 async function checkState(db: Db, account: string, now: number) {
-  const billing = await billingBlock(db, account);
-  if (billing) throw deferred(`billing circuit: ${billing}`);
   const { active, cap } = await cooldowns(db, account, now);
   if (active[0]) throw deferred(active[0].value.reason, (active[0].value.until - now) / 1000);
   return cap;
@@ -306,8 +286,14 @@ export async function auditFortytwo(account: string, attemptId: number, response
   const fallback = { usage, requestId };
   const outcome = await transaction(async tx => {
     await annotateReceiptAttempt(tx, attemptId, { ...usage, fortytwo_state: state, ...(actual ? { fortytwo_cost_source: "response" } : {}) }, { requestId, cost: actual });
-    if (charge !== undefined) await set(tx, setting(account, "billing"), { reason: "provider reported a nonzero cost", attemptId });
-    if (state === "charged" || state === "unverified" || response.ok) return fallback;
+    if (state === "charged" || state === "unverified") {
+      await tx`DELETE FROM settings WHERE key = ${setting(account, "pricing")}`;
+      await setCooldown(tx, account, state === "charged" ? "account" : "provider",
+        state === "charged" ? "provider reported a nonzero cost" : "response could not be verified",
+        retryAfter(response), state === "charged" ? 300_000 : 60_000);
+      return fallback;
+    }
+    if (response.ok) return fallback;
     const classification: { scope: Scope; reason: string; min: number } | null = code === "concurrency_limit_exceeded" && status === 429 ? { scope: "concurrency", reason: "provider concurrency limit", min: 1000 }
       : code === "rate_limit_exceeded" && status === 429 ? { scope: "model", reason: "account/model rate limit", min: 5000 }
       : ((status === 429 && code === "billing_limit_exceeded") || [401, 402, 403].includes(status)) ? { scope: "account", reason: "account authentication or billing restriction", min: 300_000 }
@@ -352,7 +338,6 @@ export async function reconcileFortytwo(account: string, entries: Array<{ id: nu
         AND request_id = ${requestId} AND usage->>'fortytwo_account' = ${account} LIMIT 1`;
       if (duplicate) return false;
       await annotateReceiptAttempt(tx, id, { fortytwo_state: isZero(cost) ? "audited" : "charged", fortytwo_cost_source: "account_logs" }, { requestId, cost });
-      if (!isZero(cost)) await set(tx, setting(account, "billing"), { reason: "account Logs confirmed a nonzero cost", attemptId: id });
       return true;
     });
     if (!matched) conflicts.push(id);
@@ -364,8 +349,8 @@ export async function fortytwoOverview() {
   const account = fortytwoAccount();
   if (!account) return null;
   const { now, exact } = await modelQuotaClock(sql);
-  const [used, billing, price, cooldown, pending] = await Promise.all([
-    usageWindow(sql, account, exact), billingBlock(sql, account), get<Price>(sql, setting(account, "pricing")),
+  const [used, price, cooldown, pending] = await Promise.all([
+    usageWindow(sql, account, exact), get<Price>(sql, setting(account, "pricing")),
     cooldowns(sql, account, now.getTime()),
     sql<{ count: number }[]>`SELECT count(*)::int AS count FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live'
       AND usage->>'fortytwo_account' = ${account} AND cost IS NULL AND usage->>'fortytwo_state' IN ('policy_zero','unverified','transport_loss','dispatched')`,
@@ -374,7 +359,7 @@ export async function fortytwoOverview() {
   let blocked = fortytwoBlockReason();
   try { caps = limits(); } catch { blocked ??= "invalid quota configuration"; }
   const { minuteReset: _minuteReset, ...usedSummary } = used;
-  return { model: FORTYTWO_MODEL, blocked, billing, priceVerifiedAt: price ? new Date(price.verifiedAt).toISOString() : null,
+  return { model: FORTYTWO_MODEL, blocked, billing: null, priceVerifiedAt: price ? new Date(price.verifiedAt).toISOString() : null,
     priceCurrent: Boolean(price && now.getTime() >= price.verifiedAt && now.getTime() - price.verifiedAt < PRICE_TTL),
     pendingBilling: pending[0]!.count, used: usedSummary, limits: caps ?? null,
     remaining: caps ? quota(metric => Math.max(0, caps.hard[metric] - used[metric])) : null,

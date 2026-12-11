@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { after, test, type TestContext } from "node:test";
-import { promisify } from "node:util";
 import { z } from "zod";
 import { modelsOverview } from "@aihot/backend/admin/models";
 import { upsertMaterial } from "@aihot/backend/content/materials";
@@ -12,7 +10,7 @@ import { translateArticle, translatePending } from "@aihot/backend/editorial/tra
 import { translateSegments, translationNumbers, translationText } from "@aihot/backend/editorial/translation-cache";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import {
-  CLOUDFLARE_MODEL, CLOUDFLARE_ROLE, cloudflareBillingStopKey, cloudflareConfig, cloudflareMicroNeurons, cloudflareOverview,
+  CLOUDFLARE_MODEL, CLOUDFLARE_ROLE, cloudflareConfig, cloudflareMicroNeurons, cloudflareOverview,
   cloudflareUsage, freeSubscriptionState, reserveCloudflare,
 } from "@aihot/backend/providers/cloudflare";
 import { chatJson, chatTranslation } from "@aihot/backend/providers/llm";
@@ -52,7 +50,7 @@ function setup(t: TestContext, env: Record<string, string> = {}) {
   Object.assign(process.env, values);
   t.after(async () => {
     for (const [name, value] of Object.entries(original)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
-    await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.%' OR key LIKE 'model.circuit.%' OR key LIKE 'model.translation.cache_hits.%'`;
+    await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.%' OR key LIKE 'model.circuit.%' OR key LIKE 'model.translation.cache_hits.%' OR key LIKE 'provider.stop.%'`;
     await sql`DELETE FROM receipts WHERE service IN ('cloudflare', 'gemini', 'groq')`;
     await sql`DELETE FROM translation_segment_cache`;
   });
@@ -127,19 +125,17 @@ test("Workers AI subscriptions and the explicit matching confirmation are requir
   await assert.rejects(chatTranslation(request("unconfirmed")), ModelUnavailableError);
   process.env.CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID = ACCOUNT;
   mock.billing = () => Response.json({ success: true, result: [sub("WORKERS_PAID", 5, "Paid")] });
-  await assert.rejects(chatTranslation(request("paid")), ModelUnavailableError);
+  await assert.rejects(chatTranslation(request("paid")), BudgetExceededError);
   assert.equal(sent.length, 0);
   mock.billing = free;
-  await assert.rejects(chatTranslation(request("latched")), ModelUnavailableError);
+  await assert.rejects(chatTranslation(request("cooling-after-paid")), BudgetExceededError);
   assert.equal(sent.length, 0);
-  const [state] = await sql`SELECT value FROM settings WHERE key = ${cloudflareBillingStopKey(ACCOUNT)}`;
-  assert.match(state!.value.reason, /could not be verified/);
-  const out = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
-    import { cloudflareOverview } from './packages/backend/src/providers/cloudflare.ts';
-    import { closeDb } from './packages/backend/src/db.ts';
-    const state = await cloudflareOverview(); console.log(state.billingStop); await closeDb();
-  `], { env: { ...process.env, NODE_TEST_CONTEXT: "" } });
-  assert.match(out.stdout, /could not be verified/);
+  const overview = (await cloudflareOverview())!;
+  assert.equal(overview.billingStop, null);
+  assert.match(overview.cooldown?.reason ?? "", /could not be verified/);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  assert.equal((await chatTranslation(request("recovered-after-cooldown"))).model, CLOUDFLARE_ROLE);
+  assert.equal(sent.length, 1);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("WORKERS_FREE", 0), sub("WORKERS_PAID", 5, "Expired")] }), true);
   assert.equal(freeSubscriptionState({ success: true, result: [], result_info: { total_pages: 2 } }), false);
   assert.equal(freeSubscriptionState({ success: true, result: [sub("WORKERS_FUTURE", 0)] }), false);
@@ -167,8 +163,10 @@ test("transient billing verification errors cool down without persisting a perma
   assert.equal((await chatTranslation(request("billing-recovered"))).model, CLOUDFLARE_ROLE);
   assert.equal(sent.length, 1);
   mock.billing = () => new Response(null, { status: 403 });
-  await assert.rejects(chatTranslation(request("billing-denied")), ModelUnavailableError);
-  assert.match((await cloudflareOverview())!.billingStop!, /could not be verified/);
+  await assert.rejects(chatTranslation(request("billing-denied")), BudgetExceededError);
+  overview = (await cloudflareOverview())!;
+  assert.equal(overview.billingStop, null);
+  assert.match(overview.cooldown?.reason ?? "", /could not be verified/);
   assert.equal(sent.length, 1);
 });
 
@@ -178,7 +176,7 @@ test("literal dotenv aliases reuse the token and still verify Workers Free befor
   });
   assert.equal(cloudflareConfig().billingKey, "fixture-inference");
   mock.billing = () => Response.json({ success: true, result: [sub("WORKERS_PAID", 5)] });
-  await assert.rejects(chatTranslation(request("aliases-paid")), ModelUnavailableError);
+  await assert.rejects(chatTranslation(request("aliases-paid")), BudgetExceededError);
   assert.equal(sent.length, 0);
 });
 
@@ -292,12 +290,14 @@ test("payment required or an unexpected nonzero cost persists a stop; credential
     await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
   }
   mock.post = () => new Response(null, { status: 402 });
-  await assert.rejects(chatTranslation(request("payment-required")), ModelUnavailableError);
-  assert.match((await cloudflareOverview())!.billingStop!, /paid access/);
-  await sql`DELETE FROM settings WHERE key = ${cloudflareBillingStopKey(ACCOUNT)}`;
+  await assert.rejects(chatTranslation(request("payment-required")), BudgetExceededError);
+  assert.equal((await cloudflareOverview())!.billingStop, null);
+  assert.match((await cloudflareOverview())!.cooldown?.reason ?? "", /paid access/);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%' OR key LIKE 'provider.stop.%'`;
   mock.post = () => Response.json(answer(undefined, { usage: { ...answer().usage as object, cost: 0.003 } }));
-  await assert.rejects(chatTranslation(request("unexpected money")), ModelUnavailableError);
-  assert.match((await cloudflareOverview())!.billingStop!, /unexpected inference cost/);
+  await assert.rejects(chatTranslation(request("unexpected money")), BudgetExceededError);
+  assert.equal((await cloudflareOverview())!.billingStop, null);
+  assert.match((await cloudflareOverview())!.cooldown?.reason ?? "", /unexpected inference cost/);
   const [cost] = await sql`SELECT cost, cost_basis FROM receipt_attempts WHERE service = 'cloudflare' AND cost IS NOT NULL`;
   assert.equal(cost!.cost, 0.003);
   assert.equal(cost!.cost_basis, "actual");
