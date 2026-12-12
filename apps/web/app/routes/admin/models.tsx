@@ -34,7 +34,8 @@ const CLOUDFLARE_STATUS: Record<string, string> = {
   "provider requested paid access": "供应商要求付费，需人工检查",
   "provider model or metering exceeded the request policy": "供应商模型或计量异常，需人工检查",
   "account daily free allocation exhausted": "账户免费额度已耗尽",
-  "upstream rate limit": "供应商限流", "provider authentication or model unavailable": "鉴权失败或模型不可用",
+  "upstream rate limit": "供应商限流", "upstream capacity unavailable": "供应商推理容量不足",
+  "billing verification temporarily unavailable": "订阅核验暂不可用", "provider authentication or model unavailable": "鉴权失败或模型不可用",
 };
 const ATTEMPT_STATUS: Record<string, string> = { received: "成功", failed: "失败", unknown: "结果未知", pending: "进行中" };
 type Usage = AdminModels["capabilities"][number]["usage"][number];
@@ -42,7 +43,8 @@ type Usage = AdminModels["capabilities"][number]["usage"][number];
 function CloudflareUsage({ usage }: { usage: NonNullable<AdminModels["cloudflare"]> }) {
   const stamp = useAdminTime();
   const reason = usage.billingStop ?? usage.block ?? usage.cooldown?.reason;
-  const until = usage.cooldown?.until ?? usage.circuitUntil;
+  const until = [usage.cooldown?.until, usage.circuitUntil].filter(Boolean).sort().at(-1);
+  const rateLimit = usage.lastRateLimit;
   const status = reason ? CLOUDFLARE_STATUS[reason] ?? reason
     : usage.circuitUntil ? "服务故障冷却" : usage.checkedToday ? "今日通过订阅核验" : "等待账户订阅核验";
   return (
@@ -50,9 +52,16 @@ function CloudflareUsage({ usage }: { usage: NonNullable<AdminModels["cloudflare
       <p className="mb-3 text-ui-body-sm">
         {status}{until ? ` · ${stamp(until)} 后可重试` : ""}
       </p>
+      {rateLimit && <p className="mb-3 text-ui-body-sm text-ink-3">
+        最近一次限流 {stamp(rateLimit.at)} · HTTP {rateLimit.status}
+        {!!rateLimit.codes.length && ` · Cloudflare 错误码 ${rateLimit.codes.join("、")}`}
+        {rateLimit.reason && rateLimit.reason !== reason && ` · ${CLOUDFLARE_STATUS[rateLimit.reason] ?? rateLimit.reason}`}
+        {rateLimit.retryAfterSeconds !== null && ` · 上游要求等待 ${num(rateLimit.retryAfterSeconds)} 秒`}
+      </p>}
       <dl className="grid grid-cols-2 gap-3 text-ui-body-sm xl:grid-cols-4">
         <div><dt className="text-ink-3">今日用量（本地估算）</dt><dd className="num">{num(usage.used, 1)} Neurons · {pct(usage.used / usage.free)}</dd></div>
-        <div><dt className="text-ink-3">剩余免费额度（估算）</dt><dd className="num">{num(usage.remaining, 1)} / {num(usage.free)} Neurons</dd></div>
+        <div><dt className="text-ink-3">本地 UTC 今日余量</dt><dd className="num">{num(usage.remaining, 1)} / {num(usage.free)} Neurons</dd></div>
+        <div><dt className="text-ink-3">近 24 小时用量（本地估算）</dt><dd className="num">{num(usage.rollingUsed, 1)} Neurons</dd></div>
         <div><dt className="text-ink-3">待核对的预留</dt><dd className="num">{num(usage.held, 1)} Neurons</dd></div>
         <div><dt className="text-ink-3">应用软 / 硬上限</dt><dd className="num">{num(usage.soft)} / {num(usage.hard)} Neurons</dd></div>
         <div><dt className="text-ink-3">复用 · 所选 UTC 日期</dt><dd className="num">{num(usage.cacheHits)} 条</dd></div>
@@ -96,6 +105,7 @@ const FORTYTWO_REASONS: Record<string, string> = {
 function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> }) {
   const stamp = useAdminTime();
   const reason = usage.billing ?? usage.blocked;
+  const softRemaining = (key: keyof typeof FORTYTWO_METRICS) => usage.limits ? Math.max(0, usage.limits.soft[key] - usage.used[key]) : null;
   return (
     <Card title="Fortytwo 免费额度" right={<span className="font-mono text-ui-caption text-ink-3 [overflow-wrap:anywhere]">{usage.model}</span>}>
       <p className="mb-3 text-ui-body-sm">
@@ -106,13 +116,13 @@ function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> 
       {usage.circuitUntil && <p className="mb-2 text-ui-body-sm">健康熔断 · {stamp(usage.circuitUntil)} 后复查</p>}
       {usage.cooldowns.map(cooldown => <p key={cooldown.reason} className="mb-2 text-ui-body-sm">{FORTYTWO_REASONS[cooldown.reason] ?? cooldown.reason} · {stamp(cooldown.until)} 后复查</p>)}
       <div className="sm:hidden">
-        <p className="mb-1 text-ui-caption text-ink-3">用量含预留 / 硬限额余量</p>
+        <p className="mb-1 text-ui-caption text-ink-3">用量含预留 · 软 / 硬限额余量</p>
         <dl className="divide-y divide-line">
           {(Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>).map(key => (
             <div key={key} className="flex items-baseline justify-between gap-2 py-2 text-ui-caption">
               <dt>{FORTYTWO_METRICS[key]}</dt>
-              <dd className="num shrink-0 text-right">{num(usage.used[key])} / {num(usage.remaining?.[key])}<br />
-                <span className="text-ink-3">软限额 {num(usage.limits?.soft[key])}</span>
+              <dd className="num shrink-0 text-right">{num(usage.used[key])}<br />
+                <span className="text-ink-3">{num(softRemaining(key))} / {num(usage.remaining?.[key])}</span>
               </dd>
             </div>
           ))}
@@ -123,7 +133,7 @@ function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> 
           { key: "window", label: "本地额度窗口", render: key => FORTYTWO_METRICS[key] },
           { key: "used", label: "已用含预留", align: "right", render: key => num(usage.used[key]) },
           { key: "cap", label: "软 / 硬上限", align: "right", render: key => `${num(usage.limits?.soft[key])} / ${num(usage.limits?.hard[key])}` },
-          { key: "remaining", label: "硬限额余量", align: "right", render: key => num(usage.remaining?.[key]) },
+          { key: "remaining", label: "软 / 硬限额余量", align: "right", render: key => `${num(softRemaining(key))} / ${num(usage.remaining?.[key])}` },
         ]} />
       </div>
       <p className="mt-3 text-ui-body-sm text-ink-3">并发 {num(usage.used.inFlight)} / {num(usage.concurrency)} · 计量未结算 {num(usage.used.reserved)} 次 · 账单待核对 {num(usage.pendingBilling)} 次</p>

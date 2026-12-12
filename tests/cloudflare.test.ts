@@ -105,6 +105,7 @@ test("Cloudflare uses the pinned direct chat route; meters reasoning inside comp
   assert.equal(sent.length, 1);
   const overview = await cloudflareOverview();
   assert.equal(overview?.used, cloudflareMicroNeurons(40, 20) / 1e6);
+  assert.equal(overview?.rollingUsed, overview?.used);
   assert.equal(overview?.checkedToday, true);
   const admin = await modelsOverview(1);
   assert.equal(admin.cloudflare?.cacheHits, 1);
@@ -244,23 +245,41 @@ test("normalizes documented combined usage and reconciles separated reasoning on
   assert.equal(cloudflareUsage({ completion_tokens: 12 }).micro, null);
 });
 
-test("429 honors Retry-After and account exhaustion pauses until next UTC midnight", async t => {
+test("429 records provider evidence, honors Retry-After and pauses after daily exhaustion until UTC midnight", async t => {
   const { sent, mock } = setup(t);
   mock.post = () => Response.json({ errors: [{ code: 3040 }] }, { status: 429, headers: { "retry-after": "120" } });
   const before = Date.now();
   await assert.rejects(chatTranslation(request("limited")), (error: unknown) => error instanceof BudgetExceededError && error.retryAfterSeconds >= 119);
   const ordinary = (await cloudflareOverview())!;
   assert.ok(Date.parse(ordinary.cooldown!.until) >= before + 119_000);
+  assert.equal(ordinary.cooldown?.reason, "upstream capacity unavailable");
+  assert.deepEqual(ordinary.lastRateLimit?.codes, [3040]);
+  assert.equal(ordinary.lastRateLimit?.retryAfterSeconds, 120);
   assert.equal(ordinary.used, 0);
   await assert.rejects(chatTranslation(request("cooling")), BudgetExceededError);
   assert.equal(sent.length, 1);
   await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
-  mock.post = () => Response.json({ errors: [{ code: 3036 }] }, { status: 429 });
+  mock.post = () => Response.json({ error: { code: "3036", message: "provider body" } }, { status: 429 });
   await assert.rejects(chatTranslation(request("day exhausted")), /account daily free allocation/);
   const day = (await cloudflareOverview())!;
   assert.equal(day.cooldown!.until, day.resetAt);
+  assert.deepEqual(day.lastRateLimit?.codes, [3036]);
+  assert.equal(day.lastRateLimit?.retryAfterSeconds, null);
   await assert.rejects(chatTranslation(request("day cooling")), BudgetExceededError);
   assert.equal(sent.length, 2);
+
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  mock.post = () => Response.json({ errors: [{ code: 4006, message: "you have used up your daily free allocation of 10,000 neurons" }] }, { status: 429 });
+  const start = Date.now();
+  await assert.rejects(chatTranslation(request("4006 free allocation")), /account daily free allocation/);
+  const allocation = (await cloudflareOverview())!;
+  assert.equal(allocation.lastRateLimit?.reason, "account daily free allocation exhausted");
+  assert.ok(Date.parse(allocation.cooldown!.until) <= start + 301_000);
+
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  mock.post = () => Response.json({ error: { code: 4006, message: "Service temporarily at capacity" } }, { status: 429, headers: { "retry-after": "10" } });
+  await assert.rejects(chatTranslation(request("4006 capacity")), /upstream capacity unavailable/);
+  assert.equal((await cloudflareOverview())?.lastRateLimit?.reason, "upstream capacity unavailable");
 });
 
 test("upstream failure retries once, and the fallback ignores paid settings and unconfirmed credentials", async t => {
@@ -277,6 +296,14 @@ test("upstream failure retries once, and the fallback ignores paid settings and 
   process.env.GROQ_FREE_TIER_CONFIRMED = "false";
   await assert.rejects(chatTranslation({ ...request("never paid"), fallbackModel: "default" }), ModelUnavailableError);
   assert.equal(sent.length, 3);
+
+  process.env.CLOUDFLARE_KILL_SWITCH = "false";
+  process.env.GROQ_FREE_TIER_CONFIRMED = "true";
+  process.env.AI_FREE_TIER_ONLY = "true";
+  mock.post = () => Response.json({ errors: [{ code: 3040 }] }, { status: 429 });
+  assert.equal((await chatTranslation(request("fallback past ineligible Gemini"))).data.value, "备用译文");
+  assert.deepEqual(sent.slice(3).map(r => r.url), [CHAT, GROQ]);
+  assert.equal((await sql`SELECT 1 FROM receipt_attempts WHERE service = 'groq' AND usage ? 'cloudflare_fallback'`).length, 1);
 });
 
 test("payment required or an unexpected nonzero cost persists a stop; credentials and missing models cool down", async t => {

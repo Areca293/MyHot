@@ -10,7 +10,7 @@ import { MANAGED_MODELS, managedDefault, managedRouting } from "../providers/mod
 import { cachedTokensSql, estimatedCharge, freshTokens, priceFor } from "../providers/prices.ts";
 import { fortytwoOverview } from "../providers/fortytwo.ts";
 import { FORTYTWO_ROLE } from "../providers/fortytwo-policy.ts";
-import { modelCircuits } from "../providers/circuit.ts";
+import { activeCircuitUntil, modelCircuits } from "../providers/circuit.ts";
 import { audit } from "../audit.ts";
 import { cloudflareOverview, cloudflareTranslationPurpose, translationCacheHits } from "../providers/cloudflare.ts";
 
@@ -112,10 +112,11 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
     const amount = estimatedCharge(p, { fresh, cached, output: Number(u.tokens_out_uncosted ?? 0) });
     return { amount, currency: p.currency };
   };
+  const now = Date.now();
   const steps = Object.entries(capabilities()).map(([key, c]) => {
     const backup = fallbackModelFor(key, sources[key]!.model);
-    const primaryCircuit = circuits[modelCircuitKey(sources[key]!.model)];
-    const backupCircuit = backup ? circuits[modelCircuitKey(backup)] : undefined;
+    const primaryUntil = activeCircuitUntil(circuits[modelCircuitKey(sources[key]!.model)], now);
+    const backupUntil = backup ? activeCircuitUntil(circuits[modelCircuitKey(backup)], now) : null;
     return {
       key,
       label: c.label,
@@ -123,8 +124,8 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       defaultModel: managedDefault(key, c.default, c.purposes),
       vision: !!c.vision,
       current: sources[key]!,
-      fallback: backup ? { model: backup, primaryPaused: !!primaryCircuit?.openUntil, backupPaused: !!backupCircuit?.openUntil,
-        nextProbeAt: primaryCircuit?.openUntil ? new Date(Math.max(primaryCircuit.openUntil, primaryCircuit.probeUntil)).toISOString() : null } : null,
+      fallback: backup ? { model: backup, primaryPaused: primaryUntil !== null, backupPaused: backupUntil !== null,
+        nextProbeAt: primaryUntil === null ? null : new Date(primaryUntil).toISOString() } : null,
       usage: usage
         .filter((u) => (c.purposes.includes(u.purpose) || (key === "prefilter" && u.purpose === "prefilter_batch")))
         .map((u) => ({
@@ -158,8 +159,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
     };
   });
   const choices = Object.values(MODELS).filter(m => managedRouting() || !Object.hasOwn(MANAGED_MODELS, m.key)).map((m) => ({ key: m.key, service: m.service, vision: !!m.vision }));
-  const fortytwoCircuit = circuits[modelCircuitKey(FORTYTWO_ROLE)];
-  const openUntil = fortytwoCircuit?.openUntil ? Math.max(fortytwoCircuit.openUntil, fortytwoCircuit.probeUntil) : null;
+  const openUntil = activeCircuitUntil(circuits[modelCircuitKey(FORTYTWO_ROLE)], now);
   return { days, capabilities: steps, choices, history, benches, cloudflare: cloudflare ? { ...cloudflare, cacheHits, recent } : null,
     fortytwo: fortytwo ? { ...fortytwo, circuitUntil: openUntil ? new Date(openUntil).toISOString() : null, failovers: fortytwoFailovers } : null };
 }

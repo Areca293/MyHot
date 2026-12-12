@@ -17,6 +17,12 @@ export type ModelCircuit = {
   probe: string | null;
   probeUntil: number;
 };
+
+export function activeCircuitUntil(state: ModelCircuit | undefined, now = Date.now()): number | null {
+  const until = state?.openUntil ? Math.max(state.openUntil, state.probeUntil) : 0;
+  return until > now ? until : null;
+}
+
 const closed = (): ModelCircuit => ({ failures: 0, firstFailureAt: 0, openUntil: 0, probe: null, probeUntil: 0 });
 export interface CircuitPermit { probe: string | null; dirty?: boolean }
 

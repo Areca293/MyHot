@@ -2,9 +2,10 @@ import { z } from "zod";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
+import { activeCircuitUntil, type ModelCircuit } from "./circuit.ts";
 import { BudgetExceededError, ModelUnavailableError, ProviderRejectedError, annotateReceiptAttempt, rejectionDetail } from "./receipts.ts";
 import { managedUsage } from "./managed-transport.ts";
-import { modelQuotaClock } from "./model-quota.ts";
+import { MODEL_RECHECK_SECONDS, modelQuotaClock } from "./model-quota.ts";
 import { isZero, record } from "./openrouter-policy.ts";
 
 import { cloudflareTranslationEnabled } from "./cloudflare-policy.ts";
@@ -19,7 +20,6 @@ const DAY_MS = 86_400_000;
 const MICRO = 1_000_000;
 const FREE = 10_000;
 
-export const cloudflareBillingStopKey = (account: string) => `model.cloudflare.billing.${account}`;
 const cooldownKey = (account: string) => `model.cloudflare.cooldown.${account}`;
 const utcReset = (now: Date) => new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS + DAY_MS);
 
@@ -252,31 +252,50 @@ export async function cloudflareResponse(config: Config, attempt: number, respon
   const { usage, micro } = cloudflareUsage(rawUsage);
   const positiveCost = reportedCost !== undefined && reportedCost !== null && reportedCost !== 0 && !isZero(reportedCost);
   const errors = Array.isArray(reply?.errors) ? reply.errors : [];
-  const codes = errors.map(e => record(e)?.code).concat(rejectionDetail(JSON.stringify(reply)).code).map(String);
+  const codes = [...new Set(errors.map(e => record(e)?.code).concat(rejectionDetail(JSON.stringify(reply)).code)
+    .filter(code => (typeof code === "number" || typeof code === "string") && /^\d{3,5}$/.test(String(code))).map(Number))];
   const status = response.status;
-  if (positiveCost || status === 402 || codes.includes("5035") || (reply?.model && reply.model !== CLOUDFLARE_MODEL) || (micro !== null && micro > reserved)) {
-    const reason = positiveCost ? "provider returned unexpected inference cost" : status === 402 || codes.includes("5035")
+  const rateLimited = status === 429 || codes.includes(3036) || codes.includes(3040);
+  const messages = codes.includes(4006) ? [reply, record(reply?.error), ...errors.map(record)].flatMap(error => [error?.message, error?.description])
+    .concat(reply?.error).filter(message => typeof message === "string") : [];
+  // The direct API has returned 4006 for both free-allocation exhaustion and temporary capacity.
+  const freeAllocation = codes.includes(3036) || codes.includes(4006) && messages.some(message =>
+    /\b(?:used up|exhausted|exceeded) (?:your |the )?daily free allocation\b|\bdaily free allocation\b.{0,60}\b(?:exhausted|exceeded)\b/i.test(message));
+  const capacity = codes.includes(3040) || codes.includes(4006) && messages.some(message =>
+    /\b(?:temporarily at capacity|out of capacity|capacity temporarily exceeded)\b/i.test(message));
+  const rateReason = freeAllocation ? "account daily free allocation exhausted" : capacity ? "upstream capacity unavailable" : "upstream rate limit";
+  const now = new Date();
+  const retryMs = rateLimited ? retryAfterMs(response, now.getTime()) : 0;
+  const evidence = rateLimited ? { cloudflare_rate_limit: { status, codes, reason: rateReason, retryAfterSeconds: retryMs ? retryMs / 1000 : null } } : {};
+  if (positiveCost || status === 402 || codes.includes(5035) || (reply?.model && reply.model !== CLOUDFLARE_MODEL) || (micro !== null && micro > reserved)) {
+    const reason = positiveCost ? "provider returned unexpected inference cost" : status === 402 || codes.includes(5035)
       ? "provider requested paid access" : "provider model or metering exceeded the request policy";
     console.warn(JSON.stringify({ event: "ai.cloudflare.billing_cooldown", reason }));
     if (micro !== null || (positiveCost && cost !== null && Number.isFinite(cost) && cost > 0)) {
-      await settle(attempt, micro ?? reserved, usage ?? {}, positiveCost && cost !== null && Number.isFinite(cost) && cost > 0 ? cost : undefined);
+      await settle(attempt, micro ?? reserved, { ...usage, ...evidence }, positiveCost && cost !== null && Number.isFinite(cost) && cost > 0 ? cost : undefined);
+    } else if (rateLimited) {
+      await annotateReceiptAttempt(sql, attempt, evidence);
     }
     throw await cooldown(config, reason, new Date(Date.now() + 15 * 60_000));
   }
-  if (micro !== null) await settle(attempt, micro, usage ?? {});
+  if (micro !== null) await settle(attempt, micro, { ...usage, ...evidence });
   const rejected = !response.ok || Boolean(reply?.error) || (reply?.success === false) || errors.length > 0;
   if (!rejected) return usage;
   // Known admission refusals get a zero settlement. A timeout, 5xx or malformed success may have run.
-  if (micro === null && ([401, 403, 404, 410, 413, 429].includes(status) || ["3003", "3006", "3036", "3040", "3042", "5007", "5028"].some(code => codes.includes(code)))) {
-    await settle(attempt, 0);
+  if (micro === null && ([401, 403, 404, 410, 413, 429].includes(status) || [3003, 3006, 3036, 3040, 3042, 5007, 5028].some(code => codes.includes(code)))) {
+    await settle(attempt, 0, evidence);
   }
-  const now = new Date();
-  if (codes.includes("3036")) throw await cooldown(config, "account daily free allocation exhausted", utcReset(now));
-  if (status === 429 || codes.includes("3040")) {
-    const until = new Date(now.getTime() + retryAfterMs(response, now.getTime()));
-    throw await cooldown(config, "upstream rate limit", until, true);
+  if (codes.includes(3036)) throw await cooldown(config, rateReason, utcReset(now));
+  if (rateLimited && freeAllocation) {
+    // The enforcement window reported for 4006 can disagree with the UTC dashboard cycle.
+    const recheckAt = Math.min(utcReset(now).getTime(), now.getTime() + MODEL_RECHECK_SECONDS * 1000);
+    throw await cooldown(config, rateReason, new Date(retryMs ? now.getTime() + retryMs : recheckAt));
   }
-  if ([401, 403, 404, 410].includes(status) || codes.includes("5007")) {
+  if (rateLimited) {
+    const until = new Date(now.getTime() + retryMs);
+    throw await cooldown(config, rateReason, until, true);
+  }
+  if ([401, 403, 404, 410].includes(status) || codes.includes(5007)) {
     throw await cooldown(config, "provider authentication or model unavailable", new Date(now.getTime() + 15 * 60_000));
   }
   throw new CloudflareHttpError(status);
@@ -290,17 +309,29 @@ export async function cloudflareOverview(at?: Date) {
   const caps = limits();
   const used = validAccount(account) ? await dailyUsage(sql, account, now) : null;
   const pause = validAccount(account) ? await providerState(sql, cooldownKey(account)) : undefined;
-  const [health] = validAccount(account) ? await sql<{ open_until: number | null }[]>`
-    SELECT (value->>'openUntil')::float8 AS open_until FROM settings WHERE key = ${`model.circuit.cloudflare:${account}`}` : [];
+  const [health] = validAccount(account) ? await sql<{ value: ModelCircuit }[]>`
+    SELECT value FROM settings WHERE key = ${`model.circuit.cloudflare:${account}`}` : [];
+  const circuitUntil = activeCircuitUntil(health?.value, now.getTime());
   const consumed = (used?.used ?? 0) / MICRO;
-  const [billing] = validAccount(account) ? await sql<{ checked: boolean }[]>`
-    SELECT EXISTS (SELECT 1 FROM receipt_attempts WHERE service = 'cloudflare' AND origin = 'live'
-      AND started_at >= ${used!.start} AND usage->>'cloudflare_account' = ${account} AND usage ? 'cloudflare_billing_checked') AS checked` : [];
+  const [activity] = validAccount(account) ? await sql<{ checked: boolean; rollingMicro: number }[]>`
+    SELECT coalesce(bool_or(started_at >= ${used!.start} AND usage ? 'cloudflare_billing_checked'), false) AS checked,
+      coalesce(sum(coalesce((usage->>'cloudflare_settled_micro')::bigint, (usage->>'cloudflare_reserved_micro')::bigint)), 0)::float8 AS "rollingMicro"
+    FROM receipt_attempts WHERE service = 'cloudflare' AND origin = 'live'
+      AND started_at > ${new Date(now.getTime() - DAY_MS)} AND started_at <= ${now} AND usage->>'cloudflare_account' = ${account}` : [];
+  const [rateLimit] = validAccount(account) ? await sql<{
+    at: Date; detail: { status: number; codes: number[]; reason?: string; retryAfterSeconds: number | null } | null;
+  }[]>`
+    SELECT started_at AS at, usage->'cloudflare_rate_limit' AS detail FROM receipt_attempts
+    WHERE service = 'cloudflare' AND origin = 'live' AND started_at > ${new Date(now.getTime() - DAY_MS)}
+      AND usage->>'cloudflare_account' = ${account} AND (usage ? 'cloudflare_rate_limit' OR error LIKE 'Cloudflare HTTP 429:%')
+    ORDER BY started_at DESC, id DESC LIMIT 1` : [];
   return {
     model: CLOUDFLARE_MODEL, enabled: cloudflareTranslationEnabled(), block: blocked, billingStop: null,
     cooldown: pause?.until && Date.parse(pause.until) > now.getTime() ? { reason: pause.reason, until: pause.until } : null,
-    circuitUntil: health?.open_until && health.open_until > now.getTime() ? new Date(health.open_until).toISOString() : null,
-    checkedToday: billing?.checked ?? false, free: FREE, soft: caps?.soft ?? null, hard: caps?.hard ?? null,
+    circuitUntil: circuitUntil === null ? null : new Date(circuitUntil).toISOString(),
+    lastRateLimit: rateLimit ? { at: rateLimit.at.toISOString(), ...(rateLimit.detail ?? { status: 429, codes: [], retryAfterSeconds: null }) } : null,
+    checkedToday: activity?.checked ?? false, free: FREE, soft: caps?.soft ?? null, hard: caps?.hard ?? null,
+    rollingUsed: (activity?.rollingMicro ?? 0) / MICRO,
     used: consumed, held: (used?.held ?? 0) / MICRO, remaining: Math.max(0, FREE - consumed),
     resetAt: utcReset(now).toISOString(), valueAtListPrice: consumed * 0.011 / 1000,
   };
