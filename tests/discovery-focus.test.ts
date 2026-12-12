@@ -207,7 +207,7 @@ test("the news section lists the last 48 hours of events, selections and reports
   assert.equal(lastmod(xml, `/items/${ids.long}`), ago(1).toISOString(), "a selection is dated by its release");
   assert.equal(lastmod(index, "/sitemaps/news.xml"), lastmod(xml, `/items/${ids.long}`), "sitemap index carries the shard's latest lastmod");
   assert.ok(lastmod(index, "/sitemaps/stories.xml"), "dated shards carry lastmod in the sitemap index");
-  assert.equal(lastmod(index, "/sitemaps/pages.xml"), undefined, "undated shards do not invent lastmod in the sitemap index");
+  assert.ok(lastmod(index, "/sitemaps/pages.xml"), "the pages shard carries its latest content update");
   for (const path of [`/items/${ids.old}`, `/story/${stories.stale}`, "/daily/2099-01-01"]) assert.ok(!news.includes(path), `${path} is older than 48 hours`);
   assert.ok(!news.includes(`/items/${ids.noBody}`), "only what the other sections list: not a page kept from Google");
   assert.ok(!news.includes(`/story/${stories.lone}`), "only what the other sections list: not a one-report event");
@@ -218,9 +218,12 @@ test("the news section lists the last 48 hours of events, selections and reports
 test("the news section's dates stay out of the notification inventory", async () => {
   const inventory = await loadDiscoveryEntries(new Date());
   assert.equal(inventory.find((e) => e.loc === `/items/${ids.long}`)?.lastmod, undefined, "an article has no modification clock of its own");
-  assert.equal(inventory.find((e) => e.loc === "/daily/2099-01-02")?.lastmod ?? null, null, "a report that cites articles stays undated");
-  assert.ok(urls(await file("reports")).includes("/daily/2099-01-02"));
-  assert.equal(lastmod(await file("reports"), "/daily/2099-01-02"), undefined, "nor does the reports section borrow the news date");
+  const report = inventory.find((e) => e.loc === "/daily/2099-01-02");
+  const [stamp] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM reports WHERE kind = 'daily' AND key = '2099-01-02'`;
+  assert.equal(report?.lastmod?.getTime(), stamp?.updated_at.getTime());
+  const [lastCitation] = await sql<{ updated_at: Date }[]>`
+    SELECT max(updated_at) AS updated_at FROM publications WHERE article_id IN (${ids.withdrawn!}, ${ids.long!})`;
+  assert.equal(lastmod(await file("reports"), "/daily/2099-01-02"), lastCitation?.updated_at.toISOString());
 });
 
 test("the news section is served even when nothing is new", async (t) => {
@@ -239,6 +242,7 @@ test("on a site with an English edition its pages are listed again at /en, an ar
       (encode(sha256(convert_to('公开报道', 'UTF8')), 'hex'), '公开报道', 'headline', 'A public report'),
       (encode(sha256(convert_to('一段转述原文的摘要。', 'UTF8')), 'hex'), '一段转述原文的摘要。', 'text', 'A summary of the original report.')
             ON CONFLICT (zh_hash) DO UPDATE SET en = EXCLUDED.en, failures = 0`;
+  await sql`UPDATE articles SET language = 'en' WHERE id = ${ids.long!}`;
   const inventory = new Set((await loadDiscoveryEntries(new Date())).map((e) => e.loc));
   for (const path of ["/en", "/en/all", "/en/hot", "/en/daily", "/en/daily/2099-01-02", "/en/weekly/2099-W01", "/en/topics", "/en/agent", "/en/about", "/en/terms", "/en/privacy", `/en/items/${ids.long}`]) {
     assert.ok(inventory.has(path), `${path} is listed`);

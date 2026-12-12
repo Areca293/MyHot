@@ -1,3 +1,4 @@
+import { WAITING_ENGLISH_SECONDS } from "@aihot/contracts/english";
 import { TopicLinks } from "../components/ui/TopicLinks";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { IntentLink } from "../components/ui/IntentLink";
@@ -42,7 +43,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     signal: request.signal,
     merged: (id) => localizePath(`/story/${id}`, locale),
   });
-  return cachedPage(titleCacheSeconds(300, locale, story.sourceCount >= STORY_INDEX_MIN_SOURCES ? story.title : null), { story }, upstream);
+  const ttl = story.enIndexable === false ? WAITING_ENGLISH_SECONDS : 300;
+  return cachedPage(titleCacheSeconds(ttl, locale, story.sourceCount >= STORY_INDEX_MIN_SOURCES ? story.title : null), { story }, upstream);
 }
 
 export function meta({ loaderData, location }: Route.MetaArgs) {
@@ -59,10 +61,13 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
       `${s.reportCount} ${s.reportCount === 1 ? "report" : "reports"} from ${s.sourceCount} ${s.sourceCount === 1 ? "source" : "sources"}: the full timeline and the latest updates.`,
     ),
     path: `/story/${s.publicId}`,
+    markdown: `/api/v1/agent/stories/${s.publicId}`,
+    markdownEn: `/api/v1/agent/stories/${s.publicId}?lang=en`,
     image: `/og/stories/${s.publicId}.png`,
     type: "article",
     // Single-source clusters only repeat that source's own pages, which stand in search instead.
-    noindex: s.sourceCount < STORY_INDEX_MIN_SOURCES,
+    noindex: s.sourceCount < STORY_INDEX_MIN_SOURCES || (locale === "en" && s.enIndexable === false),
+    enIndexable: s.enIndexable,
     jsonLd: [
       storyLd(s, locale),
       ...(article ? [article] : []),

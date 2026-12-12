@@ -125,10 +125,16 @@ const MANAGED_HEADERS = new Set(["date", "cache-control", "content-type", "conte
 async function renderPage(request: Request, pathname: string, key: string, publicRead: boolean): Promise<Response | SsrCacheEntry> {
   const response = await render(request);
   const headers = response.headers;
+  if (pathname.endsWith(".data")) headers.set("X-Robots-Tag", "noindex");
   if (pathname.endsWith(".data") && headers.get("Content-Type") === "text/x-script") {
     headers.set("Content-Type", "text/plain; charset=utf-8");
   }
   const cc = headers.get("Cache-Control");
+  if (publicRead && response.status === 410 && !headers.has("Set-Cookie") && !request.headers.has("Cookie") && !request.headers.has("Authorization")) {
+    headers.set("Cache-Control", "public, max-age=300, s-maxage=3600, must-revalidate");
+    headers.set("X-Accel-Expires", "3600");
+    return response;
+  }
   if (!publicRead || response.status !== 200 || headers.has("Set-Cookie") || !cc || /(?:private|no-store)/i.test(cc)) {
     headers.delete("Expires");
     headers.set("Cache-Control", "private, no-store");
@@ -207,7 +213,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
   // An origin-form target is a path even when it starts with //, not a new URL authority.
   const url = new URL(target.startsWith("/") ? `http://web.local${target}` : target, "http://web.local");
   const normalizedPath = decodeURIComponent(url.pathname).replace(/\.data$/, "");
-  const publicRead = (req.method === "GET" || req.method === "HEAD") && !isPrivatePage(normalizedPath);
+  const privatePage = isPrivatePage(normalizedPath);
+  const publicRead = reading && !privatePage;
   if (publicRead && url.pathname.endsWith(".data")) {
     url.searchParams.delete("_routes");
     req.url = url.pathname + url.search;
@@ -244,6 +251,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
     const result = await renderPage(request, url.pathname, cacheKey ?? url.pathname, publicRead);
     if (result instanceof Response) {
       if (pending) cache.store.settle(cacheKey!, pending, null);
+      if (privatePage) result.headers.set("X-Robots-Tag", "noindex, nofollow");
       if (!res.destroyed) await sendResponse(res, result);
       else await result.body?.cancel();
       return;

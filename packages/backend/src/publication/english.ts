@@ -1,9 +1,13 @@
+import { archiveStoryStatus, effectiveStoryLatestAt, getStoriesArchiveIndex, STORIES_ARCHIVE_PAGE_SIZE, storyTopicsByStoryId, type StoryArchiveIndexRow } from "./stories.ts";
+import { cached } from "../lib/cache.ts";
+import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
+import { storyOriginSummaries, storyTexts } from "./story-text.ts";
 import { localizePath } from "@aihot/contracts/reader-pages";
 // Reader overlays gather legacy translations by their exact source text before applying them.
 // Optional copy can wait independently. Reader-facing fields never fall back to Chinese.
 import type {
   ChangelogResponse, FeedItemSummary, GroupReportsResponse, HotEntryView, HotParticipant, HotResponse, HotStripEntry, ItemAvailability,
-  PoolResponse, SearchSuggestions, SiteItemDetail, SiteStats, SourceRef, StoryDetail, StoryFollowupsResponse, StoryReportView, TimelineResponse,
+  PoolResponse, SearchSuggestions, SiteItemDetail, SiteStats, SourceRef, StoriesArchiveResponse, StoryArchiveEntry, StoryDetail, StoryFollowupsResponse, StoryReportView, TimelineResponse,
   TopicGroup, TopicLink, TopicPage, TopicSummary, TopicsResponse,
 } from "@aihot/contracts/site";
 import {
@@ -190,8 +194,17 @@ const hotStrip = (h: HotStripEntry, c: Copy): HotStripEntry => ({
   ...h, title: c.one("headline", h.title, h.itemId), participants: h.participants.map((p) => participant(p, c)),
 });
 
+function groupReport<T extends { id: string; title: string; source: SourceRef }>(report: T, c: Copy): T {
+  return { ...report, title: c.one("headline", report.title, report.id), source: source(report.source, c) };
+}
+
 export const timeline: Overlay<TimelineResponse> = (r, c) => ({
-  ...r, cards: r.cards.map((card) => ({ ...card, item: feedItem(card.item, c) })).filter(({ item }) => item.title), hot: r.hot && r.hot.map((h) => hotStrip(h, c)).filter((h) => h.title),
+  ...r,
+  cards: r.cards.map((card) => ({
+    ...card, item: feedItem(card.item, c),
+    ...(card.developments ? { developments: card.developments.map((d) => groupReport(d, c)).filter(d => d.title) } : {}),
+  })),
+  hot: r.hot && r.hot.map((h) => hotStrip(h, c)),
 });
 
 export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.map((it) => feedItem(it, c)).filter((it) => it.title) });
@@ -204,9 +217,11 @@ export const itemDetail: Overlay<SiteItemDetail> = async (d, c) => {
   const [title, summary, reason] = c.all([["headline", d.title], ["text", d.summary], ["text", d.reason]], d.id);
   return {
     ...d, title, summary, reason,
+    ...(d.developments ? { developments: d.developments.map((r) => groupReport(r, c)).filter((r) => r.title) } : {}),
     author: d.author && (c.one("name", d.author) === "Source" ? "Author" : c.one("name", d.author)),
     source: source(d.source, c),
     story: d.story && { ...d.story, title: c.one("headline", d.story.title) },
+    ...(d.followups ? { followups: await followups(d.followups, c) } : {}),
     relatedStories: d.relatedStories.map((s) => ({ ...s, title: c.one("headline", s.title) })),
     ...(d.sameEvent ? { sameEvent: { ...d.sameEvent, title: c.one("headline", d.sameEvent.title, d.sameEvent.id) } } : {}),
     topics: d.topics.map(topicLink),
@@ -220,7 +235,7 @@ export const itemDetail: Overlay<SiteItemDetail> = async (d, c) => {
 };
 
 export const groupReports: Overlay<GroupReportsResponse> = (r, c) => ({
-  ...r, reports: r.reports.map((x) => ({ ...x, title: c.one("headline", x.title, x.id), source: source(x.source, c) })).filter((x) => x.title),
+  ...r, reports: r.reports.map((x) => groupReport(x, c)).filter((x) => x.title),
 });
 
 export const followups: Overlay<StoryFollowupsResponse> = (r, c) => ({
@@ -387,11 +402,23 @@ const topicSummary = <S extends TopicSummary>(t: S, c: Copy): S => ({
 
 export const topics: Overlay<TopicsResponse> = (r, c) => ({ groups: r.groups.map(topicGroup), topics: r.topics.map((t) => topicSummary(t, c)) });
 
-export const topicPage: Overlay<TopicPage> = (r, c) => ({
-  ...r,
-  topic: { ...topicSummary(r.topic, c), groupName: TOPIC_GROUP_EN[r.topic.group]?.name ?? r.topic.groupName },
-  items: r.items.map((it) => feedItem(it, c)).filter((it) => it.title),
-});
+export const topicPage: Overlay<TopicPage> = (r, c) => {
+  const localized = r.items.flatMap((item, index) => {
+    const translated = feedItem(item, c);
+    return translated.title ? [{ item: translated, row: r.rows?.[index] }] : [];
+  });
+  return {
+    ...r,
+    topic: { ...topicSummary(r.topic, c), groupName: TOPIC_GROUP_EN[r.topic.group]?.name ?? r.topic.groupName },
+    items: localized.map(({ item }) => item),
+    ...(r.rows && {
+      rows: localized.map(({ item, row }) => ({
+        anchorAt: row?.anchorAt ?? item.timelineAt, group: row?.group ?? null,
+        ...(row?.developments ? { developments: row.developments.map((entry) => groupReport(entry, c)).filter((entry) => entry.title) } : {}),
+      })),
+    }),
+  };
+};
 
 export const suggestions: Overlay<SearchSuggestions> = (r, c) => ({
   topics: r.topics.map(topicLink),
@@ -534,3 +561,150 @@ const symbolsOf = (v: object) => Object.fromEntries(Object.getOwnPropertySymbols
 export async function v1InEnglish<T>(value: T, overlay: Overlay<T>): Promise<T> {
   return englishLinks(await inEnglish(value, overlay));
 }
+
+export function areTextsReady(texts: Iterable<string | null | undefined>, en: ReadonlyMap<string, string>): boolean {
+  for (const text of texts) {
+    if (needsEnglish(text) && !en.has(text)) return false;
+  }
+  return true;
+}
+
+/** Checks atomic English readiness against `english_copy` for a set of texts rendered via `c.all(...)`. */
+export async function allEnglishReady(texts: Iterable<string | null | undefined>): Promise<boolean> {
+  if (!ENGLISH) return false;
+  const needed: string[] = [];
+  for (const text of texts) if (needsEnglish(text)) needed.push(text);
+  if (needed.length === 0) return true;
+  return areTextsReady(needed, await englishOf(needed));
+}
+
+/** Atomic English copy fields for an item page (matching `itemDetail`). */
+export function itemAtomicTexts(item: { title: string; summary: string | null; reason: string | null }): Array<string | null> {
+  return [item.title, item.summary, item.reason];
+}
+
+/** Atomic English copy fields for a story page (matching `storyHeading`). */
+export function storyAtomicTexts(s: { title: string; digest: string | null; summary: string | null; excerpt?: { text: string } | null }): Array<string | null | undefined> {
+  return [s.title, s.digest, s.summary, s.excerpt?.text];
+}
+
+interface EnStoryArchiveItem {
+  row: StoryArchiveIndexRow;
+  title: string;
+  summary: string | null;
+  latestAt: Date | null;
+}
+
+/**
+ * Filters indexable multi-source stories to those passing atomic English readiness (matching sitemap.ts
+ * and /story/:publicId enIndexable) so /en/stories never shows untranslated Chinese titles or copy.
+ */
+async function readEnStoriesArchiveIndex(now: Date): Promise<EnStoryArchiveItem[]> {
+  if (!ENGLISH) return [];
+  const rows = await getStoriesArchiveIndex(now);
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const texts = await storyTexts(ids, now);
+  const needOrigin = ids.filter((id) => {
+    const t = texts.get(id);
+    return !t?.digest && !t?.summary;
+  });
+  const origins = needOrigin.length ? await storyOriginSummaries(needOrigin, now) : new Map<number, string>();
+  const needed = new Set<string>();
+  for (const r of rows) {
+    const t = texts.get(r.id);
+    const excerptText = origins.get(r.id) ?? null;
+    for (const copy of storyAtomicTexts({ title: r.title, digest: t?.digest ?? null, summary: t?.summary ?? null, excerpt: excerptText ? { text: excerptText } : null })) {
+      if (needsEnglish(copy)) needed.add(copy);
+    }
+  }
+  const enMap = needed.size ? await englishOf(needed) : new Map<string, string>();
+  const ready: EnStoryArchiveItem[] = [];
+  for (const r of rows) {
+    const t = texts.get(r.id);
+    const excerptText = origins.get(r.id) ?? null;
+    const atomic = storyAtomicTexts({ title: r.title, digest: t?.digest ?? null, summary: t?.summary ?? null, excerpt: excerptText ? { text: excerptText } : null });
+    if (!areTextsReady(atomic, enMap)) continue;
+    const enTitle = enMap.get(r.title) ?? r.title;
+    if (needsEnglish(enTitle)) continue;
+    const rawSummary = t?.digest ?? t?.summary ?? excerptText ?? null;
+    const enSummary = rawSummary ? (enMap.get(rawSummary) ?? rawSummary) : null;
+    if (enSummary && needsEnglish(enSummary)) continue;
+    ready.push({
+      row: r,
+      title: enTitle,
+      summary: cardText(enSummary, 600),
+      latestAt: effectiveStoryLatestAt(r, t),
+    });
+  }
+  return ready;
+}
+
+const enStoriesArchiveIndex = cached(() => readEnStoriesArchiveIndex(new Date()), {
+  freshMs: 3 * 60_000, maxStaleMs: 5 * 60_000, listenHealthy: isCacheNotifyConnected,
+});
+
+/** Paginated archive of atomically EN-ready multi-source stories for /en/stories. */
+export async function loadStoriesArchiveEn(page: number, now?: Date): Promise<StoriesArchiveResponse | null> {
+  if (!Number.isInteger(page) || page < 1) return null;
+  const ready = now ? await readEnStoriesArchiveIndex(now) : await enStoriesArchiveIndex.get();
+  const pageCount = Math.max(1, Math.ceil(ready.length / STORIES_ARCHIVE_PAGE_SIZE));
+  if (page > pageCount) return null;
+  const at = now ?? new Date();
+  const slice = ready.slice((page - 1) * STORIES_ARCHIVE_PAGE_SIZE, page * STORIES_ARCHIVE_PAGE_SIZE);
+  const topicsMap = await storyTopicsByStoryId(slice.map((s) => s.row.id), at);
+  const entries: StoryArchiveEntry[] = slice.map((item) => ({
+    publicId: item.row.publicId,
+    title: item.title,
+    summary: item.summary,
+    status: archiveStoryStatus(item.latestAt, at.getTime()),
+    sourceCount: item.row.sourceCount,
+    reportCount: item.row.reportCount,
+    firstReportAt: item.row.firstReportAt?.toISOString() ?? null,
+    latestAt: item.latestAt?.toISOString() ?? null,
+    topics: (topicsMap.get(item.row.id) ?? []).map(topicLink),
+  }));
+  return {
+    entries,
+    page,
+    pageCount,
+    pageSize: STORIES_ARCHIVE_PAGE_SIZE,
+    total: ready.length,
+    latestAt: entries[0]?.latestAt ?? ready[0]?.latestAt?.toISOString() ?? null,
+  };
+}
+
+/** Last page of the English multi-source stories archive (always >= 1). */
+export async function storiesArchiveLastPageEn(now?: Date): Promise<number> {
+  const ready = now ? await readEnStoriesArchiveIndex(now) : await enStoriesArchiveIndex.get();
+  return Math.max(1, Math.ceil(ready.length / STORIES_ARCHIVE_PAGE_SIZE));
+}
+
+/** Atomic English copy fields for a report page (matching `front`, `issueTitle` and `reportTitle`). */
+export function reportAtomicTexts(r: ReportDetail): Array<string | null | undefined> {
+  const texts: Array<string | null | undefined> = [];
+  if (r.kind !== "daily") {
+    const defaultTitle = `${SITE.name} ${r.kind === "weekly" ? "周报" : "月报"} · ${r.key}`;
+    if (r.title !== defaultTitle) texts.push(r.title);
+  }
+  if (r.kind === "daily") {
+    texts.push(r.lead?.title, r.lead?.leadParagraph);
+    if (!r.lead?.title?.trim()) {
+      const entries = new Set(r.sections.flatMap((s) => s.items.map((i) => i.itemId)));
+      const fallback = r.highlights.find((item) => item.available && entries.has(item.itemId));
+      if (fallback) texts.push(fallback.title, fallback.summary);
+    }
+  } else {
+    const composed = (r as ReportDetail & { [COMPOSED_OVERVIEW]?: ComposedOverview })[COMPOSED_OVERVIEW];
+    if (composed) {
+      texts.push(r.lead?.title, ...composed.named.map((n) => n.title));
+    } else {
+      texts.push(r.lead?.title, r.overview);
+    }
+  }
+  return texts;
+}
+
+registerLocalCacheInvalidator((scope) => {
+  if (matchesCacheScope(scope, ["lists"])) enStoriesArchiveIndex.clear();
+});

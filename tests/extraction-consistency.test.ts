@@ -211,7 +211,7 @@ test("an obsolete extraction failure cannot penalize a newer complete report", a
 });
 
 
-test("licensed originals fetch the page and cache inline and attached images outside Top Picks", async () => {
+test("licensed originals show both inline and attached images while warming the lead outside Top Picks", async () => {
   const licensed = `${sourceId}-licensed`;
   await sql`INSERT INTO sources (id, name, kind, site_fulltext) VALUES (${licensed}, 'Licensed publisher', 'rss', true)`;
   reset(); hold.release.open();
@@ -240,7 +240,8 @@ test("licensed originals fetch the page and cache inline and attached images out
   assert.match(html, /feed-attachment\.png/);
   const warmed = await prepareArticleMedia(articleId);
   assert.equal(warmed.failed, 0);
-  assert.ok(picturesFetched.has("/inline-original.png") && picturesFetched.has("/feed-attachment.png"));
+  assert.ok(picturesFetched.has("/inline-original.png"));
+  assert.ok(!picturesFetched.has("/feed-attachment.png"), "extra body images are fetched on demand");
 
   const card = async () => (await loadPool({ channel: "all", category: null, tag: null, q: "编辑标题", now: new Date() })).items.find(item => item.id === articleId);
   const urls = (media: MediaView[] | undefined) => media?.map(image => new URL(image.url, base).searchParams.get("u"));

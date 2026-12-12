@@ -15,7 +15,7 @@ export const handle: Screen = { tab: "me" };
 const TERMS = { zh: prepareCopy(chinese), en: prepareCopy(english) };
 
 export function headers() {
-  return edgeTtl(1800);
+  return edgeTtl(86_400);
 }
 
 export function meta({ location }: Route.MetaArgs) {

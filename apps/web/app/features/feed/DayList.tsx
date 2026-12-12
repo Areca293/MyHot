@@ -2,7 +2,7 @@
 // (全部动态, topics, search results).
 import { IntentLink } from "../../components/ui/IntentLink";
 import { useMemo } from "react";
-import type { FeedItemSummary } from "@aihot/contracts/site";
+import type { FeedItemSummary, TopicPageRow } from "@aihot/contracts/site";
 import { IconChevronRight } from "../../components/icons";
 import { byDay, useLocalClock, useReaderToday } from "../../lib/format";
 import { markRead, useReadSet } from "../../lib/local-state";
@@ -10,8 +10,11 @@ import { DayHeader, TimelineSlot } from "./Timeline";
 import { FeedItem } from "./FeedItem";
 import { useT } from "../../lib/i18n";
 
-export function DayList({ items, todayCountAnchors, headerAside, tagTopics, currentTopicSlug }: {
+export function DayList({ items, rows, todayCount: fixedTodayCount = null, todayCountAnchors, headerAside, tagTopics, currentTopicSlug }: {
   items: FeedItemSummary[];
+  /** Each item's row, as home folds it (topic pages): placed by the row's time, with its counts and developments. */
+  rows?: TopicPageRow[];
+  todayCount?: number | null;
   todayCountAnchors?: number[];
   headerAside?: React.ReactNode;
   tagTopics?: Record<string, string>;
@@ -20,18 +23,22 @@ export function DayList({ items, todayCountAnchors, headerAside, tagTopics, curr
   const readSet = useReadSet();
   const clock = useLocalClock();
   const today = useReaderToday();
-  const days = useMemo(() => byDay(items, (it) => it.timelineAt, clock.date), [items, clock]);
+  const days = useMemo(() => byDay(items.map((it, i) => {
+    const row = rows?.[i];
+    return { it, row, at: row?.anchorAt ?? it.timelineAt };
+  }), (entry) => entry.at, clock.date), [items, rows, clock]);
   const todayCount = useMemo(() => today && todayCountAnchors
-    ? todayCountAnchors.filter((anchor) => clock.date(anchor) === today).length : null, [today, clock, todayCountAnchors]);
+    ? todayCountAnchors.filter((anchor) => clock.date(anchor) === today).length : fixedTodayCount, [today, clock, todayCountAnchors, fixedTodayCount]);
   return (
     <div>
       {days.map(({ day, entries: list }, i) => (
-        <section key={day} aria-label={day}>
+        // Relevance can split a day into several runs. Keep the key stable when a new report tops the day.
+        <section key={`${day}:${i}`} aria-label={day}>
           <DayHeader day={day} today={today} count={day === today ? todayCount : null} aside={i === 0 ? headerAside : undefined} />
           <ol className="lg:pt-1">
-            {list.map((it) => (
-              <TimelineSlot key={it.id} at={it.timelineAt}>
-                <FeedItem item={it} read={readSet.has(it.id)} onOpen={markRead} showTags tagTopics={tagTopics} currentTopicSlug={currentTopicSlug} at={it.timelineAt} />
+            {list.map(({ it, row, at }) => (
+              <TimelineSlot key={it.id} at={at}>
+                <FeedItem item={it} group={row?.group} developments={row?.developments} read={readSet.has(it.id)} onOpen={markRead} showTags tagTopics={tagTopics} currentTopicSlug={currentTopicSlug} at={at} />
               </TimelineSlot>
             ))}
           </ol>

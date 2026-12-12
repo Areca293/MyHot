@@ -11,16 +11,15 @@ import { chatJson } from "@aihot/backend/providers/llm";
 import { BudgetExceededError, failureKind, ModelOutputError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 import { collectFindings } from "@aihot/backend/operations/alerts";
-import { navCounts } from "@aihot/backend/admin/navigation";
 import { runsOverview } from "@aihot/backend/admin/runs";
 import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
 import { prefilterArticle } from "@aihot/backend/editorial/prefilter";
 
 const answer = (value: string) => ({ choices: [{ message: { content: JSON.stringify({ value }) } }] });
 let primaryAnswer: () => unknown = () => answer("primary");
-let backupAnswer: () => unknown = () => answer("backup");
+let backupAnswer: (body: string) => unknown = () => answer("backup");
 const primary = await stub(() => primaryAnswer());
-const backup = await stub(() => backupAnswer());
+const backup = await stub((_, req) => backupAnswer(req.body));
 pointModels(primary.url, ["deepseek-flash", "glm-5.3-flash"]);
 pointModels(backup.url, ["qwen3.8-flash"]);
 const T = tag();
@@ -147,10 +146,9 @@ test("a timed-out primary keeps its unknown receipt after the backup succeeds, a
   await sql`UPDATE receipts SET updated_at = now() - interval '31 minutes' WHERE id = ${original!.id}`;
   assert.equal((await autoReleaseUnknownReceipts()).released, 0);
   assert.equal((await sql`SELECT status FROM receipts WHERE id = ${original!.id}`)[0]!.status, "unknown");
-  // Kept unknown for billing only: not on the admin badge, the runs page's list or the alerts, where
+  // Kept unknown for billing only: not on the runs overview or the alerts, where
   // such primaries would pile up and push out the receipts that do block work.
-  assert.equal((await navCounts()).runs, 0);
-  await getBoss(); // the runs page and the alerts read the job tables
+  await getBoss(); // the runs overview and the alerts read the job tables
   assert.equal((await runsOverview()).receipts.issues.some((receipt) => receipt.id === original!.id), false);
   assert.equal((await collectFindings()).some((finding) => finding.key === "receipts.unknown"), false);
 });
@@ -297,7 +295,7 @@ test("three Gemini tiers route their own capabilities and never promote routine 
     score: ["SCORE_MODEL", "gemini-flash-lite"],
     structure: ["STRUCTURE_MODEL", "gemini-flash-lite"],
     digest: ["DIGEST_MODEL", "gemini-flash-lite"],
-    groupReview: ["GROUP_REVIEW_MODEL", "gemini-flash-lite"],
+    group: ["GROUP_MODEL", "gemini-flash-lite"],
     translate: ["TRANSLATE_MODEL", "gemini-flash-lite"],
     report: ["REPORT_MODEL", "gemini-flash"],
   };

@@ -251,7 +251,11 @@ test("once the worker has run, English answers carry no Chinese the site wrote, 
   const daily = await get("/api/site/en/reports/daily/2099-01-02");
   assert.equal(daily.sections[0].items[1].title, english("编辑前的旧标题"), "an issue's own frozen words are translated as they stand");
   assert.deepEqual(await get("/api/site/timeline"), chineseBefore, "Chinese answers never read the English");
-  assert.deepEqual(await get("/api/site/reports/weekly/2099-W01"), reportBefore);
+  const { enIndexable: wasReady, ...before } = reportBefore;
+  const { enIndexable: nowReady, ...after } = await get("/api/site/reports/weekly/2099-W01");
+  assert.equal(wasReady, false);
+  assert.equal(nowReady, true);
+  assert.deepEqual(after, before, "English readiness changes links without changing the Chinese report body");
 
   const releases = (await get("/api/site/changelog")).releases;
   const translated = (await get("/api/site/en/changelog")).releases;
@@ -271,13 +275,15 @@ test("once the worker has run, English answers carry no Chinese the site wrote, 
 
 test("an edited card waits for the current English copy", { skip: ENGLISH === null }, async () => {
   await sql`UPDATE publications SET title = ${`甲公司发布新模型（更正）${T}`} WHERE article_id = ${site.b}`;
-  const card = async () => (await get("/api/site/en/timeline")).cards.map((c: any) => c.item).find((i: any) => i.id === site.b);
+  const card = async () => (await get("/api/site/en/timeline")).cards
+    .flatMap((c: any) => [c.item, ...(c.developments ?? [])]).find((i: any) => i.id === site.b);
   const stale = await card();
   assert.equal(stale, undefined);
   assert.equal((await get(`/api/site/en/items/${site.b}`)).availableLanguage, "zh");
   await translateEnglish(RUN);
   const fresh = await card();
-  assert.deepEqual([fresh.title, fresh.summary], [english(`甲公司发布新模型（更正）${T}`), english("乙实验室的评测显示新模型在编码上领先。")]);
+  assert.equal(fresh?.title, english(`甲公司发布新模型（更正）${T}`));
+  assert.equal((await get(`/api/site/en/items/${site.b}`)).summary, english("乙实验室的评测显示新模型在编码上领先。"));
 });
 
 test("English named after an original title is not shown once that original is withheld, and is made again without it", { skip: ENGLISH === null }, async () => {

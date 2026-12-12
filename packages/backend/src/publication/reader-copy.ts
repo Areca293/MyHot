@@ -57,13 +57,33 @@ export async function chineseVersions(ids: readonly (string | null | undefined)[
   return new Map(rows.map(({ id, copy, ...original }) => [id, { original, copy }]));
 }
 
-export async function inChineseItems<T extends { id: string; title: string; summary: string | null; reason: string | null }>(items: readonly T[]): Promise<T[]> {
+function currentChineseItem<T extends ReaderVersion>(item: T, versions: Awaited<ReturnType<typeof chineseVersions>>): T | null {
+  const version = versions.get(item.id);
+  if (!version) return item;
+  if (!version.copy || version.original.title !== item.title || version.original.summary !== item.summary) return null;
+  return { ...item, title: version.copy.title, summary: version.copy.summary, reason: item.reason ? version.copy.reason : null };
+}
+
+export async function inChineseItems<T extends ReaderVersion>(items: readonly T[]): Promise<T[]> {
   const versions = await chineseVersions(items.map((item) => item.id));
   return items.flatMap((item) => {
-    const version = versions.get(item.id);
-    if (!version) return [item];
-    if (!version.copy || version.original.title !== item.title || version.original.summary !== item.summary) return [];
-    return [{ ...item, title: version.copy.title, summary: version.copy.summary, reason: item.reason ? version.copy.reason : null }];
+    const localized = currentChineseItem(item, versions);
+    return localized ? [localized] : [];
+  });
+}
+
+/** Read the lead and its developments from the same publication snapshot. */
+export async function inChineseRows<R extends { item: ReaderVersion; developments?: Array<{ id: string; title: string }> }>(rows: readonly R[]): Promise<R[]> {
+  const versions = await chineseVersions(rows.flatMap(({ item, developments }) => [item.id, ...(developments ?? []).map(({ id }) => id)]));
+  return rows.flatMap((row) => {
+    const item = currentChineseItem(row.item, versions);
+    if (!item) return [];
+    const developments = row.developments?.flatMap((entry) => {
+      const version = versions.get(entry.id);
+      if (!version) return [entry];
+      return version.copy && version.original.title === entry.title ? [{ ...entry, title: version.copy.title }] : [];
+    });
+    return [{ ...row, item, ...(developments ? { developments } : {}) }];
   });
 }
 
