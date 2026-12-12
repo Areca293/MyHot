@@ -449,7 +449,8 @@ export interface AdminModels {
   cloudflare: {
     model: string; enabled: boolean; block: string | null; billingStop: string | null;
     checkedToday: boolean; cooldown: { reason: string; until: string } | null; circuitUntil: string | null;
-    free: number; soft: number | null; hard: number | null; used: number; held: number; remaining: number;
+    lastRateLimit: { at: string; status: number; codes: number[]; reason?: string; retryAfterSeconds: number | null } | null;
+    free: number; soft: number | null; hard: number | null; used: number; rollingUsed: number; held: number; remaining: number;
     resetAt: string; valueAtListPrice: number; cacheHits: number;
     recent: Array<{ id: number; at: Timestamp; purpose: string; status: string; latency: number | null; batch: number | null; translated: number | null }>;
   } | null;

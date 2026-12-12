@@ -24,7 +24,7 @@ MyHot 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.tr
 - 官方价格为每百万输入 18,182 Neurons、每百万输出 27,273 Neurons，相当于 $0.20／$0.30。Workers Free 每天 10,000 Neurons，UTC 00:00 重置。GPT-OSS-20B 属于 Text Generation，官方默认 300 RPM。耗光账户免费额度后，Workers Free 会拒绝推理。 [价格](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [限流](https://developers.cloudflare.com/workers-ai/platform/limits/) · [错误码](https://developers.cloudflare.com/workers-ai/platform/errors/)
 - PostgreSQL 用账户 ID 将全部该账户的 Worker 归入同一消耗范围。每次通过回执的事务加锁，按 UTF-8 字节加聊天模板余量估算输入，以整个输出上限预留输出和推理。应用默认 8,000／10,000 Neurons 软硬限额。成功返回后用 Token 用量校正。正常输出 Token 已含推理时只算一次。只有 `total_tokens` 能确认某个适配器单列推理时才合并。缺数、无法核对、超时和 5xx 保留预留。午夜前未结算且可能跨日的请求会在两边保守计入。服务重启后从同一份回执继续计数。
 - 账户必须在控制台确认 Workers Free。每次实际推理前还会通过只读的账户订阅 API 排查 Workers Paid 或 AI Gateway 订阅。Free 的订阅可能是隐式的，空列表只有在控制台已确认且两个账户 ID 一致时才接受。网络超时、429 或 5xx 等临时前检失败会拒绝本次推理、释放预留并短暂冷却（15 秒起）；非 Free 订阅、格式不明确、鉴权拒绝、要求付费、非零费用或异常计量会记录日志并进入 15 分钟冷却后重新核验，不再写入需要人工清空的永久账单熔断（仅 OpenRouter 保留永久账单熔断）。套餐核验和推理之间仍可能发生账户变更，账户所有者应维持 Workers Free。 [订阅 API](https://developers.cloudflare.com/api/accounts/subscriptions/methods/get/) · [Workers 套餐](https://developers.cloudflare.com/workers/platform/pricing/)
-- 临时 429 按 `Retry-After` 和有上限的退避停止给该账户发新请求。明确的 3036 冷却到下一个 UTC 额度周期。鉴权或模型不可用冷却 15 分钟。5xx 最多重试一次，并进入现有健康熔断统计。超时和连接中断不在同一请求中重新向 Cloudflare 发送。格式错误、截断或全部译文无效可以切到免费备用。备用顺序复用该步骤原有模型选择和托管策略。只有官方端点、已确认免费套餐和现有允许列表中的 Gemini、Groq 路由可用。OpenRouter 仍执行原有零价元数据检查、精确模型与端点限制和请求的零价上限。所有路线不可用时保留原始资料，现有 Worker 继续处理抓取与其他任务。
+- 临时 429 按 `Retry-After` 和有上限的退避停止给该账户发新请求。明确的 3036 冷却到下一个 UTC 额度周期。4006 有时表示免费额度用尽，有时表示推理容量不足，按上游错误说明区分。4006 明确说额度用尽且未给等待时间时，最多五分钟后可再检查，避免把 UTC 账本的重置时间当成上游解除限流的时间。鉴权或模型不可用冷却 15 分钟。5xx 最多重试一次，并进入现有健康熔断统计。超时和连接中断不在同一请求中重新向 Cloudflare 发送。格式错误、截断或全部译文无效可以切到免费备用。备用顺序复用该步骤原有模型选择和托管策略。只有官方端点、已确认免费套餐和现有允许列表中的 Gemini、Groq 路由可用。OpenRouter 仍执行原有零价元数据检查、精确模型与端点限制和请求的零价上限。所有路线不可用时保留原始资料，现有 Worker 继续处理抓取与其他任务。
 - 本地 Neurons 仅覆盖共用本数据库的 MyHot Worker。其他应用、Playground、其他数据库及当前账户已有的用量应在 Cloudflare 控制台核对。标准直连接口的推理响应未承诺返回账户每日 Neurons 总账或账单。通过 Free 套餐的供应商硬停止保护共享额度，收到 3036 后 MyHot 当天停止该账户的推理。使用专门的 Workers Free 账户可避免别的应用挤占翻译额度。
 
 ## 配置与启动
@@ -47,9 +47,9 @@ CLOUDFLARE_DAILY_NEURON_LIMIT=10000
 
 账户已核对为 Workers Free 且同一令牌同时拥有 Workers AI 与 Billing Read 权限时，可以设置 `CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}` 和 `CLOUDFLARE_BILLING_API_KEY=${CLOUDFLARE_API_KEY}`。Docker Compose 与本地 `npm run dev:worker` 均支持这两个引用，启用开关填写字面值 `CLOUDFLARE_ENABLED=true`。Worker 仍在推理前查询 Cloudflare 的订阅状态。
 
-`AI_ROUTING_ENABLED=true`、`AI_FREE_TIER_ONLY=true` 和 `AI_FALLBACK_ENABLED=true` 使用三档免费路由。紧急停止可设 `CLOUDFLARE_KILL_SWITCH=true`，继续保留免费备用。`CLOUDFLARE_ENABLED=false` 则使用原有翻译路由。账单熔断后，人工核对 Cloudflare 套餐、账单及令牌，关闭推理后由数据库管理员清除对应账户的 `settings` 键 `model.cloudflare.billing.<小写账户ID>`，再复查和启用。重启不会清除该记录。
+`AI_ROUTING_ENABLED=true`、`AI_FREE_TIER_ONLY=true` 和 `AI_FALLBACK_ENABLED=true` 使用三档免费路由。紧急停止可设 `CLOUDFLARE_KILL_SWITCH=true`，继续保留免费备用。`CLOUDFLARE_ENABLED=false` 则使用原有翻译路由。遇到账单或订阅异常时，可在控制台核对套餐、账单及令牌。冷却到期后，下一次推理前会重新核验账户订阅。
 
-按照 [部署文档](deploy.md) 更新并运行迁移。Compose 可用 `docker compose up -d --build`。本机使用 `npm run db:migrate`，再分别启动 `npm run dev:api`、`npm run dev:worker` 和 `npm run dev:web`。在 `/admin/models` 的「模型与评测」查看 Cloudflare 卡片、近期单次延迟、任务和批大小、所选周期的请求与 Token 汇总、免费切换计数。今日 Neurons、剩余额度、预留和折算金额使用本地 UTC 账本。缓存指标统计运行中实际复用或合并的条目。账户级实际 Neurons 与账单在 **Workers AI** 与 **Billing** 分别查看。
+按照 [部署文档](deploy.md) 更新并运行迁移。Compose 可用 `docker compose up -d --build`。本机使用 `npm run db:migrate`，再分别启动 `npm run dev:api`、`npm run dev:worker` 和 `npm run dev:web`。在 `/admin/models` 的「模型与评测」查看 Cloudflare 卡片、近期单次延迟、任务和批大小、所选周期的请求与 Token 汇总、免费切换计数。`scripts/ai-usage.ts` 和后台都展示当前冷却及最近一次上游限流，回执记录供应商返回的错误码与 `Retry-After`。本地账本同时展示 UTC 今日估算余量和滚动 24 小时估算用量。缓存指标统计运行中实际复用或合并的条目。账户级实际 Neurons 与账单在 **Workers AI** 与 **Billing** 分别查看。
 
 ## 测试与上线验收
 

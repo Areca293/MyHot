@@ -36,6 +36,7 @@ function SideLink({ item, dot, active }: { item: NavItem; dot: boolean; active: 
   return (
     <IntentLink
       to={item.to}
+      rel={item.nofollow ? "nofollow" : undefined}
       aria-current={active ? "page" : undefined}
       className={`flex h-10 items-center gap-2.5 rounded-control px-2.5 text-ui-body-sm transition-colors touch:h-11 ${
         active ? "bg-accent/10 font-semibold text-ink dark:bg-accent-soft" : "font-medium text-ink-3 hover:bg-bg-sunk hover:text-ink"
@@ -101,8 +102,7 @@ export function Sidebar({ changelogVersion }: { changelogVersion: string | null 
   const [navRef, navOverscroll] = useContainedScroll<HTMLElement>();
   const footRef = useRef<HTMLDivElement>(null);
   // The links scroll between the wordmark and the footer; in a short window the footer would leave them
-  // only a few rows, so the whole column scrolls instead. Sticky makes the column its own layer: z-30 puts it
-  // over the page's sticky day bars (z-20), so the 更多 panel it opens covers the timeline, not the other way round.
+  // only a few rows, so the whole column scrolls instead.
   return (
     <>
       <Rail dot={dot} />

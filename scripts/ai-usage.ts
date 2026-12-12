@@ -2,6 +2,9 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { closeDb, sql } from "@aihot/backend/db";
 import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
+import { activeCircuitUntil, modelCircuits } from "@aihot/backend/providers/circuit";
+import { cloudflareOverview } from "@aihot/backend/providers/cloudflare";
+import { modelCircuitKey } from "@aihot/backend/providers/llm";
 import { MANAGED_MODELS, managedCredentials, managedFallback, managedRouting, managedTiers } from "@aihot/backend/providers/model-config";
 import { checkOpenRouterPrice, openRouterStatus } from "@aihot/backend/providers/openrouter";
 import { fortytwoOverview, fortytwoPendingAudit, reconcileFortytwo } from "@aihot/backend/providers/fortytwo";
@@ -34,7 +37,7 @@ try {
       catch { backupPriceChecks[route.id] = "unverified"; process.exitCode = 1; }
     }
   }
-  const [quotas, attempts, openRouter, route, fortytwo, pending] = await Promise.all([
+  const [quotas, attempts, openRouter, route, fortytwo, pending, cloudflare, circuits] = await Promise.all([
     modelQuotaOverview(),
     sql`
       SELECT a.service, a.model, r.purpose, count(*)::int AS attempts,
@@ -62,13 +65,20 @@ try {
     modelSources(),
     fortytwoOverview(),
     account && args.includes("--fortytwo-pending") ? fortytwoPendingAudit(account) : undefined,
+    cloudflareOverview(),
+    modelCircuits(),
   ]);
   const configuredRoutes = Object.fromEntries(Object.entries(route).map(([step, { model, source }]) =>
     [step, { model, source, firstBackup: managedFallback(model) }]));
-  const providers = Object.fromEntries(Object.entries(MANAGED_MODELS).map(([role, model]) =>
-    [role, { provider: model.service, eligible: managedRouting() && Boolean(managedCredentials(model).apiKey) }]));
-  console.log(JSON.stringify({ asOf: new Date(), quotasAreLocalEstimates: true, quotas, attemptsLast24Hours: attempts,
-    openRouter: { ...openRouter, priceCheck: openRouterPriceCheck, backupPriceChecks }, fortytwo, fortytwoPending: pending,
+  const asOf = new Date();
+  const providers = Object.fromEntries(Object.entries(MANAGED_MODELS).map(([role, model]) => {
+    const until = activeCircuitUntil(circuits[modelCircuitKey(role)], asOf.getTime());
+    return [role, { provider: model.service, eligible: managedRouting() && Boolean(managedCredentials(model).apiKey),
+      circuitUntil: until === null ? null : new Date(until) }];
+  }));
+  console.log(JSON.stringify({ asOf, quotasAreLocalEstimates: true, quotas, attemptsLast24Hours: attempts,
+    openRouter: { ...openRouter, cooldowns: openRouter.cooldowns.filter(({ value }) => value.until > asOf.getTime()),
+      priceCheck: openRouterPriceCheck, backupPriceChecks }, fortytwo, fortytwoPending: pending, cloudflare,
     tiers: managedTiers(), route: configuredRoutes, providers }, null, 2));
 } finally {
   await closeDb();

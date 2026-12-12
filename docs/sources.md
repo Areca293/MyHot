@@ -1,6 +1,6 @@
 # 信源
 
-信源在后台“信源”页管理：新建、试抓一次看看抓到什么、改频率、启停、看失败原因和最近的条目。首次启动时，`industry/sources.json` 里的示范信源会被导入。
+首次启动时，`industry/sources.json` 里的示范信源会被导入；日常新增、预览、试抓、改频率与启停通过 `packages/backend/src/admin/sources.ts` 导出的后端函数（`previewSource`、`createSource`、`updateSource`、`fetchNow`、`listSources`）操作。
 
 ## 六种信源
 
@@ -78,7 +78,7 @@
 
 ## 先预览，再创建
 
-进入 `/admin/sources/new`，填写 ID、名称，选择类型，再把[下一节](#每种信源怎么配置)对应的 JSON 填入“采集配置（JSON）”。这里填的是配置对象，不要包上 `kind` 或 `config`。切换类型会重置配置，先选类型再粘贴。
+调用 `packages/backend/src/admin/sources.ts` 的 `previewSource` / `createSource` 时，传入 ID、名称、类型，以及对应[下一节](#每种信源怎么配置)的配置对象 `config`（不要额外套一层 `kind` 或 `config`）。
 
 名称里全角括号中的备注（比如“某媒体（热点 RSS）”）只给后台看，读者在网页、RSS、Agent Markdown、MCP 和搜索里看到的是去掉备注的名字；X 账号写成 `X：显示名 (@handle)` 的，读者只看到显示名。公开 API 的 JSON 里仍是完整的名字。
 
@@ -277,9 +277,7 @@ http.createServer((req, res) => {
 { "ghid": "gh_xxxxxxxx", "nickname": "公众号名称" }
 ```
 
-每个公众号按它的抓取间隔检查一次（查列表按次计费），新文章的正文一并取回。
-
-需要在后端 `.env` 配置 `DAJIALA_KEY`，`ghid` 换成公众号原始 ID。配置字段用上面的 `ghid` / `nickname`，不要写成 `biz` / `name`。当前 `mp_account` 不支持“预览抓取”；`external` 也不支持主动试抓，按下方推送接口接入。
+`ghid` 填公众号原始 ID，`nickname` 填公众号名称。创建信源后，由外部采集工具通过[外部推送接口](#外部推送接口)提交新文章，`sourceId` 填已创建的信源 ID。公众号更新频率由外部工具控制。
 
 ## 分级、参与方式与全文
 

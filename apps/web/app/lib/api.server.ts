@@ -82,7 +82,7 @@ export async function apiGet<T>(path: string, init?: { signal?: AbortSignal; hea
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { mergedInto?: string } | null;
-      throw new ApiError(res.status, res.status === 308 ? (body?.mergedInto ?? null) : null, res.headers.get("X-Request-Id"));
+      throw new ApiError(res.status, (res.status === 307 || res.status === 308) ? (body?.mergedInto ?? null) : null, res.headers.get("X-Request-Id"));
     }
     res.headers.forEach((value, name) => init?.responseHeaders?.set(name, value));
     return (await res.json()) as T;
@@ -107,7 +107,8 @@ export async function loadOr404<T>(path: string, opts: { busyRedirect?: string; 
     if (opts.signal?.aborted) throw error;
     if (error instanceof ApiError) {
       if (error.status === 404) throw data({ message: "not_found" }, { status: 404 });
-      if (error.mergedInto && opts.merged) throw redirect(opts.merged(error.mergedInto), 308);
+      if (error.status === 410) throw data({ message: "gone" }, { status: 410 });
+      if (error.mergedInto && opts.merged) throw redirect(opts.merged(error.mergedInto), error.status === 307 ? 307 : 308);
       if (error.status === 503 && opts.busyRedirect) throw redirect(opts.busyRedirect);
       if (error.status === 400) throw data({ message: "bad_request" }, { status: 400 });
     }

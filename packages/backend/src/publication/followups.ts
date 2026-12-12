@@ -19,13 +19,16 @@ type Member = RepresentativeIdentity & {
 
 /**
  * Each fact of the story with a selected report still evidence of it: its representative, the facts
- * ordered by when they first appeared. Follows merged story aliases to the surviving story.
+ * ordered by when they first appeared. Follows merged story aliases to the surviving story. The facts a
+ * page already lists (`exclude`: its row's of that day, by fact) are left out before the list is cut.
  */
-export async function loadStoryFollowups(storyPublicId: string, now?: Date, lang?: Locale): Promise<StoryFollowupsResponse | null> {
-  return now ? read(storyPublicId, now, lang) : current({ id: storyPublicId, lang });
+export async function loadStoryFollowups(storyPublicId: string, now?: Date, excludeOrLang: readonly string[] | Locale = [], locale?: Locale): Promise<StoryFollowupsResponse | null> {
+  const lang = typeof excludeOrLang === "string" ? excludeOrLang : locale;
+  const exclude = typeof excludeOrLang === "string" ? [] : [...excludeOrLang];
+  return now ? read(storyPublicId, now, lang, exclude) : current({ id: storyPublicId, lang, exclude });
 }
 
-const current = cachedByKey((query: { id: string; lang?: Locale }) => JSON.stringify([query.id, query.lang]), (query) => read(query.id, new Date(), query.lang), {
+const current = cachedByKey((query: { id: string; lang?: Locale; exclude: string[] }) => JSON.stringify([query.id, query.lang, query.exclude]), (query) => read(query.id, new Date(), query.lang, query.exclude), {
   freshMs: 60_000, maxStaleMs: 120_000, maxKeys: 500, listenHealthy: isCacheNotifyConnected, requireListen: true,
 });
 
@@ -35,7 +38,7 @@ registerLocalCacheInvalidator((scope) => {
   }
 });
 
-async function read(storyPublicId: string, now: Date, lang?: Locale): Promise<StoryFollowupsResponse | null> {
+async function read(storyPublicId: string, now: Date, lang: Locale | undefined, exclude: string[]): Promise<StoryFollowupsResponse | null> {
   const found = await resolveStory(storyPublicId);
   if (found.kind === "not_found") return null;
   const members = await sql<Member[]>`
@@ -53,11 +56,10 @@ async function read(storyPublicId: string, now: Date, lang?: Locale): Promise<St
       representative: pickRepresentative(reports),
     }))
     .sort((a, b) => b.first - a.first || a.factId.localeCompare(b.factId));
-  return {
-    items: facts.slice(0, SHOWN).map(({ factId, representative: r }) => ({
-      factId,
-      representative: { id: r.id, title: r.title, source: { id: r.source_id, name: publicSourceName(r.source_name) }, timelineAt: r.timeline_at.toISOString() },
-    })),
-    more: facts.length > SHOWN,
-  };
+  const visible = facts.filter((fact) => !exclude.includes(fact.factId));
+  const items = visible.slice(0, SHOWN).map(({ factId, representative: r }) => ({
+    factId,
+    representative: { id: r.id, title: r.title, source: { id: r.source_id, name: publicSourceName(r.source_name) }, timelineAt: r.timeline_at.toISOString() },
+  }));
+  return { items, more: visible.length > SHOWN };
 }

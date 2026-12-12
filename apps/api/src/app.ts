@@ -1,15 +1,13 @@
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { OAUTH_PROBE_PATHS, resolveRedirect } from "@aihot/contracts/http-policy";
-import { ADMIN } from "@aihot/site";
+import { isApiOwned, OAUTH_PROBE_PATHS, resolveRedirect } from "@aihot/contracts/http-policy";
 import { sql } from "@aihot/backend/db";
 import { errorSignature, logError } from "@aihot/backend/lib/log-error";
 import { notifyServerError, serverModules } from "@aihot/backend/modules";
 import { registerSite } from "./routes/site.ts";
 import { registerOg } from "./routes/og.ts";
 import { registerAdminAuth } from "./routes/admin-auth.ts";
-import { registerAdmin } from "./routes/admin.ts";
 import { registerIngest } from "./routes/ingest.ts";
 import { registerV1, registerV1Fallbacks } from "./routes/v1.ts";
 import { registerAgent } from "./routes/agent.ts";
@@ -17,10 +15,14 @@ import { registerMedia } from "./routes/media.ts";
 import { registerFeeds } from "./routes/feeds.ts";
 import { registerStatic } from "./routes/static.ts";
 import { registerMcp } from "./routes/mcp.ts";
+import { attachL0Snapshots, isInternalL0Warmup, type L0SnapshotsOptions } from "./http/l0-snapshots.ts";
 import { attachOriginCache, isInternalPrefresh, isLoopbackDirect, type OriginCacheOptions } from "./http/origin-cache.ts";
 import { sendProblem } from "./http/respond.ts";
+import { ADMIN } from "@aihot/site";
+import { registerAdmin } from "./routes/admin.ts";
 
 const oauthProbes = new Set(OAUTH_PROBE_PATHS);
+
 const BOT_READS_PATH = "/api/internal/bot-reads";
 
 interface BotRead {
@@ -48,8 +50,9 @@ class RequestLogs extends LogController {
   }
 }
 
-export async function buildApp(options: { originCache?: boolean | OriginCacheOptions } = {}): Promise<FastifyInstance> {
+export async function buildApp(options: { originCache?: boolean | OriginCacheOptions; l0Snapshots?: boolean | L0SnapshotsOptions } = {}): Promise<FastifyInstance> {
   const logs = new RequestLogs();
+  const skipAnalytics = new WeakSet<IncomingMessage>();
   const app = Fastify({
     // Access logs never record query strings (tokens).
     logger: {
@@ -92,7 +95,7 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
     if (!logs.failures.has(req.raw) && (reply.statusCode >= 500 || (ms >= 1000 && path !== "/api/mcp" && !path.startsWith("/api/img-proxy")))) {
       req.log.warn({ reqId: req.id, route: req.routeOptions.url, method: req.method, path, status: reply.statusCode, ms }, "request");
     }
-    if (path === BOT_READS_PATH || isInternalPrefresh(req)) return;
+    if (skipAnalytics.has(req.raw) || isInternalPrefresh(req) || isInternalL0Warmup(req)) return;
     for (const m of serverModules()) {
       try {
         m.on?.requestAnswered?.(req, reply, path);
@@ -102,7 +105,7 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
     }
   });
 
-  // Central redirect table (shared with the web server).
+  // Central redirect table (shared across API and embedded Web SSR).
   app.addHook("onRequest", async (req, reply) => {
     const raw = req.raw.url ?? "/";
     const qi = raw.indexOf("?");
@@ -113,7 +116,9 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
     }
     const decision = resolveRedirect(pathname, search);
     if (decision) {
+      if (!isApiOwned(pathname)) skipAnalytics.add(req.raw);
       for (const [k, v] of Object.entries(decision.headers)) reply.header(k, v);
+      if (pathname.endsWith(".data")) reply.header("X-Robots-Tag", "noindex");
       if (decision.location) return reply.code(decision.status).header("Location", decision.location).send();
       return reply.code(decision.status).type("text/plain; charset=utf-8").send(decision.status === 410 ? "Gone" : "Not found");
     }
@@ -150,7 +155,6 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
   registerSite(app);
   registerOg(app);
   registerAdminAuth(app);
-  // Admin pages and sign-in are site-dependent; preview identity is available on every site.
   if (ADMIN) registerAdmin(app);
   registerIngest(app);
   registerV1(app);
@@ -161,8 +165,26 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
   registerMcp(app);
   for (const m of serverModules()) m.http?.(app);
   registerV1Fallbacks(app);
-  if (options.originCache) {
-    attachOriginCache(app, options.originCache === true ? {} : options.originCache);
+  const cacheOpts = options.originCache ? (options.originCache === true ? {} : options.originCache) : null;
+  const waitsForDbListen = Boolean(cacheOpts && cacheOpts.listenDb !== false);
+  const l0 = options.l0Snapshots
+    ? attachL0Snapshots(app, {
+      ...(waitsForDbListen ? { initialDbAvailable: false, warmup: false } : {}),
+      ...(options.l0Snapshots === true ? {} : options.l0Snapshots),
+    })
+    : null;
+  if (cacheOpts) {
+    attachOriginCache(app, {
+      ...cacheOpts,
+      onInvalidate: (scope) => {
+        cacheOpts.onInvalidate?.(scope);
+        l0?.invalidate(scope);
+      },
+      onActiveChange: (active, reconnected) => {
+        cacheOpts.onActiveChange?.(active, reconnected);
+        l0?.setDbAvailable(active, active && (reconnected || waitsForDbListen));
+      },
+    });
   }
 
   app.setNotFoundHandler((req, reply) => {

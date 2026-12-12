@@ -327,13 +327,14 @@ async function chatManagedRoutes<S extends z.ZodType>(
   let last: unknown;
   let fallbackReason = translation && "reason" in translation ? translation.reason : undefined;
   let fallbackFrom = fallbackReason ? "cloudflare" : undefined;
+  let cloudflareFallback = fallbackFrom === "cloudflare";
   let openRouterAccountBlocked = false;
   let fortytwoFailure: string | undefined;
   for (const role of [...saved, opts.model, ...remaining]) {
     if (openRouterAccountBlocked && MANAGED_MODELS[role]?.service === "openrouter") continue;
     try {
       const linked = translation && "fallbackFor" in translation ? translation.fallbackFor : role === opts.model ? undefined : fallbackFor;
-      return await managedChat({ ...optionsFor(role), fallbackReason, fallbackFrom, fortytwoFailure }, linked, Boolean(translation));
+      return await managedChat({ ...optionsFor(role), fallbackReason, fallbackFrom, fortytwoFailure, cloudflareFallback }, linked, Boolean(translation));
     } catch (error) {
       const kind = failureKind(error);
       if (!modelCallsEnabled() || shutdownSignal.signal.aborted) throw error;
@@ -351,6 +352,7 @@ async function chatManagedRoutes<S extends z.ZodType>(
       }
       fallbackReason = kind;
       fallbackFrom = specFor(role)?.service;
+      if (fallbackFrom === "cloudflare") cloudflareFallback = true;
       if (fallbackFrom === "fortytwo") fortytwoFailure = kind;
       last = error;
     }
@@ -363,13 +365,16 @@ async function chatManagedRoutes<S extends z.ZodType>(
   throw last;
 }
 
-async function managedChat<S extends z.ZodType>(opts: ChatJsonOptions<S> & { fallbackReason?: string; fallbackFrom?: string; fortytwoFailure?: string }, fallbackFor?: string, strictFree = false): Promise<ChatJsonResult<z.infer<S>>> {
+async function managedChat<S extends z.ZodType>(opts: ChatJsonOptions<S> & {
+  fallbackReason?: string; fallbackFrom?: string; fortytwoFailure?: string; cloudflareFallback?: boolean;
+}, fallbackFor?: string, strictFree = false): Promise<ChatJsonResult<z.infer<S>>> {
   const spec = opts.model === CLOUDFLARE_ROLE && strictFree ? cloudflareSpec : MODELS[opts.model]!;
   const limitedRetries = ["openrouter", "fortytwo", "cloudflare"].includes(spec.service) || usesAdvancedGemini(spec);
   const maxRetries = Math.min(limitedRetries ? 1 : 5, aiInt("AI_MAX_RETRIES", 2, 0));
   for (let attempt = 0; ; attempt++) {
     try {
-      return await chatOnce(attempt ? { ...opts, priority: true } : opts, true, fallbackFor, opts.fallbackReason, strictFree, opts.fallbackFrom, opts.fortytwoFailure);
+      return await chatOnce(attempt ? { ...opts, priority: true } : opts, true, fallbackFor, opts.fallbackReason, strictFree,
+        opts.fallbackFrom, opts.fortytwoFailure, opts.cloudflareFallback);
     } catch (error) {
       // Fetch has no SDK retry. The adapter handles 429 with durable scoped cooldowns, never inline.
       const transient = error instanceof ProviderRejectedError && error.retryable
@@ -462,7 +467,8 @@ function groqCall(spec: ModelSpec, estimatedTokens: number, call: ThrottledCall)
   return result;
 }
 
-async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit = false, fallbackFor?: string, fallbackReason?: string, strictFree = false, fallbackFrom?: string, fortytwoFailure?: string): Promise<ChatJsonResult<z.infer<S>>> {
+async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit = false, fallbackFor?: string, fallbackReason?: string,
+  strictFree = false, fallbackFrom?: string, fortytwoFailure?: string, cloudflareFallback = false): Promise<ChatJsonResult<z.infer<S>>> {
   const dedicated = strictFree && opts.model === CLOUDFLARE_ROLE;
   const spec = dedicated ? cloudflareSpec : MODELS[opts.model];
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
@@ -688,11 +694,11 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       if (cloudflare) await reserveCloudflare(tx, cloudflare, cloudflareReservation, opts.priority);
       permit = await enterModelCircuit(tx, circuitKey, timeoutMs);
     } : undefined,
-    openRouter || cloudflare || fortytwo || (strictFree && fallbackFor) || fortytwoFailure || opts.onClaim ? async (tx, receiptId, attemptId) => {
+    openRouter || cloudflare || fortytwo || cloudflareFallback || fortytwoFailure || opts.onClaim ? async (tx, receiptId, attemptId) => {
       if (openRouter) await claimOpenRouter(tx, attemptId, priceVerifiedAt);
       if (cloudflare) await claimCloudflare(tx, attemptId, cloudflare.account, cloudflareReservation);
       if (fortytwoAccountId) await claimFortytwo(tx, attemptId, fortytwoAccountId, fortytwoVerifiedAt);
-      if (strictFree && fallbackFor && (!fallbackFrom || fallbackFrom === "cloudflare")) await annotateReceiptAttempt(tx, attemptId, { cloudflare_fallback: true });
+      if (cloudflareFallback) await annotateReceiptAttempt(tx, attemptId, { cloudflare_fallback: true });
       if (fortytwoFailure) await annotateReceiptAttempt(tx, attemptId, { fortytwo_fallback: fortytwoFailure });
       await opts.onClaim?.(tx, receiptId, opts.model);
     } : undefined,

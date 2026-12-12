@@ -117,6 +117,6 @@ test("current English goes out after one original writing pass and Chinese waits
   assert.ok(!(await get("/api/v1/items?lang=en&q=atlas")).items.some((item: any) => item.id === en.articleId));
   await sql`INSERT INTO editorial_overrides (article_id, visibility) VALUES (${zh.articleId}, 'withdrawn') ON CONFLICT DO NOTHING`;
   await publishArticle(zh.articleId);
-  assert.equal((await app.inject(`/api/site/en/items/${zh.articleId}`)).statusCode, 404);
+  assert.equal((await app.inject(`/api/site/en/items/${zh.articleId}`)).statusCode, 410);
   assert.equal((await curated("en")).items.length, 0);
 });
