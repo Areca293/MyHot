@@ -27,6 +27,7 @@ function fixture(name: string) {
     }
     res.setHeader("content-type", "application/json");
     switch (path) {
+      case "/api/site/stats": return res.end(JSON.stringify({ sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } }));
       case "/api/site/contact": return res.end(JSON.stringify({ wechatQr: state.qr, feishuQr: null }));
       case "/api/site/changelog":
         res.statusCode = state.changelogStatus;
@@ -82,7 +83,7 @@ test("SSR, proxy and cache invalidations stay available when the preferred API s
 
   await stopApi(primary.server);
   // Bypass the existing public page so the first render must read the surviving API.
-  assert.ok((await about({ cookie: "test=1" })).html.includes(fallback.state.qr));
+  assert.ok((await about({ cookie: "aihot_session=test" })).html.includes(fallback.state.qr));
   // A new write must use the failure the built loader just observed, without needing a retry.
   const write = await fetch(web.origin + "/api/v1/probe", { method: "POST", body: "write once" });
   assert.equal(write.status, 200);

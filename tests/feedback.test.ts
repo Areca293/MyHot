@@ -1,3 +1,5 @@
+import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
+import { registerNotifyJobs } from "@aihot/backend/jobs/notify";
 import { pollFor } from "./poll.ts";
 // Feedback reaches the internal Feishu chat with its screenshot even when Feishu fails at first: a
 // failed upload or send is tried again, only the Feishu image key is kept, a screenshot that cannot be
@@ -77,6 +79,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 
 after(async () => {
   globalThis.fetch = realFetch;
+  await stopBoss();
   await uploadApp.close();
   await closeDb();
   await rm(config.dataDir, { recursive: true });
@@ -181,6 +184,8 @@ test("a browser retry creates one feedback and forwards one notification", async
   const results = await Promise.all(Array.from({ length: 4 }, () => submitFeedback(input)));
   assert.equal(new Set(results.map(r => r.id)).size, 1);
   const id = results[0]!.id;
+  assert.equal((await state(id)).forwarded, false);
+  await registerNotifyJobs(await getBoss());
   await pollFor(async () => (await state(id)).forwarded, "feedback forwarding");
   assert.ok((await state(id)).forwarded);
   assert.equal(feishu.sent.filter(m => m.title === `反馈 #${id}`).length, 1);
@@ -634,7 +639,7 @@ test("email moderation enforces the pause on multipart submissions for both host
     const request = new Request("http://local/api/site/feedback", { method: "POST", body: form });
     const multipart = Buffer.from(await request.arrayBuffer());
     for (const host of ["primary.example", "compatible.example"]) {
-      const response = await app.inject({ method: "POST", url: "/api/site/feedback", headers: { host, "content-type": request.headers.get("content-type")!, "x-real-ip": "203.0.113.240", "user-agent": "Chrome" }, payload: multipart });
+      const response = await app.inject({ method: "POST", url: "/api/site/feedback", remoteAddress: "203.0.113.240", headers: { host, "content-type": request.headers.get("content-type")!, "x-real-ip": "203.0.113.240", "user-agent": "Chrome" }, payload: multipart });
       assert.equal(response.statusCode, 429, response.body);
       assert.equal(response.json().code, "rate_limited");
       assert.ok(Number(response.headers["retry-after"]) > 172000);
@@ -668,7 +673,7 @@ async function upload(file: Buffer, ip: string, type = "image/png") {
   form.set("screenshot", new File([new Uint8Array(file)], "screenshot.png", { type }));
   const request = new Request("http://local/api/site/feedback", { method: "POST", body: form });
   const payload = Buffer.from(await request.arrayBuffer());
-  return uploadApp.inject({ method: "POST", url: "/api/site/feedback", headers: { "content-type": request.headers.get("content-type")!, "x-real-ip": ip }, payload });
+  return uploadApp.inject({ method: "POST", url: "/api/site/feedback", remoteAddress: ip, headers: { "content-type": request.headers.get("content-type")!, "x-real-ip": ip }, payload });
 }
 
 test("a 5 MiB multipart screenshot waits intact for forwarding", async t => {
@@ -738,7 +743,7 @@ test("multipart retries reuse one screenshot and ID across both Host headers", a
   const request = new Request("http://local/api/site/feedback", { method: "POST", body: form });
   const payload = Buffer.from(await request.arrayBuffer());
   const before = (await readdir(path.join(config.dataDir, "feedback-screenshots"))).length;
-  const post = (host: string) => uploadApp.inject({ method: "POST", url: "/api/site/feedback", headers: {
+  const post = (host: string) => uploadApp.inject({ method: "POST", url: "/api/site/feedback", remoteAddress: "203.0.113.219", headers: {
     host, "content-type": request.headers.get("content-type")!, "x-real-ip": "203.0.113.219", "user-agent": "Firefox",
   }, payload });
   const first = await post("primary.example");

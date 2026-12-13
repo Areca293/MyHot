@@ -28,6 +28,7 @@ export interface JobData {
   "sources.mp": { sourceId: string; reason?: "schedule" | "manual" };
   "sources.fetch": { sourceId: string; force?: boolean };
   "sources.fetch-x": { key: string; sourceIds: string[] };
+  "feedback.forward": { id: number };
   "notify.selected": { articleId: string; attempt?: number };
   "publication.republish-source": { sourceId: string };
   "media.prepare": { articleId: string } | { url: string; mode: string; format?: "avif" | "mp4" };
@@ -35,6 +36,7 @@ export interface JobData {
 export type QueueName = keyof JobData;
 
 export const QUEUES = {
+  forwardFeedback: "feedback.forward",
   mpCheck: "sources.mp",
   analyze: "content.analyze",
   prefilter: "content.prefilter",
@@ -95,6 +97,7 @@ export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
   [QUEUES.digest]: { notify: true, policy: "short", retryLimit: 3, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
   [QUEUES.fetchSource]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
   [QUEUES.fetchXShard]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 900, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
+  [QUEUES.forwardFeedback]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 240 },
   [QUEUES.notifySelected]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 300 },
   [QUEUES.republishSource]: { notify: true, policy: "short", retryLimit: 2, retryDelay: 60, expireInSeconds: 3600 },
   [QUEUES.prepareMedia]: { notify: true, policy: "short", retryLimit: 1, retryDelay: 120, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
@@ -104,6 +107,11 @@ const INTERNAL_SEND_IT_QUEUE = "__pgboss__send-it";
 const INTERNAL_DELETE_AFTER_SECONDS = MIN_QUEUE_DELETE_AFTER_SECONDS;
 
 const ensured = new Set<string>();
+
+export async function retireQueue(boss: PgBoss, name: string) {
+  await boss.deleteQueue(name);
+  ensured.delete(name);
+}
 
 /** Only the worker owns timer dispatch and queue maintenance; other processes submit work. */
 export async function getBoss({ supervise = false } = {}): Promise<PgBoss> {

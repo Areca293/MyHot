@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 // Share images (1200×630 PNG) for pages, items, reports, topics and events. Only public content
 // gets a card; anything else is a real 404. On a site with an English edition every card is also
 // drawn in English under /og/en/…, for the English pages: the language is in the path, as a CDN may
@@ -56,9 +57,26 @@ const waiting: Array<() => void> = [];
 let bytes = 0;
 let active = 0;
 
-async function withRenderSlot<T>(run: () => Promise<T>): Promise<T> {
+class RenderBusy extends Error {}
+
+async function withRenderSlot<T>(reply: FastifyReply, run: () => Promise<T>): Promise<T> {
   if (active < 3) active++;
-  else await new Promise<void>((resolve) => waiting.push(resolve));
+  else await new Promise<void>((resolve, reject) => {
+    if (waiting.length >= 12 || reply.raw.destroyed) return reject(new RenderBusy());
+    const cleanup = () => {
+      clearTimeout(timer);
+      reply.raw.off("close", cancel);
+    };
+    const resume = () => { cleanup(); resolve(); };
+    const cancel = () => {
+      cleanup();
+      waiting.splice(waiting.indexOf(resume), 1);
+      reject(new RenderBusy());
+    };
+    const timer = setTimeout(cancel, 5_000);
+    reply.raw.once("close", cancel);
+    waiting.push(resume);
+  });
   try {
     return await run();
   } finally {
@@ -68,26 +86,21 @@ async function withRenderSlot<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-async function renderImage(tag: string, render: () => Promise<{ png: Buffer }>) {
-  return withRenderSlot(async () => {
-    const { png } = await render();
-    const previous = images.get(tag);
-    if (previous) {
-      bytes -= previous.length;
-      images.delete(tag);
-    }
-    images.set(tag, png);
-    bytes += png.length;
-    while (images.size > 400 || bytes > 32 * 1024 * 1024) {
-      const [oldest, body] = images.entries().next().value!;
-      images.delete(oldest);
-      bytes -= body.length;
-    }
-    return png;
-  });
+async function renderImage(reply: FastifyReply, fileName: string, tag: string, render: () => Promise<{ png: Buffer }>) {
+  const cached = await findOgFile(fileName);
+  const disk = cached && await readFile(cached.file).catch(() => null);
+  const png = disk ?? await withRenderSlot(reply, async () => (await render()).png);
+  images.set(tag, png);
+  bytes += png.length;
+  while (images.size > 400 || bytes > 32 * 1024 * 1024) {
+    const [oldest, body] = images.entries().next().value!;
+    images.delete(oldest);
+    bytes -= body.length;
+  }
+  return png;
 }
 
-function pngFor(tag: string, render: () => Promise<{ png: Buffer }>) {
+function pngFor(reply: FastifyReply, fileName: string, tag: string, render: () => Promise<{ png: Buffer }>) {
   const hit = images.get(tag);
   if (hit) {
     images.delete(tag);
@@ -96,18 +109,18 @@ function pngFor(tag: string, render: () => Promise<{ png: Buffer }>) {
   }
   let pending = rendering.get(tag);
   if (!pending) {
-    pending = renderImage(tag, render).finally(() => rendering.delete(tag));
+    pending = renderImage(reply, fileName, tag, render).finally(() => rendering.delete(tag));
     rendering.set(tag, pending);
   }
   return pending;
 }
 
-async function accelPathFor(fileName: string, render: () => Promise<{ png: Buffer }>): Promise<string> {
+async function accelPathFor(reply: FastifyReply, fileName: string, render: () => Promise<{ png: Buffer }>): Promise<string> {
   const cached = await findOgFile(fileName);
   if (cached) return cached.relPath;
   let pending = renderingFile.get(fileName);
   if (!pending) {
-    pending = withRenderSlot(async () => {
+    pending = withRenderSlot(reply, async () => {
       const hit = await findOgFile(fileName);
       if (hit) return hit.relPath;
       await render();
@@ -125,11 +138,18 @@ async function sendPng(
 ) {
   reply.header("ETag", opts.tag).header("Cache-Control", opts.waiting ? WAITING_IMAGE_CACHE : opts.cacheControl);
   if (etagMatches(req.headers["if-none-match"], opts.tag)) return reply.code(304).send();
-  if (canAccelRedirect(req)) {
-    const relPath = await accelPathFor(opts.fileName, opts.render);
-    return reply.type("image/png").header("X-Accel-Redirect", `/_internal_ogcache/${relPath}`).send();
+  try {
+    if (canAccelRedirect(req)) {
+      const relPath = await accelPathFor(reply, opts.fileName, opts.render);
+      return reply.type("image/png").header("X-Accel-Redirect", `/_internal_ogcache/${relPath}`).send();
+    }
+    const png = await pngFor(reply, opts.fileName, opts.tag, opts.render);
+    return reply.type("image/png").send(png);
+  } catch (error) {
+    if (!(error instanceof RenderBusy)) throw error;
+    reply.removeHeader("ETag");
+    return reply.code(503).header("Retry-After", "5").header("Cache-Control", "no-store").send();
   }
-  return reply.type("image/png").send(await pngFor(opts.tag, opts.render));
 }
 
 async function send(req: FastifyRequest, reply: FastifyReply, card: OgCard, maxAge: number, cacheControl = `public, max-age=${maxAge}, s-maxage=${maxAge * 7}, stale-while-revalidate=86400`) {

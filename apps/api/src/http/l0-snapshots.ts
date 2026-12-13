@@ -5,8 +5,8 @@
 // Cache with zero ETag/body tearing, exact remaining TTL, blue/green slot isolation, and limit_req,
 // while RSS stays Node-served with zero Last-Modified and all routes stay 200 Fail-Open on DB outage.
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, rmSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { hasCredentials } from "@aihot/contracts/http-policy";
+import { access, readdir, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -33,7 +33,7 @@ const L0_WARMUP_TOKEN = randomUUID();
 const servedByL0 = new WeakSet<IncomingMessage>();
 const MIN_COMPRESS_BYTES = 512;
 const MIN_MATERIALIZE_TTL_SEC = 5;
-const DEFAULT_DEBOUNCE_MS = 250;
+const DEFAULT_DEBOUNCE_MS = 60_000;
 const RETIRED_FILE_GRACE_MS = 5_000;
 const BUILD_CONCURRENCY = 2;
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -133,9 +133,9 @@ function acceptConflicts(kind: L0SnapshotRoute["kind"], acceptHeader: string | s
   return false;
 }
 
-function removeFileFamilySync(absFile: string): void {
+function removeFileFamily(absFile: string): void {
   for (const target of [absFile, `${absFile}.br`, `${absFile}.gz`]) {
-    try { rmSync(target, { force: true }); } catch { /* ignore ENOENT */ }
+    void rm(target, { force: true }).catch(() => {});
   }
 }
 
@@ -145,11 +145,11 @@ async function compressVariants(raw: Buffer): Promise<{ br: Buffer | null; gz: B
     compressBr(raw, {
       params: {
         [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
-        [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
+        [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
         [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
       },
     }),
-    compressGzip(raw, { level: 9 }),
+    compressGzip(raw, { level: 6 }),
   ]);
   return {
     br: br.length < raw.length ? br : null,
@@ -200,13 +200,13 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
     }
   }
 
-  function flushRetiredSync(routePath: string): void {
+  function flushRetired(routePath: string): void {
     const set = retiredByPath.get(routePath);
     if (!set) return;
     retiredByPath.delete(routePath);
     for (const entry of set) {
       clearTimeout(entry.timer);
-      removeFileFamilySync(entry.absFile);
+      removeFileFamily(entry.absFile);
     }
   }
 
@@ -218,35 +218,33 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
       timer: setTimeout(() => {
         set.delete(entry);
         if (set.size === 0) retiredByPath.delete(routePath);
-        removeFileFamilySync(absFile);
+        removeFileFamily(absFile);
       }, RETIRED_FILE_GRACE_MS),
     };
     entry.timer.unref();
     set.add(entry);
   }
 
-  /** Immediately removes metadata pointer and all revision files (active + retired + legacy unversioned) on withdrawal/reconnect. */
-  function unlinkSnapshotsSync(affected: readonly L0SnapshotRoute[]): void {
-    for (const route of affected) {
-      const cached = metaCache.get(route.path);
+  // Revoke readers synchronously. Serialize disk cleanup before committing a newer revision.
+  let cleanup = Promise.resolve();
+  const revoked = new Set<string>();
+  function unlinkSnapshots(affected: readonly L0SnapshotRoute[]): void {
+    const sweep = affected.filter(route => !revoked.has(route.path) || inFlight.has(route.path));
+    if (!sweep.length) return;
+    for (const route of sweep) {
+      revoked.add(route.path);
       metaCache.delete(route.path);
       clearRolloverTimer(route.path);
-      flushRetiredSync(route.path);
-      try { rmSync(metaPathOf(route), { force: true }); } catch { /* ignore ENOENT */ }
-      if (cached) removeFileFamilySync(diskPathOf(cached));
+      flushRetired(route.path);
     }
-    // Sweep legacy files and orphaned revisions once per directory, even when every feed changes.
-    for (const [dir, group] of Map.groupBy(affected, (r) => path.dirname(path.join(slotDir, r.file)))) {
-      const prefixes = group.map(({ file }) => `${path.basename(file, path.extname(file))}.`);
-      try {
-        for (const name of readdirSync(dir)) {
-          if (name.endsWith(".meta.json") || !prefixes.some((prefix) => name.startsWith(prefix))) continue;
-          try { rmSync(path.join(dir, name), { force: true }); } catch { /* ignore */ }
+    cleanup = cleanup.then(async () => {
+      for (const [dir, group] of Map.groupBy(sweep, r => path.dirname(path.join(slotDir, r.file)))) {
+        const prefixes = group.map(({ file }) => path.basename(file, path.extname(file)) + ".");
+        for (const name of await readdir(dir).catch(() => [])) {
+          if (prefixes.some(prefix => name.startsWith(prefix))) await rm(path.join(dir, name), { force: true }).catch(() => {});
         }
-      } catch {
-        for (const route of group) removeFileFamilySync(path.join(slotDir, route.file));
       }
-    }
+    });
   }
 
   async function ensureDirs(): Promise<void> {
@@ -299,6 +297,8 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
     inFlight.add(route.path);
     let absDiskFile: string | null = null;
     try {
+      await cleanup;
+      if (closing || currentGen(route.path) !== gen) return false;
       const res = await app.inject({
         method: "GET",
         url: route.path,
@@ -329,7 +329,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
 
       if (explicitlyPrivateOrError) {
         // Explicitly private / non-200 / cookie-bearing response: clear any stale snapshot immediately.
-        if (currentGen(route.path) === gen && !closing) unlinkSnapshotsSync([route]);
+        if (currentGen(route.path) === gen && !closing) unlinkSnapshots([route]);
         return false;
       }
 
@@ -390,7 +390,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
       await writeAtomicFile(absDiskFile, raw);
 
       if (closing || currentGen(route.path) !== gen) {
-        removeFileFamilySync(absDiskFile);
+        removeFileFamily(absDiskFile);
         return false;
       }
 
@@ -398,12 +398,13 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
       const prevMeta = metaCache.get(route.path);
       await writeAtomicFile(metaPathOf(route), JSON.stringify(meta));
       if (closing || currentGen(route.path) !== gen) {
-        removeFileFamilySync(absDiskFile);
-        unlinkSnapshotsSync([route]);
+        removeFileFamily(absDiskFile);
+        unlinkSnapshots([route]);
         return false;
       }
 
       clearRolloverTimer(route.path);
+      revoked.delete(route.path);
       metaCache.set(route.path, meta);
       // Only a committed snapshot covers a queued invalidation. A failed build leaves it pending.
       pendingRebuild.delete(route.path);
@@ -413,7 +414,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
       }
       return true;
     } catch (error) {
-      if (absDiskFile) removeFileFamilySync(absDiskFile);
+      if (absDiskFile) removeFileFamily(absDiskFile);
       throw error;
     } finally {
       inFlight.delete(route.path);
@@ -450,7 +451,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
     if (normalized === "media-revocations") return;
     const affected = routes.filter((route) => shouldEvictPath(route.path, normalized));
     for (const route of affected) nextGen(route.path);
-    unlinkSnapshotsSync(affected);
+    unlinkSnapshots(affected);
     const rebuild = affected.map((route) => route.path);
     // Healthy RSS reads bypass disk. Keep the digest tick's chance to repair or refresh outage
     // copies without unlinking them: feeds age out articles even when no new ones arrive.
@@ -474,6 +475,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
   }
 
   async function loadMeta(route: L0SnapshotRoute): Promise<SnapshotMeta | null> {
+    if (revoked.has(route.path)) return null;
     const cached = metaCache.get(route.path);
     if (cached && cached.release === currentRelease) return cached;
     const gen = currentGen(route.path);
@@ -545,7 +547,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
 
     // Public RSS forbids Last-Modified, so never hand RSS to the reverse proxy's static file module.
     if (route.kind !== "rss" && canL0AccelRedirect(req)) {
-      if (!existsSync(diskPathOf(meta))) {
+      if (!await access(diskPathOf(meta)).then(() => metaCache.get(route.path) === meta, () => false)) {
         servedByL0.delete(req.raw);
         metaCache.delete(route.path);
         return false;
@@ -572,7 +574,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
     if (isInternalL0Warmup(req)) return null;
     if (req.headers["x-aihot-l0-skip"] === "1" && LOOPBACK.has(req.socket.remoteAddress ?? "")) return null;
     if (req.method !== "GET" && req.method !== "HEAD") return null;
-    if (req.headers.cookie || req.headers.authorization) return null;
+    if (hasCredentials(req.headers)) return null;
     if (/aihot-skill\//i.test(headerString(req.headers["user-agent"]) ?? "")) return null;
     const route = byPath.get(req.raw.url ?? "");
     if (!route || acceptConflicts(route.kind, req.headers.accept) || requestJsonNotice(req) !== null) return null;
@@ -583,9 +585,9 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
     const route = eligibleRoute(req);
     if (!route) return;
     // Healthy RSS stays on in-memory origin-cache (zero DB, zero Last-Modified); L0 RSS is for DB-outage Fail-Open.
-    if (route.kind === "rss" && dbAvailable) return;
+    if (dbAvailable && (route.kind === "rss" || !canL0AccelRedirect(req))) return;
     const meta = await loadMeta(route);
-    if (!meta) {
+    if (!meta || metaCache.get(route.path) !== meta) {
       if (dbAvailable) scheduleRebuild([route.path]);
       return;
     }
@@ -612,7 +614,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
     const route = eligibleRoute(req);
     if (!route) return payload;
     const meta = await loadMeta(route);
-    if (!meta) return payload;
+    if (!meta || metaCache.get(route.path) !== meta) return payload;
     const genBeforeRead = currentGen(route.path);
     const encoded = await readEncodedSnapshot(route, meta, req.headers["accept-encoding"]);
     if (!encoded || currentGen(route.path) !== genBeforeRead) return payload;
@@ -640,14 +642,15 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
     if (rebuildTimer) { clearTimeout(rebuildTimer); rebuildTimer = null; }
     for (const timer of rolloverTimers.values()) clearTimeout(timer);
     rolloverTimers.clear();
-    for (const routePath of [...retiredByPath.keys()]) flushRetiredSync(routePath);
+    for (const routePath of [...retiredByPath.keys()]) flushRetired(routePath);
   });
 
   app.addHook("onClose", async () => {
     closing = true;
     unbroadcast();
+    await cleanup;
     if (activeRebuild) await activeRebuild.catch(() => {});
-    for (const routePath of [...retiredByPath.keys()]) flushRetiredSync(routePath);
+    for (const routePath of [...retiredByPath.keys()]) flushRetired(routePath);
   });
 
   return {

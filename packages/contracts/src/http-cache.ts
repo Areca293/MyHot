@@ -145,6 +145,7 @@ const TOPIC_PATH = /^\/(?:en\/)?topics(?:\/|\.data|$)|^\/api\/site\/(?:en\/)?top
 export const STATIC_CACHE_SCOPES = [
   "all",
   "lists",
+  "english",
   "story-digest",
   "hot",
   "stories",
@@ -172,6 +173,7 @@ export type PublicCacheScope = StaticCacheScope | PrefixedCacheScope;
  */
 export function shouldEvictPath(pathname: string, scope: string): boolean {
   if (!scope || scope === "all") return true;
+  if (scope === "english") return /^\/(?:api\/site\/)?en(?:\.data|\/|$)/.test(pathname) || new URLSearchParams(pathname.split("?")[1]).get("lang") === "en";
   if (scope === "media-revocations") return false;
   const path = canonicalCachePath(pathname);
   if (scope === "lists" || scope === "story-digest") {
@@ -239,6 +241,7 @@ function sortedKey(path: string, params: URLSearchParams, allow?: Set<string>, d
 
 /** Keep the wire path. Different spellings need not reach the same router endpoint. */
 export function originCacheKey(path: string, search: string): string | null {
+  if (search && /^\/items\/[^/]+\/markdown$/.test(path)) return null; // strictQuery must reject it even on a warm cache.
   if (!search || QUERYLESS_FILES.test(path)) return path;
   if (!path.startsWith("/api/v1/") && !path.startsWith("/api/site/")) return path + search;
   const params = new URLSearchParams(search);
@@ -270,6 +273,10 @@ export function pageCacheKey(path: string, search: string): string {
   if (/^\/(?:hot|about|changelog|privacy|terms|more|starred|feedback|(?:items|story)\/.+|(?:daily|weekly|monthly|topics|stories|leaderboard|free-tokens)(?:\/.*)?)$/.test(route)) return path;
   const allow = route === "/" || route === "/_" ? HOME_PARAMS : route === "/all" ? POOL_PARAMS : undefined;
   return sortedKey(path, new URLSearchParams(search), allow, true);
+}
+
+export function isSnapshotPage(path: string): boolean {
+  return /^\/(?:en(?:\/(?:hot|all|daily))?|hot|all|daily)?$/.test(path);
 }
 
 const FAIL_OPEN_READ_PATH = /^\/(?:en\/)?leaderboard(?:\/|\.data|$)/;
@@ -310,10 +317,6 @@ export function engineL0Routes(hasEnglish: boolean): L0SnapshotRoute[] {
     ]),
   ];
   const routes: L0SnapshotRoute[] = [
-    { path: "/", file: "pages/index.html", kind: "page" },
-    { path: "/hot", file: "pages/hot.html", kind: "page" },
-    { path: "/all", file: "pages/all.html", kind: "page" },
-    { path: "/daily", file: "pages/daily.html", kind: "page" },
     ...rss("", ""),
     { path: "/sitemap.xml", file: "xml/sitemap.xml", kind: "sitemap" },
     { path: "/api/v1/items", file: "v1/items.json", kind: "v1" },
@@ -322,10 +325,6 @@ export function engineL0Routes(hasEnglish: boolean): L0SnapshotRoute[] {
   ];
   if (hasEnglish) {
     routes.push(
-      { path: "/en", file: "pages/en.html", kind: "page" },
-      { path: "/en/hot", file: "pages/en-hot.html", kind: "page" },
-      { path: "/en/all", file: "pages/en-all.html", kind: "page" },
-      { path: "/en/daily", file: "pages/en-daily.html", kind: "page" },
       ...rss("/en", "en-"),
     );
   }

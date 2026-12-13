@@ -48,7 +48,7 @@ export async function recordModelHealth(service: string, permit: CircuitPermit, 
   await sql.begin(async tx => {
     const key = keyOf(service);
     const [row] = await tx<{ value: ModelCircuit }[]>`SELECT value FROM settings WHERE key = ${key} FOR UPDATE`;
-    const state = row!.value;
+    const state = row?.value ?? closedModelCircuit();
     // A call admitted before opening, or a probe whose lease was replaced, cannot close the circuit.
     if (state.openUntil && (!permit.probe || state.probe !== permit.probe)) return;
     if (!state.openUntil && permit.probe) return;
@@ -58,7 +58,9 @@ export async function recordModelHealth(service: string, permit: CircuitPermit, 
       return;
     }
     const next = nextModelCircuitFailure(state, { probe: Boolean(permit.probe), windowMs: FAILURE_WINDOW_MS, limit: FAILURE_LIMIT, openMs: OPEN_MS });
-    await tx`UPDATE settings SET value = ${tx.json(next)}, updated_at = now() WHERE key = ${key}`;
+    if (row) await tx`UPDATE settings SET value = ${tx.json(next)}, updated_at = now() WHERE key = ${key}`;
+    else await tx`INSERT INTO settings (key, value, updated_by) VALUES (${key}, ${tx.json(next)}, 'model.circuit')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
     // A success may have cleared the mark while this failure waited for the row lock.
     dirtyServices.add(service);
   }).catch((error: unknown) => {

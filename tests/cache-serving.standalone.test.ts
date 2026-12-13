@@ -227,6 +227,9 @@ test("share images coalesce equal tags, cap concurrent renders at three and reus
   let peak = 0;
   const gate = Promise.withResolvers<void>();
   const png = Buffer.from("test cached PNG");
+  // Exercise cold renders independently of files saved by other test runs.
+  const stat = t.mock.method(fs, "stat", async () => undefined);
+  t.after(() => { stat.mock.restore(); syncBuiltinESMExports(); });
   const mock = t.mock.method(fs, "readFile", async (file: string) => {
     assert.match(file, /ogcache[/\\].+\.png$/);
     reads++;

@@ -367,8 +367,7 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     if (rejected.length) await failed(tx, rejected, null);
     totals.failed += rejected.length;
     totals.stored += acceptedRows.length;
-    if (acceptedRows.length) await notifyPublicCache("lists", tx);
-      await notifyPublicCache("reports", tx);
+    if (acceptedRows.length) await notifyPublicCache("english", tx);
     await completeReceipt(tx, res.receiptId);
   });
 }

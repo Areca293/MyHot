@@ -7,6 +7,15 @@ import { englishPages, hasEnglish, localizePath, READER_PAGES } from "./reader-p
 import { inLanguage, localeOf, pagePath } from "./i18n.ts";
 import { ENGLISH } from "./english.ts";
 
+const authCookies = new Set(["aihot_admin", "aihot_session", ...MODULES.flatMap(m => m.authCookies ?? [])]);
+
+export function hasCredentials(headers: { cookie?: string; authorization?: string }): boolean {
+  return headers.authorization !== undefined || !!headers.cookie?.split(";").some(pair => {
+    const eq = pair.indexOf("=");
+    return eq >= 0 && authCookies.has(pair.slice(0, eq).trim());
+  });
+}
+
 /** Publish each crawler's page rules for both editions, in their original group. */
 export function robotsForReaders(text: string): string {
   if (!ENGLISH) return text;

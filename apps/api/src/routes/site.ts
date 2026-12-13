@@ -27,7 +27,7 @@ import * as english from "@aihot/backend/publication/english";
 import { registerFeedback } from "./feedback.ts";
 import { loadHot, loadStoriesArchive, loadStoryDetail, resolveStory, storiesArchiveLastPage } from "@aihot/backend/publication/stories";
 import { listReports, loadReport, reportNavigation, loadReportNavigation, loadReportMonth } from "@aihot/backend/publication/reports";
-import { clampedInt, looseQuery, QueryError, sendJsonWithEtag, sendProblem } from "../http/respond.ts";
+import { clampedInt, looseQuery, strictQuery, sendTextWithEtag, QueryError, sendJsonWithEtag, sendProblem } from "../http/respond.ts";
 
 type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 
@@ -79,15 +79,17 @@ export function registerSite(app: FastifyInstance) {
   app.get("/items/:id/markdown", siteHandler(async (req, reply) => {
     const id = (req.params as { id: string }).id;
     if (!ARTICLE_ID_PATTERN.test(id)) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
+    strictQuery(req, []);
     const md = await exportMarkdown(id);
     if (!md) return reply.code(404).header("Cache-Control", "public, max-age=60").type("text/plain; charset=utf-8").send("Not found");
-    return reply
-      .header("Content-Type", "text/markdown; charset=utf-8")
+    reply
       .header("Content-Disposition", `attachment; filename="${md.filename}"`)
-      .header("Cache-Control", "public, max-age=300, s-maxage=3600, must-revalidate")
       .header("X-Robots-Tag", "noindex")
-      .header("Link", `<${itemUrl(id)}>; rel="canonical"`)
-      .send(md.body);
+      .header("Link", `<${itemUrl(id)}>; rel="canonical"`);
+    return sendTextWithEtag(req, reply, md.body, {
+      contentType: "text/markdown; charset=utf-8", etagPrefix: "markdown",
+      cacheControl: "public, max-age=300, s-maxage=3600, must-revalidate",
+    });
   }));
 }
 

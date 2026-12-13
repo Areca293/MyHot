@@ -1,5 +1,6 @@
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { randomUUID } from "node:crypto";
+import { config } from "@aihot/backend/config";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { isApiOwned, OAUTH_PROBE_PATHS, resolveRedirect } from "@aihot/contracts/http-policy";
 import { sql } from "@aihot/backend/db";
@@ -17,13 +18,22 @@ import { registerStatic } from "./routes/static.ts";
 import { registerMcp } from "./routes/mcp.ts";
 import { attachL0Snapshots, isInternalL0Warmup, type L0SnapshotsOptions } from "./http/l0-snapshots.ts";
 import { attachOriginCache, isInternalPrefresh, isLoopbackDirect, type OriginCacheOptions } from "./http/origin-cache.ts";
-import { sendProblem } from "./http/respond.ts";
+import { limitPublicReads, sendProblem } from "./http/respond.ts";
 import { ADMIN } from "@aihot/site";
 import { registerAdmin } from "./routes/admin.ts";
 
 const oauthProbes = new Set(OAUTH_PROBE_PATHS);
 
 const BOT_READS_PATH = "/api/internal/bot-reads";
+
+function internal(req: FastifyRequest) {
+  if (isLoopbackDirect(req)) return true;
+  if ("x-forwarded-for" in req.headers || "x-real-ip" in req.headers) return false;
+  const secret = config.internalApiSecret;
+  const token = req.headers["x-internal-api-secret"];
+  return !!secret && typeof token === "string" && Buffer.byteLength(token) === Buffer.byteLength(secret)
+    && timingSafeEqual(Buffer.from(token), Buffer.from(secret));
+}
 
 interface BotRead {
   headers: Record<string, string>;
@@ -62,18 +72,19 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
       serializers: { err: logError, req: (req) => ({ method: req.method, path: req.url.split("?")[0] }) },
     },
     logController: logs,
-    trustProxy: true,
+    trustProxy: process.env.TRUST_PROXY === "true" ? (_address, index) => index === 0 : false,
     keepAliveTimeout: 65_000,
     requestTimeout: 65_000,
     genReqId: (req) => {
       const incoming = req.headers["x-request-id"];
       return typeof incoming === "string" && /^[A-Za-z0-9._-]{8,64}$/.test(incoming) ? incoming : randomUUID();
     },
-    bodyLimit: 10 * 1024 * 1024,
+    bodyLimit: 256 * 1024,
     routerOptions: { ignoreTrailingSlash: false, maxParamLength: 300 },
   });
 
   app.server.headersTimeout = 66_000;
+  limitPublicReads(app);
 
   app.setChildLoggerFactory((logger, bindings, options, request) => {
     const child = logger.child({ ...bindings, method: request.method, path: (request.url ?? "/").split("?")[0] }, options);
@@ -133,7 +144,7 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
   app.post<{ Body: { items?: unknown } }>(BOT_READS_PATH, {
     onRequest: async (req, reply) => {
       reply.header("Cache-Control", "no-store");
-      if (!isLoopbackDirect(req)) return reply.code(404).send();
+      if (!internal(req)) return reply.code(404).send();
     },
   }, async (req, reply) => {
     const items = req.body?.items;
@@ -145,9 +156,7 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
         method: "GET", socket: { remoteAddress: "127.0.0.1" },
         headers: { "user-agent": "node", "x-aihot-ssr": "1", ...item.headers, "x-aihot-ssr-status": String(item.status) },
       } as unknown as FastifyRequest;
-      for (const hook of answered) {
-        for (let i = 0; i < item.count; i++) hook(read, result, "/api/site/meta");
-      }
+      for (const hook of answered) hook(read, result, "/api/site/meta", item.count);
     }
     return reply.code(204).send();
   });
@@ -174,13 +183,43 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
     })
     : null;
   if (cacheOpts) {
+    let active = cacheOpts.listenDb === false;
+    const streams = new Set<FastifyReply["raw"]>();
+    const broadcast = (event: string, data = "") => {
+      for (const stream of streams) {
+        if (!stream.write('event: ' + event + '\ndata: ' + data + '\n\n')) stream.destroy();
+      }
+    };
+    const heartbeat = setInterval(() => {
+      for (const stream of streams) if (!stream.write(": heartbeat\n\n")) stream.destroy();
+    }, 15_000).unref();
+    app.addHook("preClose", async () => {
+      clearInterval(heartbeat);
+      for (const stream of streams) stream.end();
+    });
+    app.get("/api/internal/cache-events", { exposeHeadRoute: false }, async (req, reply) => {
+      if (!internal(req)) return reply.code(404).send();
+      reply.hijack();
+      const stream = reply.raw;
+      stream.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      streams.add(stream);
+      stream.once("close", () => streams.delete(stream));
+      stream.write("event: " + (active ? "ready" : "paused") + "\ndata: \n\n");
+    });
     attachOriginCache(app, {
       ...cacheOpts,
+      onSnapshot: scope => {
+        cacheOpts.onSnapshot?.(scope);
+        broadcast("snapshot", scope);
+      },
       onInvalidate: (scope) => {
+        broadcast("invalidate", scope);
         cacheOpts.onInvalidate?.(scope);
         l0?.invalidate(scope);
       },
-      onActiveChange: (active, reconnected) => {
+      onActiveChange: (activeNow, reconnected) => {
+        active = activeNow;
+        broadcast(active ? "ready" : "paused");
         cacheOpts.onActiveChange?.(active, reconnected);
         l0?.setDbAvailable(active, active && (reconnected || waitsForDbListen));
       },

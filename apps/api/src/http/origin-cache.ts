@@ -21,14 +21,14 @@ import {
   type ParsedCacheLifetime,
   type PrecompressedEncoding,
 } from "@aihot/contracts/http-cache";
-import { isApiOwned, isPrivatePage } from "@aihot/contracts/http-policy";
+import { hasCredentials, isApiOwned, isPrivatePage } from "@aihot/contracts/http-policy";
 import {
   dispatchLocalCacheInvalidation,
   listenPublicCache,
   registerLocalCacheBroadcaster,
 } from "@aihot/backend/lib/cache-notify";
 import { requestJsonNotice, serverModules } from "@aihot/backend/modules";
-import { isInternalL0Warmup, isServedByL0 } from "./l0-snapshots.ts";
+import { isServedByL0 } from "./l0-snapshots.ts";
 import { etagMatches, takeIfNoneMatch } from "./respond.ts";
 
 const compressBr = promisify(brotliCompress);
@@ -101,6 +101,7 @@ export interface OriginCacheOptions {
   listenDb?: boolean;
   prefreshMinTtlSec?: number;
   databaseUrl?: string;
+  onSnapshot?: (scope: string) => void;
   onInvalidate?: (scope: string) => void;
   onActiveChange?: (active: boolean, reconnected: boolean) => void;
 }
@@ -164,7 +165,7 @@ function normalizeUrl(rawUrl: string): { key: string | null; pathname: string; a
 
 function isCacheableRequest(req: FastifyRequest, pathname: string): boolean {
   if (req.method !== "GET" && req.method !== "HEAD") return false;
-  if (req.headers.cookie || req.headers.authorization) return false;
+  if (hasCredentials(req.headers)) return false;
   for (const prefix of SKIP_PREFIXES) {
     if (pathname.startsWith(prefix)) return false;
   }
@@ -206,12 +207,13 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
 
   const unbroadcast = registerLocalCacheBroadcaster((scope) => {
     store.invalidate(scope || "all");
+    opts.onSnapshot?.(scope || "all");
   });
 
   function maybeRefresh(key: string, entry: CacheEntry, nowMs: number) {
     entry.hits++;
     if (!canCachePath(entry.pathname) || closing || !dueForRefresh(entry, nowMs, opts.prefreshMinTtlSec ?? 15)
-      || prefreshing.has(key) || prefreshing.size >= 4) return;
+      || prefreshing.has(key) || prefreshing.size >= 16) return;
     prefreshing.set(key, entry);
     void app.inject({
       method: "GET", url: entry.refreshUrl, signal: shutdown.signal,
@@ -290,7 +292,7 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
   }
 
   app.addHook("preHandler", async (req, reply) => {
-    if (isInternalL0Warmup(req) || isServedByL0(req)) return;
+    if (isServedByL0(req)) return;
     const routeConfig = req.routeOptions.config as { bypassOriginCache?: () => boolean | Promise<boolean> } | undefined;
     if (await routeConfig?.bypassOriginCache?.()) return;
     const rawUrl = req.raw.url ?? "/";

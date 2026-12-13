@@ -152,7 +152,7 @@ export interface EngineHooks {
   /** The English worker stored one or more newly translated texts in english_copy. */
   englishStored: (change: { stored: number }) => Promise<void>;
   /** The api answered a request. Never awaited and must not throw. */
-  requestAnswered: (req: FastifyRequest, reply: FastifyReply, path: string) => void;
+  requestAnswered: (req: FastifyRequest, reply: FastifyReply, path: string, count?: number) => void;
   /**
    * A public exit took a client's request: "rss" (routes/feeds.ts, a feed is sent), "mcp" (routes/mcp.ts,
    * past its host and origin checks) or a module's own. Never awaited and must not throw.

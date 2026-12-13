@@ -24,16 +24,17 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   const key = params.key ?? "";
   if (!isReportKey(kind, key)) throw data({ message: "not_found" }, { status: 404 });
   const upstream = new Headers();
+  const navigation = new Headers();
   const [report, { items: index }] = await Promise.all([
     loadOr404<ReportDetail>(apiIn(`/reports/${kind}/${key}`, locale), { responseHeaders: upstream, signal: request.signal }),
-    loadOr404<ReportNavigationResponse>(apiIn(`/reports/${kind}/navigation/${key}`, locale), { signal: request.signal }),
+    loadOr404<ReportNavigationResponse>(apiIn(`/reports/${kind}/navigation/${key}`, locale), { responseHeaders: navigation, signal: request.signal }),
   ]);
   const title = reportTitle(report, locale);
   const generatedMs = Date.parse(report.generatedAt ?? "");
   const sharedSeconds = Number.isFinite(generatedMs) && Date.now() - generatedMs >= 24 * 3600_000 ? 86_400 : 3600;
   const waitingEn = report.enIndexable === false;
   const ttl = waitingEn ? Math.min(sharedSeconds, WAITING_ENGLISH_SECONDS) : titleCacheSeconds(sharedSeconds, locale, title);
-  return cachedPage(ttl, { report: trimReportForLoader(report), title, index, today: beijingDate(Date.now()) }, upstream);
+  return cachedPage(ttl, { report: trimReportForLoader(report), title, index, today: beijingDate(Date.now()) }, upstream, navigation);
 }
 
 export function meta({ loaderData, location }: Route.MetaArgs) {

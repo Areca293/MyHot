@@ -1,4 +1,5 @@
 // Content pushes: newly selected items, and the images they need prepared first.
+import { pushFeedback } from "../operations/feedback.ts";
 import type { PgBoss } from "pg-boss";
 import { feishuBusyUntil } from "../notify/feishu.ts";
 import { pushSelected } from "../notify/selected.ts";
@@ -9,6 +10,7 @@ import { enqueue, QUEUES, work } from "./queue.ts";
 const MAX_RETRIES = 6;
 
 export async function registerNotifyJobs(boss: PgBoss) {
+  await work(boss, QUEUES.forwardFeedback, { localConcurrency: 1 }, ({ id }) => pushFeedback(id));
   await work(boss, QUEUES.notifySelected, { localConcurrency: 1, pollingIntervalSeconds: 5 }, async ({ articleId, attempt = 0 }) => {
     if (!attempt) await warmShareImage(articleId);
     // Checked just before sending, after the image wait. Every content group waits out Feishu's busy

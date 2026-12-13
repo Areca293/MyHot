@@ -31,6 +31,7 @@ const api = createServer(async (req, res) => {
     return;
   }
   res.setHeader("Content-Type", "application/json");
+  if (url.pathname === "/api/site/stats") return void res.end(JSON.stringify({ sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } }));
   if (url.pathname === "/api/site/contact") {
     contactHits++;
     const wechatQr = contactQr;

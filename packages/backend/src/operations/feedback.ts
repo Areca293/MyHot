@@ -1,3 +1,4 @@
+import { enqueue, QUEUES } from "../jobs/queue.ts";
 // Feedback: content, optional email, page URL, one optional screenshot. The screenshot goes to the
 // internal Feishu chat and only its image key is stored (without that chat the file stays here). A report
 // from a page a module handles itself (ServerModule.feedbackPages) is not told to the chat. Abuse
@@ -158,17 +159,13 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
     mime = sniffImageType(input.screenshot.data);
     if (!mime) throw new FeedbackRejected(400, "invalid_request", "截图需要是 PNG、JPG、WebP 或 GIF。");
     if (input.screenshot.data.length > 8 * 1024 * 1024) throw new FeedbackRejected(400, "invalid_request", "截图最大 8MB。");
-    // The first bytes are not enough: a PNG signature followed by noise would be kept and offered to
-    // Feishu again and again. Decoding the whole picture settles it (a long phone capture fits the cap).
-    const decodes = await sharp(input.screenshot.data, { limitInputPixels: 60_000_000, failOn: "error" }).stats().then(() => true, () => false);
-    if (!decodes) throw new FeedbackRejected(400, "invalid_request", "截图无法识别，请换一张图片。");
   }
   // Preserve code and whitespace inside reports. Changed contact, page or screenshot is a new report.
   const fingerprint = createHash("sha256").update(JSON.stringify([content, email, pageUrl,
     input.screenshot ? createHash("sha256").update(input.screenshot.data).digest("hex") : null])).digest("hex");
   let file: string | null = null;
   try {
-    const result = await sql.begin(async (tx): Promise<{ id: number; fresh: boolean } | FeedbackRejected> => {
+    const result = await sql.begin(async (tx): Promise<{ id: number } | FeedbackRejected> => {
       // Concurrent retries and blue/green API processes must share the same decision and saved ID.
       // The upsert also prevents housekeeping from deleting an expired row before it is locked.
       // Lock the shared network before the browser source in every API process.
@@ -204,9 +201,13 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
       await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(networkAttempts)} WHERE source_hash = ${network}`;
       attempts.push(now);
       await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(attempts)}, submissions = ${tx.json(submissions)}, expires_at = ${new Date(now + HOUR)} WHERE source_hash = ${source}`;
-      if (duplicate) return { id: duplicate.id, fresh: false };
+      if (duplicate) return { id: duplicate.id };
       let screenshotKey: string | null = null;
       if (input.screenshot && mime) {
+        const image = await sharp(input.screenshot.data, { limitInputPixels: 16_000_000, failOn: "error" }).metadata().catch(() => null);
+        if (!image || image.width * image.height * (image.pages ?? 1) > 16_000_000) {
+          return new FeedbackRejected(400, "invalid_request", "截图无法识别或像素过多，请换一张图片。");
+        }
         const name = `${randomUUID()}.${mime.split("/")[1]}`;
         const dir = feedbackScreenshotsDir();
         await mkdir(dir, { recursive: true });
@@ -218,15 +219,13 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
         INSERT INTO feedback (content, email, page_url, surface_id, screenshot_key, source_hash, forward_error)
         VALUES (${content}, ${email}, ${pageUrl}, ${surfaceId}, ${screenshotKey}, ${source}, 'pending') RETURNING id`;
       const id = row!.id;
+      if (screenshotsForwarded()) await enqueue(QUEUES.forwardFeedback, { id }, { singletonKey: String(id) }, tx);
       submissions.push({ id, at: now, fingerprint });
       await tx`UPDATE feedback_submission_state SET submissions = ${tx.json(submissions)} WHERE source_hash = ${source}`;
-      return { id, fresh: true };
+      return { id };
     });
     // Rejections are thrown after commit so their counters and temporary bans survive.
     if (result instanceof FeedbackRejected) throw result;
-    if (result.fresh) void pushFeedback(result.id).catch((error) => {
-      console.warn(JSON.stringify({ level: "warn", msg: "feedback forward failed", id: result.id, err: logError(error) }));
-    });
     return { id: result.id };
   } catch (error) {
     if (file) await unlink(file).catch(() => {});
@@ -387,7 +386,7 @@ async function settleAutoSpam(id: number, reason: string, receiptId?: number): P
  * of budget, down) never holds a report back. One from a page a module handles itself is not told either:
  * its screenshot goes to Feishu and the module takes it.
  */
-async function pushFeedback(id: number): Promise<"sent" | "kept" | "disabled" | "dropped"> {
+export async function pushFeedback(id: number): Promise<"sent" | "kept" | "disabled" | "dropped"> {
   if (!screenshotsForwarded()) return "disabled";
   const [fb] = await sql<{ id: number; content: string; screenshot_key: string | null; page_url: string | null; surface_id: string | null; status: string }[]>`
     SELECT id, content, screenshot_key, page_url, surface_id, status FROM feedback WHERE id = ${id} AND forwarded_at IS NULL`;

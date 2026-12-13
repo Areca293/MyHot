@@ -20,8 +20,9 @@ export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: { request: Request }) {
-  const { items: index } = await loadOr404<ReportIndexResponse>(apiIn("/reports/daily", localeOf(pagePathname(request))), { signal: request.signal });
-  return cachedPage(600, { index, today: beijingDate(Date.now()) });
+  const upstream = new Headers();
+  const { items: index } = await loadOr404<ReportIndexResponse>(apiIn("/reports/daily", localeOf(pagePathname(request))), { responseHeaders: upstream, signal: request.signal });
+  return cachedPage(600, { index, today: beijingDate(Date.now()) }, upstream);
 }
 
 export function meta({ loaderData, location }: { loaderData?: { index: ReportIndexEntry[] }; location: { pathname: string } }) {

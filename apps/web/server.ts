@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { createHeaders, createRequest, sendResponse } from "@remix-run/node-fetch-server";
 import { createRequestHandler, type ServerBuild } from "react-router";
 import { pageCacheKey } from "@aihot/contracts/http-cache";
-import { isApiOwned, isPrivatePage, resolveRedirect } from "@aihot/contracts/http-policy";
+import { hasCredentials, isApiOwned, isPrivatePage, resolveRedirect } from "@aihot/contracts/http-policy";
 import { API_UPSTREAMS, BROWSER_MAX_SECONDS } from "./app/lib/api.server.ts";
 import { logError } from "./app/lib/errors.server.ts";
 import { SsrCache, writeSsrEntry, type SsrCacheEntry } from "./app/lib/ssr-cache.server.ts";
@@ -185,9 +185,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
   const search = qi >= 0 ? raw.slice(qi) : "";
 
   const reading = req.method === "GET" || req.method === "HEAD";
-  const anonymous = reading && !req.headers.cookie && !req.headers.authorization;
+  const anonymous = reading && !hasCredentials(req.headers);
   // Only an exact wire path that previously passed redirects, routing and privacy checks can hit.
   const key = anonymous && pathname.startsWith("/") ? pageCacheKey(pathname, search) : null;
+  const outage = key && !cache.isConnected() && await cache.outagePage(key);
+  if (outage) {
+    writeSsrEntry(req, res, outage, { enc: null, body: null }, { forceNoStore: true });
+    return;
+  }
   const hit = key && cache.getFresh(key);
   if (hit && await serveHit(cache, req, res, hit)) return;
 
@@ -248,7 +253,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
     const request = pending
       ? new Request(`http://web.local${cacheKey}`, { headers: createHeaders(req) })
       : createRequest(req, res, publicRead ? { host: "web.local" } : undefined);
-    const result = await renderPage(request, url.pathname, cacheKey ?? url.pathname, publicRead);
+    if (publicRead && anonymous) {
+      request.headers.delete("cookie");
+      request.headers.delete("authorization");
+    }
+    const result = await renderPage(request, url.pathname, cacheKey ?? url.pathname, publicRead && anonymous);
     if (result instanceof Response) {
       if (pending) cache.store.settle(cacheKey!, pending, null);
       if (privatePage) result.headers.set("X-Robots-Tag", "noindex, nofollow");

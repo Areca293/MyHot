@@ -130,18 +130,20 @@ export function edgeTtl(seconds: number): Record<string, string> {
  * reuses the result until `expiresAt`, that same deadline but at most BROWSER_MAX_SECONDS from now.
  * Time the page already spent in a cache is used up, and a revisit never renews it. Pair it with `pageHeaders`.
  */
-export function cachedPage<T extends object>(seconds: number, value: T, upstream?: Headers) {
+export function cachedPage<T extends object>(seconds: number, value: T, ...upstreams: Headers[]) {
   const now = Date.now();
   const second = Math.floor(now / 1000);
   let deadline = second + seconds;
-  const sourceDeadline = upstream?.get("X-Accel-Expires");
-  if (sourceDeadline?.startsWith("@")) deadline = Math.min(deadline, Number(sourceDeadline.slice(1)));
-  if (sourceDeadline === "0" || /(?:no-cache|no-store)/i.test(upstream?.get("Cache-Control") ?? "")) deadline = second;
+  for (const upstream of upstreams) {
+    const sourceDeadline = upstream.get("X-Accel-Expires");
+    if (sourceDeadline?.startsWith("@")) deadline = Math.min(deadline, Number(sourceDeadline.slice(1)));
+    if (sourceDeadline === "0" || /(?:private|no-cache|no-store)/i.test(upstream.get("Cache-Control") ?? "")) deadline = second;
+  }
   const left = (until: number) => Math.floor(until - now / 1000);
   const browserDeadline = Math.min(deadline, second + BROWSER_MAX_SECONDS);
   return data(
     { ...value, expiresAt: left(browserDeadline) > 0 ? browserDeadline * 1000 : 0 },
-    { headers: left(deadline) > 0 ? { ...edgeTtl(left(deadline)), "X-Accel-Expires": `@${deadline}` } : { "Cache-Control": "no-cache", "X-Accel-Expires": "0" } },
+    { headers: seconds <= 0 ? { "Cache-Control": "private, no-store", "X-Accel-Expires": "0" } : left(deadline) > 0 ? { ...edgeTtl(left(deadline)), "X-Accel-Expires": `@${deadline}` } : { "Cache-Control": "no-cache", "X-Accel-Expires": "0" } },
   );
 }
 

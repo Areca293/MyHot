@@ -15,7 +15,7 @@ import { installModules, notifyServerError, serverModules, stopModules } from "@
 import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { registerMedia } from "./routes/media.ts";
 import { registerOg } from "./routes/og.ts";
-import { sendProblem } from "./http/respond.ts";
+import { limitPublicReads, sendProblem } from "./http/respond.ts";
 
 class MediaRequestLogs extends LogController {
   readonly failures = new WeakSet<IncomingMessage>();
@@ -36,7 +36,7 @@ export async function buildMediaApp(): Promise<FastifyInstance> {
       serializers: { err: logError, req: (req) => ({ method: req.method, path: req.url.split("?")[0] }) },
     },
     logController: logs,
-    trustProxy: true,
+    trustProxy: process.env.TRUST_PROXY === "true" ? (_address, index) => index === 0 : false,
     keepAliveTimeout: 65_000,
     requestTimeout: 65_000,
     genReqId: (req) => {
@@ -47,6 +47,7 @@ export async function buildMediaApp(): Promise<FastifyInstance> {
   });
 
   app.server.headersTimeout = 66_000;
+  limitPublicReads(app);
 
   app.setChildLoggerFactory((logger, bindings, options, request) => {
     const child = logger.child({ ...bindings, method: request.method, path: (request.url ?? "/").split("?")[0] }, options);

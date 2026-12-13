@@ -120,10 +120,10 @@ export class ResponseStore<T extends CachedResponse> {
       return;
     }
     for (const [key, entry] of this.entries) {
-      if (shouldEvictPath(entry.pathname, scope) && !preserve?.(entry.pathname)) this.remove(key, entry);
+      if (shouldEvictPath(scope === "english" ? key : entry.pathname, scope) && !preserve?.(entry.pathname)) this.remove(key, entry);
     }
     for (const [key, pending] of this.inflight) {
-      if (shouldEvictPath(pending.pathname, scope) && !preserve?.(pending.pathname)) {
+      if (shouldEvictPath(scope === "english" ? key : pending.pathname, scope) && !preserve?.(pending.pathname)) {
         pending.invalidated = true;
         this.inflight.delete(key);
       }

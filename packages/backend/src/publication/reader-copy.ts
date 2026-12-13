@@ -98,7 +98,7 @@ export const copyKey = (zh: string) => sha256(zh);
 
 let translations = new Map<string, { at: number; en: string | null }>();
 registerLocalCacheInvalidator(scope => {
-  if (matchesCacheScope(scope, ["lists", "reports"])) translations = new Map();
+  if (matchesCacheScope(scope, ["lists", "reports", "english"])) translations = new Map();
 });
 
 /** The English of these texts, where the worker has it. */

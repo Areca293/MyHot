@@ -62,6 +62,8 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 ### 更新
 
+Docker 桥接网络部署时，用 `openssl rand -hex 32` 生成 `INTERNAL_API_SECRET`，仅供 Web 和 API 两端使用。未配置时仅直连回环地址支持缓存通知和批量统计，Web 会停用跨请求缓存。构建前将 `AIHOT_RELEASE` 设为当前 Git SHA。反向代理必须屏蔽 `/api/internal/*` 并覆盖转发地址。仅在请求来自可信代理时启用 `TRUST_PROXY=true`。
+
 #### 合并上游引擎更新
 
 升级时按完整文件名应用新增迁移。媒体撤回与图片展示记录会新增表，向量新增紧凑存储，部分旧索引会移除。启用归组覆盖配置的站点统一使用 `GROUP_MODEL`。

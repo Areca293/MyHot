@@ -22,7 +22,8 @@ COPY . .
 RUN npm run build -w @aihot/web && npm prune --omit=dev --no-audit --no-fund
 
 FROM base
-ENV NODE_ENV=production
+ARG AIHOT_RELEASE=dev
+ENV NODE_ENV=production AIHOT_RELEASE=$AIHOT_RELEASE
 COPY --from=build --chown=node:node /app /app
 RUN mkdir -p /data && chown node:node /data
 USER node

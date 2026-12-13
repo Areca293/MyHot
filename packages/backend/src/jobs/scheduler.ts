@@ -9,7 +9,8 @@ import { errorSignature, logError } from "../lib/log-error.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { notifyServerError, type Scheduled } from "../modules.ts";
 import { failureKind } from "../providers/receipts.ts";
-import { recordRun, STOP_TIMEOUT_MS } from "./queue.ts";
+import { dajialaConfigured } from "../providers/dajiala.ts";
+import { retireQueue, recordRun, STOP_TIMEOUT_MS } from "./queue.ts";
 import { runOwner } from "./runs.ts";
 
 export const WORKER_SCHEDULES_KEY = "worker.schedules";
@@ -304,9 +305,10 @@ export async function startScheduler(
   // 2. Purge all legacy `cron.*` schedules/queues and explicitly retired non-cron queues from pg-boss.
   //    Durable run history in `job_runs` is untouched.
   const retired = new Set(opts.retiredQueues ?? ["sources.mp", "free-tokens.verify-page"]);
+  if (dajialaConfigured()) retired.delete("sources.mp");
   for (const old of await boss.getQueues()) {
     if (old.name.startsWith("cron.") || retired.has(old.name)) {
-      await boss.deleteQueue(old.name);
+      await retireQueue(boss, old.name);
     }
   }
   for (const ls of legacySchedules) {

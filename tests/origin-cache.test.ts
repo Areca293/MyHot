@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import Fastify from "fastify";
+import { buildApp } from "../apps/api/src/app.ts";
 import {
   canonicalCachePath,
   parseCacheLifetime,
@@ -109,10 +110,6 @@ test("origin cache pre-compresses, coalesces singleflight, short-circuits 304, h
   await app.ready();
   await pollFor(async () => (cache.stats().active ? true : undefined), "PG LISTEN cache active");
 
-  // Retired loopback SSE endpoint is gone after merging web + api.
-  const retired = await app.inject({ method: "GET", url: "/api/internal/cache-events" });
-  assert.equal(retired.statusCode, 404);
-
   // 6 concurrent misses (including one with a stale If-None-Match) coalesce into 1 handler execution.
   const burstPromise = Promise.all([
     app.inject({ method: "GET", url: "/api/v1/items", headers: { "accept-encoding": "br, gzip", "if-none-match": 'W/"stale"' } }),
@@ -218,4 +215,29 @@ test("origin cache pre-compresses, coalesces singleflight, short-circuits 304, h
 
   await app.close();
   assert.equal(onCloseRan, true, "onClose hooks must run promptly on app.close()");
+});
+
+test("internal streams authenticate bridge clients and propagate committed invalidations", async t => {
+  const old = process.env.INTERNAL_API_SECRET;
+  process.env.INTERNAL_API_SECRET = "test-bridge-secret";
+  const app = await buildApp({ originCache: true });
+  const base = await app.listen({ host: "127.0.0.1", port: 0 });
+  t.after(async () => {
+    if (old === undefined) delete process.env.INTERNAL_API_SECRET;
+    else process.env.INTERNAL_API_SECRET = old;
+    await app.close();
+  });
+  const url = "/api/internal/cache-events";
+  assert.equal((await app.inject({ url, remoteAddress: "172.20.0.4" })).statusCode, 404);
+  const headers = { "x-internal-api-secret": "test-bridge-secret" };
+  assert.equal((await app.inject({ url: "/api/internal/bot-reads", method: "POST", remoteAddress: "172.20.0.4", headers, payload: { items: [] } })).statusCode, 204);
+  const response = await fetch(base + url, { signal: AbortSignal.timeout(5_000) });
+  const stream = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    assert.match((await stream.read()).value!, /event: ready/);
+    await notifyPublicCache("english");
+    assert.match((await stream.read()).value!, /data: english/);
+  } finally {
+    await stream.cancel();
+  }
 });

@@ -3,7 +3,10 @@
 name: aihot
 
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      AIHOT_RELEASE: ${AIHOT_RELEASE:-dev}
   image: aihot-app
   restart: unless-stopped
 
@@ -50,6 +53,8 @@ services:
     command: ["node", "apps/api/src/main.ts"]
     environment:
       <<: *backend-env
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
+      TRUST_PROXY: "true"
       API_HOST: 0.0.0.0
       API_PORT: "3001"
     depends_on:
@@ -75,7 +80,7 @@ services:
       API_BASE_URL: http://api:3001
       SITE_URL: ${SITE_URL:-http://localhost:3000}
       TRUST_PROXY: ${TRUST_PROXY:-false}
-      AIHOT_RELEASE: ${AIHOT_RELEASE:-}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
       WEB_HOST: 0.0.0.0
       WEB_PORT: "3000"
     ports:

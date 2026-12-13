@@ -269,11 +269,11 @@ export async function auditFortytwo(account: string, attemptId: number, response
   const requestId = fortytwoRequestId(response);
   const raw = record(reply?.usage);
   const usage = fortytwoUsage(raw);
-  const prices = [raw?.cost, raw?.total_cost, reply?.cost, reply?.total_cost].filter(value => value !== undefined);
+  const prices = [raw?.cost, raw?.total_cost, reply?.cost, reply?.total_cost].filter(value => value != null);
   const charge = prices.find(value => money(value) !== null && !isZero(value));
   const tools = raw?.server_tool_use;
   const toolValues = Object.values(record(tools) ?? {});
-  const unexpectedTools = tools !== undefined && (!record(tools) || toolValues.some(value => value !== 0));
+  const unexpectedTools = tools != null && (!record(tools) || toolValues.some(value => value !== 0));
   const code = rejectionDetail(body).code;
   const status = response.status;
   const refused = (status >= 400 && status < 500) || status === 503 && ["admission_unavailable", "server_draining"].includes(code);

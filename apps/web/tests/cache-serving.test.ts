@@ -103,7 +103,7 @@ test("public SSR reads use the requested route regardless of the Host header", a
   }
 
   cache.store.invalidate("all");
-  const unshared = await get(path, { host: "[invalid", cookie: "theme=dark" });
+  const unshared = await get(path, { host: "[invalid", cookie: "aihot_admin=test" });
   assert.equal(unshared.statusCode, 200);
   assert.match(unshared.body, /hot-route-fixture/);
   assert.equal(cache.getFresh(path), null);
@@ -120,7 +120,7 @@ test("SSR lazily stores exactly the requested encoding and checks validators bef
   const tag = String(first.headers.etag);
   assert.equal((await get("/terms", { "if-none-match": tag, "accept-encoding": "br" })).statusCode, 304);
   assert.equal(cache.store.bytes, size);
-  const br = await get("/terms", { "accept-encoding": "br" });
+  const br = await get("/terms", { cookie: "_ga=visitor", "accept-encoding": "br" });
   assert.equal(br.headers["content-encoding"], "br");
   assert.equal(entry.gzip, null);
   const gz = await Promise.all(Array.from({ length: 6 }, () => get("/terms", { "accept-encoding": "gzip" })));
@@ -240,11 +240,13 @@ test("SSR bot reads group by reader, path and final status and post one counted 
   ] }]);
 });
 
-test("invalidated upstream reads never authorize caching on any of the six page loaders", async (t) => {
+test("invalidated upstream reads never authorize caching on page loaders", async (t) => {
   const { cache, get } = await site(t);
   for (const [page, endpoint, payload] of [
     ["/all", "/pool", { items: [], total: 0, page: 1, pageCount: 1 }],
     ["/hot", "/hot", { entries: [] }],
+    ["/topics", "/topics", { topics: [], groups: [] }],
+    ["/daily/archive", "/reports/daily", { items: [] }],
     ["/story/abc", "/stories/abc", { sourceCount: 0 }],
     ["/topics/abc", "/topics/abc", {}],
     ["/daily", "/reports/daily/latest-page", { index: [], report: null }],
@@ -264,6 +266,26 @@ test("invalidated upstream reads never authorize caching on any of the six page 
     assert.equal(reads, 2);
     assert.equal(cache.getFresh(page + ".data"), null);
   }
+});
+
+test("about and report detail respect the shortest upstream deadline and never cache degraded data", async t => {
+  const { get, cache } = await site(t);
+  const deadline = Math.floor(Date.now() / 1000) + 35;
+  let unavailable = false;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/stats") || path.includes("/navigation/")) {
+      return unavailable ? new Response(null, { status: 404 }) : Response.json({ items: [] }, { headers: { "X-Accel-Expires": "@" + deadline } });
+    }
+    return Response.json({ kind: "daily", key: "2026-10-04", highlights: [], sections: [], flashes: [], mentions: [] });
+  });
+  for (const page of ["/about.data", "/daily/2026-10-04.data"]) {
+    const result = await get(page);
+    assert.equal(result.headers["x-accel-expires"], "@" + deadline, page);
+  }
+  unavailable = true;
+  cache.store.invalidate("all");
+  assert.match(String((await get("/about.data")).headers["cache-control"]), /no-store/);
 });
 
 test("home search redirects preserve the original query while ordinary public pages share canonical keys", async (t) => {
@@ -293,4 +315,21 @@ test("cold documents and cached 200/304 bot reads reach the same 15-second batch
   await pollFor(() => posts.length === 1, "one batched POST");
   assert.deepEqual(posts[0]!.map((item) => [item.headers["x-aihot-client-ua"], item.headers["x-aihot-client-path"], item.status, item.count]),
     [["Googlebot", "/terms", 200, 2], ["Googlebot", "/terms", 304, 1]]);
+});
+
+test("a database pause serves only canonical snapshots and revocation immediately discards them", async t => {
+  const { get, cache, response } = await site(t);
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ entries: [], marker: ++reads }));
+  const first = await get("/hot");
+  assert.equal(first.statusCode, 200);
+  response.write("event: paused\ndata: 1\n\n");
+  await pollFor(() => !cache.isConnected(), "pause");
+  const outage = await get("/hot");
+  assert.equal(outage.body, first.body);
+  assert.match(String(outage.headers["cache-control"]), /no-store/);
+  assert.equal(reads, 1);
+  response.write("event: invalidate\ndata: all\n\n");
+  await get("/hot");
+  assert.equal(reads, 2);
 });
