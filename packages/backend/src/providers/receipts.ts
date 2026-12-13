@@ -334,6 +334,7 @@ export async function paidRequest(
   call: (attemptId: number) => Promise<CallOutcome>,
   beforeRequest?: (tx: Db) => Promise<void>,
   afterClaim?: (tx: Db, receiptId: number, attemptId: number) => Promise<void>,
+  prepare?: () => Promise<void>,
 ): Promise<ReceiptResult> {
   const logicalKey = logicalKeyFor(req);
 
@@ -350,7 +351,9 @@ export async function paidRequest(
     }
   }
 
+  await prepare?.();
   const claimed = await sql.begin(async (tx) => {
+    await tx`SET LOCAL lock_timeout = '5s'`;
     // Serialise budget checks per service so concurrent workers cannot overshoot.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
     const [existing] = await tx<ReceiptRow[]>`

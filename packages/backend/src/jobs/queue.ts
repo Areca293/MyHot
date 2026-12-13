@@ -117,7 +117,7 @@ export async function retireQueue(boss: PgBoss, name: string) {
 export async function getBoss({ supervise = false } = {}): Promise<PgBoss> {
   if (boss) return boss;
   starting ??= (async () => {
-    const b = new PgBoss({ connectionString: config.databaseUrl, max: 4, schema: "pgboss", application_name: "aihot-jobs", schedule: supervise, useListenNotify: supervise, supervise });
+    const b = new PgBoss({ connectionString: config.databaseUrl, max: supervise ? 6 : 4, monitorIntervalSeconds: 5, queueCacheIntervalSeconds: 5, schema: "pgboss", application_name: "aihot-jobs", schedule: supervise, useListenNotify: supervise, supervise });
     b.on("error", (err) => console.error("[pg-boss]", logError(err)));
     try {
       await b.start();
@@ -258,11 +258,10 @@ export async function retryReleasedReceiptJobs(): Promise<number> {
 /** The worker's handler for one queue (jobs/*.ts), called with each job's data. */
 export async function work<Q extends QueueName>(boss: PgBoss, name: Q, options: WorkOptions, handler: (data: JobData[Q]) => Promise<unknown>): Promise<void> {
   await ensureQueue(name);
-  await boss.work<JobData[Q]>(name, { notifyPollingIntervalSeconds: 60, ...options }, async ([job]) => {
-    if (!job) return undefined;
+  const run = async (data: JobData[Q]) => {
     const started = performance.now();
     try {
-      return await handler(job.data);
+      return await handler(data);
     } catch (error) {
       if (failureKind(error) !== "budget") {
         const logged = logError(error);
@@ -272,14 +271,25 @@ export async function work<Q extends QueueName>(boss: PgBoss, name: Q, options: 
       }
       throw error;
     }
-  });
+  };
+  if ((options.batchSize ?? 1) > 1) {
+    await boss.work<JobData[Q]>(name, { notifyPollingIntervalSeconds: 5, ...options, perJobResults: true, burstWhenBatchFull: true }, async jobs => {
+      const results = await Promise.allSettled(jobs.map(job => run(job.data)));
+      return results.map((result, i) => result.status === "fulfilled"
+        ? { id: jobs[i]!.id, status: "completed" as const, output: result.value }
+        : { id: jobs[i]!.id, status: "failed" as const, output: result.reason });
+    });
+  } else {
+    await boss.work<JobData[Q]>(name, { notifyPollingIntervalSeconds: 10, burstWhenReadyExceeds: 1, ...options },
+      async ([job]) => job && run(job.data));
+  }
 }
 
 /** The worker's handlers for the site's modules' queues. */
 export async function workModuleQueues(boss: PgBoss): Promise<void> {
   for (const queue of serverModules().flatMap((m) => m.queues ?? [])) {
     await ensureQueue(queue.name, { notify: true, ...queue.options });
-    await boss.work(queue.name, { notifyPollingIntervalSeconds: 60, ...queue.worker, perJobResults: true }, async (jobs) => {
+    await boss.work(queue.name, { notifyPollingIntervalSeconds: 10, ...queue.worker, perJobResults: true }, async (jobs) => {
       const started = performance.now();
       try {
         const output = await queue.run(jobs.map(job => job.data) as never[]);

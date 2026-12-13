@@ -977,13 +977,14 @@ test("sweepUngrouped and publishDelayedUngrouped fallback-publish waiting editor
   assert.ok(swept.published >= 1);
 });
 
-test("publications table keeps at most 8 total indexes after redundant index cleanup", async () => {
-  const indexes = await sql<{ indexname: string }[]>`
-    SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'publications' ORDER BY indexname`;
-  assert.ok(
-    indexes.length <= 8,
-    `expected <= 8 indexes on publications, got ${indexes.length}: ${indexes.map((i) => i.indexname).join(", ")}`,
-  );
+test("publications keeps its baseline index budget plus three usable lookup indexes", async () => {
+  const indexes = await sql<{ name: string; usable: boolean }[]>`
+    SELECT indexrelid::regclass::text AS name, indisvalid AND indisready AS usable
+    FROM pg_index WHERE indrelid = 'public.publications'::regclass`;
+  const lookups = ["publications_published_at_idx", "publications_source_article_idx", "publications_selected_ready_idx"];
+  for (const name of lookups) assert.ok(indexes.some((i) => i.name === name && i.usable), name);
+  const baseline = indexes.filter((i) => !lookups.includes(i.name));
+  assert.ok(baseline.length <= 8, baseline.map((i) => i.name).join(", "));
 });
 
 test("loadHot falls back to representative publication summary when a single-source hot story has no digest", async () => {

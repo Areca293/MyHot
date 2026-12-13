@@ -249,7 +249,7 @@ export async function registerContentJobs(boss: PgBoss) {
   await work(boss, QUEUES.analyze, { localConcurrency: config.analysisConcurrency, pollingIntervalSeconds: 2 }, ({ articleId, attemptTag }) => processArticle(articleId, { attemptTag }));
   await ensureQueue(QUEUES.prefilter);
   // Drain existing jobs even when an operator turns batching off between deployments.
-  await boss.work<{ articleId: string }>(QUEUES.prefilter, { batchSize: prefilterBatchSize(), pollingIntervalSeconds: 2, perJobResults: true }, async jobs => {
+  await boss.work<{ articleId: string }>(QUEUES.prefilter, { batchSize: prefilterBatchSize(), notifyPollingIntervalSeconds: 5, burstWhenBatchFull: true, pollingIntervalSeconds: 2, perJobResults: true }, async jobs => {
     const inputs = await Promise.all(jobs.map(job => loadAnalyzeInput(job.data.articleId)));
     const candidates = inputs.flatMap(input => input && !waitsForPage(input) && !awaitsMaterial(input) ? [input] : []);
     const failures = modelCallsEnabled() ? await warmPrefilterBatch(candidates) : new Map<string, unknown>();

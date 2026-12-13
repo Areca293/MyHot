@@ -222,7 +222,9 @@ export function shouldEvictPath(pathname: string, scope: string): boolean {
 }
 
 const QUERYLESS_FILES = /^\/(?:robots\.txt|manifest\.webmanifest|openapi-v1\.json|openapi\.yaml|(?:en\/)?llms\.txt|sitemap\.xml|favicon\.ico|icon\.png|apple-icon\.png|aihot-logo\.svg|(?:en\/)?free-tokens\.md|\.well-known\/(?:security\.txt|ai-plugin\.json|skills\/index\.json)|(?:en\/)?feed\.xml|(?:en\/)?feed\/.*|(?:en\/)?leaderboard(?:\/.*)?\.md|(?:aihot-skill|sitemaps|contact)\/.*)$/;
-const SITE_QUERYLESS = /^\/(?:meta|contact|stats|changelog|topics|hot|free-tokens(?:\/ended)?|search\/suggestions|leaderboard(?:\/.+)?|items\/(?!availability$)[^/]+(?:\/original)?|stories\/[^/]+(?:\/followups)?|reports\/.+)$/;
+const SITE_QUERYLESS = /^\/(?:meta|contact|stats|changelog|topics|hot|free-tokens(?:\/ended)?|search\/suggestions|leaderboard(?:\/.+)?|items\/(?!availability$)[^/]+(?:\/original)?|stories\/[^/]+|reports\/.+)$/;
+const FOLLOWUP_PARAMS = new Set(["exclude"]);
+const GROUP_PARAMS = new Set(["also", "channel", "category", "tag"]);
 const ITEM_DETAIL = /^\/items\/(?!availability$)[^/]+$/;
 const HOME_PARAMS = new Set(["channel", "category", "tag", "q"]);
 const POOL_PARAMS = new Set([...HOME_PARAMS, "tab", "page"]);
@@ -255,6 +257,8 @@ export function originCacheKey(path: string, search: string): string | null {
       if (body.length > 1) return path + search;
       return body[0] === "original" ? path + "?body=original" : path;
     }
+    if (/^\/stories\/[^/]+\/followups$/.test(route)) return sortedKey(path, params, FOLLOWUP_PARAMS);
+    if (/^\/groups\/[^/]+\/reports$/.test(route)) return sortedKey(path, params, GROUP_PARAMS);
     if (SITE_QUERYLESS.test(route)) return path;
     if (route === "/timeline") return sortedKey(path, params, TIMELINE_PARAMS);
     if (route === "/pool") return sortedKey(path, params, POOL_PARAMS);

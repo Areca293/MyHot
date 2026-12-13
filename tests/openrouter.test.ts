@@ -203,15 +203,21 @@ test("OpenRouter shares verified prices and receipts while preserving the origin
 test("expired or unavailable price metadata never falls back to stale pricing", async t => {
   configure(t, { AI_FALLBACK_ENABLED: "false" });
   const { hits, mock } = transport(t);
+  let now = Date.now() + 60_000;
+  t.mock.method(Date, "now", () => now);
   mock.models = () => new Response(null, { status: 503 });
   await assert.rejects(chatJson(opts("cold")), /metadata unavailable/);
   mock.models = () => Response.json(models());
+  await assert.rejects(chatJson(opts("cooldown")), /metadata unavailable/);
+  assert.equal(hits.model, 1);
+  now += 16_000;
   await chatJson(opts("warm"));
   mock.models = () => new Response(null, { status: 503 });
   await chatJson(opts("valid-cache"));
   await sql`UPDATE settings SET value = value || '{"verifiedAt":0}' WHERE key = 'model.openrouter.pricing'`;
   await assert.rejects(chatJson(opts("expired")), /metadata unavailable/);
   mock.models = () => Response.json(models({ ...zeroPrices, completion: "0.1" }));
+  now += 16_000;
   await assert.rejects(chatJson(opts("new-price")), /pricing or endpoint capabilities/);
   assert.equal(hits.posts.length, 2);
 });
@@ -579,6 +585,8 @@ test("legacy uncertainty and finished dispatch slots recover automatically only 
   await assert.rejects(chatJson(opts("pricing-changed")), /pricing or endpoint capabilities/);
   assert.equal(hits.posts.length, 1);
   mock.models = () => Response.json(models());
+  const later = Date.now() + 16_000;
+  t.mock.method(Date, "now", () => later);
   assert.equal((await recoverOpenRouterAvailability()).status, "recovered");
   const [audit] = await sql`SELECT cost, usage->'openrouter' AS audit FROM receipt_attempts WHERE id = ${old!.id}`;
   assert.equal(audit?.cost, null);

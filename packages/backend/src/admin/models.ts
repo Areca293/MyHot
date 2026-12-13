@@ -1,9 +1,10 @@
+import { adminReads } from "./parallel.ts";
 // Admin "模型与评测": the model each capability uses and where that choice comes from,
 // the prompt versions in use, quality / latency / cost of the last days per model, the switch history
 // and the SelectBench runs that compare models on the same batch. A switch is audited and applies to
 // new work only.
 import type { AdminModels, BeforeJson } from "@aihot/contracts/admin";
-import { sql } from "../db.ts";
+import { adminSql as sql } from "../db.ts";
 import { capabilities, capabilityAcceptsModel, fallbackModelFor, modelSources, setModelOverride } from "../editorial/models.ts";
 import { MODELS, modelCircuitKey } from "../providers/llm.ts";
 import { MANAGED_MODELS, managedDefault, managedRouting } from "../providers/model-config.ts";
@@ -47,10 +48,10 @@ interface UsageRow {
 
 export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>> {
   const since = new Date(Date.now() - days * 86400_000);
-  const [sources, circuits, usage, prices, history, benches, cloudflare, cacheHits, recent, fortytwo, fortytwoFailovers] = await Promise.all([
-    modelSources(),
-    modelCircuits(),
-    sql<UsageRow[]>`
+  const [sources, circuits, usage, prices, history, benches, cloudflare, cacheHits, recent, fortytwo, fortytwoFailovers] = await adminReads([
+    () => modelSources(),
+    () => modelCircuits(),
+    () => sql<UsageRow[]>`
       SELECT r.purpose, a.service, a.model, r.request->>'promptVersion' AS prompt_version, count(*)::int AS calls,
              count(*) FILTER (WHERE a.status = 'received' AND NOT coalesce(a.usage ?| array['translation_unusable','fortytwo_unusable'], false))::int AS ok,
              count(*) FILTER (WHERE a.status = 'failed' OR a.usage ?| array['translation_unusable','fortytwo_unusable'])::int AS failed,
@@ -76,17 +77,17 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       WHERE a.started_at >= ${since} AND a.origin = 'live' AND a.model IS NOT NULL
         AND NOT coalesce(a.usage ? 'cloudflare_unsent', false) AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
       GROUP BY 1, 2, 3, 4 ORDER BY 1, 5 DESC`,
-    sql<{ service: string; model: string; currency: string; input_per_mtok: string | null; cached_per_mtok: string | null; output_per_mtok: string | null }[]>`
+    () => sql<{ service: string; model: string; currency: string; input_per_mtok: string | null; cached_per_mtok: string | null; output_per_mtok: string | null }[]>`
       SELECT service, model, currency, input_per_mtok, cached_per_mtok, output_per_mtok FROM service_prices`,
-    sql<BeforeJson<AdminModels["history"][number]>[]>`
+    () => sql<BeforeJson<AdminModels["history"][number]>[]>`
       SELECT id::int AS id, created_at AS at, actor, subject, reason, before, after FROM audit_log WHERE action = 'models.switch' ORDER BY created_at DESC LIMIT 30`,
-    sql<{ id: string; label: string; sample_size: number; prompt_version: string | null; models: string[]; summary: unknown; created_at: Date }[]>`
+    () => sql<{ id: string; label: string; sample_size: number; prompt_version: string | null; models: string[]; summary: unknown; created_at: Date }[]>`
       SELECT id, label, sample_size, prompt_version, models,
              (SELECT coalesce(jsonb_object_agg(key, value - 'sweep'), '{}'::jsonb) FROM jsonb_each(r.summary)) AS summary,
              created_at FROM selectbench_runs r ORDER BY created_at DESC LIMIT 8`,
-    cloudflareOverview(),
-    translationCacheHits(since),
-    sql<BeforeJson<NonNullable<AdminModels["cloudflare"]>["recent"][number]>[]>`
+    () => cloudflareOverview(),
+    () => translationCacheHits(since),
+    () => sql<BeforeJson<NonNullable<AdminModels["cloudflare"]>["recent"][number]>[]>`
       SELECT a.id, a.started_at AS at, r.purpose,
              CASE WHEN a.usage ? 'translation_unusable' THEN 'failed' ELSE a.status END AS status,
              a.latency_ms AS latency, (r.request->>'batchSize')::int AS batch, (a.usage->>'translated_items')::int AS translated
@@ -94,8 +95,8 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       WHERE a.service = 'cloudflare' AND a.origin = 'live' AND a.started_at >= ${since}
         AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
       ORDER BY a.started_at DESC, a.id DESC LIMIT 20`,
-    fortytwoOverview(),
-    sql<NonNullable<AdminModels["fortytwo"]>["failovers"]>`
+    () => fortytwoOverview(),
+    () => sql<NonNullable<AdminModels["fortytwo"]>["failovers"]>`
       SELECT r.purpose, a.service AS provider, a.model, a.usage->>'fortytwo_fallback' AS reason, count(*)::int AS calls
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
       WHERE a.origin = 'live' AND a.started_at >= ${since} AND a.model IS NOT NULL AND a.usage ? 'fortytwo_fallback'

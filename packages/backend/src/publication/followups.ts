@@ -44,10 +44,15 @@ async function read(storyPublicId: string, now: Date, lang: Locale | undefined, 
   const members = await sql<Member[]>`
     SELECT p.fact_id, f.public_id AS fact_public_id, ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title, p.article_id AS id, s.id AS source_id, s.name AS source_name,
       p.body_mode, p.score, p.timeline_at, p.sort_at, ${REPRESENTATIVE_COLUMNS}
-    FROM stories st JOIN publications p ON p.story_id = st.id JOIN sources s ON s.id = p.source_id JOIN facts f ON f.id = p.fact_id
+    FROM stories st JOIN facts f ON f.story_id = st.id
+    JOIN publications p ON p.fact_id = f.id AND p.story_id = st.id JOIN sources s ON s.id = p.source_id
     WHERE st.id = ${found.storyId} AND st.merged_into IS NULL AND ${selectedCondition(now)} AND ${ownFactEvidenceCondition()} AND ${readerReady(lang)}`;
   const byFact = new Map<number, Member[]>();
-  for (const m of members) byFact.set(m.fact_id, [...(byFact.get(m.fact_id) ?? []), m]);
+  for (const m of members) {
+    const group = byFact.get(m.fact_id);
+    if (group) group.push(m);
+    else byFact.set(m.fact_id, [m]);
+  }
   if (byFact.size === 0) return null;
   const facts = [...byFact.values()]
     .map((reports) => ({

@@ -8,7 +8,8 @@ import { reportFrontTexts } from "./reports.ts";
 // once its full atomic copy is ready in English (matching publication/english.ts) and, for items, only
 // when the page is not a Chinese-origin body-stripped stub. Process and HTTP caches share one five-minute
 // deadline; a saved copy may bridge a restart only for the remainder of that original lifetime.
-import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { STORY_INDEX_MIN_SOURCES } from "@aihot/contracts/site";
 import { REPORT_NAMES, REPORT_NAMES_EN, reportDateLabel, reportDateLabelEn, type ReportKind } from "@aihot/contracts/reports";
@@ -71,7 +72,7 @@ const closedMonthCache = new Map<string, ClosedMonthShard>();
 // Closed historical months validate their own (count, max_updated_at) signature on every sitemap build,
 // so routine current-day `article:<id>` updates keep closed months cached; only global invalidations clear all.
 registerLocalCacheInvalidator((scope) => {
-  if (matchesCacheScope(scope, [], false)) closedMonthCache.clear();
+  if (matchesCacheScope(scope, ["stories", "english", "content-wide:"])) closedMonthCache.clear();
 });
 
 /**
@@ -523,8 +524,8 @@ async function buildItemMonthShards(at: Date): Promise<{
     SELECT to_char(p.timeline_at AT TIME ZONE ${BEIJING_TIMEZONE}, 'YYYY-MM') AS month,
       count(*)::int AS n,
       max(greatest(p.updated_at, coalesce(CASE WHEN p.selected THEN p.visible_after END, p.timeline_at))) AS max_mod
-    ${ITEM_FROM}
-    WHERE ${storyReportCondition(at)} AND p.indexable AND NOT ${thinPageCondition()} AND NOT ${eventPageCondition(at)}
+    FROM publications p JOIN sources s ON s.id = p.source_id
+    WHERE ${storyReportCondition(at)} AND p.indexable
     GROUP BY 1
     ORDER BY 1 DESC`;
   const files: Record<string, string> = {};
@@ -544,6 +545,7 @@ async function buildItemMonthShards(at: Date): Promise<{
         const enArrived = ENGLISH !== null && hit.missingEnHashes.length > 0
           && (await sql`SELECT 1 FROM english_copy c WHERE c.zh_hash = ANY(${hit.missingEnHashes}::text[]) AND c.en IS NOT NULL AND ${usableCopy} LIMIT 1`).length > 0;
         if (!enArrived) {
+          if (!hit.zhXml) continue;
           files[`items-${month}.xml`] = hit.zhXml;
           if (hit.zhLastmod) lastmods.set(`items-${month}.xml`, hit.zhLastmod);
           if (ENGLISH && hit.enXml) {
@@ -559,11 +561,11 @@ async function buildItemMonthShards(at: Date): Promise<{
     const entries = await itemRowsToEntries(rows, true, missingEnHashes);
     const zhEntries = entries.filter((e) => e.chineseReady !== false);
     const enEntries = inEnglish(entries, false);
-    const zhXml = urlset(zhEntries);
+    const zhXml = rows.length ? urlset(zhEntries) : "";
     const enXml = ENGLISH && enEntries.length ? urlset(enEntries) : null;
     const zhLastmod = maxDate(zhEntries.map((e) => e.lastmod));
     const enLastmod = maxDate(enEntries.map((e) => e.lastmod));
-    files[`items-${month}.xml`] = zhXml;
+    if (zhXml) files[`items-${month}.xml`] = zhXml;
     if (zhLastmod) lastmods.set(`items-${month}.xml`, zhLastmod);
     if (ENGLISH && enXml) {
       files[`en-items-${month}.xml`] = enXml;
@@ -664,11 +666,19 @@ async function refreshSitemap(): Promise<SitemapDocument> {
     lastGood = { files, expiresAt: at + TTL_MS };
     await mkdir(path.dirname(CACHE_FILE), { recursive: true });
     // The file's timestamp preserves the same deadline when another process loads it after restart.
-    await writeFile(CACHE_FILE, JSON.stringify(files)).then(() => utimes(CACHE_FILE, new Date(at), new Date(at))).catch(() => {});
+    const tmp = CACHE_FILE + "." + randomUUID() + ".tmp";
+    try {
+      await writeFile(tmp, JSON.stringify(files));
+      await utimes(tmp, new Date(at), new Date(at));
+      await rename(tmp, CACHE_FILE);
+    } catch { await rm(tmp, { force: true }).catch(() => {}); }
     return lastGood;
   } catch (error) {
     if (lastGood && lastGood.expiresAt > Date.now()) return lastGood;
-    const saved = await Promise.all([readFile(CACHE_FILE, "utf8"), stat(CACHE_FILE)]).catch(() => null);
+    const saved = await open(CACHE_FILE).then(async file => {
+      try { return await Promise.all([file.readFile("utf8"), file.stat()]); }
+      finally { await file.close(); }
+    }).catch(() => null);
     if (saved && saved[1].mtimeMs + TTL_MS > Date.now()) {
       return (lastGood = { files: attachCompatShards(JSON.parse(saved[0]) as Record<string, string>), expiresAt: saved[1].mtimeMs + TTL_MS });
     }

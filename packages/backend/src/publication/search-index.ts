@@ -6,6 +6,7 @@ import type { ReaderCopy } from "./reader-copy.ts";
 // and atomically swaps the file via temp file + rename. Readers share the immutable file through
 // the OS page cache, pre-filter visibility/window/category in compact per-slot typed arrays before
 // batched SQLite reads, and yield to the event loop on large scans so health checks stay responsive.
+import { Worker, isMainThread } from "node:worker_threads";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
@@ -839,7 +840,17 @@ async function rebuildInMemoryAndSwap(tx: Db, snap: string, dbNow: Date): Promis
 }
 
 /** Serialize full disk builds across API and Worker processes via PG advisory xact lock so at most one process builds and swaps current.sqlite. */
-async function rebuildDiskSerialized(beforeIno: number | null): Promise<{ corpus: DiskCorpus; builtBySelf: boolean }> {
+export async function rebuildDiskSerialized(beforeIno: number | null): Promise<{ corpus: DiskCorpus; builtBySelf: boolean }> {
+  if (isMainThread && process.argv[1]?.replaceAll("\\", "/").endsWith("/apps/api/src/main.ts")) {
+    await new Promise<void>((resolve, reject) => {
+      const worker = new Worker(new URL("./search-build.ts", import.meta.url), { workerData: beforeIno });
+      worker.once("error", reject);
+      worker.once("exit", code => code === 0 ? resolve() : reject(new Error("Search index builder exited: " + code)));
+    });
+    const corpus = tryReloadDiskIndex();
+    if (!corpus) throw new Error("Missing rebuilt search index");
+    return { corpus, builtBySelf: false };
+  }
   const deadline = Date.now() + BUILD_LOCK_MAX_WAIT_MS;
   for (;;) {
     const attempt = await sql.begin("isolation level repeatable read read only", async (tx) => {

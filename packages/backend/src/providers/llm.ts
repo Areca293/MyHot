@@ -17,8 +17,8 @@ import { aiInt, MANAGED_MODELS, managedCredentials, managedDefault, managedFallb
 import { estimateModelInput, ModelCapacityError, reserveModelQuota } from "./model-quota.ts";
 import { ManagedHttpError, managedRejection, managedUsage } from "./managed-transport.ts";
 import { isOpenRouterUrl, openRouterKey, openRouterRoute, openRouterWire, parseOpenRouterJson, record, requireOpenRouter } from "./openrouter-policy.ts";
-import { admitOpenRouter, auditOpenRouter, checkOpenRouterDispatch, claimOpenRouter, inOpenRouterDispatchOrder, recordOpenRouterTransportLoss } from "./openrouter.ts";
-import { auditFortytwo, claimFortytwo, dispatchFortytwo, fortytwoRequestId, isFortytwoShortWindowBudget, paceFortytwo, recordFortytwoLoss, reserveFortytwo } from "./fortytwo.ts";
+import { prepareOpenRouterPrice, admitOpenRouter, auditOpenRouter, checkOpenRouterDispatch, claimOpenRouter, inOpenRouterDispatchOrder, recordOpenRouterTransportLoss } from "./openrouter.ts";
+import { prepareFortytwoPrice, auditFortytwo, claimFortytwo, dispatchFortytwo, fortytwoRequestId, isFortytwoShortWindowBudget, paceFortytwo, recordFortytwoLoss, reserveFortytwo } from "./fortytwo.ts";
 import { FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason, fortytwoEffort, fortytwoWire, isFortytwoRoute } from "./fortytwo-policy.ts";
 import { OpenRouterRouteLimitError } from "./openrouter-throttle.ts";
 import {
@@ -687,7 +687,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       };
     },
     circuit || openRouter ? async tx => {
-      if (fortytwoAccountId) fortytwoVerifiedAt = await reserveFortytwo(tx, fortytwoAccountId, apiKey,
+      if (fortytwoAccountId) fortytwoVerifiedAt = await reserveFortytwo(tx, fortytwoAccountId,
         request.estimatedUsage!.estimated_prompt_tokens, maxTokens, opts.priority);
       else if (managed) await reserveModelQuota(tx, managed, request.estimatedUsage!, opts.priority ?? false);
       if (openRouter) priceVerifiedAt = await admitOpenRouter(tx, openRouter, request.estimatedUsage!.estimated_prompt_tokens, maxTokens);
@@ -702,6 +702,8 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       if (fortytwoFailure) await annotateReceiptAttempt(tx, attemptId, { fortytwo_fallback: fortytwoFailure });
       await opts.onClaim?.(tx, receiptId, opts.model);
     } : undefined,
+    openRouter ? () => prepareOpenRouterPrice(openRouter, () => reserveModelQuota(sql, managed!, request.estimatedUsage!, opts.priority ?? false))
+      : fortytwoAccountId ? () => prepareFortytwoPrice(fortytwoAccountId, apiKey) : undefined,
   );
 
   let receipt: ReceiptResult;

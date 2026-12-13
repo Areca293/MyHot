@@ -305,19 +305,19 @@ async function readStoriesArchiveIndex(now: Date): Promise<StoryArchiveIndexRow[
       members.reports::int AS report_count,
       members.first_report_at,
       coalesce(members.latest_at, st.latest_at) AS latest_at
-    FROM stories st JOIN LATERAL (
-      SELECT count(DISTINCT p.source_id) AS sources,
-        count(DISTINCT p.article_id) AS reports,
-        min(coalesce(p.published_at, p.discovered_at)) FILTER (WHERE fa.role <> 'mention' AND NOT ${compositeCondition()}) AS first_report_at,
-        max(coalesce(p.published_at, p.discovered_at)) AS latest_at
+    FROM stories st JOIN (
+      SELECT f.story_id,
+        count(DISTINCT p.source_id) FILTER (WHERE s.participation_mode = 'editorial') AS sources,
+        count(DISTINCT p.article_id) FILTER (WHERE s.participation_mode = 'editorial') AS reports,
+        min(coalesce(p.published_at, p.discovered_at)) FILTER (WHERE s.participation_mode = 'editorial' AND ${evidenceCondition()}) AS first_report_at,
+        max(coalesce(p.published_at, p.discovered_at)) FILTER (WHERE s.participation_mode = 'editorial') AS latest_at
       FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
       JOIN sources s ON s.id = p.source_id
-      WHERE f.story_id = st.id AND ${storyReportCondition(now)}
-    ) members ON true
-    WHERE st.merged_into IS NULL AND EXISTS (
-      SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
-      WHERE f.story_id = st.id AND ${evidenceCondition()} AND ${listedCondition(now)})
-      AND members.sources >= ${STORY_INDEX_MIN_SOURCES}
+      WHERE ${storyReportCondition(now)} OR (${evidenceCondition()} AND ${listedCondition(now)})
+      GROUP BY f.story_id
+      HAVING bool_or(${evidenceCondition()} AND ${listedCondition(now)})
+    ) members ON members.story_id = st.id
+    WHERE st.merged_into IS NULL AND members.sources >= ${STORY_INDEX_MIN_SOURCES}
     ORDER BY coalesce(members.latest_at, st.latest_at) DESC NULLS LAST, st.id DESC`;
   return rows.map((r) => ({
     id: Number(r.id),

@@ -187,7 +187,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     const exclude = [...new Set((looseQuery(req).exclude ?? "").split(",").filter((id) => /^[A-Za-z0-9_-]{6,40}$/.test(id)))].slice(0, MAX_ALSO_FACTS + 1);
     const result = await loadStoryFollowups((req.params as { publicId: string }).publicId, undefined, exclude, lang);
     if (!result) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "story not found" });
-    return reply.header("Cache-Control", "no-store").send(await shown(result, english.followups));
+    return send(req, reply, result, english.followups, { etagPrefix: "followups", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
   app.get(`${base}/groups/:factId/reports`, siteHandler(async (req, reply) => {
@@ -196,7 +196,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     const also = [...new Set((q.also ?? "").split(",").filter((id) => /^[A-Za-z0-9_-]{6,40}$/.test(id)))].sort().slice(0, MAX_ALSO_FACTS);
     const data = await loadGroupReports({ factPublicId: (req.params as { factId: string }).factId, ...(also.length ? { also } : {}), ...parseFilters(q) });
     if (!data) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "reading group unavailable" });
-    return reply.header("Cache-Control", "no-store").send(await shown(data, english.groupReports));
+    return send(req, reply, data, english.groupReports, { etagPrefix: "group", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
   app.get(`${base}/items/availability`, siteHandler(async (req, reply) => {

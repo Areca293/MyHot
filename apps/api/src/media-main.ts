@@ -89,6 +89,8 @@ export async function buildMediaApp(): Promise<FastifyInstance> {
     }
   });
 
+  app.get("/api/healthz", async (_req, reply) => reply.header("Cache-Control", "no-store").send({ ok: true }));
+
   app.get("/api/health", async (_req, reply) => {
     const started = performance.now();
     await sql`SELECT 1`;
@@ -153,6 +155,8 @@ if (import.meta.main) {
   const stopCacheListen = await listenPublicCache(
     (scope) => dispatchLocalCacheInvalidation(scope),
     {
+      allowDegradedStart: true,
+      onConnectError: err => app.log.warn({ err }, "media cache LISTEN reconnecting"),
       onConnect: () => dispatchLocalCacheInvalidation("media-revocations"),
       onDisconnect: () => dispatchLocalCacheInvalidation("media-revocations"),
     },

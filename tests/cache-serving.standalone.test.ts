@@ -398,3 +398,11 @@ test("internal pre-refresh bypasses analytics while ordinary requests and forged
   assert.equal(answered, 3);
   assert.equal((await app.inject("/counter")).body, "2");
 });
+
+test("followup and group keys keep only their effective filters in canonical order", () => {
+  const follow = "/api/site/en/stories/abc/followups";
+  const group = "/api/site/groups/abc/reports";
+  assert.equal(originCacheKey(follow, "?utm=x&exclude=abc123"), follow + "?exclude=abc123");
+  assert.notEqual(originCacheKey(follow, "?exclude=abc123"), originCacheKey(follow, "?exclude=def456"));
+  assert.equal(originCacheKey(group, "?tag=ai&also=abc123&from=x"), group + "?also=abc123&tag=ai");
+});

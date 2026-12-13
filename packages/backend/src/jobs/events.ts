@@ -46,15 +46,15 @@ export async function registerEventJobs(boss: PgBoss) {
     }
     return result;
   });
-  // High-volume hot_signal posts run on their own queue with 10-way concurrency matching the 10-post
+  // High-volume hot_signal posts run on their own queue in batches matching the 10-post
   // embedding & LLM micro-batch flush threshold in events/signals.ts so backlogs flush immediately without
   // waiting on the 5s/30s timers or delaying editorial report selection.
-  await work(boss, QUEUES.groupSignal, { localConcurrency: 10, pollingIntervalSeconds: 1 }, async (data) => {
+  await work(boss, QUEUES.groupSignal, { localConcurrency: 2, batchSize: 10, pollingIntervalSeconds: 1 }, async (data) => {
     const { articleId, regroup } = data;
     if (!(await settleNonEditorial(articleId)).group) return { verdict: "skipped" };
     return groupSignal(articleId, { regroup, deferRematch: true, embedWaitMs: 5_000, llmWaitMs: 30_000 }).catch(error => deferGrouping(error, QUEUES.groupSignal, data));
   });
-  await work(boss, QUEUES.rematch, { localConcurrency: 1 }, async (task) => {
+  await work(boss, QUEUES.rematch, { localConcurrency: 1, batchSize: 5 }, async (task) => {
     const res = await finishRematch(task);
     if (res.reclaimError || res.rematchError) {
       throw new Error(`Rematch failed: ${[res.reclaimError, res.rematchError].filter(Boolean).join("; ")}`);

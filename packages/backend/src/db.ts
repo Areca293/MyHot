@@ -9,20 +9,28 @@ const numberType = (oid: number) => ({
   parse: (value: string) => Number(value),
 });
 
-export const sql = postgres(config.databaseUrl, {
-  max: Number(process.env.DATABASE_POOL_MAX || 10),
-  // Keep connections through quiet minutes: a reconnect costs a SCRAM exchange on the next request.
-  idle_timeout: 600,
-  connect_timeout: 10,
-  onnotice: () => {},
-  // Prepared statements keep PostgreSQL's plan cache: planning a detail read took longer than running
-  // it. JIT compilation costs more than these short queries ever run.
-  connection: { jit: "off" },
-  types: {
-    int8: numberType(20),
-    numeric: numberType(1700),
-  },
-});
+function pool(max: number, timeouts = {}) {
+  return postgres(config.databaseUrl, {
+    max,
+    // Keep connections through quiet minutes: a reconnect costs a SCRAM exchange on the next request.
+    idle_timeout: 600,
+    connect_timeout: 10,
+    onnotice: () => {},
+    // Prepared statements keep PostgreSQL's plan cache: planning a detail read took longer than running
+    // it. JIT compilation costs more than these short queries ever run.
+    connection: { jit: "off", ...timeouts },
+    types: {
+      int8: numberType(20),
+      numeric: numberType(1700),
+    },
+  });
+}
+
+const api = process.argv[1]?.replaceAll("\\", "/").endsWith("/apps/api/src/main.ts");
+export const publicSql = pool(Number(process.env.DATABASE_POOL_MAX || (api ? 16 : 10)),
+  api ? { statement_timeout: 5_000, lock_timeout: 2_000 } : {});
+export const sql = publicSql;
+export const adminSql = api ? pool(4, { statement_timeout: 30_000, lock_timeout: 5_000, idle_in_transaction_session_timeout: 60_000 }) : sql;
 
 /** Tighten per-session PostgreSQL timeouts before the process opens its first connection. */
 export function setDbSessionTimeouts(params: {
@@ -39,7 +47,7 @@ export type Tx = postgres.TransactionSql;
 export type Db = Sql | Tx;
 
 export async function closeDb(): Promise<void> {
-  await sql.end({ timeout: 5 });
+  await Promise.all([...new Set([publicSql, adminSql])].map(db => db.end({ timeout: 5 })));
 }
 
 /** First row of a query that always returns one (aggregates). */

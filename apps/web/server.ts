@@ -179,6 +179,10 @@ async function serveHit(cache: SsrCache, req: IncomingMessage, res: ServerRespon
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache) {
+  if (req.url === "/healthz") {
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    return res.end('{"ok":true}');
+  }
   const raw = req.url ?? "/";
   const qi = raw.indexOf("?");
   const pathname = qi >= 0 ? raw.slice(0, qi) : raw;
@@ -300,9 +304,11 @@ if (import.meta.main) {
     if (stopping) return;
     stopping = true;
     setTimeout(() => process.exit(1), 10_000).unref();
-    cache.stop();
-    await flushDocumentReads();
-    server.close(async () => { await flushDocumentReads(); process.exit(0); });
+    server.close(async () => {
+      await flushDocumentReads();
+      cache.stop();
+      process.exit(0);
+    });
   };
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);

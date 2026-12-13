@@ -1,3 +1,4 @@
+import { refreshPrice } from "./price-refresh.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { load } from "cheerio";
 import { z } from "zod";
@@ -93,11 +94,14 @@ export function fortytwoPricingIsFree(html: string): boolean {
     && rows[0]!.slice(2).every(price => price.startsWith("$") && isZero(price.slice(1)));
 }
 
-async function verifyPrice(tx: Db, account: string, key: string, now: Date) {
+export async function prepareFortytwoPrice(account: string, key: string) {
   const priceKey = setting(account, "pricing");
-  const cached = await get<Price>(tx, priceKey);
-  const verifiedAt = now.getTime();
-  if (cached && verifiedAt >= cached.verifiedAt && verifiedAt - cached.verifiedAt < PRICE_TTL) return cached.verifiedAt;
+  const cached = await get<Price>(sql, priceKey);
+  await refreshPrice(priceKey, cached?.verifiedAt, PRICE_TTL, () => verifyPrice(priceKey, key));
+}
+
+async function verifyPrice(priceKey: string, key: string) {
+  const verifiedAt = Date.now();
   const options = { redirect: "error" as const, signal: AbortSignal.timeout(8_000) };
   try {
     const [pricing, models] = await Promise.all([
@@ -111,8 +115,7 @@ async function verifyPrice(tx: Db, account: string, key: string, now: Date) {
   } catch {
     throw deferred("official free status could not be verified");
   }
-  await set(tx, priceKey, { verifiedAt });
-  return verifiedAt;
+  await set(sql, priceKey, { verifiedAt });
 }
 
 function activeCap(cooldown: Cooldown | undefined, now: number) {
@@ -159,7 +162,7 @@ async function checkState(db: Db, account: string, now: number) {
 }
 
 /** The receipt transaction holds the same provider lock for all keys and processes. */
-export async function reserveFortytwo(tx: Db, account: string, key: string, input: number, output: number, priority = false) {
+export async function reserveFortytwo(tx: Db, account: string, input: number, output: number, priority = false) {
   const { now, exact } = await modelQuotaClock(tx);
   const concurrency = await checkState(tx, account, now.getTime());
   const caps = limits();
@@ -189,7 +192,9 @@ export async function reserveFortytwo(tx: Db, account: string, key: string, inpu
         : deferred(`${metric} soft quota`, retrySeconds[metric]);
     }
   }
-  return verifyPrice(tx, account, key, now);
+  const quote = await get<Price>(tx, setting(account, "pricing"));
+  if (!quote || Date.now() < quote.verifiedAt || Date.now() - quote.verifiedAt >= PRICE_TTL) throw deferred("free pricing verification expired");
+  return quote.verifiedAt;
 }
 
 export async function claimFortytwo(tx: Db, attemptId: number, account: string, verifiedAt: number) {

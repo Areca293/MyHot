@@ -79,9 +79,14 @@ export async function checkWorkerHeartbeat(): Promise<void> {
 }
 
 export function startWorkerWatchdog(): NodeJS.Timeout {
-  const timer = setInterval(() => void checkWorkerHeartbeat().catch((error) => {
-    console.warn(JSON.stringify({ level: "warn", msg: "worker watchdog check failed", err: logError(error) }));
-  }), 5 * 60_000);
+  let inFlight = false;
+  const timer = setInterval(async () => {
+    if (inFlight) return;
+    inFlight = true;
+    try { await checkWorkerHeartbeat(); }
+    catch (error) { console.warn(JSON.stringify({ level: "warn", msg: "worker watchdog check failed", err: logError(error) })); }
+    finally { inFlight = false; }
+  }, 5 * 60_000);
   timer.unref();
   return timer;
 }

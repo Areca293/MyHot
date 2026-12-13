@@ -119,6 +119,7 @@ export async function listenPublicCache(
   // Dedicated single-connection client so onclose fires directly on LISTEN connection drops.
   const listenOptions = {
     max: 1,
+    keep_alive: 30,
     idle_timeout: 0,
     max_lifetime: null,
     connect_timeout: 10,
@@ -177,7 +178,19 @@ export async function listenPublicCache(
     callbacks.onConnectError?.(err);
   }
 
+  let checking = false;
+  const heartbeat = setInterval(async () => {
+    if (checking || stopped || !connected) return;
+    checking = true;
+    try {
+      await listenSql`SELECT 1`;
+    } catch {
+      // onclose reconnects the dedicated listener.
+    } finally { checking = false; }
+  }, 30_000).unref();
+
   return async () => {
+    clearInterval(heartbeat);
     stopped = true;
     if (connected) {
       connected = false;

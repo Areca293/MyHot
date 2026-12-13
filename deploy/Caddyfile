@@ -7,5 +7,24 @@
 	header ?X-Content-Type-Options "nosniff"
 	header ?Referrer-Policy "strict-origin-when-cross-origin"
 	header ?Permissions-Policy "camera=(), microphone=(), geolocation=()"
-	reverse_proxy web:3000
+	request_header -X-Internal-Api-Secret
+	handle /api/internal/* {
+		respond 404
+	}
+	@media path /api/img-proxy* /og/*
+	handle @media {
+		reverse_proxy media:3002
+	}
+	handle /api/mcp {
+		reverse_proxy api:3001 {
+			flush_interval -1
+		}
+	}
+	@api path_regexp api ^/(api/.*|(?:en/)?feed(?:\.xml|/.*)?|rss(?:\.xml)?|atom\.xml|openapi-v1\.json|(?:en/)?llms\.txt|robots\.txt|sitemap\.xml|sitemaps/.*|manifest\.webmanifest|\.well-known/.*|contact/.*|[0-9a-f]{32}\.txt|items/[^/]+/markdown|favicon\.ico|icon\.png|apple-touch-icon\.png)$
+	handle @api {
+		reverse_proxy api:3001
+	}
+	handle {
+		reverse_proxy web:3000
+	}
 }

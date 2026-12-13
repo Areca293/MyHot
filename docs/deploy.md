@@ -28,7 +28,7 @@ docker compose up -d --build
 
 启动后打开 `http://服务器地址:3000`，后台在 `/admin`，用管理员密码登录。第一次启动会导入示范信源，一两分钟后开始出现内容；第一次导入的一百多条资料大约半小时处理完（每条都要预筛、评分、结构化、写标题摘要，再归组）。
 
-`docker compose` 会起五个容器：`db`（PostgreSQL 17）、`setup`（每次启动先跑数据库迁移和种子数据，然后退出）、`api`、`worker`（抓取、模型处理、定时任务）、`web`（网页）。`web` 只接收网站地址、API 地址等网页配置，通过 HTTP 读取 API；数据库、模型和管理员密钥，以及数据卷，只交给后端容器。
+`docker compose` 会起六个容器：`db`（PostgreSQL 17）、`setup`（每次启动先跑数据库迁移和种子数据，然后退出）、`api`、`media`（图片和分享图）、`worker`（抓取、模型处理、定时任务）、`web`（网页）。`web` 只接收网站地址、API 地址等网页配置，通过 HTTP 读取 API；数据库、模型和管理员密钥，以及数据卷，只交给后端容器。
 
 ### 在中国大陆的服务器上
 
@@ -61,6 +61,8 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 前面有 Nginx、CDN 这类缓存时，要遵循应用返回的缓存期限（`Cache-Control`）：公开网页、导航数据、API、RSS、条目 Markdown、报告分享图、站点地图，以及接入说明 `/api/v1/agent` 和 `/openapi-v1.json`（五分钟到期后也要重新验证），都不要另加更长的缓存期，不要在到期后离线返回旧内容，也不要在转发旧响应时重新起算它的寿命；不要让代理和 CDN 叠加缓存动态内容。框架不代管自建站的 CDN，也不替它清缓存。
 
 ### 更新
+
+Compose 现在挂载 `deploy/postgresql.conf`，以 4 GiB 以上 SSD 主机为基线。小主机先下调共享缓存、维护内存与并发数，容器内存上限合计可以超过物理内存。每个 API 进程默认最多 16 个公开连接、4 个后台连接，另计通知、队列及维护连接。扩容 `API_WORKERS` 和 `WEB_WORKERS` 前按进程数核算数据库连接和容器内存，调整 `API_MEMORY_LIMIT`、`WEB_MEMORY_LIMIT`。默认各 1 进程，`UV_THREADPOOL_SIZE` 默认 8。健康检查使用 `/healthz` 与 `/api/healthz`，数据库和通知就绪检查使用 `/api/readyz`。HTTPS 入口由 Caddy 直接分流至 API 和媒体服务。不要对外映射 3001、3002 端口。
 
 Docker 桥接网络部署时，用 `openssl rand -hex 32` 生成 `INTERNAL_API_SECRET`，仅供 Web 和 API 两端使用。未配置时仅直连回环地址支持缓存通知和批量统计，Web 会停用跨请求缓存。构建前将 `AIHOT_RELEASE` 设为当前 Git SHA。反向代理必须屏蔽 `/api/internal/*` 并覆盖转发地址。仅在请求来自可信代理时启用 `TRUST_PROXY=true`。
 

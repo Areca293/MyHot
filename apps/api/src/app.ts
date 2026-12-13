@@ -135,6 +135,20 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
     }
   });
 
+  let listening = !options.originCache || (options.originCache !== true && options.originCache.listenDb === false);
+  let probe: Promise<boolean> | undefined;
+  let probeUntil = 0;
+  app.get("/api/readyz", async (_req, reply) => {
+    if (!probe || Date.now() >= probeUntil) {
+      probeUntil = Date.now() + 2_000;
+      probe = sql`SELECT 1`.then(() => true, () => false);
+    }
+    const ok = await probe && listening;
+    return reply.header("Cache-Control", "no-store").code(ok ? 200 : 503).send({ ok, listening });
+  });
+
+  app.get("/api/healthz", async (_req, reply) => reply.header("Cache-Control", "no-store").send({ ok: true }));
+
   app.get("/api/health", async (_req, reply) => {
     const started = performance.now();
     await sql`SELECT 1`;
@@ -183,7 +197,6 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
     })
     : null;
   if (cacheOpts) {
-    let active = cacheOpts.listenDb === false;
     const streams = new Set<FastifyReply["raw"]>();
     const broadcast = (event: string, data = "") => {
       for (const stream of streams) {
@@ -204,7 +217,7 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
       stream.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
       streams.add(stream);
       stream.once("close", () => streams.delete(stream));
-      stream.write("event: " + (active ? "ready" : "paused") + "\ndata: \n\n");
+      stream.write("event: " + (listening ? "ready" : "paused") + "\ndata: \n\n");
     });
     attachOriginCache(app, {
       ...cacheOpts,
@@ -218,10 +231,10 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
         l0?.invalidate(scope);
       },
       onActiveChange: (activeNow, reconnected) => {
-        active = activeNow;
-        broadcast(active ? "ready" : "paused");
-        cacheOpts.onActiveChange?.(active, reconnected);
-        l0?.setDbAvailable(active, active && (reconnected || waitsForDbListen));
+        listening = activeNow;
+        broadcast(activeNow ? "ready" : "paused");
+        cacheOpts.onActiveChange?.(activeNow, reconnected);
+        l0?.setDbAvailable(activeNow, activeNow && (reconnected || waitsForDbListen));
       },
     });
   }
