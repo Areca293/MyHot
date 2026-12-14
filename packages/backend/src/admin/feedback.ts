@@ -1,8 +1,9 @@
+import { adminReads } from "./parallel.ts";
 // Feedback handling: list, status, kind and note, the pool of suggested ideas, per-source bans, and
 // deletion on request (privacy notice: feedback material is removed once handling ends or when the sender asks).
 import type { AdminFeedback, BeforeJson } from "@aihot/contracts/admin";
 import sharp from "sharp";
-import { sql } from "../db.ts";
+import { adminSql as sql } from "../db.ts";
 import { audit, Conflict } from "../audit.ts";
 import {
   deleteFeedbackScreenshotFile, feedbackEmailKey, feedbackScreenshotPath, readFeedbackScreenshotData, resetFeedbackSubmissionState,
@@ -19,8 +20,8 @@ const IDEA_MAX = 40;
 export async function listFeedback(f: { status?: string; kind?: string; idea?: string; q?: string; id?: number; page?: number }): Promise<BeforeJson<AdminFeedback>> {
   const page = Math.max(1, f.page ?? 1);
   const q = f.q?.trim() ? `%${f.q.trim()}%` : null;
-  const [rows, counts, kinds, ideas, bans] = await Promise.all([
-    sql<Omit<BeforeJson<AdminFeedback["rows"][number]>, "email_banned">[]>`
+  const [rows, counts, kinds, ideas, bans] = await adminReads([
+    () => sql<Omit<BeforeJson<AdminFeedback["rows"][number]>, "email_banned">[]>`
     SELECT fb.id, fb.content, fb.email, fb.page_url, split_part(fb.screenshot_key, ':', 1) AS screenshot, fb.source_hash, fb.status, fb.kind, fb.idea, fb.note,
            fb.forwarded_at, fb.forward_error, fb.created_at, fb.updated_at,
            EXISTS (SELECT 1 FROM feedback_bans b WHERE b.source_hash = fb.source_hash AND (b.expires_at IS NULL OR b.expires_at > now())) AS banned,
@@ -32,10 +33,10 @@ export async function listFeedback(f: { status?: string; kind?: string; idea?: s
       AND (${f.id ?? null}::bigint IS NULL OR fb.id = ${f.id ?? null})
       AND (${q}::text IS NULL OR fb.content ILIKE ${q} OR fb.email ILIKE ${q} OR fb.page_url ILIKE ${q})
     ORDER BY fb.created_at DESC LIMIT 50 OFFSET ${(page - 1) * 50}`,
-    sql<{ status: string; n: number }[]>`SELECT status, count(*)::int AS n FROM feedback GROUP BY 1`,
-    sql<{ kind: string; n: number }[]>`SELECT kind, count(*)::int AS n FROM feedback WHERE kind IS NOT NULL GROUP BY 1`,
-    feedbackIdeas(),
-    sql<BeforeJson<AdminFeedback["bans"][number]>[]>`SELECT source_hash, reason, created_by, created_at, expires_at FROM feedback_bans
+    () => sql<{ status: string; n: number }[]>`SELECT status, count(*)::int AS n FROM feedback GROUP BY 1`,
+    () => sql<{ kind: string; n: number }[]>`SELECT kind, count(*)::int AS n FROM feedback WHERE kind IS NOT NULL GROUP BY 1`,
+    () => feedbackIdeas(),
+    () => sql<BeforeJson<AdminFeedback["bans"][number]>[]>`SELECT source_hash, reason, created_by, created_at, expires_at FROM feedback_bans
       WHERE expires_at IS NULL OR expires_at > now() ORDER BY created_at DESC LIMIT 100`,
   ]);
   // Query these separately from the capped ban list: a displayed feedback may have an older ban.

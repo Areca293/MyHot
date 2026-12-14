@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { sql, type Tx } from "../../db.ts";
+import { sql, type Db, type Tx } from "../../db.ts";
 import { shutdownSignal } from "../../lib/shutdown.ts";
 import { tweetIdFromUrl } from "../../lib/url.ts";
 import { receiptState, completeReceipt, BudgetExceededError, ReceiptBusyError, ReceiptUnknownError, logicalKeyFor } from "../../providers/receipts.ts";
@@ -417,14 +417,14 @@ export async function collectTwitter(sourceId?: string): Promise<CollectionResul
   return await locked(() => runCollection(sourceId)) ?? { status: "busy" };
 }
 
-export async function twitterStatus() {
-  const router = await twitterState<Router>(ROUTER);
-  const pending = await twitterState<BrightJob>(BRIGHT);
+export async function twitterStatus(db: Db = sql) {
+  const router = await twitterState<Router>(ROUTER, db);
+  const pending = await twitterState<BrightJob>(BRIGHT, db);
   const options = twitterConfig();
   const providers = await Promise.all(TWITTER_PROVIDERS.map(async name => {
     const cfg = providerConfig(name);
-    const quota = await twitterBudget(name);
-    const circuit = await twitterState<Circuit>(circuitKey(name));
+    const quota = await twitterBudget(name, undefined, db);
+    const circuit = await twitterState<Circuit>(circuitKey(name), db);
     return { name, configuration: cfg.reason ?? (!options.priority.includes(name) ? "omitted" : null), modelAllowed: cfg.modelAllowed,
       circuit, quota, usageSource: quota.official ? "official" : "unknown" };
   }));

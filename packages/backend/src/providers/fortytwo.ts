@@ -352,14 +352,14 @@ export async function reconcileFortytwo(account: string, entries: Array<{ id: nu
   if (conflicts.length) throw new Error(`Account Logs row conflicts with Fortytwo attempts: ${conflicts.join(", ")}`);
 }
 
-export async function fortytwoOverview() {
+export async function fortytwoOverview(db: Db = sql) {
   const account = fortytwoAccount();
   if (!account) return null;
-  const { now, exact } = await modelQuotaClock(sql);
+  const { now, exact } = await modelQuotaClock(db);
   const [used, price, cooldown, pending] = await Promise.all([
-    usageWindow(sql, account, exact), get<Price>(sql, setting(account, "pricing")),
-    cooldowns(sql, account, now.getTime()),
-    sql<{ count: number }[]>`SELECT count(*)::int AS count FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live'
+    usageWindow(db, account, exact), get<Price>(db, setting(account, "pricing")),
+    cooldowns(db, account, now.getTime()),
+    db<{ count: number }[]>`SELECT count(*)::int AS count FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live'
       AND usage->>'fortytwo_account' = ${account} AND cost IS NULL AND usage->>'fortytwo_state' IN ('policy_zero','unverified','transport_loss','dispatched')`,
   ]);
   let caps;

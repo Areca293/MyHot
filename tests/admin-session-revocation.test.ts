@@ -8,8 +8,10 @@ import { previewPrincipal } from "@aihot/backend/admin/preview";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { sha256 } from "@aihot/backend/lib/ids";
-import { endSession, passwordLogin, SESSION_COOKIE, sessionPrincipal } from "@aihot/backend/admin/auth";
+import { endSession, passwordLogin, SESSION_COOKIE, LEGACY_SESSION_COOKIE, sessionPrincipal } from "@aihot/backend/admin/auth";
+import { hasCredentials } from "@aihot/contracts/http-policy";
 import { adminHandler, registerAdminAuth } from "../apps/api/src/routes/admin-auth.ts";
+import { registerAdmin } from "../apps/api/src/routes/admin.ts";
 
 const T = tag();
 const PASSWORD_A = `test-password-a-${T}`;
@@ -22,6 +24,7 @@ const oldEnv = new Map(envKeys.map((key) => [key, process.env[key]]));
 // Production trusts its proxy, so req.protocol reads X-Forwarded-Proto.
 const app = Fastify({ logger: false, trustProxy: true });
 registerAdminAuth(app);
+registerAdmin(app);
 app.get("/session-me", adminHandler(async (_req, _reply, admin) => admin));
 let writes = 0;
 app.post("/api/admin/session-test", adminHandler(async () => ({ writes: ++writes })));
@@ -100,6 +103,56 @@ test("unchanged sessions preserve CSRF, and neither the password nor the token i
   assert.equal((await request("/api/admin/session-test", token, me.csrf)).status, 200);
   const rows = await sql`SELECT * FROM admin_sessions`;
   assert.ok(rows.length > 0 && !JSON.stringify(rows).includes(PASSWORD_A) && !JSON.stringify(rows).includes(token));
+});
+
+test("legacy and current admin cookies keep their sessions private and both are revoked on sign-out", async () => {
+  const old = await password();
+  const current = await password();
+  const legacyCookie = `${LEGACY_SESSION_COOKIE}=${old}`;
+  const currentCookie = cookie(current);
+  assert.equal((await sessionPrincipal(legacyCookie))?.csrf, (await principal(old)).csrf);
+  assert.equal((await sessionPrincipal(`${legacyCookie}; ${currentCookie}`))?.csrf, (await principal(current)).csrf);
+  for (const header of [legacyCookie, currentCookie]) assert.equal(hasCredentials({ cookie: header }), true);
+  await endSession(`${legacyCookie}; ${currentCookie}`);
+  assert.equal(await sessionPrincipal(legacyCookie), null);
+  assert.equal(await sessionPrincipal(currentCookie), null);
+});
+
+test("admin recovery validates input and only releases eligible receipts", async () => {
+  const token = await password();
+  const headers = { cookie: cookie(token), "x-csrf-token": (await principal(token)).csrf };
+  const post = (url: string, payload: object) => app.inject({ method: "POST", url, headers, payload });
+  const attempt = async (label: string, service: string, fallback?: number) => {
+    const [row] = await sql<{ id: number }[]>`
+      INSERT INTO receipts (logical_key, service, purpose, status, request)
+      VALUES (${`review-${T}-${label}`}, ${service}, 'test', 'unknown',
+        ${sql.json(fallback ? { fallbackReceiptId: fallback } : {})})
+      RETURNING id`;
+    return row!.id;
+  };
+  const checked = await attempt("allowed", "llm");
+  const openrouter = await attempt("unreviewed", "openrouter");
+  const superseded = await attempt("fallback", "llm", checked);
+  const release = (id: number | string, payload: object = { billed: null }) => post(`/api/admin/receipts/${id}/release`, payload);
+
+  assert.equal((await release("1e2")).statusCode, 400);
+  assert.equal((await release(checked, { billed: "false" })).statusCode, 400);
+  assert.equal((await release(checked, { billed: false, note: "x".repeat(501) })).statusCode, 400);
+  assert.equal((await release(Number.MAX_SAFE_INTEGER)).statusCode, 404);
+  for (const [id, code] of [[openrouter, "openrouter_review_required"], [superseded, "superseded_by_fallback"]] as const) {
+    const blocked = await release(id);
+    assert.equal(blocked.statusCode, 409);
+    assert.equal(blocked.json().code, code);
+    assert.deepEqual((await sql`SELECT status FROM receipts WHERE id = ${id}`)[0], { status: "unknown" });
+  }
+  assert.equal((await release(checked)).statusCode, 200);
+  assert.deepEqual((await sql`SELECT reason FROM audit_log WHERE action = 'receipt.release' AND subject = ${`receipt:${checked}`}`)[0], { reason: null });
+  assert.equal((await post("/api/admin/processing/requeue", { group: 2 })).statusCode, 400);
+  assert.equal((await post("/api/admin/processing/requeue", {})).statusCode, 200);
+  assert.deepEqual((await sql`SELECT reason FROM audit_log WHERE action = 'processing.requeue'`)[0], { reason: null });
+  for (const url of ["/api/admin/stories/merge", "/api/admin/feedback-bans", "/api/admin/feedback/0/erase", "/api/admin/deliveries/-1/resolve"]) {
+    assert.equal((await post(url, {})).statusCode, 400, url);
+  }
 });
 
 for (const next of [SECRET_B, ""]) test(`session-secret ${next ? "rotation" : "removal"} revokes password sessions`, async () => {

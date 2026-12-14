@@ -3,7 +3,7 @@
 // gets the site's 404. The engine's own admin pages keep their layout (layout.tsx).
 import { data, Outlet, useNavigation } from "react-router";
 import { SITE } from "@aihot/site";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
+import { LogoMark, Wordmark } from "@aihot/site/brand/Logo.tsx";
 import { MODULES } from "@aihot/site/modules";
 import { NavigationProgress } from "../../components/shell/Chrome";
 import { adminPageAccess, GRAY_HEADERS } from "../../lib/admin.server";
@@ -23,18 +23,15 @@ export const meta = () => [{ title: `${SITE.name} 后台` }, { name: "robots", c
 
 export default function ModuleAdminLayout({ loaderData }: { loaderData: { name: string } }) {
   const navigation = useNavigation();
-  const brand = (
-    <span className="flex items-center gap-2">
-      <RingMark className="size-6 text-accent" />
-      <span className="text-ui-body font-semibold tracking-tight text-ink">{`${SITE.name} 后台`}</span>
-    </span>
-  );
   const back = `回到 ${SITE.name}`;
   return (
     <div className="flex min-h-dvh bg-bg">
       <NavigationProgress active={navigation.state === "loading"} />
       <aside className="sticky top-0 hidden h-dvh w-[216px] shrink-0 flex-col border-r border-line bg-bg-sunk/50 px-3 py-4 lg:flex">
-        <div className="mb-5 px-2">{brand}</div>
+        <div className="mb-5 flex items-center gap-2 px-2">
+          <Wordmark size={22} />
+          <span className="rounded-mark bg-accent/10 px-1.5 text-ui-caption-sm font-medium text-accent">Admin</span>
+        </div>
         <nav className="scrollbar-thin flex-1 space-y-0.5 overflow-y-auto">
           {NAV.map((i) => (
             <NavLink key={i.to} to={i.to}
@@ -51,7 +48,8 @@ export default function ModuleAdminLayout({ loaderData }: { loaderData: { name: 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur lg:hidden">
           <div className="flex items-center gap-2 pl-4 pr-2">
-            {brand}
+            <LogoMark className="size-5" />
+            <span className="text-ui-body-sm font-semibold text-ink">Admin</span>
             <Link to="/" className="ml-auto inline-flex min-h-11 items-center px-2 text-ui-label text-ink-3">{back}</Link>
           </div>
           {NAV.length > 1 && (

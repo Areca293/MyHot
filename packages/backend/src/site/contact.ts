@@ -6,7 +6,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { ABOUT } from "@aihot/site";
 import { REPO_ROOT } from "../config.ts";
-import { sql } from "../db.ts";
+import { sql, type Db } from "../db.ts";
 import { proxiedImage } from "../media/imgproxy.ts";
 
 export interface ContactSettings {
@@ -24,8 +24,8 @@ function packCode(slot: "wechat" | "feishu"): string | null {
 
 const DEFAULTS: ContactSettings = { wechatQr: packCode("wechat"), feishuQr: packCode("feishu") };
 
-export async function loadContact(): Promise<ContactSettings> {
-  const [row] = await sql<{ value: Partial<ContactSettings> }[]>`SELECT value FROM settings WHERE key = 'contact_qr'`;
+export async function loadContact(db: Db = sql): Promise<ContactSettings> {
+  const [row] = await db<{ value: Partial<ContactSettings> }[]>`SELECT value FROM settings WHERE key = 'contact_qr'`;
   return { ...DEFAULTS, ...(row?.value ?? {}) };
 }
 

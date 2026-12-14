@@ -105,7 +105,7 @@ export async function mergeStories(fromId: number, intoId: number, reason: strin
   const done = await mergeStoryInto(fromId, intoId, reason, actor);
   if (done) return done;
   const found = await sql<{ id: number }[]>`SELECT id FROM stories WHERE id IN (${fromId}, ${intoId})`;
-  if (found.length < 2) throw new Error("story not found");
+  if (found.length < 2) return null;
   throw new Conflict("两个事件都必须是未合并的事件");
 }
 

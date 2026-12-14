@@ -377,18 +377,18 @@ export async function resetOpenRouterBilling(attemptId: number): Promise<void> {
   });
 }
 
-export async function openRouterStatus(fetchKey = false) {
+export async function openRouterStatus(fetchKey = false, db: Db = sql) {
   const [price, billing, [costs], cooldowns, backupPrices, recentRateLimits] = await Promise.all([
-    priceCache(sql, OPENROUTER_ROUTES[0]), billingState(sql),
-    sql`
+    priceCache(db, OPENROUTER_ROUTES[0]), billingState(db),
+    db`
       SELECT count(*)::int AS attempts,
         count(*) FILTER (WHERE usage#>>'{openrouter,status}' IN ('pending', 'unverified') OR usage->'openrouter' IS NULL)::int AS unverified,
         sum((usage#>>'{openrouter,actualCost}')::numeric) FILTER (WHERE started_at >= date_trunc('day', clock_timestamp(), 'UTC'))::text AS "verifiedCostTodayUsd",
         sum((usage#>>'{openrouter,actualCost}')::numeric)::text AS "verifiedCostTotalUsd"
       FROM receipt_attempts WHERE service = 'openrouter' AND origin = 'live'`,
-    openRouterThrottleStatus(sql),
-    Promise.all(enabledOpenRouterBackups().map(async route => [route.id, await priceCache(sql, route)] as const)),
-    sql`SELECT model, started_at AS "requestedAt", usage->'openrouterRateLimit' AS detail
+    openRouterThrottleStatus(db),
+    Promise.all(enabledOpenRouterBackups().map(async route => [route.id, await priceCache(db, route)] as const)),
+    db`SELECT model, started_at AS "requestedAt", usage->'openrouterRateLimit' AS detail
       FROM receipt_attempts WHERE service = 'openrouter' AND started_at > now() - interval '24 hours'
         AND usage ? 'openrouterRateLimit' ORDER BY started_at DESC LIMIT 10`,
   ]);

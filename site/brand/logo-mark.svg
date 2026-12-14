@@ -1,25 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="318" height="318" viewBox="33 -51 318 318" role="img" aria-label="MyHot">
+<svg xmlns="http://www.w3.org/2000/svg" width="318" height="318" viewBox="33 -51 318 318" role="img" aria-label="MyHOT">
   <defs>
     <linearGradient id="myhot-left-fold" gradientUnits="userSpaceOnUse" x1="75" y1="25" x2="190" y2="115">
-      <stop offset="0" stop-color="#60eff5"/>
-      <stop offset=".45" stop-color="#28c7d4"/>
-      <stop offset=".78" stop-color="#178897"/>
-      <stop offset="1" stop-color="#105966"/>
+      <stop offset="0" stop-color="#2dc2ce"/>
+      <stop offset=".45" stop-color="#2099a7"/>
+      <stop offset=".78" stop-color="#176b75"/>
+      <stop offset="1" stop-color="#0d4a54"/>
     </linearGradient>
     <linearGradient id="myhot-front-fold" gradientUnits="userSpaceOnUse" x1="264" y1="22" x2="176" y2="178">
-      <stop offset="0" stop-color="#84f9fb"/>
-      <stop offset=".42" stop-color="#2ee0e8"/>
-      <stop offset="1" stop-color="#1598a8"/>
+      <stop offset="0" stop-color="#2dc2ce"/>
+      <stop offset=".42" stop-color="#1c9ca9"/>
+      <stop offset="1" stop-color="#0d4a54"/>
     </linearGradient>
     <linearGradient id="myhot-left-end" gradientUnits="userSpaceOnUse" x1="110" y1="104" x2="70" y2="207">
       <stop offset="0" stop-color="#103844"/>
       <stop offset=".44" stop-color="#1b6b7a"/>
-      <stop offset="1" stop-color="#3cd0dc"/>
+      <stop offset="1" stop-color="#2694a0"/>
     </linearGradient>
     <linearGradient id="myhot-right-end" gradientUnits="userSpaceOnUse" x1="291" y1="89" x2="320" y2="204">
       <stop offset="0" stop-color="#144856"/>
       <stop offset=".42" stop-color="#1f7f8f"/>
-      <stop offset="1" stop-color="#48dce6"/>
+      <stop offset="1" stop-color="#2d9eaa"/>
     </linearGradient>
   </defs>
   <g>

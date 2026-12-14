@@ -248,8 +248,9 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
 
       <ReasonDialog
         open={!!receipt}
+        reasonMode="optional"
         title={`核对回执 #${receipt?.id ?? ""}`}
-        description="自动恢复后仍未知的请求需要人工放行。核对计费情况；暂时无法核对但已获准恢复时，选择计费未知并写明授权。放行后会再次调用，可能重复计费。"
+        description="核对供应商是否计费。暂时无法核对但已获准恢复时，选择计费未知。OpenRouter 回执须先完成账单核验。放行后会再次调用，可能重复计费。"
         confirmLabel="记录并放行"
         busy={pending === "release"}
         onClose={() => setReceipt(null)}
@@ -265,6 +266,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
       </ReasonDialog>
       <ReasonDialog
         open={requeue !== null}
+        reasonMode="optional"
         title={requeue ? "重新处理这一类失败" : "重新处理全部失败"}
         description="这些文章会重新进入处理队列（正文、判断、发布）。模型调用会重新计费；供应商拒绝的内容可能再次失败。"
         confirmLabel="重新处理"
@@ -274,6 +276,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
       />
       <ReasonDialog
         open={!!delivery}
+        reasonMode="optional"
         title="处理投递"
         description="先到对应飞书群确认有没有收到。确认没收到再重发；开发环境不会真的发出。"
         confirmLabel="确认"

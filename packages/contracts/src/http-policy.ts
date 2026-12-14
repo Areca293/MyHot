@@ -7,7 +7,8 @@ import { englishPages, hasEnglish, localizePath, READER_PAGES } from "./reader-p
 import { inLanguage, localeOf, pagePath } from "./i18n.ts";
 import { ENGLISH } from "./english.ts";
 
-const authCookies = new Set(["aihot_admin", "aihot_session", ...MODULES.flatMap(m => m.authCookies ?? [])]);
+export const ADMIN_SESSION_COOKIES = ["myhot_admin", "aihot_admin"] as const;
+const authCookies = new Set([...ADMIN_SESSION_COOKIES, "aihot_session", ...MODULES.flatMap(m => m.authCookies ?? [])]);
 
 export function hasCredentials(headers: { cookie?: string; authorization?: string }): boolean {
   return headers.authorization !== undefined || !!headers.cookie?.split(";").some(pair => {

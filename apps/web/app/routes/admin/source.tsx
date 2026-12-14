@@ -319,6 +319,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
 
       <ReasonDialog
         open={dialog === "save"}
+        reasonMode="optional"
         title="保存信源设置"
         description={`${draft.kind !== s.kind ? `采集方式由 ${KIND_LABEL[s.kind]} 调整为 ${KIND_LABEL[draft.kind]}，保留历史内容。` : ""}将修改：${Object.keys(patchPreview(draft, s)).join("、") || "无"}`}
         busy={pending === "save"}
@@ -333,6 +334,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
       />
       <ReasonDialog
         open={dialog === "toggle"}
+        reasonMode="optional"
         title={s.enabled ? "暂停这个信源" : "恢复这个信源"}
         description={s.enabled ? "暂停后不再采集，已有内容和历史保留。" : "恢复后会立即排队采集一次。"}
         danger={s.enabled}

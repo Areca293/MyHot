@@ -85,7 +85,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       SELECT id, label, sample_size, prompt_version, models,
              (SELECT coalesce(jsonb_object_agg(key, value - 'sweep'), '{}'::jsonb) FROM jsonb_each(r.summary)) AS summary,
              created_at FROM selectbench_runs r ORDER BY created_at DESC LIMIT 8`,
-    () => cloudflareOverview(),
+    () => cloudflareOverview(undefined, sql),
     () => translationCacheHits(since),
     () => sql<BeforeJson<NonNullable<AdminModels["cloudflare"]>["recent"][number]>[]>`
       SELECT a.id, a.started_at AS at, r.purpose,
@@ -95,7 +95,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       WHERE a.service = 'cloudflare' AND a.origin = 'live' AND a.started_at >= ${since}
         AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
       ORDER BY a.started_at DESC, a.id DESC LIMIT 20`,
-    () => fortytwoOverview(),
+    () => fortytwoOverview(sql),
     () => sql<NonNullable<AdminModels["fortytwo"]>["failovers"]>`
       SELECT r.purpose, a.service AS provider, a.model, a.usage->>'fortytwo_fallback' AS reason, count(*)::int AS calls
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id

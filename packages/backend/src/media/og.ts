@@ -1,6 +1,6 @@
 // 1200×630 share images. satori lays out text with Noto Sans SC (assets/og-fonts) and emits glyphs
 // as paths, so rasterising with sharp needs no system fonts. Output is cached on disk by content.
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -10,7 +10,6 @@ import { config, REPO_ROOT } from "../config.ts";
 import { needsEnglish } from "@aihot/contracts/english";
 import { SITE } from "@aihot/site";
 
-export const OG_TEMPLATE_VERSION = "og-2026-12-10.1";
 /**
  * How English cards and posters are set (englishText here and in poster.ts): changed with them, so English images
  * already drawn and cached are drawn again. Only English keys carry it; Chinese ones stay as they were.
@@ -76,24 +75,23 @@ function aspect(svg: string): number {
   return width > 0 && height > 0 ? width / height : 1;
 }
 
-const wordmarks = new Map<string, Promise<{ src: string; aspect: number } | null>>();
-
-/**
- * A wordmark of the site (site/brand/<file>, e.g. wordmark-dark.svg for the dark cards) as an
- * image of the given height; null when the pack has none, and the card sets the name in type instead.
- */
-export async function brandMark(file: string, height: number): Promise<Node | null> {
-  let mark = wordmarks.get(file);
-  if (!mark) {
-    mark = readFile(path.join(REPO_ROOT, "site/brand", file), "utf8").then(
-      (svg) => ({ src: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`, aspect: aspect(svg) }),
-      () => null,
-    );
-    wordmarks.set(file, mark);
+/** Read the SVG once so rendered artwork and its cache validator describe the same bytes. */
+export function loadBrandMark(file: string, height: number) {
+  try {
+    const bytes = readFileSync(path.join(REPO_ROOT, "site/brand", file));
+    const src = `data:image/svg+xml;base64,${bytes.toString("base64")}`;
+    return {
+      version: createHash("sha256").update(bytes).digest("hex").slice(0, 12),
+      node: h("img", { height }, undefined, { src, height, width: Math.round(height * aspect(bytes.toString("utf8"))) }),
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return { version: "none", node: null };
   }
-  const found = await mark;
-  return found && h("img", { height }, undefined, { src: found.src, height, width: Math.round(height * found.aspect) });
 }
+
+const OG_MARK = loadBrandMark("wordmark-dark.svg", 40);
+export const OG_TEMPLATE_VERSION = `og-2026-12-14.1-${OG_MARK.version}`;
 
 /** The site name as a wordmark: bold, with the accent dot the cards use. */
 export function nameMark(size: number, color: string, dot: string): Node {
@@ -248,7 +246,7 @@ async function tree(card: OgCard): Promise<Node> {
     },
     [
       h("div", { display: "flex", alignItems: "center", justifyContent: "space-between" }, [
-        (await brandMark("wordmark-dark.svg", 40)) ?? nameMark(34, "#e6eded", "#2ce2e8"),
+        OG_MARK.node ?? nameMark(34, "#e6eded", "#2ce2e8"),
         h("div", { display: "flex", fontSize: 24, color: "#82939a" }, SITE_HOST),
       ]),
       h("div", { display: "flex", marginTop: 56, alignItems: "center" }, [

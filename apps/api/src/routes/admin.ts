@@ -2,6 +2,7 @@
 // Every route goes through adminHandler (session + CSRF); manual changes are audited in the modules.
 import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
 import type { AdminMe, AdminSourceUpdate } from "@aihot/contracts/admin";
 import { actorOf } from "@aihot/backend/admin/auth";
 import { navCounts } from "@aihot/backend/admin/navigation";
@@ -26,6 +27,12 @@ const param = (req: FastifyRequest, name: string) => (req.params as Record<strin
 const notFound = (req: FastifyRequest, reply: FastifyReply) => sendProblem(req, reply, { status: 404, code: "not_found", detail: "Not found." });
 const orNotFound = <T>(req: FastifyRequest, reply: FastifyReply, value: T | null) => (value === null || value === undefined ? notFound(req, reply) : value);
 const page = (req: FastifyRequest) => clampedInt(q(req).page, 1, 10_000, 1);
+const positiveInt = z.number().int().positive();
+const requiredReason = z.string().trim().min(1);
+
+function positiveIntParam(req: FastifyRequest): number {
+  return z.string().regex(/^[0-9]+$/).transform(Number).pipe(positiveInt).parse(param(req, "id"));
+}
 
 function decodeImage(dataUrl: unknown): Buffer {
   const m = /^data:image\/(png|jpeg|webp);base64,(.+)$/s.exec(String(dataUrl ?? ""));
@@ -64,9 +71,10 @@ export function registerAdmin(app: FastifyInstance) {
     return orNotFound(req, reply, await rerun(param(req, "id"), b.step, requestId, actorOf(admin), { preview: b.preview, version: b.version }));
   }));
   app.post("/api/admin/content/:id/detach", adminHandler(async (req, _reply, admin) => detachFromFact(param(req, "id"), String(body(req).reason ?? ""), actorOf(admin))));
-  app.post("/api/admin/stories/merge", adminHandler(async (req, _reply, admin) => {
-    const b = body<{ from: number; into: number; reason: string }>(req);
-    return mergeStories(Number(b.from), Number(b.into), b.reason, actorOf(admin));
+  app.post("/api/admin/stories/merge", adminHandler(async (req, reply, admin) => {
+    const b = z.object({ from: positiveInt, into: positiveInt, reason: requiredReason })
+      .refine(({ from, into }) => from !== into, { path: ["into"], message: "Choose a different story" }).parse(req.body);
+    return orNotFound(req, reply, await mergeStories(b.from, b.into, b.reason, actorOf(admin)));
   }));
 
   // Feedback
@@ -74,18 +82,21 @@ export function registerAdmin(app: FastifyInstance) {
     const f = q(req);
     return listFeedback({ status: f.status, kind: f.kind, idea: f.idea, q: f.q, page: page(req) });
   }));
-  app.patch("/api/admin/feedback/:id", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await updateFeedback(Number(param(req, "id")), body(req) as never, actorOf(admin)))));
-  app.post("/api/admin/feedback/:id/erase", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await eraseFeedback(Number(param(req, "id")), String(body(req).reason ?? ""), actorOf(admin)))));
+  app.patch("/api/admin/feedback/:id", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await updateFeedback(positiveIntParam(req), body(req) as never, actorOf(admin)))));
+  app.post("/api/admin/feedback/:id/erase", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await eraseFeedback(positiveIntParam(req), requiredReason.parse(body(req).reason), actorOf(admin)))));
   app.get("/api/admin/feedback/:id/screenshot", adminHandler(async (req, reply) => {
-    const file = await feedbackScreenshot(Number(param(req, "id")));
+    const file = await feedbackScreenshot(positiveIntParam(req));
     const data = file ? await readFile(file).catch(() => null) : null;
     if (!data) return notFound(req, reply);
     const ext = file!.split(".").pop();
     return reply.type(ext === "jpeg" || ext === "jpg" ? "image/jpeg" : `image/${ext}`).send(data);
   }));
   app.post("/api/admin/feedback-bans", adminHandler(async (req, reply, admin) => {
-    const b = body<{ sourceHash: string; feedbackId?: number; reason: string }>(req);
-    if (b.feedbackId !== undefined) await banFeedbackEmail(b.feedbackId, b.reason, actorOf(admin));
+    const b = z.union([
+      z.strictObject({ feedbackId: positiveInt, reason: requiredReason }),
+      z.strictObject({ sourceHash: z.string().trim().min(1), reason: requiredReason }),
+    ]).parse(req.body);
+    if ("feedbackId" in b) await banFeedbackEmail(b.feedbackId, b.reason, actorOf(admin));
     else await banSource(b.sourceHash, b.reason, actorOf(admin));
     return reply.code(204).send();
   }));
@@ -96,8 +107,8 @@ export function registerAdmin(app: FastifyInstance) {
 
   // Runs
   app.get("/api/admin/runs", adminHandler(async () => runsOverview()));
-  app.post("/api/admin/receipts/:id/release", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await releaseReceipt(Number(param(req, "id")), body(req) as never, actorOf(admin)))));
-  app.post("/api/admin/deliveries/:id/resolve", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await resolveDelivery(Number(param(req, "id")), body(req) as never, actorOf(admin)))));
+  app.post("/api/admin/receipts/:id/release", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await releaseReceipt(positiveIntParam(req), body(req) as never, actorOf(admin)))));
+  app.post("/api/admin/deliveries/:id/resolve", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await resolveDelivery(positiveIntParam(req), body(req) as never, actorOf(admin)))));
   app.post("/api/admin/processing/requeue", adminHandler(async (req, _reply, admin) => requeueFailedArticles(body(req) as never, actorOf(admin))));
 
   // Settings

@@ -1,3 +1,4 @@
+import { adminReads } from "./parallel.ts";
 // Source administration: list, detail, preview (fetch without storing), edit, create with
 // duplicate checks, pause/resume and manual collection. Every change is audited.
 import { z } from "zod";
@@ -7,7 +8,7 @@ import type { AdminSource, AdminSourceCreated, AdminSourceDetail, AdminSourcePre
 import { REPLACEABLE_SOURCE_KINDS } from "@aihot/contracts/admin";
 import { audit, auditHistory, Conflict } from "../audit.ts";
 import { groupingReset } from "../content/provenance.ts";
-import { sql, type Db } from "../db.ts";
+import { adminSql as sql, type Db } from "../db.ts";
 import { enqueue, QUEUES } from "../jobs/queue.ts";
 import { republishKey, requestRepublish } from "../jobs/publication.ts";
 import { normalizeUrl } from "../lib/url.ts";
@@ -42,8 +43,8 @@ export interface SourceListFilters {
 export async function listSources(f: SourceListFilters): Promise<BeforeJson<AdminSources>> {
   const page = Math.max(1, f.page ?? 1);
   const q = f.q?.trim() ? `%${f.q.trim()}%` : null;
-  const [rows, [totals]] = await Promise.all([
-    sql<BeforeJson<AdminSourceRow>[]>`
+  const [rows, [totals]] = await adminReads([
+    () => sql<BeforeJson<AdminSourceRow>[]>`
     SELECT s.id, s.name, s.kind, s.tier, s.selection_class, s.participation_mode, s.uses, s.enabled, s.health, s.fail_count, s.interval_minutes,
            s.last_ok_at, s.last_fetch_at, s.last_error, (s.tier = 'T1') AS first_party, s.next_fetch_at,
            (SELECT count(*)::int FROM articles a WHERE a.source_id = s.id AND a.discovered_at > now() - interval '7 days') AS items_7d,
@@ -60,7 +61,7 @@ export async function listSources(f: SourceListFilters): Promise<BeforeJson<Admi
       LIMIT 100 OFFSET ${(page - 1) * 100}
     ) s
     ORDER BY s.enabled DESC, CASE s.health WHEN 'failing' THEN 0 WHEN 'degraded' THEN 1 ELSE 2 END, s.name, s.id`,
-    sql<{ total: number; enabled: number; failing: number; degraded: number }[]>`
+    () => sql<{ total: number; enabled: number; failing: number; degraded: number }[]>`
     SELECT count(*)::int AS total, count(*) FILTER (WHERE enabled)::int AS enabled,
            count(*) FILTER (WHERE health = 'failing')::int AS failing, count(*) FILTER (WHERE health = 'degraded')::int AS degraded
     FROM sources`,
@@ -71,17 +72,17 @@ export async function listSources(f: SourceListFilters): Promise<BeforeJson<Admi
 export async function sourceDetail(id: string): Promise<BeforeJson<AdminSourceDetail> | null> {
   const [source] = await sql<BeforeJson<AdminSource>[]>`SELECT * FROM sources WHERE id = ${id}`;
   if (!source) return null;
-  const [runs, items, [stats], history, [republish]] = await Promise.all([
-    sql<BeforeJson<AdminSourceDetail["runs"][number]>[]>`SELECT id, started_at, finished_at, status, found_count, new_count, error, detail FROM fetch_runs WHERE source_id = ${id} ORDER BY started_at DESC LIMIT 30`,
-    sql<BeforeJson<AdminSourceDetail["items"][number]>[]>`
+  const [runs, items, [stats], history, [republish]] = await adminReads([
+    () => sql<BeforeJson<AdminSourceDetail["runs"][number]>[]>`SELECT id, started_at, finished_at, status, found_count, new_count, error, detail FROM fetch_runs WHERE source_id = ${id} ORDER BY started_at DESC LIMIT 30`,
+    () => sql<BeforeJson<AdminSourceDetail["items"][number]>[]>`
     SELECT a.id, a.title, a.url, a.discovered_at, a.published_at, a.processing_state, p.selected, p.visibility, p.title AS title_zh
     FROM articles a LEFT JOIN publications p ON p.article_id = a.id WHERE a.source_id = ${id} ORDER BY a.discovered_at DESC LIMIT 30`,
-    sql<AdminSourceDetail["stats"][]>`
+    () => sql<AdminSourceDetail["stats"][]>`
     SELECT count(*)::int AS total, count(*) FILTER (WHERE a.discovered_at > now() - interval '7 days')::int AS last7d,
            (SELECT count(*)::int FROM publications p WHERE p.source_id = ${id} AND p.selected) AS selected
     FROM articles a WHERE a.source_id = ${id}`,
-    auditHistory(`source:${id}`),
-    sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = ${republishKey(id)}`,
+    () => auditHistory(`source:${id}`),
+    () => sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = ${republishKey(id)}`,
   ]);
   return { source, runs, items, stats: stats!, history, republish: republish?.value ?? null, useLabels: useLabels() };
 }

@@ -267,9 +267,8 @@ export function Json({ value, collapsed = true, label = "原始数据" }: { valu
 }
 
 /**
- * A modal that collects a reason (and optional extra fields) before a manual change. The submit
- * handler receives the reason; returning true closes the dialog.
- * Without `requireReason` there is no text field.
+ * A modal for manual changes. The submit handler receives the current reason; returning true
+ * closes the dialog.
  */
 export function ReasonDialog({
   open,
@@ -278,6 +277,7 @@ export function ReasonDialog({
   confirmLabel = "确认",
   danger,
   requireReason = true,
+  reasonMode = requireReason ? "required" : "none",
   children,
   onClose,
   onSubmit,
@@ -289,12 +289,14 @@ export function ReasonDialog({
   confirmLabel?: string;
   danger?: boolean;
   requireReason?: boolean;
+  reasonMode?: "required" | "optional" | "none";
   children?: ReactNode;
   onClose: () => void;
   onSubmit: (reason: string) => Promise<boolean | void> | boolean | void;
   busy?: boolean;
 }) {
   const [reason, setReason] = useState("");
+  const missingReason = reasonMode === "required" && !reason.trim();
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -318,7 +320,7 @@ export function ReasonDialog({
           className="sheet-panel sheet-centered relative w-full max-w-lg rounded-sheet bg-raised p-5 shadow-2xl ring-1 ring-line-strong"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (requireReason && !reason.trim()) return;
+            if (busy || missingReason) return;
             const closed = await onSubmit(reason.trim());
             if (closed !== false) onClose();
           }}
@@ -326,16 +328,16 @@ export function ReasonDialog({
           <h2 className="text-ui-body-lg font-semibold text-ink">{title}</h2>
           {description && <div className="mt-1.5 text-ui-label leading-relaxed text-ink-3">{description}</div>}
           {children && <div className="mt-4 space-y-3">{children}</div>}
-          {requireReason && (
+          {reasonMode !== "none" && (
             <div className="mt-4">
-              <Field label="原因（写进审计记录）">
-                <Textarea ref={ref} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="为什么做这个改动" rows={2} />
+              <Field label={reasonMode === "optional" ? "原因（选填，写进审计记录）" : "原因（写进审计记录）"}>
+                <Textarea ref={ref} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="为什么做这个改动" rows={2} maxLength={reasonMode === "optional" ? 500 : undefined} />
               </Field>
             </div>
           )}
           <div className="mt-5 flex justify-end gap-2">
             <Button tone="ghost" onClick={onClose}>取消</Button>
-            <Button type="submit" tone={danger ? "danger" : "primary"} busy={busy} disabled={requireReason && !reason.trim()}>
+            <Button type="submit" tone={danger ? "danger" : "primary"} busy={busy} disabled={missingReason}>
               {confirmLabel}
             </Button>
           </div>

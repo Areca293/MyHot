@@ -4,9 +4,10 @@ import { createHash } from "node:crypto";
 import { renderSVG } from "uqr";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { SITE } from "@aihot/site";
-import { brandMark, clamp, ENGLISH_LAYOUT_VERSION, ensurePngFile, FALLBACK_FONTS, fitLines, h, nameMark, plainEnglish, renderPng, SITE_HOST, wrapLines, type Node } from "./og.ts";
+import { clamp, ENGLISH_LAYOUT_VERSION, ensurePngFile, FALLBACK_FONTS, fitLines, h, loadBrandMark, nameMark, plainEnglish, renderPng, SITE_HOST, wrapLines, type Node } from "./og.ts";
 
-export const POSTER_TEMPLATE_VERSION = "poster-2026-12-10.1";
+const POSTER_MARK = loadBrandMark("wordmark.svg", 50);
+export const POSTER_TEMPLATE_VERSION = `poster-2026-12-14.1-${POSTER_MARK.version}`;
 const WIDTH = 1080;
 const HEIGHT = 1440;
 
@@ -104,7 +105,7 @@ async function tree(p: Poster): Promise<Node> {
     },
     [
       h("div", { display: "flex", alignItems: "center", justifyContent: "space-between" }, [
-        (await brandMark("wordmark.svg", 50)) ?? nameMark(44, INK, ACCENT),
+        POSTER_MARK.node ?? nameMark(44, INK, ACCENT),
         h("div", { display: "flex", fontSize: 26, color: "#66757a" }, date),
       ]),
       h("div", { display: "flex", alignItems: "center", marginTop: 96 }, [

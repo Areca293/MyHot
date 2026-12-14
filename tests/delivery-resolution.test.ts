@@ -1,4 +1,4 @@
-// A delivery's manual recovery takes an explicit outcome and a note: anything else is a client error that
+// A delivery's manual recovery takes an explicit outcome and an optional note. Invalid input
 // changes, sends and records nothing (a mistyped outcome must never resend a content push).
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
@@ -30,8 +30,8 @@ after(async () => {
   await closeDb();
 });
 
-test("manual recovery requires an explicit valid outcome and a note before changing or sending a delivery", async () => {
-  for (const payload of [{ note: "checked the group" }, { outcome: null, note: "checked the group" }, { outcome: "typo", note: "checked the group" }, { outcome: "resend" }, { outcome: "resend", note: " " }]) {
+test("manual recovery rejects an invalid outcome or note before changing or sending a delivery", async () => {
+  for (const payload of [{ note: "checked the group" }, { outcome: null }, { outcome: "typo" }, { outcome: "resend", note: "x".repeat(501) }, { outcome: "resend", note: 123 }]) {
     const [row] = await sql<{ id: number }[]>`INSERT INTO deliveries (target_key, subject_kind, subject_id, dedupe_key, status)
       VALUES (${TARGET}, 'test', 'test', ${`${T}-${JSON.stringify(payload)}`}, 'unknown') RETURNING id`;
     await sql`UPDATE deliveries SET payload = ${sql.json({ id: row!.id })} WHERE id = ${row!.id}`;
@@ -47,8 +47,9 @@ test("manual recovery requires an explicit valid outcome and a note before chang
 test("giving up a delivery closes it and removes it from the unresolved queue", async () => {
   const [row] = await sql<{ id: number }[]>`INSERT INTO deliveries (target_key,subject_kind,subject_id,dedupe_key,status)
     VALUES (${TARGET},'test','test',${`${T}-drop`},'unknown') RETURNING id`;
-  const result = await resolveDelivery(row!.id,{outcome:"drop",note:"checked and chose not to send"},"test");
+  const result = await resolveDelivery(row!.id, { outcome: "drop" }, "test");
   assert.equal(result!.status,"skipped");
+  assert.deepEqual((await sql`SELECT reason FROM audit_log WHERE subject = ${`delivery:${row!.id}`}`)[0], { reason: null });
   assert.equal((await runsOverview()).deliveries.some(d=>d.id===row!.id),false);
   await assert.rejects(resendDelivery(row!.id),/不需要处理/);
   assert.equal(sent,0);

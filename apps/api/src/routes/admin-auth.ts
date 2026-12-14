@@ -4,12 +4,14 @@ import { ZodError } from "zod";
 import { safeReturn, SIGN_IN_HOME } from "@aihot/contracts/admin";
 import { ADMIN } from "@aihot/site";
 import { config } from "@aihot/backend/config";
+import { Conflict } from "@aihot/backend/audit";
 import {
   cookie,
   endSession,
   LoginRejected,
   passwordLogin,
   SESSION_COOKIE,
+  LEGACY_SESSION_COOKIE,
   SESSION_DAYS,
   sessionPrincipal,
   type AdminPrincipal,
@@ -77,7 +79,7 @@ function handlerError(req: FastifyRequest, reply: FastifyReply, error: unknown) 
   if ((error as { statusCode?: number }).statusCode === 400 || error instanceof SyntaxError) {
     return sendProblem(req, reply, { status: 400, code: "invalid_request", detail: String((error as Error).message).slice(0, 300) });
   }
-  if ((error as { code?: string }).code === "conflict") return sendProblem(req, reply, { status: 409, code: "conflict", detail: (error as Error).message });
+  if (error instanceof Conflict) return sendProblem(req, reply, { status: 409, code: error.code, detail: error.message });
   req.log.error({ err: error, path: req.url.split("?")[0] }, "admin api error");
   return sendProblem(req, reply, { status: 500, code: "internal_error", detail: String((error as Error).message).slice(0, 300) });
 }
@@ -158,7 +160,7 @@ export function registerAdminAuth(app: FastifyInstance) {
     // Signing out is a plain form too: outside this scope its empty urlencoded body would be a 415.
     form.post("/api/auth/logout", async (req, reply) => {
       await endSession(req.headers.cookie);
-      reply.header("Set-Cookie", cookie(SESSION_COOKIE, "", 0, secure(req))).header("Cache-Control", "no-store");
+      reply.header("Set-Cookie", [SESSION_COOKIE, LEGACY_SESSION_COOKIE].map(name => cookie(name, "", 0, secure(req)))).header("Cache-Control", "no-store");
       return reply.redirect("/", 303);
     });
   });

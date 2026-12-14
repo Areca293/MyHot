@@ -1,3 +1,4 @@
+import { adminReads } from "./parallel.ts";
 // Operator settings: about-page QR codes (replaced without a release), notification targets
 // (switching a group on records enabled_at so older content is never back-filled) and per-service
 // request budgets (the circuit breaker paid calls check before sending).
@@ -6,7 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { config } from "../config.ts";
-import { sql } from "../db.ts";
+import { adminSql as sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { loadContact, saveContact, type ContactSettings } from "../site/contact.ts";
 import { audit } from "../audit.ts";
@@ -25,7 +26,7 @@ export async function replaceContactQr(input: { slot: keyof ContactSettings; dat
   const dir = path.join(config.dataDir, "uploads");
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, name), input.data);
-  const before = await loadContact();
+  const before = await loadContact(sql);
   const next = { ...before, [input.slot]: `/contact/${name}` };
   await saveContact(next, actor);
   await audit(actor, "settings.contact_qr", "settings:contact_qr", null, { [input.slot]: before[input.slot] }, { [input.slot]: next[input.slot] });
@@ -34,7 +35,7 @@ export async function replaceContactQr(input: { slot: keyof ContactSettings; dat
 
 /** The settings page: contact QR codes, content push targets and paid-service budgets. */
 export async function settingsOverview(): Promise<BeforeJson<AdminSettings>> {
-  const [contact, targets, budgets] = await Promise.all([loadContact(), listTargets(), listBudgets()]);
+  const [contact, targets, budgets] = await adminReads([() => loadContact(sql), listTargets, listBudgets]);
   return { contact, targets, budgets };
 }
 
