@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 // Paid requests (models, SocialData, Jina; historical Dajiala records retained) go through here.
 //
 // 1. A logical request has a stable key bound to task, input revision, provider, model, prompt and config.
@@ -173,6 +174,7 @@ export function assertAccepted(service: string, status: number, body: string): v
 }
 
 export interface CallOutcome {
+  attemptUsage?: Record<string, unknown>;
   response: unknown;
   requestId?: string | null;
   usage?: Record<string, unknown> | null;
@@ -193,6 +195,7 @@ export interface ReceiptRequest {
   /** A backup request continues this logical request without resending its unknown primary (marked on the primary). */
   fallbackFor?: string;
   /** Conservative quota reservation committed before the HTTP request is sent. */
+  attemptUsage?: () => Record<string, unknown>;
   estimatedUsage?: { estimated_prompt_tokens: number; estimated_completion_tokens: number };
 }
 
@@ -225,6 +228,13 @@ export function logicalKeyFor(req: ReceiptRequest): string {
 export async function receiptState(req: ReceiptRequest): Promise<string | null> {
   const [row] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE logical_key = ${logicalKeyFor(req)}`;
   return row?.status ?? null;
+}
+
+export async function savedReceipts(keys: string[]) {
+  if (!keys.length) return new Set<string>();
+  const rows = await sql<{ logical_key: string }[]>`SELECT logical_key FROM receipts
+    WHERE logical_key = ANY(${keys}) AND status IN ('received', 'completed')`;
+  return new Set(rows.map(row => row.logical_key));
 }
 
 interface ReceiptRow {
@@ -315,6 +325,7 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
     FROM (
       SELECT started_at FROM receipt_attempts
       WHERE service = ${service} AND origin = 'live' AND started_at > now() - interval '1 day'
+        AND (error IS NULL OR error NOT LIKE 'connect failed:%')
       ORDER BY started_at DESC
       LIMIT ${budget.per_day}
     ) recent`;
@@ -427,8 +438,9 @@ export async function paidRequest(
   }
 
   const storedResponse = slimChatResponseForStorage(req, outcome.response ?? null);
-  await sql.begin(async (tx) => {
-    await tx`
+  const attemptUsage = outcome.attemptUsage ? { ...outcome.usage, ...outcome.attemptUsage } : outcome.usage;
+  const persist = () => sql.begin(async (tx) => {
+    const updated = await tx`
       UPDATE receipts SET
         status = 'received',
         response = ${tx.json(storedResponse as never)},
@@ -439,25 +451,38 @@ export async function paidRequest(
         cost_basis = ${outcome.cost?.basis ?? null},
         received_at = now(),
         updated_at = now()
-      WHERE id = ${receiptId}`;
+      WHERE id = ${receiptId} AND status = 'pending'
+        AND attempts = (SELECT attempt FROM receipt_attempts WHERE id = ${attemptId})`;
+    if (!updated.count) {
+      const [saved] = await tx`SELECT 1 FROM receipt_attempts WHERE id = ${attemptId} AND status IN ('received', 'completed')`;
+      if (saved) return;
+      throw new Error("Receipt changed before settlement");
+    }
     await tx`
       UPDATE receipt_attempts SET
         status = 'received', request_id = ${outcome.requestId ?? null},
-        usage = CASE WHEN usage IS NULL THEN ${outcome.usage ? tx.json(outcome.usage as never) : null}::jsonb
-          ELSE usage || coalesce(${outcome.usage ? tx.json(outcome.usage as never) : null}::jsonb, '{}'::jsonb) END,
+        usage = CASE WHEN usage IS NULL THEN ${attemptUsage ? tx.json(attemptUsage as never) : null}::jsonb
+          ELSE usage || coalesce(${attemptUsage ? tx.json(attemptUsage as never) : null}::jsonb, '{}'::jsonb) END,
         cost = ${outcome.cost?.amount ?? null}, currency = ${outcome.cost?.currency ?? null}, cost_basis = ${outcome.cost?.basis ?? null},
         latency_ms = ${Math.round(performance.now() - started)}, finished_at = now()
       WHERE id = ${attemptId}`;
     // A real answer is the only proof that access is back; only touch settings when Tx 1 observed a stop row.
     if (hasStopRow) await clearStop(tx, providerStopKey(req.service, req.model), attemptId);
   });
+  // Retry only persistence. A lost COMMIT acknowledgement must never replay the HTTP call.
+  for (const delay of [0, 200, 500]) {
+    if (delay) await sleep(delay);
+    try { await persist(); break; }
+    catch (error) { if (delay === 500) throw error; }
+  }
   return { receiptId, response: storedResponse, reused: false };
 }
 
 async function startAttempt(tx: Db, receiptId: number, attempt: number, req: ReceiptRequest): Promise<number> {
+  const usage = req.attemptUsage ? { ...req.estimatedUsage, ...req.attemptUsage() } : req.estimatedUsage;
   const [row] = await tx<{ id: number }[]>`
     INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, usage, started_at)
-    VALUES (${receiptId}, ${attempt}, ${req.service}, ${req.model ?? null}, 'pending', ${req.estimatedUsage ? tx.json(req.estimatedUsage) : null}, clock_timestamp())
+    VALUES (${receiptId}, ${attempt}, ${req.service}, ${req.model ?? null}, 'pending', ${usage ? tx.json(usage as never) : null}, clock_timestamp())
     RETURNING id`;
   return row!.id;
 }

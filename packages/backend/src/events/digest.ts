@@ -326,8 +326,9 @@ export async function composeStoryDigest(storyId: number, opts: { rewrite?: bool
     const [current] = await tx<{ version: number; merged_into: number | null }[]>`
       SELECT version, merged_into FROM stories WHERE id = ${storyId} FOR UPDATE`;
     // Report corrections, withdrawals and membership changes do not necessarily bump the story
-    // version. Compare the same Top-12 input identity again after the model returns.
-    const currentReports = selectTopDigestReports(await digestReports(tx, [storyId]), DIGEST_MAX_REPORTS);
+    // version. Only compare the evidence used by this draft, even if a newer report ranks higher.
+    const live = new Map((await digestReports(tx, [storyId])).map(report => [report.id, report]));
+    const currentReports = reports.flatMap(report => live.get(report.id) ?? []);
     if (!current || current.version !== story.version || current.merged_into !== null || digestInputsHash(currentReports) !== inputsHash) {
       // A paid response remains reusable even when an editor or another digest won the race.
       for (const rid of new Set(allReceipts)) await completeReceipt(tx, rid);

@@ -25,7 +25,7 @@ async function source(tier: string, config = {}, opts: { kind?: string; mode?: s
 }
 
 const jobs = (articleId: string) => sql<{ name: string; data: { signalOnly?: boolean } }[]>`
-  SELECT name, data FROM pgboss.job WHERE data->>'articleId' = ${articleId} AND name IN (${QUEUES.extractBody}, ${QUEUES.analyze}, ${QUEUES.group}, ${QUEUES.groupSignal})`;
+  SELECT name, data FROM pgboss.job WHERE data->>'articleId' = ${articleId} AND name IN (${QUEUES.extractBody}, ${QUEUES.prefilter}, ${QUEUES.group}, ${QUEUES.groupSignal})`;
 
 test("the first external discovery uses a paused verified publisher, keeps the real discovery and queues extraction once", async () => {
   const scope = `https://www.${tag()}.example/news`;
@@ -60,7 +60,7 @@ test("a repeated signal discovery adopts a newly registered publisher and resume
   for (const key of ["revision", "content_hash", "title", "body_text", "published_at", "discovered_at", "timeline_at"]) assert.deepEqual(a![key], before![key], key);
   assert.equal(a!.source_id, official);
   assert.equal(a!.processing_state, "new", "a previously settled signal still needs editorial judgement");
-  assert.deepEqual((await jobs(first.articleId)).map((j) => j.name).sort(), [QUEUES.analyze, QUEUES.groupSignal].sort());
+  assert.deepEqual((await jobs(first.articleId)).map((j) => j.name).sort(), [QUEUES.prefilter, QUEUES.groupSignal].sort());
   assert.equal((await settleNonEditorial(first.articleId)).group, false, "the old signal job will stop after attribution changes");
   assert.deepEqual((await sql`SELECT source_id, via FROM article_discoveries WHERE article_id = ${first.articleId} ORDER BY via`).map((d) => [d.source_id, d.via]), [[signal, "fetch"], [signal, "ingest"]]);
   const revised = await upsertMaterial({ sourceId: official, url, title: "Publisher edit", bodyText: "Actual publisher update", via: "fetch" });

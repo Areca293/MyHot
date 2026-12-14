@@ -181,10 +181,7 @@ function flushEmbedQueue() {
   }
 }
 
-function enqueueSignalEmbed(id: string, text: string, waitMs: number, solo = false): Promise<Int8Vector | null> {
-  if (solo) {
-    return embedTextsEphemeral([{ id, text }]).then((vecs) => vecs.get(id) ?? null);
-  }
+function enqueueSignalEmbed(id: string, text: string, waitMs: number): Promise<Int8Vector | null> {
   return new Promise<Int8Vector | null>((resolve, reject) => {
     embedQueue.push({ id, text, resolve, reject });
     if (embedQueue.length >= MAX_SIGNAL_EMBED_BATCH || shutdownSignal.signal.aborted) {
@@ -431,9 +428,11 @@ async function runGroupSignal(articleId: string, opts: SignalOptions): Promise<G
     const [current] = await tx<{ revision: number; grouping_status: string; grouping_receipt_id: number | null }[]>`
       SELECT revision, grouping_status, grouping_receipt_id FROM articles WHERE id = ${articleId} AND identity_key NOT LIKE 'hn:item:%' FOR UPDATE`;
     if (!current) return null;
+    let forceSolo = false;
     if (current.grouping_receipt_id !== null) {
-      const [priorReceipt] = await tx<{ id: number; status: string }[]>`
-        SELECT id, status FROM receipts WHERE id = ${current.grouping_receipt_id}`;
+      const [priorReceipt] = await tx<{ id: number; status: string; attempts: number }[]>`
+        SELECT id, status, attempts FROM receipts WHERE id = ${current.grouping_receipt_id}`;
+      forceSolo = priorReceipt?.status === "received" || (priorReceipt?.attempts ?? 0) >= 2;
       if (priorReceipt?.status === "unknown") {
         throw new ReceiptUnknownError(
           Number(priorReceipt.id),
@@ -442,12 +441,11 @@ async function runGroupSignal(articleId: string, opts: SignalOptions): Promise<G
       }
     }
     await tx`UPDATE articles SET grouping_status = 'pending', grouped_at = NULL, grouping_error = NULL, grouping_receipt_id = NULL WHERE id = ${articleId}`;
-    return { revision: current.revision, hadPriorReceipt: current.grouping_receipt_id !== null };
+    return { revision: current.revision, forceSolo };
   });
   if (!input) return { verdict: "skipped" };
   const revision = input.revision;
-  // Retried posts run solo so their paid receipt logical_key stays deterministic and never regroups into new batches.
-  const forceSolo = input.hadPriorReceipt;
+  const { forceSolo } = input;
 
   try {
     const [a] = await sql<SignalArticleRow[]>`
@@ -594,7 +592,7 @@ async function runGroupSignal(articleId: string, opts: SignalOptions): Promise<G
     // Tier 1: micro-batched ephemeral 256d INT8 embedding (never writes PG embeddings table).
     const text = signalText(a);
     const vec = embeddingsAvailable()
-      ? await enqueueSignalEmbed(a.id, text, opts.embedWaitMs ?? 0, forceSolo)
+      ? await enqueueSignalEmbed(a.id, text, opts.embedWaitMs ?? 0)
       : null;
 
     // Recall clean Story Core Launch Anchors; filter out facts already evaluated at their current evidenceVersion

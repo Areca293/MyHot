@@ -2,7 +2,7 @@
 // its own system prompt, rendered from the industry pack, and the thresholds come from the pack too: a
 // test that recognises a request by its whole prompt and scores against the pack's threshold keeps
 // working when a site rewrites the prompts and recalibrates the thresholds for its own industry.
-import { ENGLISH_COPY_SYSTEM, MEND_SYSTEM, SCORE_SYSTEM, selectionThreshold, STRUCTURE_SUMMARIZE_SYSTEM, STRUCTURE_SYSTEM } from "@aihot/backend/editorial/analyze";
+import { ENGLISH_COPY_SYSTEM, ENGLISH_STRUCTURE_SUMMARIZE_SYSTEM, MEND_SYSTEM, SCORE_SYSTEM, selectionThreshold, STRUCTURE_SUMMARIZE_SYSTEM, STRUCTURE_SYSTEM } from "@aihot/backend/editorial/analyze";
 import { PREFILTER_SYSTEM, UNDERSTAND_SYSTEM } from "@aihot/backend/editorial/writing";
 
 export type AnalysisStep = "prefilter" | "score" | "structure" | "structure_summarize" | "understand" | "summarize" | "wording";
@@ -11,6 +11,7 @@ const BY_SYSTEM = new Map<string, AnalysisStep>([
   [PREFILTER_SYSTEM, "prefilter"],
   [SCORE_SYSTEM, "score"],
   [STRUCTURE_SYSTEM, "structure"],
+  [ENGLISH_STRUCTURE_SUMMARIZE_SYSTEM, "structure_summarize"],
   [STRUCTURE_SUMMARIZE_SYSTEM, "structure_summarize"],
   [UNDERSTAND_SYSTEM, "understand"],
   [MEND_SYSTEM, "wording"],

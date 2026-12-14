@@ -491,7 +491,7 @@ test("an in-flight digest cannot overwrite an editor revision or a merge, and it
 // A story version alone does not describe the input: an article correction, withdrawal, detachment
 // or a new report can all happen while its model request is in flight without editing the story.
 for (const change of ["correction", "withdrawal", "detach", "addition"] as const) {
-  test(`an in-flight digest rejects changed report inputs after ${change}`, async () => {
+  test(`an in-flight digest checks its original evidence after ${change}`, async () => {
     const s = await source(`digest-input-${change}`, "T1");
     const g = await story();
     const id = await report(s, g, { title: "生成期间可能更正的报道", hours: 2, selected: false });
@@ -505,8 +505,9 @@ for (const change of ["correction", "withdrawal", "detach", "addition"] as const
       if (change === "detach") await detachFromFact(id, "wrong fact", "test");
       if (change === "addition") await report(s, g, { title: "模型请求后抵达的新进展", hours: 1, selected: false });
     } finally { release.open(); }
-    assert.deepEqual(await pending, { updated: false });
-    assert.equal((await sql`SELECT 1 FROM story_digests WHERE story_id = ${g.storyId}`).length, 0);
+    assert.equal((await pending).updated, change === "addition");
+    const versions = await sql`SELECT article_ids FROM story_digests WHERE story_id = ${g.storyId}`;
+    assert.deepEqual(versions.map(row => row.article_ids), change === "addition" ? [[id]] : []);
     if (change === "correction" || change === "addition") {
       assert.equal((await composeStoryDigest(g.storyId)).updated, true, "a subsequent job accepts the current evidence");
       assert.ok(digestPrompt.includes(change === "correction" ? "已经核实的更正摘要" : "模型请求后抵达的新进展"));

@@ -50,6 +50,7 @@ export const PROMPT_VERSIONS = {
   understand: promptVersion("understand"),
   summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "identity-context"),
   structure: promptVersion("structure"),
+  structureSummarizeEnglish: promptVersion("structure-summarize-en"),
   structureSummarize: promptVersion("structure-summarize", "identity-context"),
   wording: promptVersion("mend-wording"),
   writeEnglish: promptVersion("write-copy-en"),
@@ -173,6 +174,7 @@ const GroqStructureSchema = z.strictObject({
   }).nullable(),
 });
 
+const GroqStructureSummarizeSchema = GroqStructureSchema.extend({ titleZh: z.string(), summaryZh: z.string() });
 const StructureSummarizeSchema = StructureSchema.extend({
   titleZh: z.string().trim().min(1).max(300),
   summaryZh: z.string().trim().min(1).max(4000),
@@ -205,6 +207,7 @@ const STRUCTURE_PROMPT_VARS = {
 export const STRUCTURE_SYSTEM = promptText("structure", STRUCTURE_PROMPT_VARS);
 
 /** Merged structure + summary prompt for unselected articles when both steps share a model. */
+export const ENGLISH_STRUCTURE_SUMMARIZE_SYSTEM = promptText("structure-summarize-en", STRUCTURE_PROMPT_VARS);
 export const STRUCTURE_SUMMARIZE_SYSTEM = promptText("structure-summarize", STRUCTURE_PROMPT_VARS);
 
 /** Keep only quotes present both in the original material and in the text the structure model saw. */
@@ -363,28 +366,44 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
   return { ...normalizeStructure(res.data, a), model: res.model, receiptId: res.receiptId, reused: res.reused };
 }
 
-/** Single-call structure extraction and Chinese summary for unselected articles when both steps share a model. */
+/** Single-call structure extraction and localized summary for unselected articles when both steps share a model. */
 async function runStructureAndSummarize(
   a: AnalyzeInputArticle,
   opts: StepOpts,
   route: { model: string; fallbackModel?: string },
 ): Promise<{ structure: NonNullable<AnalysisRun["structure"]>; writing: NonNullable<AnalysisRun["writing"]> }> {
-  const t = translateInputOf(a);
+  const english = copyLocale(opts) === "en";
+  const article = english ? { ...a, translationZh: null } : a;
+  const t = translateInputOf(article);
   checkAnalysisRunning();
   const res = await chatJson({
     ...route,
     purpose: "structure_summarize_article",
     subject: subjectOf(a),
-    promptVersion: PROMPT_VERSIONS.structureSummarize,
-    system: STRUCTURE_SUMMARIZE_SYSTEM,
-    user: `${buildMaterial(a)}\n${buildWritingDirectives(t)}`,
-    schema: StructureSummarizeSchema,
+    promptVersion: english ? PROMPT_VERSIONS.structureSummarizeEnglish : PROMPT_VERSIONS.structureSummarize,
+    system: english ? ENGLISH_STRUCTURE_SUMMARIZE_SYSTEM : STRUCTURE_SUMMARIZE_SYSTEM,
+    user: english ? buildMaterial(article) : `${buildMaterial(a)}\n${buildWritingDirectives(t)}`,
+    schema: english ? EnglishBriefSchema : StructureSummarizeSchema,
+    groqSchema: GroqStructureSummarizeSchema,
+    priority: !!opts.attemptTag,
     temperature: 0.2,
     maxTokens: 2048,
     attemptTag: tagged(opts.attemptTag, "structure-summarize"),
   });
   const d = res.data;
   const structure = { ...normalizeStructure(d, a), model: res.model, receiptId: res.receiptId, reused: res.reused };
+  if (english) {
+    const { identityGuard } = enforceIdentity(t, d);
+    if (identityGuard.outcome !== "pass") {
+      const message = "English copy introduced an unsupported entity";
+      await rejectReceivedResponse(res.receiptId, message);
+      throw new ModelOutputError(message, res.receiptId);
+    }
+    return { structure, writing: {
+      kind: "summarize", locale: "en", model: res.model, titleZh: d.titleZh, summaryZh: d.summaryZh,
+      reasonZh: null, identityGuard, receiptIds: [res.receiptId], reused: res.reused,
+    } };
+  }
   const copy = finalizeCopy(t, { titleZh: d.titleZh, summaryZh: d.summaryZh });
   const writing: NonNullable<AnalysisRun["writing"]> = {
     kind: "summarize", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: null,
@@ -411,6 +430,10 @@ const EnglishCopySchema = z.object({
   authorRole: z.enum(["principal", "observer", "relayer"]).optional(),
 });
 
+const EnglishBriefSchema = StructureSchema.extend({
+  titleZh: EnglishCopySchema.shape.title, summaryZh: EnglishCopySchema.shape.summary,
+});
+
 async function writeEnglish(a: AnalyzeInputArticle, full: boolean, opts: StepOpts): Promise<AnalysisRun["writing"]> {
   const route = await modelRoute(full ? "understand" : "summarize");
   const original = translateInputOf({ ...a, translationZh: null });
@@ -426,7 +449,7 @@ async function writeEnglish(a: AnalyzeInputArticle, full: boolean, opts: StepOpt
       promptVersion: PROMPT_VERSIONS.writeEnglish, system: ENGLISH_COPY_SYSTEM,
       user: image ? [{ type: "text", text: user }, image] : user,
       schema: full ? EnglishCopySchema.refine((copy) => copy.reason && copy.itemType && copy.authorRole) : EnglishCopySchema,
-      temperature: 0.2, maxTokens: full ? 16_384 : 2048, timeoutMs: full ? 180_000 : 90_000,
+      temperature: 0.2, maxTokens: full ? 4096 : 2048, timeoutMs: full ? 180_000 : 90_000,
       priority: !!opts.attemptTag, attemptTag: tagged(opts.attemptTag, full ? "understand" : "summarize"),
     });
   };
@@ -468,7 +491,7 @@ export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {},
     checkAnalysisRunning();
     return chatJson({
       ...route, purpose: "understand_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.understand, system: a.twitterSummaryOnly ? `${UNDERSTAND_SYSTEM}\n${TWITTER_SUMMARY_SAFETY}` : UNDERSTAND_SYSTEM,
-      user: image ? [{ type: "text", text }, image] : text, schema: UnderstandSchema, temperature: 0.2, maxTokens: 16_384,
+      user: image ? [{ type: "text", text }, image] : text, schema: UnderstandSchema, temperature: 0.2, maxTokens: 4096,
       timeoutMs: 180_000, priority: !!opts.attemptTag, attemptTag: tagged(opts.attemptTag, "understand"),
     });
   };
@@ -649,7 +672,7 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}, p
   const failClosedRefusal = Boolean(editorialPolicy().reviewAnalysis);
 
   const [structureRoute, summarizeRoute] = await Promise.all([modelRoute("structure"), modelRoute("summarize")]);
-  const canMergeUnselected = copyLocale(opts) === "zh" && !a.twitterSummaryOnly && !managedFreeOnly() && !summarizeSkipsModel(a, original) && structureRoute.model === summarizeRoute.model;
+  const canMergeUnselected = !original && !a.twitterSummaryOnly && (copyLocale(opts) === "en" || !summarizeSkipsModel(a, original)) && structureRoute.model === summarizeRoute.model;
 
   if (canMergeUnselected) {
     // Score first so unselected articles merge structure + summary into one high-cache model call,
@@ -680,19 +703,21 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}, p
       if (understoodRes.status === "rejected") throw understoodRes.reason;
       const structure = structureRes.value;
       const understood = understoodRes.value;
-      const baseWriting = await mendWording(a, understood ?? await runSummarize(a, opts), opts);
+      const draft = understood ?? await runSummarize(a, opts);
+      const baseWriting = draft.locale === "en" ? draft : await mendWording(a, draft, opts);
       const writing = understood === null ? { ...baseWriting, understandRefused: true } : baseWriting;
       return { prefilter, scores, writing, structure };
     }
     const mergedRoute = { model: summarizeRoute.model, fallbackModel: summarizeRoute.fallbackModel ?? structureRoute.fallbackModel };
     const combined = await runStructureAndSummarize(a, opts, mergedRoute);
-    const writing = await mendWording(a, combined.writing, opts);
+    const writing = combined.writing.locale === "en" ? combined.writing : await mendWording(a, combined.writing, opts);
     return { prefilter, scores, writing, structure: combined.structure };
   }
 
   // Overlap scoring and structure only on split routes outside the managed free pool.
   // A shared route keeps quota available for scoring first.
-  const sameRoute = structureRoute.model === summarizeRoute.model;
+  const scoreRoute = opts.scoreModel ? { model: opts.scoreModel } : await modelRoute("score");
+  const sameRoute = structureRoute.model === scoreRoute.model;
   const serial = sameRoute || managedFreeOnly();
   const score = runSelectionScores(a, opts);
   const [structure, scoring] = serial

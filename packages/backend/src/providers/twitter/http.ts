@@ -1,3 +1,4 @@
+import { providerTransport } from "../transport.ts";
 import { TwitterError, TwitterRejected, type TwitterFailure } from "./types.ts";
 import type { providerConfig } from "./config.ts";
 
@@ -27,6 +28,7 @@ export async function request(cfg: ProviderConfig, path: string, input?: unknown
   const signal = AbortSignal.timeout(cfg.timeout);
   try {
     const response = await fetch(cfg.base + path, {
+      ...providerTransport,
       method: input === undefined ? "GET" : "POST", redirect: "error", signal,
       headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(input === undefined ? {} : { "content-type": "application/json" }) },
       body: input === undefined ? undefined : JSON.stringify(input),

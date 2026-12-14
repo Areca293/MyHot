@@ -1,3 +1,5 @@
+import { providerTransport, responseText } from "./transport.ts";
+import { forEachConcurrent } from "../lib/http-fetch.ts";
 import { isFortytwoRoute } from "./fortytwo-policy.ts";
 import { managedFreeOnly } from "./model-config.ts";
 import { isOpenRouterUrl, openRouterKey } from "./openrouter-policy.ts";
@@ -17,6 +19,7 @@ import {
   decodeInt8ToFloat, decodeInt8Vector, dotInt8, encodeInt8Vector, type Int8Vector,
 } from "@aihot/contracts/grouping";
 import { z } from "zod";
+import { enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
 import { rejectConnectFailure } from "./llm.ts";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sql } from "../db.ts";
@@ -29,6 +32,11 @@ const own = !!credential("models", "EMBEDDING_API_KEY");
 export const EMBEDDING_MODEL = process.env.EMBEDDING_MODEL || (own ? "text-embedding-3-small" : "text-embedding-v4");
 /** Requested dimensions, when the provider takes the parameter (0 leaves it to the model). */
 export const EMBEDDING_DIMS = Number(process.env.EMBEDDING_DIMS ?? (own ? 0 : 256));
+function batches<T>(items: T[]) {
+  const size = own && !/dashscope/i.test(credential("models", "EMBEDDING_BASE_URL") ?? "") ? 64 : 10;
+  return Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
+}
+
 const SERVICE = own ? "embedding" : "dashscope";
 /** A vector of the configured size; a stored one of another size (EMBEDDING_DIMS changed) is computed again. */
 const VECTOR = EMBEDDING_DIMS > 0 ? z.array(z.number()).length(EMBEDDING_DIMS) : z.array(z.number()).min(1);
@@ -49,23 +57,32 @@ async function embedBatch(texts: string[], subject: string, attemptTag?: string)
   if (isOpenRouterUrl(base) || key === openRouterKey()) throw new ModelUnavailableError("OpenRouter embeddings are outside the guarded ERNIE route");
   if (usesCloudflare(base, key, EMBEDDING_MODEL)) throw new ModelUnavailableError("Cloudflare is reserved for translation");
   const request = { service: SERVICE, model: EMBEDDING_MODEL, purpose: "embedding", subject, identity: { model: EMBEDDING_MODEL, dims: EMBEDDING_DIMS, texts: texts.map((t) => sha256(t)) }, requestSummary: { count: texts.length }, attemptTag };
+  const circuit = `${SERVICE}:${EMBEDDING_MODEL}`;
+  let permit: CircuitPermit | undefined;
   const call = async () => {
-    const res = await fetch(`${base.replace(/\/$/, "")}/embeddings`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: EMBEDDING_MODEL, input: texts, ...(EMBEDDING_DIMS > 0 ? { dimensions: EMBEDDING_DIMS } : {}), encoding_format: "float" }),
-      redirect: "error", signal: AbortSignal.timeout(60_000),
-    }).catch(rejectConnectFailure);
-    const text = await res.text();
-    assertAccepted(SERVICE, res.status, text);
-    let response: unknown;
-    try { response = JSON.parse(text); }
-    catch { response = { unparsable: text.slice(0, 20000) }; }
-    const usage = response && typeof response === "object" && "usage" in response
-      ? response.usage as Record<string, unknown> : null;
-    return { response, usage, cost: null };
+    try {
+      const res = await fetch(`${base.replace(/\/$/, "")}/embeddings`, {
+        ...providerTransport,
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: EMBEDDING_MODEL, input: texts, ...(EMBEDDING_DIMS > 0 ? { dimensions: EMBEDDING_DIMS } : {}), encoding_format: "float" }),
+        redirect: "error", signal: AbortSignal.timeout(60_000),
+      }).catch(rejectConnectFailure);
+      const text = await responseText(res);
+      assertAccepted(SERVICE, res.status, text);
+      let response: unknown;
+      try { response = JSON.parse(text); }
+      catch { response = { unparsable: text.slice(0, 20000) }; }
+      const usage = response && typeof response === "object" && "usage" in response
+        ? response.usage as Record<string, unknown> : null;
+      await recordModelHealth(circuit, permit!, false);
+      return { response, usage, cost: null };
+    } catch (error) {
+      await recordModelHealth(circuit, permit!, true);
+      throw error;
+    }
   };
-  const receipt = await paidRequest(request, call);
+  const receipt = await paidRequest(request, call, async tx => { permit = await enterModelCircuit(tx, circuit, 60_000); });
   if (receipt.reused && !(receipt.response && typeof receipt.response === "object" && "data" in receipt.response)) {
     return { vectors: null, receiptId: receipt.receiptId };
   }
@@ -163,31 +180,29 @@ async function fillBatch(batch: Array<{ id: string; text: string }>, hashes: Map
     return { buf: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), vec: decodeInt8Vector(bytes)! };
   });
   await sql.begin(async (tx) => {
-    for (let j = 0; j < batch.length; j++) {
-      const item = batch[j]!;
-      const { buf } = encoded[j]!;
-      // Empty real[] (24B inline) satisfies the legacy NOT NULL column with zero TOAST and safe rollback.
-      await tx`INSERT INTO embeddings (kind, ref_id, model, text_hash, vector, vec_i8)
-               VALUES ('article', ${item.id}, ${EMBEDDING_MODEL}, ${hashes.get(item.id)!}, '{}'::real[], ${buf})
-               ON CONFLICT (kind, ref_id, model) DO UPDATE
-               SET text_hash = EXCLUDED.text_hash, vector = '{}'::real[], vec_i8 = EXCLUDED.vec_i8, created_at = now()`;
-    }
+    await tx`INSERT INTO embeddings (kind, ref_id, model, text_hash, vector, vec_i8)
+      SELECT 'article', id, ${EMBEDDING_MODEL}, hash, '{}'::real[], decode(bytes, 'hex')
+      FROM unnest(${batch.map(item => item.id)}::text[], ${batch.map(item => hashes.get(item.id)!)}::text[],
+                  ${encoded.map(item => item.buf.toString("hex"))}::text[]) AS data(id, hash, bytes)
+      ORDER BY id
+      ON CONFLICT (kind, ref_id, model) DO UPDATE
+      SET text_hash = EXCLUDED.text_hash, vector = '{}'::real[], vec_i8 = EXCLUDED.vec_i8, created_at = now()`;
     await completeReceipt(tx, receiptId, "data");
   });
   for (let j = 0; j < batch.length; j++) out.set(batch[j]!.id, encoded[j]!.vec);
 }
 
-/** Returns quantized INT8 embeddings of editorial texts, computing and storing missing ones in batches of 10. */
+/** Returns quantized INT8 embeddings of editorial texts, computing and storing missing ones in batches. */
 export async function ensureInt8Embeddings(items: Array<{ id: string; text: string }>): Promise<Map<string, Int8Vector>> {
   if (items.length === 0) return new Map();
-  const hashes = new Map(items.map((item) => [item.id, sha256(item.text)]));
+  const hashes = new Map(items.map((item) => [item.id, sha256(item.text.slice(0, 2000))]));
   const out = await storedInt8Vectors(items, hashes);
   const missing = items.filter((i) => !out.has(i.id));
   // One purchase per text: articles sharing it take the vector bought for the first of them.
   const first = new Map<string, string>();
   for (const i of missing) if (!first.has(hashes.get(i.id)!)) first.set(hashes.get(i.id)!, i.id);
   const buy = missing.filter((i) => first.get(hashes.get(i.id)!) === i.id);
-  for (let i = 0; i < buy.length; i += 10) await fillBatch(buy.slice(i, i + 10), hashes, out);
+  await forEachConcurrent(batches(buy), 3, batch => fillBatch(batch, hashes, out));
   for (const i of missing) {
     const vector = out.get(first.get(hashes.get(i.id)!)!);
     if (vector) out.set(i.id, vector);
@@ -230,7 +245,7 @@ export async function embedTextsEphemeral(items: Array<{ id: string; text: strin
   const hashes = new Map<string, string>();
   const missingByHash = new Map<string, { id: string; text: string; key: string }>();
   for (const it of items) {
-    const h = sha256(it.text);
+    const h = sha256(it.text.slice(0, 2000));
     const k = ephemeralKey(h);
     hashes.set(it.id, h);
     const cached = ephemeralCache.get(k);
@@ -243,8 +258,7 @@ export async function embedTextsEphemeral(items: Array<{ id: string; text: strin
     }
   }
   const buy = [...missingByHash.values()];
-  for (let i = 0; i < buy.length; i += 10) {
-    const batch = buy.slice(i, i + 10);
+  await forEachConcurrent(batches(buy), 3, async batch => {
     let { vectors, receiptId } = await embedBatch(batch.map((b) => b.text.slice(0, 2000)), `signal-batch:${batch[0]!.id}`);
     if (!vectors) {
       ({ vectors, receiptId } = await embedBatch(batch.map((b) => b.text.slice(0, 2000)), `signal-batch:${batch[0]!.id}`, `again:${receiptId}`));
@@ -256,7 +270,7 @@ export async function embedTextsEphemeral(items: Array<{ id: string; text: strin
         if (vec) cacheEphemeral(batch[j]!.key, vec);
       }
     }
-  }
+  });
   for (const it of items) {
     if (!out.has(it.id)) {
       const vec = ephemeralCache.get(ephemeralKey(hashes.get(it.id)!));

@@ -222,8 +222,40 @@ test("expired or unavailable price metadata never falls back to stale pricing", 
   assert.equal(hits.posts.length, 2);
 });
 
-test("locally queued requests wait, and another worker cannot claim a pending billing slot", async t => {
+test("a second slot can complete while a sibling is pending and a billing stop survives that sibling", async t => {
   configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { mock, hits } = transport(t);
+  const entered = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<Response>();
+  mock.complete = () => {
+    if (hits.posts.length > 1) return Response.json(result("charged", 1));
+    entered.resolve();
+    return response.promise;
+  };
+  const first = chatJson(opts("sibling"));
+  await entered.promise;
+  try {
+    await assert.rejects(chatJson(opts("second-slot")), /billing audit charged/);
+  } finally { response.resolve(Response.json(result("first"))); await first; }
+  await assert.rejects(chatJson(opts("paused")), /billing circuit/);
+  assert.equal(hits.posts.length, 2);
+});
+
+test("a stale dispatch slot expires independently from its unknown billing outcome", async t => {
+  configure(t, { OPENROUTER_MAX_CONCURRENCY: "1", AI_FALLBACK_ENABLED: "false" });
+  const { hits } = transport(t);
+  const { receiptId } = await chatJson(opts("before-crash"));
+  await sql`UPDATE receipt_attempts SET status = 'pending', usage = '{"openrouter":{"status":"pending"}}'
+    WHERE receipt_id = ${receiptId}`;
+  await assert.rejects(chatJson(opts("full")), /waiting for request cost audit/);
+  await sql`UPDATE receipt_attempts SET started_at = clock_timestamp() - interval '136 seconds' WHERE receipt_id = ${receiptId}`;
+  await chatJson(opts("new-work"));
+  assert.equal(hits.posts.length, 2);
+  assert.equal((await sql`SELECT status FROM receipt_attempts WHERE receipt_id = ${receiptId}`)[0]!.status, "pending");
+});
+
+test("locally queued requests wait, and another worker cannot claim a pending billing slot", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false", OPENROUTER_MAX_CONCURRENCY: "1" });
   const { mock, hits } = transport(t);
   const entered = Promise.withResolvers<void>();
   const response = Promise.withResolvers<Response>();

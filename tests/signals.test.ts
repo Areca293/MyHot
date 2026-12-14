@@ -253,14 +253,14 @@ test("history waits behind live work and founds no event; a new source's post fr
   const old = await report("old", { title: `旧闻 ${T}`, backfill: "first-import", publishedAt: new Date(Date.now() - 30 * 86_400_000) });
   await queueProcessing(old, { step: "analyze" });
   const oldJob = await job(old);
-  assert.equal(oldJob?.name, "content.analyze");
+  assert.equal(oldJob?.name, "content.prefilter");
   assert.equal((await groupArticle(old)).verdict, "historical");
   assert.equal((await sql`SELECT 1 FROM fact_articles WHERE article_id = ${old}`).length, 0);
 
   const fresh = await report("fresh", { title: `新闻 ${T}`, backfill: "first-import", publishedAt: new Date(Date.now() - 3_600_000) });
   await queueProcessing(fresh, { step: "analyze" });
   const freshJob = await job(fresh);
-  assert.equal(freshJob?.name, "content.analyze");
+  assert.equal(freshJob?.name, "content.prefilter");
   assert.ok(freshJob.priority > oldJob.priority);
   assert.notEqual((await groupArticle(fresh)).verdict, "historical");
   assert.equal((await sql`SELECT 1 FROM fact_articles WHERE article_id = ${fresh}`).length, 1);

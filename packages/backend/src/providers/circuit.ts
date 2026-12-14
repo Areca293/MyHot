@@ -10,6 +10,19 @@ const OPEN_MS = 5 * 60_000;
 const FAILURE_LIMIT = 10;
 const keyOf = (service: string) => `model.circuit.${service}`;
 const dirtyServices = new Set<string>();
+const paused = new Map<string, number>();
+
+export function checkLocalCircuit(service: string) {
+  const until = paused.get(service);
+  if (until && until > Date.now()) throw new CircuitOpenError(service);
+  paused.delete(service);
+}
+
+export async function releaseProbe(service: string, probe: string) {
+  await sql`UPDATE settings SET value = value || '{"probe":null,"probeUntil":0}'::jsonb, updated_at = now()
+    WHERE key = ${keyOf(service)} AND value->>'probe' = ${probe}`;
+  paused.delete(service);
+}
 
 export type { ModelCircuit };
 
@@ -25,16 +38,21 @@ export class CircuitOpenError extends ProviderRejectedError {
 }
 
 /** Called inside paidRequest's service lock, before recording a paid attempt. */
-export async function enterModelCircuit(tx: Db, service: string, timeoutMs: number): Promise<CircuitPermit> {
+export async function enterModelCircuit(tx: Db, service: string, timeoutMs: number, reserve?: () => Promise<void>): Promise<CircuitPermit> {
   const key = keyOf(service);
   const [row] = await tx<{ value: ModelCircuit }[]>`SELECT value FROM settings WHERE key = ${key} FOR UPDATE`;
   const state = row?.value ?? closedModelCircuit();
   if (!row) await tx`INSERT INTO settings (key, value, updated_by) VALUES (${key}, ${tx.json(state)}, 'model.circuit')`;
   const dirty = state.failures > 0 || state.openUntil > 0;
   if (dirty) dirtyServices.add(service);
+  const until = activeCircuitUntil(state);
+  if (until) {
+    paused.set(service, Math.min(until, Date.now() + 1000));
+    throw new CircuitOpenError(service);
+  }
+  await reserve?.();
   if (!state.openUntil) return { probe: null, dirty };
   const now = Date.now();
-  if (state.openUntil > now || state.probeUntil > now) throw new CircuitOpenError(service);
   state.probe = randomUUID();
   state.probeUntil = now + timeoutMs;
   await tx`UPDATE settings SET value = ${tx.json(state)}, updated_at = now() WHERE key = ${key}`;

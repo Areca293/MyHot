@@ -1,3 +1,5 @@
+import { providerTransport, responseText } from "./transport.ts";
+import { sha256 } from "../lib/ids.ts";
 import { z } from "zod";
 import { credential, modelCallsEnabled } from "../config.ts";
 import { sql, type Db } from "../db.ts";
@@ -102,7 +104,7 @@ async function dailyUsage(db: Db, account: string, now: Date) {
     FROM receipt_attempts
     WHERE service = 'cloudflare' AND origin = 'live' AND started_at >= ${crossing} AND started_at < ${reset}
       AND (started_at >= ${start} OR finished_at IS NULL OR finished_at >= ${start} OR status = 'unknown')
-      AND usage->>'cloudflare_account' = ${account}`;
+      AND usage->>'cloudflare_account' = ${account} AND NOT coalesce((usage->>'cloudflare_unsent')::boolean, false)`;
   return { ...row!, start, reset };
 }
 
@@ -125,10 +127,6 @@ export async function reserveCloudflare(tx: Db, config: Config, micro: number, p
   if (used.used + micro > config.hard * MICRO) throw deferred("daily hard Neuron limit", used.reset, now);
   if (!priority && used.used + micro > config.soft * MICRO) throw deferred("daily soft Neuron limit", used.reset, now);
   if (used.rpm >= RPM) throw deferred("request rate limit", used.minuteReset!, now);
-}
-
-export async function claimCloudflare(tx: Db, attempt: number, account: string, micro: number) {
-  await annotateReceiptAttempt(tx, attempt, { cloudflare_account: account, cloudflare_reserved_micro: micro });
 }
 
 const subscription = z.object({
@@ -164,7 +162,13 @@ function retryAfterMs(response: Response, now: number) {
   return Number.isFinite(delay) ? Math.max(1000, Math.min(delay, DAY_MS * 365)) : 0;
 }
 
-/** Verify the account through the read-only Billing endpoint immediately before dispatch. Free can be implicit. */
+type Verification = { response: Response; text: string };
+let billing: { key: string; at: number; flight: Promise<Verification> } | undefined;
+
+export function cloudflareUnsent(attempt: number) {
+  return settle(attempt, 0, { cloudflare_unsent: true });
+}
+
 export async function checkCloudflareDispatch(config: Config, attempt: number): Promise<BudgetExceededError | null> {
   const checkActive = async () => {
     if (shutdownSignal.signal.aborted || !modelCallsEnabled() || configurationBlock() || accountId() !== config.account) {
@@ -173,18 +177,32 @@ export async function checkCloudflareDispatch(config: Config, attempt: number): 
     }
   };
   await checkActive();
+  const ttl = Number(process.env.CLOUDFLARE_BILLING_CACHE_TTL_SECONDS ?? 120);
+  const cacheable = Number.isSafeInteger(ttl) && ttl > 0;
+  const key = sha256(JSON.stringify([config.baseUrl, config.account, config.billingKey]));
+  const verify = async () => {
+    const response = await fetch(`${config.baseUrl}/subscriptions`, {
+      ...providerTransport,
+      headers: { authorization: `Bearer ${config.billingKey}` }, redirect: "error", signal: AbortSignal.timeout(BILLING_TIMEOUT_MS),
+    });
+    return { response, text: await responseText(response) };
+  };
+  const age = billing && Date.now() - billing.at;
+  const entry = cacheable && billing?.key === key && age !== undefined && age >= 0 && age < ttl * 1000
+    ? billing : { key, at: Date.now(), flight: verify() };
+  if (cacheable) billing = entry;
+  else billing = undefined;
   let response: Response;
   let text: string;
   try {
-    response = await fetch(`${config.baseUrl}/subscriptions`, {
-      headers: { authorization: `Bearer ${config.billingKey}` }, redirect: "error", signal: AbortSignal.timeout(BILLING_TIMEOUT_MS),
-    });
-    text = await response.text();
+    ({ response, text } = await entry.flight);
   } catch {
+    if (billing === entry) billing = undefined;
     await settle(attempt, 0, { cloudflare_unsent: true });
     if (shutdownSignal.signal.aborted) throw new ProviderRejectedError("Cloudflare dispatch stopped before inference", null, false, true);
     return cooldown(config, "billing verification temporarily unavailable", new Date(Date.now() + 15_000), true);
   }
+  if (!response.ok && billing === entry) billing = undefined;
   if (response.status === 429 || response.status >= 500) {
     await settle(attempt, 0, { cloudflare_unsent: true });
     const now = Date.now();
@@ -195,14 +213,19 @@ export async function checkCloudflareDispatch(config: Config, attempt: number): 
   if (response.ok) {
     try { confirmed = freeSubscriptionState(JSON.parse(text)); } catch { confirmed = false; }
   }
-  if (!confirmed) {
+  if (!confirmed || (cacheable && entry !== billing)) {
+    if (billing === entry) billing = undefined;
     const reason = "Workers Free could not be verified against account subscriptions";
     console.warn(JSON.stringify({ event: "ai.cloudflare.billing_cooldown", reason }));
     await settle(attempt, 0, { cloudflare_unsent: true });
     return cooldown(config, reason, new Date(Date.now() + 15 * 60_000));
   }
   await checkActive();
-  await annotateReceiptAttempt(sql, attempt, { cloudflare_billing_checked: true });
+  const pause = await providerState(sql, cooldownKey(config.account));
+  if (pause?.until && Date.parse(pause.until) > Date.now()) {
+    await cloudflareUnsent(attempt);
+    return deferred(pause.reason, new Date(pause.until), new Date());
+  }
   return null;
 }
 
@@ -268,6 +291,7 @@ export async function cloudflareResponse(config: Config, attempt: number, respon
   const retryMs = rateLimited ? retryAfterMs(response, now.getTime()) : 0;
   const evidence = rateLimited ? { cloudflare_rate_limit: { status, codes, reason: rateReason, retryAfterSeconds: retryMs ? retryMs / 1000 : null } } : {};
   if (positiveCost || status === 402 || codes.includes(5035) || (reply?.model && reply.model !== CLOUDFLARE_MODEL) || (micro !== null && micro > reserved)) {
+    billing = undefined;
     const reason = positiveCost ? "provider returned unexpected inference cost" : status === 402 || codes.includes(5035)
       ? "provider requested paid access" : "provider model or metering exceeded the request policy";
     console.warn(JSON.stringify({ event: "ai.cloudflare.billing_cooldown", reason }));
@@ -278,9 +302,10 @@ export async function cloudflareResponse(config: Config, attempt: number, respon
     }
     throw await cooldown(config, reason, new Date(Date.now() + 15 * 60_000));
   }
-  if (micro !== null) await settle(attempt, micro, { ...usage, ...evidence });
   const rejected = !response.ok || Boolean(reply?.error) || (reply?.success === false) || errors.length > 0;
-  if (!rejected) return usage;
+  if (!rejected) return { usage, settlement: { cloudflare_billing_checked: true,
+    ...(micro !== null ? { cloudflare_settled_micro: micro } : {}) } };
+  if (micro !== null) await settle(attempt, micro, { ...usage, ...evidence });
   // Known admission refusals get a zero settlement. A timeout, 5xx or malformed success may have run.
   if (micro === null && ([401, 403, 404, 410, 413, 429].includes(status) || [3003, 3006, 3036, 3040, 3042, 5007, 5028].some(code => codes.includes(code)))) {
     await settle(attempt, 0, evidence);

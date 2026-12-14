@@ -553,6 +553,7 @@ test("analysis merges unselected structure+summary on a shared model, runs selec
     import * as models from "@aihot/backend/editorial/models";
     import { ProviderRejectedError } from "@aihot/backend/providers/receipts";
     const written = new Error("reached writing");
+    process.env.PREFILTER_BATCH_SIZE = "1";
     let score, structure, scored, calls, splitModels = false;
     mock.module("@aihot/backend/editorial/models", {namedExports: {
       ...models,

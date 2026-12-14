@@ -138,7 +138,14 @@ export function renderContext(a: AnalyzeInputArticle, opts: { annotateQuoted?: b
 }
 
 /** The prefilter's user message: the context as a JSON string (the prompt was tuned on this form). */
-export const prefilterUser = (a: AnalyzeInputArticle) => JSON.stringify(renderContext(a));
+export function prefilterUser(a: AnalyzeInputArticle) {
+  const material = renderContext(a);
+  if (material.length <= 2500) return JSON.stringify(material);
+  const middle = material.slice(1500, -500);
+  const hit = middle.search(/\b(?:AI|LLM|GPT|model|release|research)\b|人工智能|模型|发布|开源|融资|研究/i);
+  const start = Math.max(0, Math.min(middle.length - 500, (hit < 0 ? middle.length / 2 : hit) - 250));
+  return JSON.stringify([material.slice(0, 1500), middle.slice(start, start + 500), material.slice(-500)].join("\n…\n"));
+}
 
 /** No text beyond the title: no body, feed excerpt, post or quoted text. */
 export function missingEvidence(a: AnalyzeInputArticle): boolean {
@@ -323,7 +330,7 @@ export function buildWritingDirectives(input: TranslateInput): string {
 export function buildArticlePrompt(input: TranslateInput): string {
   return promptText("summarize-article", {
     publishedDate: input.publicationTime?.length === 10 ? input.publicationTime : anchorDate(input.publishedAt),
-    today: anchorDate(new Date()),
+    today: anchorDate(input.discoveredAt ?? undefined),
     sourceName: sourceName(input.sourceName),
     identity: identityPrompt(input),
     title: input.title,

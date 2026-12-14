@@ -58,26 +58,33 @@ function windows(model: ManagedModel, now: Date | string) {
   };
 }
 
-async function windowUsage(db: Db, model: ManagedModel, shared: boolean, now: Date | string): Promise<Window> {
+async function windowUsage(db: Db, model: ManagedModel, now: Date | string) {
   const { timestamp, minute, day, dayReset } = windows(model, now);
   const input = sql`coalesce((usage->>'prompt_tokens')::bigint, (usage->>'estimated_prompt_tokens')::bigint, 0)`;
   const tokens = model.service === "gemini" ? input
     : sql`${input} + coalesce((usage->>'completion_tokens')::bigint, (usage->>'estimated_completion_tokens')::bigint, 0)`;
-  const modelFilter = shared ? sql`` : sql`AND model = ${model.model}`;
   // Include known legacy GPT-OSS attempts when upgrading an existing deployment.
   const legacy = model.service === "groq" ? sql`OR (service = 'llm' AND model IN ('openai/gpt-oss-120b', 'openai/gpt-oss-20b'))` : sql``;
-  const [used] = await db<Window[]>`
+  const totals = (filter: ReturnType<typeof sql>) => sql`
     SELECT count(*) FILTER (WHERE started_at > ${minute})::int AS rpm,
-           coalesce(sum(${tokens}) FILTER (WHERE started_at > ${minute}), 0)::float8 AS tpm,
+           coalesce(sum(tokens) FILTER (WHERE started_at > ${minute}), 0)::float8 AS tpm,
            count(*) FILTER (WHERE started_at >= ${day})::int AS rpd,
-           coalesce(sum(${tokens}) FILTER (WHERE started_at >= ${day}), 0)::float8 AS tpd,
-           count(*) FILTER (WHERE usage->>'prompt_tokens' IS NULL)::int AS estimated,
+           coalesce(sum(tokens) FILTER (WHERE started_at >= ${day}), 0)::float8 AS tpd,
+           count(*) FILTER (WHERE estimated)::int AS estimated,
            min(started_at) FILTER (WHERE started_at > ${minute}) + interval '1 minute' AS "minuteReset",
            ${model.service !== "groq" ? dayReset : sql`min(started_at) + interval '24 hours'`} AS "dayReset"
-    FROM receipt_attempts
-    WHERE origin = 'live' AND (service = ${model.service} ${legacy}) ${modelFilter}
-      AND started_at >= least(${day}, ${minute}) AND started_at <= ${timestamp}`;
-  return used!;
+    FROM attempts ${filter}`;
+  const [used, shared] = await db<Window[]>`
+    WITH attempts AS MATERIALIZED (
+      SELECT model, started_at, CASE WHEN status <> 'failed' THEN ${tokens} END AS tokens,
+        status <> 'failed' AND usage->>'prompt_tokens' IS NULL AS estimated
+      FROM receipt_attempts
+      WHERE origin = 'live' AND (service = ${model.service} ${legacy})
+        AND (error IS NULL OR error NOT LIKE 'connect failed:%')
+        AND started_at >= least(${day}, ${minute}) AND started_at <= ${timestamp}
+    )
+    ${totals(sql`WHERE model = ${model.model}`)} UNION ALL ${totals(sql``)}`;
+  return [used!, shared!] as const;
 }
 
 function modelLimits(model: ManagedModel): Limits[] {
@@ -117,9 +124,10 @@ export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Rese
   const sharedScope = { label: "shared", shared: true, limits: [readLimits(sharedEnv(model))] };
   const scopes = model.service === "openrouter" ? [sharedScope]
     : [{ label: "model", shared: false, limits: modelLimits(model) }, sharedScope];
+  const usageByScope = await windowUsage(tx, model, exact);
   for (const { label, shared, limits } of scopes) {
     if (shared && !limits.some(limit => Object.values(limit).some(Boolean))) continue;
-    const used = await windowUsage(tx, model, shared, exact);
+    const used = usageByScope[shared ? 1 : 0];
     for (const { rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd } of limits) {
       if ((tpm && tokens > tpm) || (tpd && tokens > tpd)) throw new ModelCapacityError(`${model.service} input exceeds ${label} token quota per request`);
       if ((rpd && used.rpd >= rpd) || (tpd && used.tpd + tokens > tpd)) throw deferred(model, `${label} daily hard quota`, used.dayReset, now);
@@ -166,8 +174,8 @@ export function estimateModelInput(wire: string): number {
 export async function modelQuotaOverview(at?: Date) {
   const { now, exact } = at ? { now: at, exact: at.toISOString() } : await modelQuotaClock(sql);
   return Promise.all(Object.entries(MANAGED_MODELS).filter(([, model]) => model.service !== "fortytwo").map(async ([role, model]) => {
-    const [used, shared, cooldown] = await Promise.all([
-      windowUsage(sql, model, false, exact), windowUsage(sql, model, true, exact),
+    const [[used, shared], cooldown] = await Promise.all([
+      windowUsage(sql, model, exact),
       sql<{ key: string; value: { until: number; reason: string } }[]>`SELECT key, value FROM settings
         WHERE key IN (${coolKey(model)}, ${coolKey(model, true)}) AND (value->>'until')::bigint > ${now.getTime()}
           AND (${model.service !== "openrouter"} OR value->>'reason' = 'provider configuration')`,
@@ -193,8 +201,7 @@ export async function modelBatchHeadroom(model: ManagedModel): Promise<number> {
   const limits = modelLimits(model);
   const shared = readLimits(sharedEnv(model));
   const now = new Date();
-  const used = await windowUsage(sql, model, false, now);
-  const sharedUsed = shared.tpm || shared.softTpm ? await windowUsage(sql, model, true, now) : null;
+  const [used, sharedUsed] = await windowUsage(sql, model, now);
   const minuteCaps = (limit: Limits) => Math.min(limit.tpm || Infinity, limit.softTpm || Infinity);
   return Math.min(model.inputLimit,
     ...limits.map(limit => minuteCaps(limit) - used.tpm),

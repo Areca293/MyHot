@@ -3,8 +3,8 @@ import { sql, type Db } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { collapseWhitespace } from "../lib/text.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
-import { chatJson } from "../providers/llm.ts";
-import { aiInt, MANAGED_MODELS, managedFallback, managedRouting } from "../providers/model-config.ts";
+import { chatJson, MODELS } from "../providers/llm.ts";
+import { aiInt, MANAGED_MODELS, managedFallback } from "../providers/model-config.ts";
 import { estimateModelInput, modelBatchHeadroom, ModelCapacityError } from "../providers/model-quota.ts";
 import { BudgetExceededError, completeReceipt, failureKind, ProviderRejectedError, ReceiptBusyError } from "../providers/receipts.ts";
 import type { AnalyzeInputArticle } from "./input.ts";
@@ -50,15 +50,15 @@ interface CacheRow {
 }
 
 export function prefilterBatchSize() {
-  return managedRouting() ? Math.min(20, aiInt("AI_BATCH_SIZE", 20)) : 1;
+  return Math.min(20, aiInt("PREFILTER_BATCH_SIZE", aiInt("AI_BATCH_SIZE", 20)));
 }
 
 function itemOf(article: AnalyzeInputArticle, model: string): Item {
   const material = JSON.parse(prefilterUser(article)) as string;
   const backup = managedFallback(model);
   const roles = [model, backup].map(role => {
-    const spec = role && MANAGED_MODELS[role];
-    return spec ? [spec.service, spec.model, spec.extra] : null;
+    const spec = role && MODELS[role];
+    return spec ? [spec.service, spec.model, spec.extra] : role;
   });
   const evidenceText = [article.bodyText, article.excerpt, article.xPost?.text, article.xPost?.quoted?.text]
     .flatMap(value => typeof value === "string" ? [collapseWhitespace(value)] : []);
@@ -82,7 +82,7 @@ function itemResult(items: unknown[], input: Item) {
   if (!result.success || result.data.anchor !== input.anchor || result.data.reason.length > 200) return null;
   if (result.data.label === "BLOCK") {
     const evidence = collapseWhitespace(result.data.evidence ?? "");
-    if (evidence.length < 8 || evidence.length > 160 || !input.evidenceText.some(text => text.includes(evidence))) return null;
+    if (!collapseWhitespace(input.material).includes(evidence) || evidence.length < 8 || evidence.length > 160 || !input.evidenceText.some(text => text.includes(evidence))) return null;
   }
   return result.data;
 }
@@ -121,7 +121,7 @@ export async function prefilterArticle(article: AnalyzeInputArticle, attemptTag?
   const model = await modelFor("prefilter");
   shutdownSignal.signal.throwIfAborted();
   const material = prefilterUser(article);
-  if (!attemptTag && managedRouting() && MANAGED_MODELS[model]) {
+  if (!attemptTag && prefilterBatchSize() > 1) {
     const item = itemOf(article, model);
     const [cached] = await cacheRows([item.id]);
     if (cached) {
@@ -158,7 +158,7 @@ export async function warmPrefilterBatch(articles: AnalyzeInputArticle[]): Promi
   const failures = new Map<string, unknown>();
   const model = await modelFor("prefilter");
   const spec = MANAGED_MODELS[model];
-  if (!spec || prefilterBatchSize() <= 1 || articles.length < 2) return failures;
+  if (prefilterBatchSize() <= 1 || articles.length < 2) return failures;
   const members = articles.map(article => ({
     articleId: article.id, subject: `article:${article.id}@${article.revision}`, item: itemOf(article, model),
   }));
@@ -171,8 +171,8 @@ export async function warmPrefilterBatch(articles: AnalyzeInputArticle[]): Promi
   const missing = members.filter(member => !known.has(member.item.id) && !triedSingle.has(member.subject));
   const items = [...new Map(missing.map(member => [member.item.id, member.item])).values()];
   if (items.length < 2) return failures;
-  const headroom = await modelBatchHeadroom(spec);
-  const maxInput = Math.min(aiInt("AI_BATCH_INPUT_TOKENS", 16_000), spec.inputLimit, Math.max(0, headroom));
+  const headroom = spec ? await modelBatchHeadroom(spec) : Infinity;
+  const maxInput = Math.min(aiInt("AI_BATCH_INPUT_TOKENS", 16_000), spec?.inputLimit ?? Infinity);
   const overhead = estimateModelInput(BATCH_SYSTEM + JSON.stringify(z.toJSONSchema(BatchWire))) + 256;
   const batches: Item[][] = [];
   let input = overhead;
@@ -180,7 +180,7 @@ export async function warmPrefilterBatch(articles: AnalyzeInputArticle[]): Promi
     const size = estimateModelInput(JSON.stringify({ id: item.id, anchor: item.anchor, material: item.material }));
     if (size + overhead > maxInput) continue;
     const current = batches.at(-1);
-    if (!current || current.length >= prefilterBatchSize() || input + size > maxInput || (current.length + 1) * 224 + (spec.reasoningTokens ?? 0) > spec.outputLimit) {
+    if (!current || current.length >= prefilterBatchSize() || input + size > maxInput || (current.length + 1) * 224 + (spec?.reasoningTokens ?? 0) > (spec?.outputLimit ?? Infinity)) {
       batches.push([item]);
       input = overhead + size;
     } else {
@@ -188,7 +188,8 @@ export async function warmPrefilterBatch(articles: AnalyzeInputArticle[]): Promi
       input += size;
     }
   }
-  for (const batch of batches.filter(group => group.length > 1)) {
+  async function submit(batch: Item[]) {
+    if (batch.length < 2) return;
     const ordered = batch.sort((a, b) => a.id.localeCompare(b.id));
     const batchKey = sha256(ordered.map(item => item.id).join(":"));
     try {
@@ -202,6 +203,12 @@ export async function warmPrefilterBatch(articles: AnalyzeInputArticle[]): Promi
     } catch (error) {
       if (shutdownSignal.signal.aborted) throw error;
       const kind = failureKind(error);
+      if (error instanceof ModelCapacityError && ordered.length >= 4) {
+        const mid = Math.floor(ordered.length / 2);
+        await submit(ordered.slice(0, mid));
+        await submit(ordered.slice(mid));
+        return;
+      }
       if (["budget", "outage", "busy", "off"].includes(kind)) {
         const ids = new Set(ordered.map(item => item.id));
         for (const member of missing) if (ids.has(member.item.id)) failures.set(member.articleId, error);
@@ -211,6 +218,13 @@ export async function warmPrefilterBatch(articles: AnalyzeInputArticle[]): Promi
       // Oversized batches fall through to individual requests. For refused or unusable batches,
       // the per-article path checks the receipt before deciding whether it may try again.
     }
+  }
+  for (const batch of batches) {
+    if (spec && headroom < maxInput && headroom < overhead + estimateModelInput(JSON.stringify(batch.slice(0, 2).map(item => item.material)))) {
+      const error = new BudgetExceededError(spec.service, "minute token headroom", 60);
+      const ids = new Set(batch.map(item => item.id));
+      for (const member of missing) if (ids.has(member.item.id)) failures.set(member.articleId, error);
+    } else await submit(batch);
   }
   return failures;
 }

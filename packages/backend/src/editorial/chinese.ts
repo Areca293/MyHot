@@ -84,7 +84,7 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
   const cacheKeys = new Map(copies.map(({ id, ...copy }) => [id, sha256(JSON.stringify([VERSION, "en", "zh-CN", copy]))]));
   const templates = new Map(copies.map(copy => [cacheKeys.get(copy.id)!, copy]));
   const cached = new Map<string, EditorialCopy>();
-  if (protectedRoute) {
+  {
     const saved = await sql<{ cache_key: string; translated_text: string }[]>`
       SELECT cache_key, translated_text FROM translation_segment_cache WHERE cache_key = ANY(${[...templates.keys()]}::text[])`;
     for (const { cache_key, translated_text } of saved) {
@@ -95,7 +95,7 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
       if (answer.success && validCopy(source, answer.data, true)) cached.set(cache_key, answer.data);
     }
   }
-  const missing = protectedRoute ? [...templates].filter(([key]) => !cached.has(key)).map(([, copy]) => copy) : copies;
+  const missing = [...templates].filter(([key]) => !cached.has(key)).map(([, copy]) => copy);
   if (protectedRoute) await countTranslationCacheHits(copies.length - missing.length);
   const shield = (text: string | null) => protectedRoute && text !== null ? shieldModelSizes(text) : undefined;
   const requested = new Map(missing.map(copy => [copy.id, { copy, fields: {
@@ -137,7 +137,7 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
   return sql.begin(async (tx) => {
     let stored = 0;
     const translated = new Map<string, EditorialCopy>();
-    if (protectedRoute) for (const [id, { title, summary, reason }] of answers) translated.set(cacheKeys.get(id)!, { title, summary, reason });
+    for (const [id, { title, summary, reason }] of answers) translated.set(cacheKeys.get(id)!, { title, summary, reason });
     for (const row of work) {
       const key = cacheKeys.get(row.id)!;
       const copy = cached.get(key) ?? translated.get(key) ?? answers.get(row.id);

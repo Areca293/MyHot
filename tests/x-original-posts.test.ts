@@ -23,7 +23,7 @@ const provider = await stub((_hit, req) => {
   const content = step === "prefilter" ? { label: "UNKNOWN", reason: "No standalone text evidence" }
     : step === "score" ? { attentionScore: req.body.includes("high-score") ? SELECTING_SCORE : 12 }
     : step === "structure" ? { category: "ai-products", tags: [], subjects: [], scope: "single", fact: null }
-    : step === "structure_summarize" ? { category: "ai-products", tags: [], subjects: [], scope: "single", fact: null, titleZh: "实际正文标题", summaryZh: "这是实际正文的中文摘要。" }
+    : step === "structure_summarize" ? { category: "ai-products", tags: [], subjects: [], scope: "single", fact: null, titleZh: "The article announces an update", summaryZh: "The announcement includes benchmarks and pricing." }
     : step === "understand" ? { itemType: "product_update", authorRole: "principal", tags: [], editorialJudgment: "产品更新", titleZh: "实际正文标题", summaryZh: "这是实际正文的中文摘要。" }
     : "title_zh: 实际正文标题\nbody_zh: 这是实际正文的中文摘要。";
   return { choices: [{ message: { content: wantsEnglishCopy(req.body) ? JSON.stringify(englishCopy("The article announces an update")) : typeof content === "string" ? content : JSON.stringify(content) } }] };
@@ -135,7 +135,7 @@ test("real text containing links and a fetched X Article keep their normal writi
     if (name === "long-article") await sql`UPDATE articles SET x_article=${sql.json({title:"A model release",text:"A model adds speech support with multilingual benchmarks."})} WHERE id=${id}`;
     const start = requests.length;
     await analyzeArticle(id);
-    assert.ok(requests.slice(start).includes("summarize"), `${name}: real material still takes the writing step`);
+    assert.deepEqual(requests.slice(start).filter(s => s.includes("summarize") || s === "structure"), ["structure_summarize"], `${name}: one English writing and structure call`);
     await publishArticle(id, released());
     const [p] = await sql`SELECT summary FROM publications WHERE article_id=${id}`;
     assert.equal(p!.summary, "The announcement includes benchmarks and pricing.");

@@ -39,7 +39,7 @@ const request = (name: string) => ({ model: "gemini-flash-lite-small", purpose: 
   maxTokens: 512, batchSize: 1, countTranslations: () => 1 });
 
 function setup(t: TestContext, env: Record<string, string> = {}) {
-  const values = { CLOUDFLARE_ENABLED: "true", CLOUDFLARE_ACCOUNT_ID: ACCOUNT, CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID: ACCOUNT,
+  const values = { CLOUDFLARE_BILLING_CACHE_TTL_SECONDS: "0", CLOUDFLARE_ENABLED: "true", CLOUDFLARE_ACCOUNT_ID: ACCOUNT, CLOUDFLARE_WORKERS_FREE_ACCOUNT_ID: ACCOUNT,
     CLOUDFLARE_API_KEY: "fixture-inference", CLOUDFLARE_BILLING_API_KEY: "fixture-billing", CLOUDFLARE_KILL_SWITCH: "false",
     CLOUDFLARE_DAILY_NEURON_LIMIT: "10000", CLOUDFLARE_SOFT_NEURON_LIMIT: "8000", AI_ROUTING_ENABLED: "true", AI_FALLBACK_ENABLED: "false",
     AI_FREE_TIER_ONLY: "false", OPENROUTER_ENABLED: "false", MODEL_CALLS_ENABLED: "true",
@@ -115,6 +115,21 @@ test("Cloudflare uses the pinned direct chat route; meters reasoning inside comp
   assert.deepEqual(stats?.translation, { reasoningTokens: 8, totalTokens: 60, translated: 1, averageBatch: 1, failovers: 0,
     neurons: cloudflareMicroNeurons(40, 20) / 1e6 });
   assert.equal(stats?.actualCost, null);
+});
+
+test("successful subscription checks coalesce until an unexpected paid response invalidates them", async t => {
+  const { mock } = setup(t, { CLOUDFLARE_BILLING_CACHE_TTL_SECONDS: "120" });
+  let checks = 0;
+  mock.billing = () => { checks++; return free(); };
+  await Promise.all(["a", "b"].map(id => chatTranslation(request("coalesce-" + id))));
+  mock.post = () => Response.json({ errors: [{ code: 5035 }] }, { status: 402 });
+  await assert.rejects(chatTranslation(request("unexpected-charge")), BudgetExceededError);
+  assert.equal(checks, 1);
+  await sql`DELETE FROM settings WHERE key LIKE 'model.cloudflare.cooldown.%'`;
+  await sql`DELETE FROM settings WHERE key LIKE 'provider.stop.%'`;
+  mock.post = () => Response.json(answer());
+  await chatTranslation(request("after-expiry"));
+  assert.equal(checks, 2);
 });
 
 test("Workers AI subscriptions and the explicit matching confirmation are required before inference", async t => {

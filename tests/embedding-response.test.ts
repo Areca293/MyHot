@@ -247,8 +247,8 @@ test("embedTextsEphemeral micro-batches hot_signal texts and never writes to Pos
   const items = Array.from({ length: 12 }, (_, i) => ({ id: `${id}-sig-${i}`, text: `${id} signal post ${i}` }));
   const before = provider.hits();
   const first = await embedTextsEphemeral(items);
-  assert.equal(provider.hits() - before, 2, "12 unique texts micro-batch into 10 + 2 HTTP calls");
-  assert.deepEqual(batchSizes, [10, 2]);
+  assert.equal(provider.hits() - before, 2, "DashScope handles 12 unique texts in two requests");
+  assert.deepEqual(batchSizes.sort((a, b) => b - a), [10, 2]);
   assert.equal(first.size, 12);
   assert.ok(dotInt8(first.get(items[0]!.id)!, first.get(items[0]!.id)!) > 0.999);
   assert.equal(
@@ -260,4 +260,15 @@ test("embedTextsEphemeral micro-batches hot_signal texts and never writes to Pos
   const second = await embedTextsEphemeral(items.slice(0, 3));
   assert.equal(provider.hits() - before, 2);
   assert.equal(second.size, 3);
+});
+
+
+test("embedding reuse follows the exact transmitted prefix", async () => {
+  const prefix = tag().padEnd(2000, "x");
+  const before = provider.hits();
+  answer = { data: [{ index: 0, embedding: vector(1) }] };
+  await embedTextsEphemeral([{ id: "prefix-a", text: prefix + "a" }]);
+  const next = await embedTextsEphemeral([{ id: "prefix-b", text: prefix + "b" }]);
+  assert.ok(next.has("prefix-b"));
+  assert.equal(provider.hits() - before, 1);
 });

@@ -119,10 +119,10 @@ export async function chargeTwitter<T extends { page: TwitterPage } | { snapshot
           const retryAt = budget.retryAt ?? (budget.dailyLeft < maxUnits ? +nextDay : budget.monthlyLeft < maxUnits ? Date.parse(usage.resetsAt) : undefined);
           throw new TwitterError("quota", retryAt);
         }
-      }, async (tx, receiptId) => {
+      }, async (tx, receiptId, attemptId) => {
         claimed = receiptId;
         await tx`INSERT INTO twitter_quota_charges (attempt_id, provider, reserved_units)
-          SELECT max(id), ${name}, ${maxUnits} FROM receipt_attempts WHERE receipt_id = ${receiptId}`;
+          VALUES (${attemptId}, ${name}, ${maxUnits})`;
       });
     const answer = (got.response as { payload: T }).payload;
     return { answer, receiptId: got.receiptId };

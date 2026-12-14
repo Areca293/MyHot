@@ -18,6 +18,7 @@ import { foldableSelectionCondition, seatedCondition } from "../publication/scop
 import { THRESHOLDS } from "./graph.ts";
 import { factCards, recallCards, recallSelectedBackground, type CardRow } from "./recall.ts";
 import {
+  GRAY_SYSTEM, GraySchema, GRAY_PROMPT_VERSION, candidateKey, describeReport,
   PAIR_SYSTEM,
   PairSchema,
   RELATE_PROMPT_VERSION,
@@ -142,6 +143,30 @@ async function sameEchoNews(reader: Reader, card: CardRow): Promise<{ same: bool
   };
 }
 
+async function matchingEchoes(reader: Reader, cards: CardRow[], receipts: number[]) {
+  if (!cards.length) return [];
+  if (cards.length === 1) {
+    const result = await sameEchoNews(reader, cards[0]!);
+    receipts.push(result.receiptId);
+    return result.same ? cards : [];
+  }
+  const candidates = cards.map((card, i) => describeReport({
+    title: card.title, source: card.source, firstParty: card.firstParty, at: card.at,
+    publicationTime: card.publicationTime, summary: card.summary,
+  }, `候选 ${candidateKey(i)}`, "", 220));
+  const result = await chatJson({
+    ...(await modelRoute("group")), purpose: "independent_echo", subject: `article:${reader.articleId}:echo`,
+    attemptTag: reader.articleId, promptVersion: GRAY_PROMPT_VERSION, system: GRAY_SYSTEM,
+    user: [...candidates, describeReport(reader.view, "新报道", "", 260)].join("\n\n"),
+    schema: GraySchema, temperature: 0, maxTokens: 512,
+  });
+  receipts.push(result.receiptId);
+  return cards.filter((_, i) => {
+    const matching = result.data.decisions.filter(row => row.id === candidateKey(i));
+    return matching.length === 1 && matching[0]!.relation === "SAME_OCCURRENCE" && matching[0]!.confidence >= TIE_MIN_CONFIDENCE;
+  });
+}
+
 export interface IndependentEchoResult {
   /** Author's independent article already holds a card for this news: this echo post stays out of 精选. */
   suppressedBy?: { articleId: string; title: string };
@@ -178,12 +203,8 @@ export async function checkIndependentEcho(
       5,
       queryVec,
     );
-    for (const card of candidates) {
-      if (echoes.some((e) => e.article_id === card.article_id)) continue;
-      const judged = await sameEchoNews(reader, card);
-      receipts.push(judged.receiptId);
-      if (judged.same) echoes.push(card);
-    }
+    const unseen = candidates.filter(card => !echoes.some(e => e.article_id === card.article_id));
+    echoes.push(...await matchingEchoes(reader, unseen, receipts));
     return {
       replaces: echoes.length ? { ids: echoes.map((e) => e.article_id), title: reader.view.title } : undefined,
       receipts,
@@ -207,13 +228,8 @@ export async function checkIndependentEcho(
     5,
     queryVec,
   );
-  for (const card of candidates) {
-    const judged = await sameEchoNews(reader, card);
-    receipts.push(judged.receiptId);
-    if (judged.same) {
-      return { suppressedBy: { articleId: card.article_id, title: card.title }, receipts };
-    }
-  }
+  const [match] = await matchingEchoes(reader, candidates, receipts);
+  if (match) return { suppressedBy: { articleId: match.article_id, title: match.title }, receipts };
   return { receipts };
 }
 
