@@ -1,3 +1,4 @@
+import { enqueue, QUEUES } from "../jobs/queue.ts";
 // Feedback: content, optional email, page URL, one optional screenshot. The screenshot goes to the
 // internal Feishu chat and only its image key is stored (without that chat the file stays here). A report
 // from a page a module handles itself (ServerModule.feedbackPages) is not told to the chat. Abuse
@@ -10,14 +11,14 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
+import { isModulePagePath } from "@aihot/contracts/reader-pages";
 import { beijingStamp } from "@aihot/contracts/time";
-import { MODULES } from "@aihot/site/modules";
 import { config, credential, feishuInternalEnabled } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { audit } from "../audit.ts";
 import { modelFor } from "../editorial/models.ts";
 import { logError } from "../lib/log-error.ts";
-import { serverModules } from "../modules.ts";
+import { serverModules, type FeedbackGuardVerdict } from "../modules.ts";
 import { downloadImage, ImageRefusedError, sendToChat, uploadImage } from "../notify/feishu.ts";
 import { chatJson } from "../providers/llm.ts";
 import { completeReceipt } from "../providers/receipts.ts";
@@ -158,17 +159,13 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
     mime = sniffImageType(input.screenshot.data);
     if (!mime) throw new FeedbackRejected(400, "invalid_request", "截图需要是 PNG、JPG、WebP 或 GIF。");
     if (input.screenshot.data.length > 8 * 1024 * 1024) throw new FeedbackRejected(400, "invalid_request", "截图最大 8MB。");
-    // The first bytes are not enough: a PNG signature followed by noise would be kept and offered to
-    // Feishu again and again. Decoding the whole picture settles it (a long phone capture fits the cap).
-    const decodes = await sharp(input.screenshot.data, { limitInputPixels: 60_000_000, failOn: "error" }).stats().then(() => true, () => false);
-    if (!decodes) throw new FeedbackRejected(400, "invalid_request", "截图无法识别，请换一张图片。");
   }
   // Preserve code and whitespace inside reports. Changed contact, page or screenshot is a new report.
   const fingerprint = createHash("sha256").update(JSON.stringify([content, email, pageUrl,
     input.screenshot ? createHash("sha256").update(input.screenshot.data).digest("hex") : null])).digest("hex");
   let file: string | null = null;
   try {
-    const result = await sql.begin(async (tx): Promise<{ id: number; fresh: boolean } | FeedbackRejected> => {
+    const result = await sql.begin(async (tx): Promise<{ id: number } | FeedbackRejected> => {
       // Concurrent retries and blue/green API processes must share the same decision and saved ID.
       // The upsert also prevents housekeeping from deleting an expired row before it is locked.
       // Lock the shared network before the browser source in every API process.
@@ -204,9 +201,13 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
       await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(networkAttempts)} WHERE source_hash = ${network}`;
       attempts.push(now);
       await tx`UPDATE feedback_submission_state SET attempts = ${tx.json(attempts)}, submissions = ${tx.json(submissions)}, expires_at = ${new Date(now + HOUR)} WHERE source_hash = ${source}`;
-      if (duplicate) return { id: duplicate.id, fresh: false };
+      if (duplicate) return { id: duplicate.id };
       let screenshotKey: string | null = null;
       if (input.screenshot && mime) {
+        const image = await sharp(input.screenshot.data, { limitInputPixels: 16_000_000, failOn: "error" }).metadata().catch(() => null);
+        if (!image || image.width * image.height * (image.pages ?? 1) > 16_000_000) {
+          return new FeedbackRejected(400, "invalid_request", "截图无法识别或像素过多，请换一张图片。");
+        }
         const name = `${randomUUID()}.${mime.split("/")[1]}`;
         const dir = feedbackScreenshotsDir();
         await mkdir(dir, { recursive: true });
@@ -218,15 +219,13 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
         INSERT INTO feedback (content, email, page_url, surface_id, screenshot_key, source_hash, forward_error)
         VALUES (${content}, ${email}, ${pageUrl}, ${surfaceId}, ${screenshotKey}, ${source}, 'pending') RETURNING id`;
       const id = row!.id;
+      if (screenshotsForwarded()) await enqueue(QUEUES.forwardFeedback, { id }, { singletonKey: String(id) }, tx);
       submissions.push({ id, at: now, fingerprint });
       await tx`UPDATE feedback_submission_state SET submissions = ${tx.json(submissions)} WHERE source_hash = ${source}`;
-      return { id, fresh: true };
+      return { id };
     });
     // Rejections are thrown after commit so their counters and temporary bans survive.
     if (result instanceof FeedbackRejected) throw result;
-    if (result.fresh) void pushFeedback(result.id).catch((error) => {
-      console.warn(JSON.stringify({ level: "warn", msg: "feedback forward failed", id: result.id, err: logError(error) }));
-    });
     return { id: result.id };
   } catch (error) {
     if (file) await unlink(file).catch(() => {});
@@ -270,10 +269,22 @@ export function moduleHandlesFeedback(pageUrl: string | null, surfaceId?: string
   return from !== null && serverModules().some((module) => module.feedbackPages?.includes(from));
 }
 
+/** Deterministic pre-model guard declared by the module that handles this report's page, if any. */
+export function guardModuleFeedback(fb: { content: string; screenshot_key: string | null; page_url: string | null; surface_id?: string | null }): FeedbackGuardVerdict | null {
+  const pagePath = fb.surface_id ?? sitePath(fb.page_url);
+  if (pagePath === null) return null;
+  for (const module of serverModules()) {
+    if (!module.feedbackPages?.includes(pagePath) || !module.feedbackGuard) continue;
+    const verdict = module.feedbackGuard({ content: fb.content, hasScreenshot: fb.screenshot_key !== null, pagePath });
+    if (verdict) return verdict;
+  }
+  return null;
+}
+
 /** Only the words, whether a picture came with them, and a known feature page's path without its query. */
 async function judgeFeedback(fb: { id: number; content: string; screenshot_key: string | null; page_url: string | null; surface_id?: string | null }) {
   const pathname = fb.surface_id ?? sitePath(fb.page_url);
-  const sourcePage = MODULES.some((m) => m.pages?.some((p) => "path" in p && `/${p.path}` === pathname)) ? pathname : null;
+  const sourcePage = pathname && isModulePagePath(pathname) ? pathname : null;
   return chatJson({
     model: await modelFor("feedback"),
     purpose: "judge_feedback",
@@ -358,27 +369,39 @@ export async function forwardFeedbackToFeishu(id: number, tell = true): Promise<
   }
 }
 
+async function settleAutoSpam(id: number, reason: string, receiptId?: number): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const rows = await tx`UPDATE feedback SET status = 'spam', kind = 'other', note = ${`${beijingStamp(new Date())} ${reason}，未转发`}, forward_error = NULL, updated_at = now()
+      WHERE id = ${id} AND status = 'new' RETURNING id`;
+    if (rows.length) await audit("feedback-auto", "feedback.update", `feedback:${id}`, reason, { status: "new" }, { status: "spam", kind: "other" }, { db: tx });
+    if (receiptId !== undefined) await completeReceipt(tx, receiptId);
+    return rows.length > 0;
+  });
+}
+
 /**
- * Tells the internal chat about a report, unless the model reads it as empty: then it is settled as spam, and the
- * sweep lets go of it. A model that cannot answer (off, out of budget, down) never holds a report back.
- * One from a page a module handles itself is not told either: its screenshot goes to Feishu and the module takes it.
+ * Tells the internal chat about a report, unless a module's deterministic guard or the model reads it as
+ * empty/spam: then it is settled as spam, and the sweep lets go of it. A module guard returning `"keep"`
+ * protects the report from model auto-drop without calling the model; a model that cannot answer (off, out
+ * of budget, down) never holds a report back. One from a page a module handles itself is not told either:
+ * its screenshot goes to Feishu and the module takes it.
  */
-async function pushFeedback(id: number): Promise<"sent" | "kept" | "disabled" | "dropped"> {
+export async function pushFeedback(id: number): Promise<"sent" | "kept" | "disabled" | "dropped"> {
   if (!screenshotsForwarded()) return "disabled";
   const [fb] = await sql<{ id: number; content: string; screenshot_key: string | null; page_url: string | null; surface_id: string | null; status: string }[]>`
     SELECT id, content, screenshot_key, page_url, surface_id, status FROM feedback WHERE id = ${id} AND forwarded_at IS NULL`;
-  const verdict = fb?.status === "new" ? await judgeFeedback(fb).catch(() => null) : null;
-  if (verdict?.data.noise) {
-    const dropped = await sql.begin(async (tx) => {
-      const rows = await tx`UPDATE feedback SET status = 'spam', kind = 'other', note = ${`${beijingStamp(new Date())} 模型判断没有内容，未转发`}, forward_error = NULL, updated_at = now()
-        WHERE id = ${id} AND status = 'new' RETURNING id`;
-      if (rows.length) await audit("feedback-auto", "feedback.update", `feedback:${id}`, "模型判断没有内容", { status: "new" }, { status: "spam", kind: "other" }, { db: tx });
-      await completeReceipt(tx, verdict.receiptId);
-      return rows.length > 0;
-    });
-    if (dropped) return "dropped";
-  } else if (verdict) {
-    await completeReceipt(sql, verdict.receiptId);
+  if (fb?.status === "new") {
+    const guard = guardModuleFeedback(fb);
+    if (guard?.action === "spam") {
+      if (await settleAutoSpam(id, guard.reason)) return "dropped";
+    } else if (guard?.action !== "keep") {
+      const verdict = await judgeFeedback(fb).catch(() => null);
+      if (verdict?.data.noise) {
+        if (await settleAutoSpam(id, "模型判断没有内容", verdict.receiptId)) return "dropped";
+      } else if (verdict) {
+        await completeReceipt(sql, verdict.receiptId);
+      }
+    }
   }
   return forwardFeedbackToFeishu(id, !fb || !moduleHandlesFeedback(fb.page_url, fb.surface_id));
 }

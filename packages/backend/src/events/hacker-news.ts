@@ -68,36 +68,35 @@ export async function collectHackerNews(sourceId: string, opts: { read?: HnRead;
     inspected += thread.inspected;
     truncated += Number(thread.truncated);
     votes += item.score ?? 0;
-    for (const entry of [item, ...thread.comments]) {
-      const observedAt = entry.time ? new Date(entry.time * 1000) : null;
-      if (!entry.by || !observedAt || +observedAt <= floor || observedAt > at) continue;
-      const inserted = await sql.begin(async (tx) => {
-        // Use the official item as the material identity. Several HN posts can link one report.
-        const url = `https://news.ycombinator.com/item?id=${entry.id}`;
+    const entries = [item, ...thread.comments];
+    await sql.begin(async tx => {
+      const knownRows = await tx<{ identity_key: string; id: string; source_id: string; story_id: number | null; anchor: string | null }[]>`
+        SELECT a.identity_key, a.id, a.source_id, ss.story_id, a.raw->'hackerNews'->>'articleId' AS anchor
+        FROM articles a LEFT JOIN story_signals ss ON ss.article_id = a.id
+        WHERE a.identity_key = ANY(${entries.map(entry => `hn:item:${entry.id}`)}::text[])
+        ORDER BY a.id FOR UPDATE OF a`;
+      const knownByKey = new Map(knownRows.map(row => [row.identity_key, row]));
+      for (const entry of entries) {
+        const observedAt = entry.time ? new Date(entry.time * 1000) : null;
+        if (!entry.by || !observedAt || +observedAt <= floor || observedAt > at) continue;
+        observations++;
         const identityKey = `hn:item:${entry.id}`;
-        const [known] = await tx<{ id: string; source_id: string }[]>`
-          SELECT id, source_id FROM articles WHERE identity_key = ${identityKey} FOR UPDATE`;
+        const known = knownByKey.get(identityKey);
+        if (known && (known.source_id !== sourceId || known.story_id === target.story_id && known.anchor === target.article_id)) continue;
+        const url = `https://news.ycombinator.com/item?id=${entry.id}`;
         const material = known ?? { id: (await upsertMaterial({
           sourceId, identityKey, url, title: item.title, author: entry.by, publishedAt: observedAt,
           discoveredAt: at, bodyStatus: "none", via: "fetch", raw: { hackerNews: { threadId: item.id } },
         }, tx)).articleId, source_id: sourceId };
-        if (material.source_id !== sourceId) return false;
-        // A regroup or withdrawal of the report immediately invalidates the heat read, even before the next fetch.
-        const [existing] = await tx<{ story_id: number; anchor: string }[]>`
-          SELECT ss.story_id, a.raw->'hackerNews'->>'articleId' AS anchor FROM story_signals ss
-          JOIN articles a ON a.id = ss.article_id WHERE a.id = ${material.id}`;
-        if (existing?.story_id === target.story_id && existing.anchor === target.article_id) return false;
         if ((await tx`SELECT 1 FROM grouping_overrides WHERE article_id = ${material.id}
-          UNION ALL SELECT 1 FROM fact_articles WHERE article_id = ${material.id} AND manual LIMIT 1`).length) return false;
+          UNION ALL SELECT 1 FROM fact_articles WHERE article_id = ${material.id} AND manual LIMIT 1`).length) continue;
         await tx`DELETE FROM story_signals WHERE article_id = ${material.id}`;
         await recordSignal(tx, target.story_id, material.id, source, "signal", observedAt);
         await tx`UPDATE articles SET processing_state = 'skipped', grouping_status = 'complete', grouped_at = now(),
           raw = jsonb_set(raw, '{hackerNews,articleId}', to_jsonb(${target.article_id}::text)) WHERE id = ${material.id}`;
-        return !known;
-      });
-      observations += 1;
-      created += Number(inserted);
-    }
+        if (!known) created++;
+      }
+    });
   }
   return { ...result, matched: matches.length, inspected, truncated, votes, observations, created };
 }

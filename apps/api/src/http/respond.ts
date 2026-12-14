@@ -1,12 +1,30 @@
 // Shared HTTP helpers: Problem JSON, public API headers, ETag / 304, strict query parsing.
 import { createHash } from "node:crypto";
-import type { FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { POLICY } from "@aihot/site";
 import { etagMatches, NO_STORE, PUBLIC_API_CORS, type ProblemDetails } from "@aihot/contracts/http-policy";
 import { siteUrl } from "@aihot/backend/publication/links";
 import type { JsonNotice } from "@aihot/backend/modules";
 
 export { etagMatches };
+
+/** Bound the per-process client table as well as each client's burst. */
+export function limitPublicReads(app: FastifyInstance) {
+  const clients = new Map<string, { tokens: number; at: number }>();
+  app.addHook("onRequest", async (req, reply) => {
+    const path = req.routeOptions.url ?? "";
+    if (!/^\/(?:api\/(?:v1\/|mcp$|site\/items\/availability$)|og\/)/.test(path)) return;
+    const now = performance.now();
+    const bucket = clients.get(req.ip) ?? { tokens: 120, at: now };
+    bucket.tokens = Math.min(120, bucket.tokens + (now - bucket.at) / 50);
+    bucket.at = now;
+    clients.delete(req.ip);
+    clients.set(req.ip, bucket);
+    if (clients.size > 10_000) clients.delete(clients.keys().next().value!);
+    if (bucket.tokens < 1) return sendProblem(req, reply, { status: 429, code: "rate_limited", detail: "Too many requests.", retryAfter: 1 });
+    bucket.tokens--;
+  });
+}
 
 const IF_NONE_MATCH = "if-none-match" as const;
 
@@ -24,6 +42,7 @@ const PROBLEM_TITLES: Record<number, string> = {
   404: "Not found",
   405: "Method not allowed",
   409: "Conflict",
+  410: "Gone",
   429: "Too many requests",
   500: "Internal error",
   503: "Temporarily unavailable",
@@ -154,9 +173,9 @@ export function strictQuery(req: FastifyRequest, allowed: readonly string[]): Re
   return out;
 }
 
-/** The client's address as nginx passes it on (X-Real-IP), else the connection's. */
+/** Fastify applies the configured trusted proxy hop count. */
 export function clientIp(req: FastifyRequest): string {
-  return String(req.headers["x-real-ip"] ?? req.ip ?? "");
+  return req.ip;
 }
 
 /** Lenient integer parser for internal/site endpoints: rejects floats/NaN and clamps to [min, max]. */

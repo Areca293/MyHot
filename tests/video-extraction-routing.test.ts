@@ -18,6 +18,6 @@ test("RSS and web entries that point to videos skip body extraction even when fu
     const { articleId } = await upsertMaterial({ sourceId, url, title: "A video announcement", excerpt: "A publisher-supplied description.", bodyStatus: "pending", via: "fetch" });
     const jobId = await queueProcessing(articleId);
     const [job] = await sql<{ name: string }[]>`SELECT name FROM pgboss.job WHERE id=${jobId!}`;
-    assert.equal(job!.name, QUEUES.analyze, `${kind} ${requested}`);
+    assert.equal(job!.name, QUEUES.prefilter, `${kind} ${requested}`);
   }
 });

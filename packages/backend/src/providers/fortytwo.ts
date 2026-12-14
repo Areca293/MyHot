@@ -1,3 +1,5 @@
+import { providerTransport, responseText } from "./transport.ts";
+import { refreshPrice } from "./price-refresh.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { load } from "cheerio";
 import { z } from "zod";
@@ -53,14 +55,21 @@ export function isFortytwoShortWindowBudget(error: unknown): error is FortytwoSh
   return error instanceof FortytwoShortWindowError;
 }
 
+let activeRequests = 0;
+async function inSlot<T>(send: () => Promise<T>) {
+  if (activeRequests >= 4) throw new FortytwoShortWindowError("concurrency", "concurrency reservation", 1 + Math.floor(Math.random() * 4));
+  activeRequests++;
+  try { return await send(); } finally { activeRequests--; }
+}
+
 /** Briefly wait inline when the 1-minute window is about to open, without spilling over to lower tiers. */
 export async function paceFortytwo<T>(send: () => Promise<T>): Promise<T> {
   try {
-    return await send();
+    return await inSlot(send);
   } catch (error) {
     if (!(error instanceof FortytwoShortWindowError) || error.scope !== "rpm" || error.retryAfterSeconds > 8) throw error;
     await sleep(error.retryAfterSeconds * 1000, undefined, { signal: shutdownSignal.signal });
-    return send();
+    return inSlot(send);
   }
 }
 
@@ -93,26 +102,29 @@ export function fortytwoPricingIsFree(html: string): boolean {
     && rows[0]!.slice(2).every(price => price.startsWith("$") && isZero(price.slice(1)));
 }
 
-async function verifyPrice(tx: Db, account: string, key: string, now: Date) {
+export async function prepareFortytwoPrice(account: string, key: string) {
   const priceKey = setting(account, "pricing");
-  const cached = await get<Price>(tx, priceKey);
-  const verifiedAt = now.getTime();
-  if (cached && verifiedAt >= cached.verifiedAt && verifiedAt - cached.verifiedAt < PRICE_TTL) return cached.verifiedAt;
-  const options = { redirect: "error" as const, signal: AbortSignal.timeout(8_000) };
+  const cached = await get<Price>(sql, priceKey);
+  await refreshPrice(priceKey, cached?.verifiedAt, PRICE_TTL, () => verifyPrice(priceKey, key));
+}
+
+async function verifyPrice(priceKey: string, key: string) {
+  const verifiedAt = Date.now();
+  const options = { ...providerTransport, redirect: "error" as const, signal: AbortSignal.timeout(8_000) };
   try {
     const [pricing, models] = await Promise.all([
       fetch(FORTYTWO_PRICING, { ...options, headers: { accept: "text/html", "cache-control": "no-cache" } }),
       fetch(`${FORTYTWO_ENDPOINT}/models`, { ...options, headers: { authorization: `Bearer ${key}` } }),
     ]);
+    const [page, catalogText] = await Promise.all([responseText(pricing), responseText(models)]);
     if (!pricing.ok || !models.ok) throw new Error("Fortytwo metadata fetch failed");
-    const catalog: unknown = record(await models.json())?.data;
+    const catalog: unknown = record(JSON.parse(catalogText))?.data;
     if (!Array.isArray(catalog) || catalog.filter(item => record(item)?.id === FORTYTWO_MODEL).length !== 1
-      || !fortytwoPricingIsFree(await pricing.text())) throw new Error("Fortytwo free model could not be verified");
+      || !fortytwoPricingIsFree(page)) throw new Error("Fortytwo free model could not be verified");
   } catch {
     throw deferred("official free status could not be verified");
   }
-  await set(tx, priceKey, { verifiedAt });
-  return verifiedAt;
+  await set(sql, priceKey, { verifiedAt });
 }
 
 function activeCap(cooldown: Cooldown | undefined, now: number) {
@@ -159,7 +171,7 @@ async function checkState(db: Db, account: string, now: number) {
 }
 
 /** The receipt transaction holds the same provider lock for all keys and processes. */
-export async function reserveFortytwo(tx: Db, account: string, key: string, input: number, output: number, priority = false) {
+export async function reserveFortytwo(tx: Db, account: string, input: number, output: number, priority = false) {
   const { now, exact } = await modelQuotaClock(tx);
   const concurrency = await checkState(tx, account, now.getTime());
   const caps = limits();
@@ -171,8 +183,8 @@ export async function reserveFortytwo(tx: Db, account: string, key: string, inpu
   });
   if (used.inFlight >= concurrency) {
     throw longerWindowAvailable
-      ? new FortytwoShortWindowError("concurrency", "concurrency reservation", 5)
-      : deferred("concurrency reservation", 5);
+      ? new FortytwoShortWindowError("concurrency", "concurrency reservation", 1 + Math.floor(Math.random() * 4))
+      : deferred("concurrency reservation", 1 + Math.floor(Math.random() * 4));
   }
   const rpmSeconds = used.minuteReset ? Math.max(1, Math.ceil((used.minuteReset.getTime() - now.getTime()) / 1000)) : 10;
   const retrySeconds: Quota = { rpm: rpmSeconds, rph: 60, hourlyInput: 60, hourlyOutput: 60, dailyInput: 300, dailyOutput: 300 };
@@ -189,28 +201,22 @@ export async function reserveFortytwo(tx: Db, account: string, key: string, inpu
         : deferred(`${metric} soft quota`, retrySeconds[metric]);
     }
   }
-  return verifyPrice(tx, account, key, now);
-}
-
-export async function claimFortytwo(tx: Db, attemptId: number, account: string, verifiedAt: number) {
-  await annotateReceiptAttempt(tx, attemptId, { fortytwo_account: account, fortytwo_state: "reserved", fortytwo_price_verified_at: verifiedAt });
+  const quote = await get<Price>(tx, setting(account, "pricing"));
+  if (!quote || Date.now() < quote.verifiedAt || Date.now() - quote.verifiedAt >= PRICE_TTL) throw deferred("free pricing verification expired");
+  return quote.verifiedAt;
 }
 
 export async function dispatchFortytwo(attemptId: number, account: string, verifiedAt: number) {
-  const failure = await transaction(async tx => {
-    const now = Date.now();
-    try {
-      await checkState(tx, account, now);
-      if (fortytwoBlockReason() || now < verifiedAt || now - verifiedAt >= PRICE_TTL) throw deferred("free pricing verification expired");
-    } catch (error) {
-      if (!(error instanceof BudgetExceededError)) throw error;
-      await annotateReceiptAttempt(tx, attemptId, { fortytwo_state: "unsent" });
-      return error;
-    }
-    await annotateReceiptAttempt(tx, attemptId, { fortytwo_state: "dispatched" });
+  const now = Date.now();
+  try {
+    await checkState(sql, account, now);
+    if (fortytwoBlockReason() || now < verifiedAt || now - verifiedAt >= PRICE_TTL) throw deferred("free pricing verification expired");
     return null;
-  });
-  return failure;
+  } catch (error) {
+    if (!(error instanceof BudgetExceededError)) throw error;
+    await annotateReceiptAttempt(sql, attemptId, { fortytwo_state: "unsent" });
+    return error;
+  }
 }
 
 export function fortytwoUsage(value: unknown): Record<string, unknown> | null {
@@ -269,11 +275,11 @@ export async function auditFortytwo(account: string, attemptId: number, response
   const requestId = fortytwoRequestId(response);
   const raw = record(reply?.usage);
   const usage = fortytwoUsage(raw);
-  const prices = [raw?.cost, raw?.total_cost, reply?.cost, reply?.total_cost].filter(value => value !== undefined);
+  const prices = [raw?.cost, raw?.total_cost, reply?.cost, reply?.total_cost].filter(value => value != null);
   const charge = prices.find(value => money(value) !== null && !isZero(value));
   const tools = raw?.server_tool_use;
   const toolValues = Object.values(record(tools) ?? {});
-  const unexpectedTools = tools !== undefined && (!record(tools) || toolValues.some(value => value !== 0));
+  const unexpectedTools = tools != null && (!record(tools) || toolValues.some(value => value !== 0));
   const code = rejectionDetail(body).code;
   const status = response.status;
   const refused = (status >= 400 && status < 500) || status === 503 && ["admission_unavailable", "server_draining"].includes(code);
@@ -284,6 +290,7 @@ export async function auditFortytwo(account: string, attemptId: number, response
       ? "policy_zero" : "unverified";
   const actual = charge !== undefined ? String(charge) : null;
   const fallback = { usage, requestId };
+  if (state === "policy_zero") return fallback;
   const outcome = await transaction(async tx => {
     await annotateReceiptAttempt(tx, attemptId, { ...usage, fortytwo_state: state, ...(actual ? { fortytwo_cost_source: "response" } : {}) }, { requestId, cost: actual });
     if (state === "charged" || state === "unverified") {
@@ -311,13 +318,13 @@ export async function auditFortytwo(account: string, attemptId: number, response
   return outcome;
 }
 
-export async function fortytwoPendingAudit(account: string) {
+export async function fortytwoPendingAudit(account: string, afterId = 0) {
   return sql<{ id: number; requestId: string | null; at: Date; state: string }[]>`
     SELECT id::float8 AS id, request_id AS "requestId", started_at AS at, usage->>'fortytwo_state' AS state
     FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live' AND cost IS NULL
       AND usage->>'fortytwo_account' = ${account} AND usage->>'fortytwo_state' IN ('policy_zero', 'unverified', 'transport_loss', 'dispatched')
       AND (status <> 'pending' OR started_at <= clock_timestamp() - make_interval(secs => ${LEASE_SECONDS}))
-    ORDER BY id`;
+    AND id > ${afterId} ORDER BY id LIMIT 500`;
 }
 
 /** Match operator-supplied official Logs rows to this account and attempt without storing API keys. */

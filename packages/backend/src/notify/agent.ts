@@ -1,7 +1,6 @@
 // Publish durable, source-owned events to the shared hub. Its documented idempotency contract makes
 // uncertain HTTP results safe to retry with the same ID. Execution/claim/retry state belongs to the hub.
 import { createHash } from "node:crypto";
-import { ADMIN } from "@aihot/site";
 import { config, credential, feishuInternalEnabled } from "../config.ts";
 import { sql } from "../db.ts";
 import type { Finding } from "../lib/alerts.ts";
@@ -11,8 +10,8 @@ interface Receipt { event: Event; accepted: boolean; queuedAt: string; lastError
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const subject = (key: string) => /^[A-Za-z0-9#._:/@-]{1,100}$/.test(key) ? key : `finding:${hash(key)}`;
 const clip = (text: string, n: number) => text.slice(0, n);
-/** Where an alert points: the admin's runs page on a site that has admin pages, else the health check. */
-const runsLink = () => new URL(ADMIN ? "/admin/runs" : "/api/health", config.siteUrl).href;
+/** Where an alert points: the public health check. */
+const runsLink = () => new URL("/api/health", config.siteUrl).href;
 /** Whether an agent takes the alerts: events go to the hub, which wakes it. */
 export const agentConfigured = () => feishuInternalEnabled() && !!credential("integrations", "WEBHOOK_HUB_URL") && !!credential("integrations", "WEBHOOK_HUB_KEY");
 
@@ -26,6 +25,7 @@ async function deliver(key: string, receipt: Receipt): Promise<boolean> {
       method: "POST", redirect: "error", headers: { authorization: `Bearer ${credential("integrations", "WEBHOOK_HUB_KEY")!}`, "content-type": "application/json" },
       body: JSON.stringify(receipt.event), signal: AbortSignal.timeout(15_000),
     });
+    await res.body?.cancel();
     if (res.status === 200) {
       await sql`UPDATE settings SET value=value || '{"accepted":true}'::jsonb,updated_at=now() WHERE key=${key}`;
       return true;
@@ -67,7 +67,7 @@ async function publish(event: Event, now = Date.now()): Promise<boolean> {
 export async function flushAgentEvents(): Promise<void> {
   if (!agentConfigured()) return;
   const rows = await sql<{key:string;value:Receipt}[]>`SELECT key,value FROM settings WHERE key LIKE 'webhook.event.%' AND value->>'accepted'='false' ORDER BY updated_at LIMIT 20`;
-  for (const row of rows) await deliver(row.key,row.value);
+  for (const row of rows) if (!await deliver(row.key, row.value)) break;
 }
 
 export async function wakeAgent(f: Finding, now = Date.now()): Promise<boolean> {

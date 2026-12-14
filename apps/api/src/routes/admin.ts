@@ -102,7 +102,7 @@ export function registerAdmin(app: FastifyInstance) {
 
   // Settings
   app.get("/api/admin/settings", adminHandler(async () => settingsOverview()));
-  app.post("/api/admin/settings/contact-qr", adminHandler(async (req, _reply, admin) => {
+  app.post("/api/admin/settings/contact-qr", { bodyLimit: 10 * 1024 * 1024 }, adminHandler(async (req, _reply, admin) => {
     const b = body<{ slot: "wechatQr" | "feishuQr"; image: string }>(req);
     return replaceContactQr({ slot: b.slot, data: decodeImage(b.image) }, actorOf(admin));
   }));
@@ -126,7 +126,7 @@ export function registerAdmin(app: FastifyInstance) {
     const f = q(req);
     return orNotFound(req, reply, await selectBenchRun(param(req, "id"), { model: f.model, outcome: f.outcome, stratum: f.stratum, disagree: f.disagree === "1" }));
   }));
-  app.post("/api/admin/selectbench/import", adminHandler(async (req, _reply, admin) => {
+  app.post("/api/admin/selectbench/import", { bodyLimit: 10 * 1024 * 1024 }, adminHandler(async (req, _reply, admin) => {
     const b = body<{ label: string; report: unknown }>(req);
     return importSelectBenchRun(b.report, String(b.label || "导入的对比运行"), actorOf(admin));
   }));

@@ -201,16 +201,16 @@ export async function selectedSnapshot(q: SnapshotQuery, now = new Date()) {
           ELSE latest.payload
         END`,
       )} AS payload
-    FROM (
-      SELECT DISTINCT ON (article_id) article_id, seq, op, payload FROM selected_ledger
-      WHERE seq <= ${w} AND article_id > ${afterId}
-      ORDER BY article_id, seq DESC
+    FROM selected_state st
+    CROSS JOIN LATERAL (
+      SELECT article_id, seq, op, payload FROM selected_ledger
+      WHERE article_id = st.article_id AND seq <= ${w}
+      ORDER BY seq DESC LIMIT 1
     ) latest
-    JOIN selected_state st ON st.article_id = latest.article_id AND st.in_set
     JOIN publications p ON p.article_id = latest.article_id AND ${seatedCondition(now)}
     JOIN selected_ledger cur ON cur.seq = st.last_seq AND cur.op = 'upsert'
-    WHERE latest.op = 'upsert'
-    ORDER BY latest.article_id
+    WHERE st.in_set AND st.article_id > ${afterId} AND latest.op = 'upsert'
+    ORDER BY st.article_id
     LIMIT ${q.limit + 1}`;
   const page = rows.slice(0, q.limit);
   const hasMore = rows.length > q.limit;

@@ -6,6 +6,7 @@ import { ProviderRejectedError, rejectionDetail } from "./receipts.ts";
 const tokens = z.number().int().nonnegative().optional().catch(undefined);
 const Usage = z.object({
   prompt_tokens: tokens,
+  prompt_cache_hit_tokens: tokens,
   completion_tokens: tokens,
   total_tokens: tokens,
   prompt_tokens_details: z.object({ cached_tokens: tokens, cache_write_tokens: tokens }).optional().catch(undefined),

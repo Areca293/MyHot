@@ -10,6 +10,8 @@ const base = (at > 0 ? process.argv[at + 1] : process.env.SITE_URL) ?? "http://l
 const PAGES = ["/", ...(ENGLISH ? ["/en", "/en/all", "/en/daily", "/en/more"] : []), "/all", "/hot", "/daily", "/daily/archive", "/topics", "/starred", "/agent", "/about", "/changelog", "/feedback", "/terms", "/privacy", "/more", "/admin/login"];
 const MACHINE: Array<[path: string, type: RegExp]> = [
   ["/api/health", /json/],
+  ["/api/healthz", /json/],
+  ["/api/readyz", /json/],
   ["/api/v1/items", /json/],
   ["/api/v1/hot-topics", /json/],
   ["/api/v1/selected/snapshot", /json/],
@@ -30,6 +32,7 @@ async function check(path: string, expect: (res: Response, body: string) => stri
   try {
     const res = await fetch(base + path, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
     const body = res.headers.get("content-type")?.startsWith("image/") ? "" : await res.text();
+    if (!res.bodyUsed) await res.body?.cancel();
     const problem = res.status !== 200 ? `HTTP ${res.status}` : expect(res, body);
     console.log(`${problem ? "✗" : "✓"} ${path}${problem ? `  ${problem}` : ""}`);
     if (problem) failed += 1;
@@ -52,6 +55,37 @@ const mcp = await fetch(`${base}/api/mcp`, {
 const mcpOk = mcp.includes(`"name":"${SITE.mcpPrefix}"`);
 console.log(`${mcpOk ? "✓" : "✗"} /api/mcp initialize${mcpOk ? "" : `  ${mcp.slice(0, 200)}`}`);
 if (!mcpOk) failed += 1;
+
+// Proxies may re-encode documents. Check the origin directly on local runs or by explicit request.
+if (["127.0.0.1", "localhost", "[::1]"].includes(new URL(base).hostname) || process.argv.includes("--performance")) {
+  const headers = { "accept-encoding": "br", cookie: "_ga=smoke" };
+  const read = async (etag?: string) => {
+    const start = performance.now();
+    const res = await fetch(base + "/terms", {
+      headers: { ...headers, ...(etag ? { "if-none-match": etag } : {}) }, signal: AbortSignal.timeout(8000),
+    });
+    await res.arrayBuffer();
+    const tag = res.headers.get("etag");
+    if (etag ? res.status !== 304 : res.status !== 200 || res.headers.get("content-encoding") !== "br" || !tag) {
+      throw new Error(`HTTP ${res.status}, encoding=${res.headers.get("content-encoding")}, etag=${tag}`);
+    }
+    return { tag: tag!, ms: performance.now() - start };
+  };
+  try {
+    const { tag } = await read();
+    const samples: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const batch = await Promise.all(Array.from({ length: 8 }, () => read()));
+      samples.push(...batch.map(sample => sample.ms));
+    }
+    await read(tag);
+    const p95 = samples.sort((a, b) => a - b)[Math.ceil(samples.length * .95) - 1]!;
+    console.log(`✓ /terms br + ETag + 304 · ${samples.length} requests · p95 ${p95.toFixed(2)} ms`);
+  } catch (error) {
+    console.log(`✗ /terms cache  ${String(error)}`);
+    failed++;
+  }
+}
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
 process.exit(failed ? 1 : 0);

@@ -17,7 +17,7 @@ export async function itemAvailability(ids: string[], lang?: Locale): Promise<Re
     SELECT p.article_id AS id, p.visibility, s.participation_mode AS source_mode, s.name AS source_name,
       ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title,
       ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'summary', p.summary)` : sql`p.summary`} AS summary
-    FROM publications p JOIN sources s ON s.id = p.source_id WHERE p.article_id IN ${sql(clean)} AND ${readerReady(lang)}`;
+    FROM publications p JOIN sources s ON s.id = p.source_id WHERE p.article_id = ANY(${clean}::text[]) AND ${readerReady(lang)}`;
   for (const r of rows) {
     if (!hasItemPage({ visibility: r.visibility, sourceMode: r.source_mode })) continue;
     out[r.id] = {

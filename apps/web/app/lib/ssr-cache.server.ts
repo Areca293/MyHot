@@ -6,11 +6,17 @@
 // - Serves pre-compressed Brotli/Gzip buffers and sub-millisecond 304s while strictly honoring the
 //   original absolute X-Accel-Expires deadline (never restarting edge or browser TTL).
 import { request as httpRequest, type ClientRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { request as httpsRequest } from "node:https";
+import { internalHeaders } from "./internal.server.ts";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { etagMatches } from "@aihot/contracts/http-policy";
 import { dueForRefresh, ResponseStore, type CachedResponse } from "@aihot/contracts/response-cache";
-import { selectContentEncoding, type PrecompressedEncoding } from "@aihot/contracts/http-cache";
+import { isFailOpenReadPath, isSnapshotPage, shouldEvictPath, selectContentEncoding, type PrecompressedEncoding } from "@aihot/contracts/http-cache";
 
 const compressBr = promisify(brotliCompress);
 const compressGzip = promisify(gzip);
@@ -48,6 +54,45 @@ export class SsrCache {
   private readonly prefreshing = new Map<string, AbortController>();
   private readonly options: Options;
   private connected = false;
+  private paused = false;
+  // Only an explicit database outage permits an expired HTML response. A lost stream alone cannot.
+  private readonly snapshots = new Map<string, { file: string; metadata: Omit<SsrCacheEntry, "raw">; writing: Promise<void> }>();
+
+  private removeSnapshot(key: string) {
+    const snapshot = this.snapshots.get(key);
+    if (!snapshot) return;
+    this.snapshots.delete(key);
+    void snapshot.writing.then(() => unlink(snapshot.file)).catch(() => {});
+  }
+
+  private invalidate(scope: string) {
+    this.store.invalidate(scope);
+    for (const key of this.snapshots.keys()) if (shouldEvictPath(key, scope)) this.removeSnapshot(key);
+  }
+
+  private save(entry: SsrCacheEntry) {
+    this.store.put(entry.refreshUrl, entry);
+    const key = entry.refreshUrl;
+    if (!isSnapshotPage(key) || entry.status && entry.status !== 200) return;
+    this.removeSnapshot(key);
+    const file = join(tmpdir(), "ssr-" + randomUUID() + ".html");
+    const { raw, ...metadata } = entry;
+    metadata.br = metadata.gzip = null;
+    // Never rediscover files from an earlier process that could have missed a withdrawal.
+    const writing = writeFile(file, raw, { flag: "wx", mode: 0o600 }).catch(error => {
+      if (this.snapshots.get(key)?.file === file) this.removeSnapshot(key);
+      console.warn("SSR snapshot write failed", error);
+    });
+    this.snapshots.set(key, { file, metadata, writing });
+  }
+
+  async outagePage(key: string) {
+    const snapshot = this.paused && this.snapshots.get(key);
+    if (!snapshot) return;
+    await snapshot.writing;
+    const raw = await readFile(snapshot.file).catch(() => null);
+    if (raw && this.paused && this.snapshots.get(key) === snapshot) return { ...snapshot.metadata, raw };
+  }
   private stopped = false;
   private activeReq: ClientRequest | null = null;
   private idleTimer?: NodeJS.Timeout;
@@ -84,7 +129,8 @@ export class SsrCache {
       this.activeReq.destroy();
       this.activeReq = null;
     }
-    this.store.invalidate("all");
+    this.paused = false;
+    this.invalidate("all");
   }
 
   private scheduleReconnect(singleUpstreamDelay?: number): void {
@@ -112,24 +158,24 @@ export class SsrCache {
     } catch {
       return;
     }
-    const req = httpRequest(
+    const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(
       {
         hostname: url.hostname,
-        port: url.port || 80,
+        port: url.port || (url.protocol === "https:" ? 443 : 80),
         path: url.pathname,
         method: "GET",
-        headers: { accept: "text/event-stream" },
+        headers: { ...internalHeaders(), accept: "text/event-stream" },
       },
       (res) => {
         if (this.activeReq !== req || this.stopped) { res.destroy(); return; }
         if (res.statusCode !== 200) {
+          console.warn("SSR cache invalidation stream returned HTTP", res.statusCode);
           clearTimeout(this.idleTimer);
           this.activeReq = null;
           res.destroy();
-          if (this.connected) {
-            this.connected = false;
-            this.store.invalidate("all");
-          }
+          if (this.connected || this.paused) this.invalidate("all");
+          this.connected = false;
+          this.paused = false;
           // A lone older API may lack this endpoint. With siblings, try the next one first.
           this.scheduleReconnect(30_000);
           return;
@@ -154,12 +200,15 @@ export class SsrCache {
             if (eventName === "ready") {
               this.backoffMs = 500;
               this.consecutiveDrops = 0;
+              if (!this.connected) this.invalidate("all");
+              this.paused = false;
               this.connected = true;
             } else if (eventName === "paused") {
               this.connected = false;
-              this.store.invalidate("all");
+              this.paused = true;
+              this.store.invalidate("all", { preserve: isFailOpenReadPath });
             } else if (dataLines.length > 0) {
-              this.store.invalidate(dataLines.join("\n"));
+              this.invalidate(dataLines.join("\n"));
             }
           }
         });
@@ -173,7 +222,8 @@ export class SsrCache {
       clearTimeout(this.idleTimer);
       this.activeReq = null;
       this.connected = false;
-      this.store.invalidate("all");
+      this.paused = false;
+      this.invalidate("all");
       this.scheduleReconnect();
     };
     this.activeReq = req;
@@ -189,25 +239,33 @@ export class SsrCache {
     req.end();
   }
 
+  metrics() {
+    return { ssr_cache_connected: this.connected, prefresh: this.prefreshing.size, ...this.store.metrics() };
+  }
+
   getFresh(key: string, nowMs = Date.now()) {
-    return this.connected ? this.store.getFresh(key, nowMs) : null;
+    if (!this.connected && !(this.paused && isFailOpenReadPath(key))) return null;
+    const entry = this.store.getFresh(key, nowMs);
+    if (entry?.status === 410 && entry.deadlineSec - entry.origSharedSec + 60 <= nowMs / 1000) return null;
+    return entry;
   }
 
   served(entry: SsrCacheEntry, nowMs = Date.now()) {
+    if (entry.status && entry.status !== 200) return;
     entry.hits++;
     const refresh = this.options.refresh;
     const key = entry.refreshUrl;
     if (!this.connected || this.stopped || !refresh || !dueForRefresh(entry, nowMs, this.options.prefreshMinTtlSec ?? 15)
-      || this.prefreshing.size >= 4 || this.prefreshing.has(key)) return;
+      || this.prefreshing.size >= 16 || this.prefreshing.has(key)) return;
     const work = new AbortController();
     this.prefreshing.set(key, work);
-    void refresh(entry, work.signal).then(async (next) => {
+    void refresh(entry, AbortSignal.any([work.signal, AbortSignal.timeout(5_000)])).then(async (next) => {
       if (!next || next.raw.length > MAX_ENTRY_BYTES) return;
       for (const enc of ["br", "gzip"] as const) {
         if (!this.store.current(key, entry)) return;
         if (entry[enc] && next.raw.length >= MIN_COMPRESS_BYTES) await this.store.encode(next, enc, compress);
       }
-      if (this.store.current(key, entry) && next.deadlineSec > Math.floor(Date.now() / 1000)) this.store.put(key, next);
+      if (this.store.current(key, entry) && next.deadlineSec > Math.floor(Date.now() / 1000)) this.save(next);
     }).catch((error: unknown) => {
       if (!work.signal.aborted) console.error("SSR cache refresh failed", error);
     }).finally(() => this.prefreshing.delete(key));
@@ -215,7 +273,7 @@ export class SsrCache {
 
   put(entry: SsrCacheEntry) {
     if (this.connected && entry.raw.length <= MAX_ENTRY_BYTES && entry.deadlineSec > Math.floor(Date.now() / 1000)) {
-      this.store.put(entry.refreshUrl, entry);
+      this.save(entry);
     }
   }
 
@@ -254,7 +312,7 @@ export function writeSsrEntry(
   res.setHeader("ETag", entry.etag);
   res.setHeader("Vary", "Accept-Encoding");
 
-  if (!opts.forceNoStore) {
+  if (!opts.forceNoStore && (!entry.status || entry.status === 200)) {
     const asked = req.headers["if-none-match"];
     if (etagMatches(Array.isArray(asked) ? asked.join(", ") : asked, entry.etag)) {
       res.removeHeader("Content-Type");
@@ -271,7 +329,7 @@ export function writeSsrEntry(
   if (variant.body && variant.enc) res.setHeader("Content-Encoding", variant.enc);
   else res.removeHeader("Content-Encoding");
   res.setHeader("Content-Length", body.length);
-  res.writeHead(200);
+  res.writeHead(entry.status ?? 200);
   res.end(req.method === "HEAD" ? undefined : body);
-  return 200;
+  return entry.status ?? 200;
 }

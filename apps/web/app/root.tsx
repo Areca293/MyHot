@@ -4,12 +4,11 @@ import {
 import { latestVersion } from "./lib/changelog-version.server";
 import { SITE } from "@aihot/site";
 import { RingMark } from "@aihot/site/brand/Logo.tsx";
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { Route } from "./+types/root";
 import "./app.css";
 import { Sidebar } from "./components/shell/Sidebar";
 import { TabBar } from "./components/shell/TabBar";
-import { PullToRefresh } from "./components/shell/PullToRefresh";
 import { usePageTransition } from "./components/shell/transitions";
 import { useDisclosureMotion } from "./lib/disclosure";
 import { SearchOverlay } from "./features/search/SearchOverlay";
@@ -23,6 +22,19 @@ import { titled } from "./lib/seo";
 import { webModules } from "./site-modules";
 import { Link } from "./lib/link";
 import { feedPath, localeOf, translator, useLocale, useT } from "./lib/i18n";
+
+const Noop = (): ReactNode => null;
+const PullToRefresh = lazy(() =>
+  import("./components/shell/PullToRefresh")
+    .then(m => ({ default: m.PullToRefresh as () => ReactNode }))
+    .catch(() => ({ default: Noop })),
+);
+
+function isStandaloneDisplay(): boolean {
+  return typeof window !== "undefined"
+    && (window.matchMedia("(display-mode: standalone)").matches
+      || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+}
 
 export const links: Route.LinksFunction = () => [
   { rel: "icon", href: "/favicon.ico?v=myhot", sizes: "any" },
@@ -75,8 +87,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
 export function meta({ error, location }: Route.MetaArgs) {
   if (!error) return [];
   const t = translator(localeOf(location.pathname));
-  const notFound = isRouteErrorResponse(error) && error.status === 404;
-  return [{ title: titled(notFound ? t("页面不存在", "Page not found") : t("暂时无法加载", "Can't load this page")) }, { name: "robots", content: "noindex" }];
+  const status = isRouteErrorResponse(error) ? error.status : 500;
+  const label = status === 410
+    ? t("页面已下架", "Page removed")
+    : status === 404
+      ? t("页面不存在", "Page not found")
+      : t("暂时无法加载", "Can't load this page");
+  return [{ title: titled(label) }, { name: "robots", content: "noindex" }];
 }
 
 /** Sidebar, main column and phone tab bar around a page (or an error). */
@@ -106,7 +123,7 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
       </main>
       <TabBar changelogVersion={changelogVersion} />
       {interactive && <SearchOverlay />}
-      {interactive && <PullToRefresh />}
+      {interactive && isStandaloneDisplay() && <Suspense fallback={null}><PullToRefresh /></Suspense>}
       <BackToTop />
       <EnglishHint />
     </div>
@@ -127,7 +144,7 @@ export default function App() {
     document.addEventListener("touchstart", noop, { passive: true });
     return () => document.removeEventListener("touchstart", noop);
   }, []);
-  // The admin pages, the engine's and the modules', have their own chrome.
+  // Module admin pages (ModulePage.admin) have their own chrome.
   if (pathname === "/admin" || pathname.startsWith("/admin/")) return <Outlet />;
   return (
     <>
@@ -146,7 +163,8 @@ export function ErrorBoundary() {
   const { pathname, search, hash } = useLocation();
   const t = useT();
   const status = isRouteErrorResponse(error) ? error.status : 500;
-  const notFound = status === 404;
+  const missing = status === 404 || status === 410;
+  const gone = status === 410;
   useEffect(() => {
     if (!isRouteErrorResponse(error)) {
       (window as Window & { __aihotReportError?: (err: unknown, phase: string) => void }).__aihotReportError?.(error, "boundary");
@@ -157,17 +175,21 @@ export function ErrorBoundary() {
       <div className="max-w-sm text-center">
         <RingMark className="mx-auto mb-5 size-10 text-accent" />
         <div className="mono text-ui-caption text-ink-4">{status}</div>
-        <h1 className="mt-1.5 text-ui-heading font-bold text-ink">{notFound ? t("找不到这个页面", "Page not found") : t("暂时无法加载", "Can't load this page")}</h1>
+        <h1 className="mt-1.5 text-ui-heading font-bold text-ink">
+          {gone ? t("这条内容已下架", "This page has been removed") : missing ? t("找不到这个页面", "Page not found") : t("暂时无法加载", "Can't load this page")}
+        </h1>
         <p className="mt-2 text-ui-label-lg leading-relaxed text-ink-3">
-          {notFound
-            ? t("链接可能有误，或者这条内容已经下架。", "The link may be wrong, or this page has been taken down.")
-            : t("页面暂时无法显示，请重新加载后再试。", "Something went wrong while loading this page. Reload and try again.")}
+          {gone
+            ? t("这条内容已经下架或撤回，可以去看看最新动态。", "This page has been removed or withdrawn. Browse the latest news instead.")
+            : missing
+              ? t("链接可能有误，或者这条内容已经下架。", "The link may be wrong, or this page has been taken down.")
+              : t("页面暂时无法显示，请重新加载后再试。", "Something went wrong while loading this page. Reload and try again.")}
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-          {!notFound && <Link reloadDocument to={pathname + search + hash} className={buttonClass("primary")}>
+          {!missing && <Link reloadDocument to={pathname + search + hash} className={buttonClass("primary")}>
             {t("重新加载", "Reload")}
           </Link>}
-          <Link reloadDocument to="/" className={buttonClass(notFound ? "primary" : "secondary")}>
+          <Link reloadDocument to="/" className={buttonClass(missing ? "primary" : "secondary")}>
             {t("回到精选", "Back to Top Picks")}
           </Link>
           <Link reloadDocument to="/all" className={buttonClass("secondary")}>

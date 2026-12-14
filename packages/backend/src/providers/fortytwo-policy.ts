@@ -17,8 +17,8 @@ const effortDefaults = {
   prefilter_article: "none", prefilter_batch: "none", structure_article: "low",
   summarize_article: "low", understand_article: "low", mend_wording: "low",
   translate_body: "none", translate_quoted: "none", translate_copy_en: "none", translate_copy_zh: "none",
-  score_article: "medium", group_article: "medium", group_signal: "medium", group_story: "medium", group_card: "medium",
-  group_review: "high", group_story_review: "high", group_card_review: "high",
+  score_article: "medium", structure_summarize_article: "low", group_gray: "medium", signal_gray: "medium",
+  selection_value: "medium", independent_echo: "medium",
   story_digest: "medium", report_weekly: "high", report_monthly: "high",
 } as const satisfies Record<string, z.infer<typeof Effort>>;
 

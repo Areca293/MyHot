@@ -11,6 +11,7 @@
 import { forEachConcurrent } from "../lib/http-fetch.ts";
 import { z } from "zod";
 import { ENGLISH } from "@aihot/contracts/english";
+import { refreshReaderReady } from "../publication/reader-copy.ts";
 import { sql, type Db } from "../db.ts";
 import { chatTranslation } from "../providers/llm.ts";
 import { cloudflareTranslationEnabled } from "../providers/cloudflare.ts";
@@ -65,10 +66,6 @@ interface Text extends WantedText {
 const NOT_DUE: ReturnType<typeof sql> = sql`((c.en IS NOT NULL AND ${usableCopy}) OR c.failures >= ${MAX_FAILURES}
   OR EXISTS (SELECT 1 FROM receipts r WHERE r.id = c.held_by AND r.status = 'unknown'))`;
 
-/** A text shown in Chinese that is due: never tried, or failed and due again. */
-const missing = (text: ReturnType<typeof sql>) => sql`(${text} ~ ${HAN} AND NOT EXISTS (
-  SELECT 1 FROM english_copy c WHERE c.zh_hash = encode(sha256(convert_to(${text}, 'UTF8')), 'hex') AND ${NOT_DUE}))`;
-
 const fromWanted = (wanted: Map<string, Wanted>): Text[] => [...wanted].map(([zh, w]) => ({ zh, kind: w.kind, item: w.item }));
 
 /**
@@ -88,20 +85,37 @@ const shownFact = () => sql`EXISTS (
   SELECT 1 FROM fact_articles fa JOIN publications p ON p.article_id = fa.article_id JOIN sources s ON s.id = p.source_id
   WHERE fa.fact_id = f.id AND fa.role <> 'mention' AND ${storyReportCondition(new Date())})`;
 
-async function items(window: "recent" | "reachable", limit: number): Promise<Text[]> {
-  const scope = window === "recent"
-    ? sql`p.discovered_at > now() - make_interval(days => ${RECENT_DAYS})`
-    : sql`(p.selected OR (p.eligible AND p.discovered_at > now() - make_interval(days => ${POOL_DAYS}))
-        OR EXISTS (SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
-                   WHERE fa.article_id = p.article_id AND fa.role <> 'mention'))`;
-  const rows = await sql<{ id: string; title: string; summary: string | null; reason: string | null }[]>`
+const ITEM_SCOPE = sql`p.visibility IN ('public', 'summary-only')
+  AND s.participation_mode = 'editorial' AND NOT coalesce(p.reader_copy ? 'pending', false)`;
+
+type ItemCopyRow = { id: string; title: string; summary: string | null; reason: string | null };
+
+async function recentItems(): Promise<Text[]> {
+  const rows = await sql<ItemCopyRow[]>`
     SELECT p.article_id AS id, p.title, p.summary, ${SHOWN_REASON} AS reason
     FROM publications p JOIN sources s ON s.id = p.source_id
-    WHERE p.visibility IN ('public', 'summary-only') AND s.participation_mode = 'editorial' AND ${scope}
-      AND NOT coalesce(p.reader_copy ? 'pending', false)
-      AND (${missing(sql`p.title`)} OR ${missing(sql`p.summary`)} OR ${missing(SHOWN_REASON)})
-    ORDER BY p.selected DESC, p.discovered_at DESC LIMIT ${limit}`;
+    WHERE ${ITEM_SCOPE} AND p.discovered_at > now() - make_interval(days => ${RECENT_DAYS})
+    ORDER BY p.selected DESC, p.discovered_at DESC LIMIT 200`;
   return rows.flatMap(itemTexts);
+}
+
+const ITEMS_CURSOR = "english.items_updated";
+
+/** Advance by indexed publication updates, including edits to old articles, once their current copy settles. */
+async function updatedItems(): Promise<Older | null> {
+  const [cursor] = await sql<{ value: { at: string; id: string } }[]>`SELECT value FROM settings WHERE key = ${ITEMS_CURSOR}`;
+  const after = cursor?.value?.at && cursor.value.id ? cursor.value : null;
+  const rows = await sql<(ItemCopyRow & { at: string })[]>`
+    SELECT p.article_id AS id, p.title, p.summary, ${SHOWN_REASON} AS reason, p.updated_at::text AS at
+    FROM publications p JOIN sources s ON s.id = p.source_id
+    WHERE ${ITEM_SCOPE}
+      ${after ? sql`AND (p.updated_at, p.article_id) > (${after.at}::text::timestamptz, ${after.id})` : sql``}
+      AND (p.selected OR (p.eligible AND p.discovered_at > now() - make_interval(days => ${POOL_DAYS}))
+        OR EXISTS (SELECT 1 FROM fact_articles fa JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
+                   WHERE fa.article_id = p.article_id AND fa.role <> 'mention'))
+    ORDER BY p.updated_at, p.article_id LIMIT 100`;
+  const last = rows.at(-1);
+  return last ? { texts: rows.flatMap(itemTexts), done: () => saveCursor(ITEMS_CURSOR, { at: last.at, id: last.id }) } : null;
 }
 
 /** The hot ranking, the hot strip and search suggestions, and the leading events' pages. */
@@ -219,15 +233,15 @@ const REPORTS_CURSOR = "english.reports";
 async function olderIssues(): Promise<Older | null> {
   const [cursor] = await sql<{ value: { at: string; kind: string; key: string } }[]>`SELECT value FROM settings WHERE key = ${REPORTS_CURSOR}`;
   const after = cursor?.value;
-  const [next] = await sql<{ kind: ReportKind; key: string; at: Date }[]>`
-    SELECT kind, key, generated_at AS at FROM reports
-    ${after ? sql`WHERE (generated_at, kind, key) < (${after.at}::timestamptz, ${after.kind}, ${after.key})` : sql``}
+  const [next] = await sql<{ kind: ReportKind; key: string; at: string }[]>`
+    SELECT kind, key, generated_at::text AS at FROM reports
+    ${after ? sql`WHERE (generated_at, kind, key) < (${after.at}::text::timestamptz, ${after.kind}, ${after.key})` : sql``}
     ORDER BY generated_at DESC, kind DESC, key DESC LIMIT 1`;
   if (!next) return null;
   const issue = await loadReport(next.kind, next.key);
   return {
     texts: issue ? fromWanted(await wantedIn(issue, english.report)) : [],
-    done: () => saveCursor(REPORTS_CURSOR, { at: next.at.toISOString(), kind: next.kind, key: next.key }),
+    done: () => saveCursor(REPORTS_CURSOR, { at: next.at, kind: next.kind, key: next.key }),
   };
 }
 
@@ -354,7 +368,10 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     if (rejected.length) await failed(tx, rejected, null);
     totals.failed += rejected.length;
     totals.stored += acceptedRows.length;
-    if (acceptedRows.length) await notifyPublicCache("all", tx);
+    if (acceptedRows.length) {
+      await refreshReaderReady(tx, [], acceptedRows.map(row => row.zh));
+      await notifyPublicCache("english", tx);
+    }
     await completeReceipt(tx, res.receiptId);
   });
 }
@@ -452,20 +469,19 @@ export async function translateEnglish(opts: { budgetMs?: number; yieldToAnalysi
   // Source names first: a new source's English is there for the texts that mention it (namesIn).
   const sources: Array<() => Promise<Text[]>> = [
     sourceNames,
-    () => items("recent", 200),
+    recentItems,
     recentStories,
     hot,
     latestIssues,
     topics,
     () => english.textsIn(loadChangelog("en"), english.changelog),
     moduleTexts,
-    () => items("reachable", 100),
   ];
   try {
     for (const read of sources) {
       if (!left() || !(await send(await read()))) return totals;
     }
-    for (const older of [olderStories, olderIssues]) {
+    for (const older of [updatedItems, olderStories, olderIssues]) {
       while (left()) {
         const step = await older();
         if (!step) break;

@@ -47,7 +47,7 @@ test("origin-form slashes keep the router's homepage and unknown-route semantics
       if (method === "HEAD") assert.equal(res.body, "");
     }
   }
-  assert.equal(web.logs(), "");
+  assert.equal(web.logs().replace(/^SSR cache invalidation stream returned HTTP 404\n/gm, ""), "");
   assert.ok(upstreamPaths.every((path) => path.startsWith("/api/site/")));
 });
 

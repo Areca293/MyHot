@@ -62,7 +62,7 @@ export function openRouterRateLimit(body: unknown, headers: Headers, now = Date.
 
 export class OpenRouterRouteLimitError extends BudgetExceededError {
   constructor(scope: "provider" | "model", until: number, now: number, source: string | null) {
-    super("openrouter", source === "transport_loss" ? "model transport cooldown" : `${scope} upstream cooldown`, Math.max(1, Math.ceil((until - now) / 1000)));
+    super("openrouter", source === "probe" ? "waiting for request cost audit" : source === "transport_loss" ? "model transport cooldown" : `${scope} upstream cooldown`, Math.max(1, Math.ceil((until - now) / 1000)));
   }
 }
 
@@ -84,6 +84,7 @@ export async function assertOpenRouterAvailable(tx: Db, route: OpenRouterRoute) 
   if (account) throw limited(account.value, now);
   const blocked = rows.map(row => row.value).filter(row => row.until > now).sort((a, b) => b.until - a.until)[0];
   if (blocked) throw limited(blocked, now);
+  return rows.some(row => row.value.backoffs > 0);
 }
 
 async function save(tx: Db, key: string, value: Cooldown) {
@@ -111,14 +112,13 @@ export async function settleOpenRouterThrottle(tx: Db, route: OpenRouterRoute, e
   }
   const keys = routeKeys(route);
   if (event === true) {
-    await tx`DELETE FROM settings WHERE key = ANY(${[ACCOUNT, ...keys]})`;
+    await tx`DELETE FROM settings WHERE key = ANY(${[ACCOUNT, ...keys]}) AND (value->>'until')::bigint <= ${now}`;
     return;
   }
   const current = new Map((await states(tx, keys)).map(row => [row.key, row.value]));
   if (event === false) {
     for (const [key, state] of current) {
       if (state.backoffs && state.scope !== "account") await save(tx, key, upstreamCooldown(state.scope, state, state.source, now, 0));
-      else await tx`DELETE FROM settings WHERE key = ${key}`;
     }
     return;
   }

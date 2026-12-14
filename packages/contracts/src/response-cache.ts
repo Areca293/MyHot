@@ -2,6 +2,7 @@
 import { shouldEvictPath, type PrecompressedEncoding } from "./http-cache.ts";
 
 export interface CachedResponse {
+  status?: number;
   pathname: string;
   refreshUrl: string;
   deadlineSec: number;
@@ -36,6 +37,23 @@ export class ResponseStore<T extends CachedResponse> {
   private readonly entries = new Map<string, T>();
   readonly inflight = new Map<string, PendingResponse<T>>();
   bytes = 0;
+  private hits = 0;
+  private lookups = 0;
+  private searchBytes = 0;
+  private readonly negatives = new Map<string, T>();
+  private readonly searches = new Map<string, T>();
+
+  metrics() {
+    return { entries: this.size, bytes: this.bytes, search_entries: this.searches.size, search_bytes: this.searchBytes,
+      hits: this.hits, lookups: this.lookups, hit_ratio: this.lookups ? this.hits / this.lookups : 0 };
+  }
+
+  private touch(key: string, entry: T) {
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    if (this.searches.delete(key)) this.searches.set(key, entry);
+    if (this.negatives.delete(key)) this.negatives.set(key, entry);
+  }
   private epoch = 0;
   readonly maxBytes: number;
   readonly maxEntries: number;
@@ -50,18 +68,21 @@ export class ResponseStore<T extends CachedResponse> {
   current(key: string, entry: T) { return this.entries.get(key) === entry; }
 
   getFresh(key: string, nowMs: number): T | null {
+    this.lookups++;
     const entry = this.entries.get(key);
     if (!entry) return null;
     if (entry.deadlineSec <= Math.floor(nowMs / 1000)) {
       this.remove(key, entry);
       return null;
     }
-    this.entries.delete(key);
-    this.entries.set(key, entry);
+    this.hits++;
+    this.touch(key, entry);
     return entry;
   }
 
   private remove(key: string, entry: T) {
+    this.negatives.delete(key);
+    if (this.searches.delete(key)) this.searchBytes -= entry.sizeBytes;
     this.bytes -= entry.sizeBytes;
     this.entries.delete(key);
   }
@@ -71,11 +92,24 @@ export class ResponseStore<T extends CachedResponse> {
     if (old) this.remove(key, old);
     if (entry.sizeBytes > this.maxBytes || this.maxEntries < 1) return;
     this.entries.set(key, entry);
+    if (/[?&]q=/.test(key)) {
+      this.searches.set(key, entry);
+      this.searchBytes += entry.sizeBytes;
+    }
+    if (entry.status === 404 || entry.status === 410) this.negatives.set(key, entry);
     this.bytes += entry.sizeBytes;
     this.trim();
   }
 
   private trim() {
+    while (this.negatives.size > 2000) {
+      const [key, oldest] = this.negatives.entries().next().value!;
+      this.remove(key, oldest);
+    }
+    while (this.searches.size > 500 || this.searchBytes > 16 * 1024 * 1024) {
+      const [key, oldest] = this.searches.entries().next().value!;
+      this.remove(key, oldest);
+    }
     while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) {
       const [key, oldest] = this.entries.entries().next().value!;
       this.remove(key, oldest);
@@ -98,19 +132,35 @@ export class ResponseStore<T extends CachedResponse> {
     pending.resolve(entry);
   }
 
-  invalidate(scope: string) {
+  invalidate(scope: string, opts?: { preserve?: (pathname: string) => boolean }) {
+    const preserve = opts?.preserve;
     if (!scope || scope === "all") {
-      this.epoch++;
-      this.entries.clear();
-      this.inflight.clear();
-      this.bytes = 0;
+      if (!preserve) {
+        this.epoch++;
+        this.entries.clear();
+        this.inflight.clear();
+        this.bytes = 0;
+        this.negatives.clear();
+        this.searches.clear();
+        this.searchBytes = 0;
+        return;
+      }
+      for (const [key, entry] of this.entries) {
+        if (!preserve(entry.pathname)) this.remove(key, entry);
+      }
+      for (const [key, pending] of this.inflight) {
+        if (!preserve(pending.pathname)) {
+          pending.invalidated = true;
+          this.inflight.delete(key);
+        }
+      }
       return;
     }
     for (const [key, entry] of this.entries) {
-      if (shouldEvictPath(entry.pathname, scope)) this.remove(key, entry);
+      if (shouldEvictPath(scope === "english" ? key : entry.pathname, scope) && !preserve?.(entry.pathname)) this.remove(key, entry);
     }
     for (const [key, pending] of this.inflight) {
-      if (shouldEvictPath(pending.pathname, scope)) {
+      if (shouldEvictPath(scope === "english" ? key : pending.pathname, scope) && !preserve?.(pending.pathname)) {
         pending.invalidated = true;
         this.inflight.delete(key);
       }
@@ -131,8 +181,8 @@ export class ResponseStore<T extends CachedResponse> {
         const key = entry.refreshUrl;
         if (this.current(key, entry)) {
           this.bytes += body.length;
-          this.entries.delete(key);
-          this.entries.set(key, entry);
+          if (this.searches.has(key)) this.searchBytes += body.length;
+          this.touch(key, entry);
           this.trim();
         }
       }

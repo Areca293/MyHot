@@ -1,16 +1,17 @@
 // Production web server: built client assets, the shared redirect table and SSR. Api-owned paths are
 // proxied to the api process, so one port serves the whole site; a reverse proxy in front may also send
 // them to the api directly.
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { readdir, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHeaders, createRequest, sendResponse } from "@remix-run/node-fetch-server";
 import { createRequestHandler, type ServerBuild } from "react-router";
-import { pageCacheKey } from "@aihot/contracts/http-cache";
-import { isApiOwned, isPrivatePage, resolveRedirect } from "@aihot/contracts/http-policy";
+import { pageCacheKey, selectContentEncoding } from "@aihot/contracts/http-cache";
+import { hasCredentials, isApiOwned, isPrivatePage, resolveRedirect } from "@aihot/contracts/http-policy";
 import { API_UPSTREAMS, BROWSER_MAX_SECONDS } from "./app/lib/api.server.ts";
 import { logError } from "./app/lib/errors.server.ts";
 import { SsrCache, writeSsrEntry, type SsrCacheEntry } from "./app/lib/ssr-cache.server.ts";
@@ -56,7 +57,7 @@ const { reportDocumentRead, prefreshRequest, flushDocumentReads, proxyToApi } = 
   flushDocumentReads(): Promise<void>;
 };
 async function refreshPage(old: SsrCacheEntry, signal: AbortSignal) {
-  const request = prefreshRequest("http://web.local" + old.refreshUrl, signal);
+  const request = prefreshRequest("http://web.local" + old.refreshUrl, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
   const result = await renderPage(request, old.pathname, old.refreshUrl, true);
   if (result instanceof Response) {
     await result.body?.cancel();
@@ -65,15 +66,25 @@ async function refreshPage(old: SsrCacheEntry, signal: AbortSignal) {
   return result;
 }
 
-const staticFiles = new Set<string>();
+function staticAsset(raw: Buffer) {
+  const etag = `W/"${createHash("sha256").update(raw).digest("base64url")}"`;
+  if (raw.length < 1024) return { raw, etag };
+  const br = brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } });
+  const gzip = gzipSync(raw, { level: 5 });
+  return { raw, etag, br: br.length < raw.length ? br : undefined, gzip: gzip.length < raw.length ? gzip : undefined };
+}
+
+const staticFiles = new Map<string, ReturnType<typeof staticAsset>>();
 for (const file of await readdir(CLIENT_DIR, { recursive: true, withFileTypes: true })) {
-  if (file.isFile()) staticFiles.add(path.join(file.parentPath, file.name));
+  if (!file.isFile() || file.name.endsWith(".map")) continue;
+  const full = path.join(file.parentPath, file.name);
+  staticFiles.set(full, staticAsset(await readFile(full)));
 }
 
 class BadRequest extends Error {}
 
 /** Hashed build assets are immutable; anything else from the client build gets a short cache. */
-async function serveStatic(pathname: string, res: import("node:http").ServerResponse): Promise<boolean> {
+function serveStatic(pathname: string, req: IncomingMessage, res: ServerResponse): boolean {
   if (pathname.includes("..") || pathname.endsWith("/") || pathname.endsWith(".map")) return false;
   let decoded: string;
   try {
@@ -82,16 +93,26 @@ async function serveStatic(pathname: string, res: import("node:http").ServerResp
     throw new BadRequest("malformed percent-encoding");
   }
   const file = path.join(CLIENT_DIR, decoded);
-  if (!staticFiles.has(file)) return false;
-  const info = await stat(file);
+  const asset = staticFiles.get(file);
+  if (!asset) return false;
+  const encoding = selectContentEncoding(req.headers["accept-encoding"]);
+  const compressed = encoding ? asset[encoding] : undefined;
+  const body = compressed ?? asset.raw;
   const immutable = pathname.startsWith("/assets/");
+  res.setHeader("Vary", "Accept-Encoding");
+  res.setHeader("ETag", asset.etag);
+  res.setHeader("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "public, max-age=3600");
+  if (req.headers["if-none-match"]?.split(",").some(tag => tag.trim() === "*" || tag.trim().replace(/^W\//, "") === asset.etag.slice(2))) {
+    res.writeHead(304).end();
+    return true;
+  }
+  if (compressed && encoding) res.setHeader("Content-Encoding", encoding);
   res.writeHead(200, {
     "Content-Type": TYPES[path.extname(file)] ?? "application/octet-stream",
-    "Content-Length": info.size,
-    "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "public, max-age=3600",
+    "Content-Length": body.length,
     "X-Content-Type-Options": "nosniff",
   });
-  createReadStream(file).pipe(res);
+  res.end(req.method === "HEAD" ? undefined : body);
   return true;
 }
 
@@ -125,11 +146,18 @@ const MANAGED_HEADERS = new Set(["date", "cache-control", "content-type", "conte
 async function renderPage(request: Request, pathname: string, key: string, publicRead: boolean): Promise<Response | SsrCacheEntry> {
   const response = await render(request);
   const headers = response.headers;
+  if (pathname.endsWith(".data")) headers.set("X-Robots-Tag", "noindex");
   if (pathname.endsWith(".data") && headers.get("Content-Type") === "text/x-script") {
     headers.set("Content-Type", "text/plain; charset=utf-8");
   }
+  const gone = publicRead && response.status === 410 && !headers.has("Set-Cookie")
+    && !request.headers.has("Cookie") && !request.headers.has("Authorization");
+  if (gone) {
+    headers.set("Cache-Control", "public, max-age=300, s-maxage=3600, must-revalidate");
+    headers.set("X-Accel-Expires", "3600");
+  }
   const cc = headers.get("Cache-Control");
-  if (!publicRead || response.status !== 200 || headers.has("Set-Cookie") || !cc || /(?:private|no-store)/i.test(cc)) {
+  if (!publicRead || (!gone && response.status !== 200) || headers.has("Set-Cookie") || !cc || /(?:private|no-store)/i.test(cc)) {
     headers.delete("Expires");
     headers.set("Cache-Control", "private, no-store");
     headers.set("X-Accel-Expires", "0");
@@ -153,10 +181,11 @@ async function renderPage(request: Request, pathname: string, key: string, publi
     headers.set("X-Accel-Expires", `@${deadlineSec}`);
     return response;
   }
-  const raw = Buffer.from(await response.arrayBuffer());
-  const tag = createHash("sha256").update(raw.toString("utf8").replace(CLOCK_VALUES, "$1,0")).digest("hex").slice(0, 16);
+  const text = await response.text();
+  const raw = Buffer.from(text);
+  const tag = createHash("sha256").update(text.replace(CLOCK_VALUES, "$1,0")).digest("hex").slice(0, 16);
   return {
-    refreshUrl: key, pathname, hits: 0, origSharedSec: shared, deadlineSec,
+    status: response.status, refreshUrl: key, pathname, hits: 0, origSharedSec: shared, deadlineSec,
     browserDeadlineSec: Math.min(deadlineSec, nowSec + BROWSER_MAX_SECONDS), contentType: headers.get("content-type") ?? "text/html; charset=utf-8",
     etag: `W/"p-${tag}"`, extraHeaders: Array.from(headers).filter(([name]) => !MANAGED_HEADERS.has(name)),
     raw, br: null, gzip: null, sizeBytes: raw.length + 512,
@@ -172,16 +201,37 @@ async function serveHit(cache: SsrCache, req: IncomingMessage, res: ServerRespon
   return true;
 }
 
+const loop = monitorEventLoopDelay({ resolution: 20 });
+loop.enable();
+
 async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache) {
+  if (req.url === "/internal/metrics") {
+    if (req.method !== "GET" || "x-forwarded-for" in req.headers || "x-real-ip" in req.headers
+      || !/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress ?? "")) {
+      res.writeHead(404);
+      return res.end();
+    }
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({ ...cache.metrics(), loop_p95_ms: loop.percentile(95) / 1e6 }));
+  }
+  if (req.url === "/healthz") {
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    return res.end('{"ok":true}');
+  }
   const raw = req.url ?? "/";
   const qi = raw.indexOf("?");
   const pathname = qi >= 0 ? raw.slice(0, qi) : raw;
   const search = qi >= 0 ? raw.slice(qi) : "";
 
   const reading = req.method === "GET" || req.method === "HEAD";
-  const anonymous = reading && !req.headers.cookie && !req.headers.authorization;
+  const anonymous = reading && !hasCredentials(req.headers);
   // Only an exact wire path that previously passed redirects, routing and privacy checks can hit.
   const key = anonymous && pathname.startsWith("/") ? pageCacheKey(pathname, search) : null;
+  const outage = key && !cache.isConnected() && await cache.outagePage(key);
+  if (outage) {
+    writeSsrEntry(req, res, outage, { enc: null, body: null }, { forceNoStore: true });
+    return;
+  }
   const hit = key && cache.getFresh(key);
   if (hit && await serveHit(cache, req, res, hit)) return;
 
@@ -201,13 +251,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
     return proxyToApi(req, res, { "x-forwarded-for": client, "x-real-ip": client });
   }
 
-  if ((req.method === "GET" || req.method === "HEAD") && pathname.includes(".") && (await serveStatic(pathname, res))) return;
+  if ((req.method === "GET" || req.method === "HEAD") && pathname.includes(".") && serveStatic(pathname, req, res)) return;
 
   const target = req.url ?? "/";
   // An origin-form target is a path even when it starts with //, not a new URL authority.
   const url = new URL(target.startsWith("/") ? `http://web.local${target}` : target, "http://web.local");
   const normalizedPath = decodeURIComponent(url.pathname).replace(/\.data$/, "");
-  const publicRead = (req.method === "GET" || req.method === "HEAD") && !isPrivatePage(normalizedPath);
+  const privatePage = isPrivatePage(normalizedPath);
+  const publicRead = reading && !privatePage;
   if (publicRead && url.pathname.endsWith(".data")) {
     url.searchParams.delete("_routes");
     req.url = url.pathname + url.search;
@@ -224,7 +275,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
         if (req.method === "GET") pending = cache.store.begin(cacheKey, pathname);
         break;
       }
-      const entry = await other.promise;
+      if (res.destroyed) return;
+      let disconnected!: () => void;
+      const closed = new Promise<null>(resolve => { disconnected = () => resolve(null); });
+      res.once("close", disconnected);
+      const entry = await Promise.race([other.promise, closed]).finally(() => res.off("close", disconnected));
+      if (res.destroyed) return;
       const fresh = cache.getFresh(cacheKey);
       if (fresh && await serveHit(cache, req, res, fresh)) return;
       if (entry && !cache.isConnected() && cache.store.valid(other) && entry.deadlineSec > Math.floor(Date.now() / 1000)) {
@@ -241,9 +297,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
     const request = pending
       ? new Request(`http://web.local${cacheKey}`, { headers: createHeaders(req) })
       : createRequest(req, res, publicRead ? { host: "web.local" } : undefined);
-    const result = await renderPage(request, url.pathname, cacheKey ?? url.pathname, publicRead);
+    if (publicRead && anonymous) {
+      request.headers.delete("cookie");
+      request.headers.delete("authorization");
+    }
+    const result = await renderPage(request, url.pathname, cacheKey ?? url.pathname, publicRead && anonymous);
     if (result instanceof Response) {
       if (pending) cache.store.settle(cacheKey!, pending, null);
+      if (privatePage) result.headers.set("X-Robots-Tag", "noindex, nofollow");
       if (!res.destroyed) await sendResponse(res, result);
       else await result.body?.cancel();
       return;
@@ -283,9 +344,12 @@ if (import.meta.main) {
     if (stopping) return;
     stopping = true;
     setTimeout(() => process.exit(1), 10_000).unref();
-    cache.stop();
-    await flushDocumentReads();
-    server.close(async () => { await flushDocumentReads(); process.exit(0); });
+    server.close(async () => {
+      await flushDocumentReads();
+      loop.disable();
+      cache.stop();
+      process.exit(0);
+    });
   };
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);

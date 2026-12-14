@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { sql, type Tx } from "../../db.ts";
 import { shutdownSignal } from "../../lib/shutdown.ts";
 import { tweetIdFromUrl } from "../../lib/url.ts";
-import { completeReceipt, BudgetExceededError, ReceiptBusyError, ReceiptUnknownError, logicalKeyFor } from "../../providers/receipts.ts";
+import { receiptState, completeReceipt, BudgetExceededError, ReceiptBusyError, ReceiptUnknownError, logicalKeyFor } from "../../providers/receipts.ts";
 import { brightDataProvider, isSnapshotId } from "../../providers/twitter/brightdata.ts";
 import { providerConfig, twitterConfig, twitterEnabled } from "../../providers/twitter/config.ts";
 import { chargeTwitter, saveTwitterState, settleTwitterFailure, settleTwitterPage, syncTwitterUsage, twitterBudget, twitterReceipt, twitterState } from "../../providers/twitter/quota.ts";
@@ -37,13 +37,24 @@ type Router = { current: TwitterProviderName | null; last: string; result: strin
 type CollectionResult = { status: string; provider?: TwitterProviderName; found?: number; created?: number; errors?: string[]; retryAt?: string };
 
 async function locked<T>(fn: () => Promise<T>): Promise<T | null> {
-  const session = await sql.reserve();
-  try {
-    const [lease] = await session<{ locked: boolean }[]>`SELECT pg_try_advisory_lock(hashtext('twitter-collection')) AS locked`;
-    if (!lease?.locked) return null;
-    try { return await fn(); }
-    finally { await session`SELECT pg_advisory_unlock(hashtext('twitter-collection'))`; }
-  } finally { session.release(); }
+  // Keep the connection available during HTTP. The token scopes renewal and release
+  // to this owner, even if a stalled process resumes after its lease expired.
+  const owner = randomUUID();
+  const lease = await sql`INSERT INTO settings (key, value, updated_by)
+    VALUES ('twitter-collection-lease', to_jsonb(${owner}::text), 'twitter')
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+      WHERE settings.updated_at < now() - interval '10 minutes' RETURNING key`;
+  if (!lease.length) return null;
+  const timer = setInterval(() => {
+    void sql`UPDATE settings SET updated_at = now()
+      WHERE key = 'twitter-collection-lease' AND value = to_jsonb(${owner}::text)`
+      .catch(() => console.warn("twitter collection lease renewal failed"));
+  }, MINUTE).unref();
+  try { return await fn(); }
+  finally {
+    clearInterval(timer);
+    await sql`DELETE FROM settings WHERE key = 'twitter-collection-lease' AND value = to_jsonb(${owner}::text)`;
+  }
 }
 
 function failure(error: unknown): TwitterError {
@@ -188,7 +199,7 @@ async function retry<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function weirPage(provider: SearchProvider, plan: Plan, now: Date, usage?: Awaited<ReturnType<SearchProvider["usage"]>>) {
+async function weirPage(provider: SearchProvider, plan: Plan, now: Date, usage?: Awaited<ReturnType<SearchProvider["usage"]>>): Promise<CollectionResult> {
   const since = plan.members.map(member => member.since).sort()[0]!;
   const minId = plan.members.map(member => asId(member.lastId)).reduce((a, b) => a < b ? a : b);
   const sinceId = minId && xIdTimestampMs(String(minId)) >= Date.parse(since) ? String(minId) : undefined;
@@ -210,6 +221,9 @@ async function weirPage(provider: SearchProvider, plan: Plan, now: Date, usage?:
     }
     return next;
   });
+  if (cursor && (await twitterBudget("weir")).remaining >= 1 + plan.limit) {
+    return weirPage(provider, { ...saved, page: saved.page + 1, cursors: [...saved.cursors, cursor] }, now);
+  }
   return { status: broken ? "invalid-response" : cursor ? "paging" : page.next ? "capped" : "ok", provider: "weir" as const, found: saved.found, created: saved.created };
 }
 
@@ -379,12 +393,18 @@ async function runCollection(sourceId?: string): Promise<CollectionResult> {
       note(name, problem.kind, stopped.until);
       if (started && name === "weir") {
         const interrupted = await twitterState<Plan>(PLAN);
-        if (interrupted?.id === started.id && !(interrupted.page > 0 && problem.kind === "quota")) await saveTwitterState(sql, PLAN, null);
+        if (interrupted?.id === started.id && !(interrupted.page > 0 && problem.kind === "quota")) {
+          const state = await receiptState(twitterReceipt("weir", interrupted.id, String(interrupted.page)));
+          if (state !== "received") await saveTwitterState(sql, PLAN, null);
+        }
       }
       if (started && name === "brightdata") {
         const pending = await twitterState<BrightJob>(BRIGHT);
         if (pending && error instanceof ReceiptUnknownError) await saveTwitterState(sql, BRIGHT, { ...pending, blocked: true });
-        else if (pending && !pending.snapshot) await saveTwitterState(sql, BRIGHT, null);
+        else if (pending && !pending.snapshot) {
+          const state = await receiptState(twitterReceipt("brightdata", pending.plan.id, pending.part));
+          if (state !== "received") await saveTwitterState(sql, BRIGHT, null);
+        }
       }
     }
   }

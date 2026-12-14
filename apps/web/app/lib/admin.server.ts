@@ -16,11 +16,15 @@ async function get<T>(request: Request, path: string, gray: boolean): Promise<T>
     signal: request.signal, timeoutMs: 30_000,
   });
   if (res.status === 401) {
+    await res.body?.cancel();
     if (gray) throw data({ message: "not_found" }, { status: 404 });
     const url = new URL(request.url);
     throw redirect(`/api/auth/login?${new URLSearchParams({ return: url.pathname + url.search })}`);
   }
-  if (res.status === 404) throw data({ message: "not_found" }, { status: 404 });
+  if (res.status === 404) {
+    await res.body?.cancel();
+    throw data({ message: "not_found" }, { status: 404 });
+  }
   if (!res.ok) {
     let detail = `api ${res.status}`;
     try {
@@ -59,5 +63,6 @@ export async function adminSignedIn(request: Request): Promise<boolean> {
     headers: adminHeaders(request),
     signal: request.signal, timeoutMs: 10_000,
   });
+  await res.body?.cancel();
   return res.ok;
 }

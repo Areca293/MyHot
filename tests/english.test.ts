@@ -22,6 +22,7 @@ import { translateEnglish } from "@aihot/backend/editorial/english";
 import { loadChangelog } from "@aihot/backend/site/meta";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
+import { refreshReaderReady } from "@aihot/backend/publication/reader-copy";
 import { copyKey, englishOf, report as englishReport, wantedIn } from "@aihot/backend/publication/english";
 import { cardText } from "@aihot/backend/media/og";
 import { posterText } from "@aihot/backend/media/poster";
@@ -251,7 +252,11 @@ test("once the worker has run, English answers carry no Chinese the site wrote, 
   const daily = await get("/api/site/en/reports/daily/2099-01-02");
   assert.equal(daily.sections[0].items[1].title, english("编辑前的旧标题"), "an issue's own frozen words are translated as they stand");
   assert.deepEqual(await get("/api/site/timeline"), chineseBefore, "Chinese answers never read the English");
-  assert.deepEqual(await get("/api/site/reports/weekly/2099-W01"), reportBefore);
+  const { enIndexable: wasReady, ...before } = reportBefore;
+  const { enIndexable: nowReady, ...after } = await get("/api/site/reports/weekly/2099-W01");
+  assert.equal(wasReady, false);
+  assert.equal(nowReady, true);
+  assert.deepEqual(after, before, "English readiness changes links without changing the Chinese report body");
 
   const releases = (await get("/api/site/changelog")).releases;
   const translated = (await get("/api/site/en/changelog")).releases;
@@ -271,13 +276,15 @@ test("once the worker has run, English answers carry no Chinese the site wrote, 
 
 test("an edited card waits for the current English copy", { skip: ENGLISH === null }, async () => {
   await sql`UPDATE publications SET title = ${`甲公司发布新模型（更正）${T}`} WHERE article_id = ${site.b}`;
-  const card = async () => (await get("/api/site/en/timeline")).cards.map((c: any) => c.item).find((i: any) => i.id === site.b);
+  const card = async () => (await get("/api/site/en/timeline")).cards
+    .flatMap((c: any) => [c.item, ...(c.developments ?? [])]).find((i: any) => i.id === site.b);
   const stale = await card();
   assert.equal(stale, undefined);
   assert.equal((await get(`/api/site/en/items/${site.b}`)).availableLanguage, "zh");
   await translateEnglish(RUN);
   const fresh = await card();
-  assert.deepEqual([fresh.title, fresh.summary], [english(`甲公司发布新模型（更正）${T}`), english("乙实验室的评测显示新模型在编码上领先。")]);
+  assert.equal(fresh?.title, english(`甲公司发布新模型（更正）${T}`));
+  assert.equal((await get(`/api/site/en/items/${site.b}`)).summary, english("乙实验室的评测显示新模型在编码上领先。"));
 });
 
 test("English named after an original title is not shown once that original is withheld, and is made again without it", { skip: ENGLISH === null }, async () => {
@@ -534,7 +541,7 @@ test("v1, the Agent addresses and the MCP tools in English: English pages, the n
 test("a tool's Markdown and JSON see one set of stored translations", { skip: ENGLISH === null }, async () => {
   let reads = 0;
   const debug = sql.options.debug;
-  sql.options.debug = (_connection, query) => { if (/SELECT c\.zh_hash, c\.en FROM english_copy/i.test(query)) reads++; };
+  sql.options.debug = (_connection, query) => { if (/SELECT c\.zh_hash, c\.en\b.* FROM english_copy/i.test(query)) reads++; };
   try {
     const answer = await tool(MCP_TOOL_NAMES.story, { public_id: site.story, lang: "en" });
     assert.ok(!answer.isError);
@@ -609,6 +616,7 @@ test("both searches and public clients match the translated wording, including w
   for (const [zh, en, kind] of [[title, "Editor shares a method", "headline"], [summary, "For coordinating several models", "text"], ["这有新意。", "It adds information.", "text"]] as const) {
     await sql`INSERT INTO english_copy (zh_hash, zh, kind, en, original_of) VALUES (${copyKey(zh)}, ${zh}, ${kind}, ${en}, ${id})`;
   }
+  await sql.begin(tx => refreshReaderReady(tx, [id]));
   const query = new URLSearchParams({ q: "editor shares a method for coordinating" });
   for (const base of ["/api/site/pool", "/api/site/en/pool"]) {
     for (const tab of ["time", "relevance"]) {
@@ -624,6 +632,7 @@ test("both searches and public clients match the translated wording, including w
     assert.deepEqual([current.title, current.summary], expected);
   }
   await sql`UPDATE publications SET suppress_original = true WHERE article_id = ${id}`;
+  await sql.begin(tx => refreshReaderReady(tx, [id]));
   assert.equal((await get("/api/site/en/pool?q=coordinating+models")).total, 0);
   assert.deepEqual((await get("/api/v1/items?mode=all&q=coordinating+models&lang=en")).items, []);
 });

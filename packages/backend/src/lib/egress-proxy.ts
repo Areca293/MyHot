@@ -65,6 +65,7 @@ export function createEgressResolver(proxyUrl: string, upstreams: string[] = ["h
   const dns = new ProxyAgent({ uri: proxyUrl, ...OUTBOUND_HTTP_OPTIONS, proxyTls: OUTBOUND_HTTP_OPTIONS, maxResponseSize: 64 * 1024 });
   const cache = new Map<string, { addresses: string[]; until: number }>();
   const pending = new Map<string, Promise<string[]>>();
+  const cooldown = new Map<string, number>();
   return (host) => {
     const cached = cache.get(host);
     if (cached && cached.until > Date.now()) {
@@ -78,7 +79,8 @@ export function createEgressResolver(proxyUrl: string, upstreams: string[] = ["h
         const types = ["A", "AAAA"];
         let records: Array<{ type: number; data: string; TTL: number }> | null = null;
         let lastError: unknown;
-        for (const upstream of upstreams) {
+        const available = upstreams.filter(url => (cooldown.get(url) ?? 0) <= Date.now());
+        for (const upstream of available.length ? available : upstreams) {
           const lookup = async (type: string) => {
             const url = new URL(upstream);
             url.search = new URLSearchParams({ name: host, type }).toString();
@@ -96,8 +98,13 @@ export function createEgressResolver(proxyUrl: string, upstreams: string[] = ["h
           const failed = results.find(r => "error" in r);
           const ipv4 = results[0]!;
           if (!failed || ("answers" in ipv4 && ipv4.answers.some(r => r.type === 1 && net.isIPv4(r.data)))) {
+            cooldown.delete(upstream);
             records = results.flatMap(r => "answers" in r ? r.answers : []);
             break;
+          }
+          // A negative DNS response concerns this hostname only.
+          if (!(failed.error instanceof Error && failed.error.message.startsWith("DNS lookup failed"))) {
+            cooldown.set(upstream, Date.now() + 60_000);
           }
           lastError = failed.error;
         }

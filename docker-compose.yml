@@ -2,8 +2,19 @@
 # docker compose --profile https up -d --build   → HTTPS for SITE_DOMAIN through Caddy
 name: aihot
 
+x-runtime: &runtime
+  init: true
+  logging:
+    driver: json-file
+    options: { max-size: "50m", max-file: "5" }
+
 x-app: &app
-  build: .
+  <<: *runtime
+  mem_limit: 1g
+  build:
+    context: .
+    args:
+      AIHOT_RELEASE: ${AIHOT_RELEASE:-dev}
   image: aihot-app
   restart: unless-stopped
 
@@ -12,6 +23,8 @@ x-backend: &backend
   env_file: .env
   environment: &backend-env
     NODE_ENV: production
+    NODE_OPTIONS: --max-old-space-size=640
+    UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-8}
     DATABASE_URL: postgres://aihot:${POSTGRES_PASSWORD:-aihot}@db:5432/aihot
     AIHOT_DATA_DIR: /data
     API_BASE_URL: http://api:3001
@@ -25,7 +38,12 @@ x-backend: &backend
 
 services:
   db:
+    <<: *runtime
     image: postgres:17-alpine
+    mem_limit: 2g
+    shm_size: 256m
+    stop_grace_period: 60s
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: aihot
@@ -33,6 +51,7 @@ services:
       POSTGRES_DB: aihot
     volumes:
       - db:/var/lib/postgresql/data
+      - ./deploy/postgresql.conf:/etc/postgresql/postgresql.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aihot -d aihot"]
       interval: 5s
@@ -47,17 +66,49 @@ services:
 
   api:
     <<: *backend
-    command: ["node", "apps/api/src/main.ts"]
+    command: ["node", "scripts/serve.ts", "api"]
+    mem_limit: ${API_MEMORY_LIMIT:-1g}
+    healthcheck: &api-health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/healthz').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+      start_period: 10s
+    environment:
+      <<: *backend-env
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
+      TRUST_PROXY: "true"
+      API_HOST: 0.0.0.0
+      API_PORT: "3001"
+      API_WORKERS: ${API_WORKERS:-1}
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  media:
+    <<: *backend
+    command: ["node", "apps/api/src/media-main.ts"]
     environment:
       <<: *backend-env
       API_HOST: 0.0.0.0
-      API_PORT: "3001"
+      API_PORT: "3002"
+      TRUST_PROXY: "true"
+    healthcheck:
+      <<: *api-health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/api/healthz').then(r=>process.exit(r.ok?0:1))"]
     depends_on:
       setup:
         condition: service_completed_successfully
 
   worker:
     <<: *backend
+    mem_limit: 1536m
+    environment:
+      <<: *backend-env
+      NODE_OPTIONS: --max-old-space-size=1024
+    healthcheck:
+      <<: *api-health
+      test: ["CMD", "node", "--input-type=module", "-e", "import { readHeartbeat } from '@aihot/backend/operations/heartbeat'; const beat = await readHeartbeat('worker'); process.exit(beat && Date.now() - beat.updated_at.getTime() < 180000 ? 0 : 1)"]
     command: ["node", "apps/worker/src/main.ts"]
     # Let the worker drain backups and paid calls (STOP_TIMEOUT_MS, 470 s), then close its database.
     # Docker sends SIGTERM to the worker first; after this window it kills the remaining processes.
@@ -68,24 +119,36 @@ services:
 
   web:
     <<: *app
-    command: ["node", "apps/web/server.ts"]
+    command: ["node", "scripts/serve.ts", "web"]
+    mem_limit: ${WEB_MEMORY_LIMIT:-1g}
+    healthcheck:
+      <<: *api-health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1))"]
     # SSR reads the API over HTTP; backend credentials and stored files stay in api/worker.
     environment:
       NODE_ENV: production
       API_BASE_URL: http://api:3001
       SITE_URL: ${SITE_URL:-http://localhost:3000}
       TRUST_PROXY: ${TRUST_PROXY:-false}
-      AIHOT_RELEASE: ${AIHOT_RELEASE:-}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
+      NODE_OPTIONS: --max-old-space-size=640
+      UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-8}
+      WEB_WORKERS: ${WEB_WORKERS:-1}
       WEB_HOST: 0.0.0.0
       WEB_PORT: "3000"
     ports:
       - "${PORT:-3000}:3000"
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
 
   caddy:
+    <<: *runtime
     image: caddy:2-alpine
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 30s
     profiles: ["https"]
     restart: unless-stopped
     ports:
@@ -98,6 +161,7 @@ services:
       - caddy:/data
     depends_on:
       - web
+      - media
 
 volumes:
   db: {}

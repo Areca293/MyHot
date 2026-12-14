@@ -1,18 +1,22 @@
 // Worker process: queues and schedules for collection, processing, events, reports and ops, and the site's
 // modules (site/modules/server.ts).
+import { detectReaderReadyIndex } from "@aihot/backend/publication/reader-copy";
 import { assertProductionSecrets, collectionEnabled } from "@aihot/backend/config";
 import { setHotImageCacheLimit } from "@aihot/backend/media/images";
 import { setOriginConcurrencyLimit } from "@aihot/backend/lib/http-fetch";
 import { dispatchLocalCacheInvalidation, listenPublicCache } from "@aihot/backend/lib/cache-notify";
 import { closeDb, setDbSessionTimeouts } from "@aihot/backend/db";
-import { getBoss, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
-import { installModules, stopModules } from "@aihot/backend/modules";
+import { getBoss, stopBoss, workModuleQueues, STOP_TIMEOUT_MS } from "@aihot/backend/jobs/queue";
+import { stopScheduler } from "@aihot/backend/jobs/scheduler";
+import { installModules, startModules, stopModules } from "@aihot/backend/modules";
 import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { registerContentJobs } from "@aihot/backend/jobs/content";
 import { registerSourceJobs } from "@aihot/backend/jobs/sources";
 import { registerEventJobs } from "@aihot/backend/jobs/events";
 import { registerNotifyJobs } from "@aihot/backend/jobs/notify";
 import { registerPublicationJobs } from "@aihot/backend/jobs/publication";
+import { logError } from "@aihot/backend/lib/log-error";
+import { startSearchIndexMaintainer } from "@aihot/backend/publication/search-index";
 import { registerSchedules } from "./schedules.ts";
 import { ensureContentTargets } from "@aihot/backend/notify/deliver";
 import { startHeartbeat } from "@aihot/backend/operations/heartbeat";
@@ -43,25 +47,50 @@ await registerNotifyJobs(boss);
 await registerPublicationJobs(boss);
 await workModuleQueues(boss);
 await registerSchedules(boss);
+void detectReaderReadyIndex().catch(error => {
+  console.warn(JSON.stringify({ level: "warn", msg: "reader index check failed", err: logError(error) }));
+});
 const heartbeat = startHeartbeat("worker");
+await startModules();
 const release = process.env.AIHOT_RELEASE ?? "dev";
+const stopSearchIndex = startSearchIndexMaintainer((err) => {
+  console.error(JSON.stringify({ level: "error", svc: "worker", release, msg: "search index refresh failed", err: logError(err) }));
+});
 console.log(JSON.stringify({ level: "info", svc: "worker", release, msg: "worker started", pid: process.pid }));
 
+process.on("unhandledRejection", error => {
+  console.error(JSON.stringify({ level: "error", svc: "worker", release, msg: "unhandled rejection", err: logError(error) }));
+  void shutdown(1);
+});
+
 let stopping = false;
-const shutdown = async () => {
+const shutdown = async (code = 0) => {
   if (stopping) return;
   stopping = true;
   const started = performance.now();
   console.log(JSON.stringify({ level: "info", svc: "worker", release, msg: "worker stopping" }));
   clearInterval(heartbeat);
-  await stopBoss();
-  await stopCacheListener();
-  await stopModules();
-  const closing = performance.now();
-  await closeDb();
-  console.log(JSON.stringify({ level: "info", svc: "worker", release, msg: "worker stopped", elapsedMs: Math.round(performance.now() - started),
-    databaseCloseMs: Math.round(performance.now() - closing) }));
-  process.exit(0);
+  const deadline = setTimeout(() => process.exit(1), STOP_TIMEOUT_MS + 35_000).unref();
+  const failed = (error: unknown) => {
+    code = 1;
+    console.error(JSON.stringify({ level: "error", svc: "worker", release, msg: "shutdown failed", err: logError(error) }));
+  };
+  try {
+    const searchIndexStopped = stopSearchIndex().catch(failed);
+    await Promise.all([stopScheduler().catch(failed), stopBoss().catch(failed)]);
+    await stopCacheListener().catch(failed);
+    await searchIndexStopped;
+    await stopModules().catch(failed);
+  } catch (error) {
+    failed(error);
+  } finally {
+    const closing = performance.now();
+    await closeDb().catch(failed);
+    clearTimeout(deadline);
+    console.log(JSON.stringify({ level: "info", svc: "worker", release, msg: "worker stopped", elapsedMs: Math.round(performance.now() - started),
+      databaseCloseMs: Math.round(performance.now() - closing) }));
+    process.exit(code);
+  }
 };
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+process.on("SIGTERM", () => void shutdown());
+process.on("SIGINT", () => void shutdown());

@@ -64,6 +64,13 @@ function addImageUrl(urls: string[], seen: Set<string>, raw: unknown): void {
   urls.push(url);
 }
 
+export function firstDisplayableImageUrl(snap: PresentationSnapshot) {
+  const cover = snap.cover?.url;
+  if (typeof cover === "string" && /^https?:\/\//i.test(cover.trim())
+    && !isNonArticleImage(cover.trim()) && !isXVideoUrl(cover.trim())) return cover.trim();
+  return collectImageUrls(snap).find(url => !url.startsWith("data:"));
+}
+
 /** Distinct displayable image URLs across cover, media arrays, X post/quoted media and body HTML. */
 export function collectImageUrls(snap: PresentationSnapshot): string[] {
   const urls: string[] = [];

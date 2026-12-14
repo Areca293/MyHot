@@ -1,3 +1,4 @@
+import { beijingTime } from "@aihot/contracts/time";
 import { useSyncExternalStore } from "react";
 import { addDays, beijingDate, beijingWeekday, monthDay as engineMonthDay, monthDayEn, weekdayEn } from "@aihot/contracts/time";
 import { translator, zh, type Locale } from "./i18n.ts";
@@ -116,4 +117,9 @@ export function readerDayLabel(day: string, today: string | null, locale: Locale
 /** A count as the page's language writes it: 1240 in Chinese, 1,240 in English. */
 export function formatCount(n: number, locale: Locale = "zh"): string {
   return locale === "en" ? n.toLocaleString("en-US") : String(n);
+}
+
+export function monthDayTime(iso: string, locale: Locale = "zh"): string {
+  const date = monthDay(beijingDate(iso), undefined, locale);
+  return locale === "en" ? `${date}, ${beijingTime(iso)}` : `${date} ${beijingTime(iso)}`;
 }

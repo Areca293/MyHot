@@ -2,7 +2,7 @@
 // retry policy: business code enqueues by name, the worker registers one handler per queue (jobs/*.ts),
 // and both sides are checked against JobData, so a payload cannot drift between producer and consumer.
 // A module declares its own queues (modules.ts ModuleQueue), typed by the queue in the same way.
-import type { RematchTask } from "../events/group.ts";
+import type { RematchTask } from "../events/signals.ts";
 import { PgBoss, type SendOptions, type WorkOptions } from "pg-boss";
 import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
@@ -24,10 +24,11 @@ export interface JobData {
   "events.group": { articleId: string; signalOnly?: boolean; regroup?: boolean };
   "events.group-signal": { articleId: string; signalOnly?: boolean; regroup?: boolean };
   "events.rematch": RematchTask;
-  "events.digest": { storyId: number };
+  "events.digest": { storyId: number; recheck?: boolean };
+  "sources.mp": { sourceId: string; reason?: "schedule" | "manual" };
   "sources.fetch": { sourceId: string; force?: boolean };
   "sources.fetch-x": { key: string; sourceIds: string[] };
-  "sources.mp": { sourceId: string; reason?: "schedule" | "manual" };
+  "feedback.forward": { id: number };
   "notify.selected": { articleId: string; attempt?: number };
   "publication.republish-source": { sourceId: string };
   "media.prepare": { articleId: string } | { url: string; mode: string; format?: "avif" | "mp4" };
@@ -35,6 +36,8 @@ export interface JobData {
 export type QueueName = keyof JobData;
 
 export const QUEUES = {
+  forwardFeedback: "feedback.forward",
+  mpCheck: "sources.mp",
   analyze: "content.analyze",
   prefilter: "content.prefilter",
   extractBody: "content.extract-body",
@@ -44,7 +47,6 @@ export const QUEUES = {
   rematch: "events.rematch",
   fetchSource: "sources.fetch",
   fetchXShard: "sources.fetch-x",
-  mpCheck: "sources.mp",
   notifySelected: "notify.selected",
   republishSource: "publication.republish-source",
   prepareMedia: "media.prepare",
@@ -88,13 +90,14 @@ export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
   [QUEUES.prefilter]: { notify: true, policy: "short", retryLimit: 3, retryDelay: 30, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.analyze]: { notify: true, policy: "short", retryLimit: 4, retryDelay: 30, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.extractBody]: { notify: true, policy: "short", retryLimit: 2, retryDelay: 120, expireInSeconds: 300 },
+  [QUEUES.mpCheck]: { notify: true, policy: "short", retryLimit: 3, retryDelay: 60, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.group]: { notify: true, policy: "short", retryLimit: 4, retryDelay: 20, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.groupSignal]: { notify: true, policy: "short", retryLimit: 4, retryDelay: 20, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.rematch]: { notify: true, retryLimit: 2, retryDelay: 30, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
   [QUEUES.digest]: { notify: true, policy: "short", retryLimit: 3, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
   [QUEUES.fetchSource]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
   [QUEUES.fetchXShard]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 900, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
-  [QUEUES.mpCheck]: { notify: true, policy: "short", retryLimit: 3, retryDelay: 60, retryBackoff: true, expireInSeconds: 600 },
+  [QUEUES.forwardFeedback]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 240 },
   [QUEUES.notifySelected]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 300 },
   [QUEUES.republishSource]: { notify: true, policy: "short", retryLimit: 2, retryDelay: 60, expireInSeconds: 3600 },
   [QUEUES.prepareMedia]: { notify: true, policy: "short", retryLimit: 1, retryDelay: 120, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
@@ -105,11 +108,16 @@ const INTERNAL_DELETE_AFTER_SECONDS = MIN_QUEUE_DELETE_AFTER_SECONDS;
 
 const ensured = new Set<string>();
 
+export async function retireQueue(boss: PgBoss, name: string) {
+  await boss.deleteQueue(name);
+  ensured.delete(name);
+}
+
 /** Only the worker owns timer dispatch and queue maintenance; other processes submit work. */
 export async function getBoss({ supervise = false } = {}): Promise<PgBoss> {
   if (boss) return boss;
   starting ??= (async () => {
-    const b = new PgBoss({ connectionString: config.databaseUrl, max: 4, schema: "pgboss", application_name: "aihot-jobs", schedule: supervise, useListenNotify: supervise, supervise });
+    const b = new PgBoss({ connectionString: config.databaseUrl, max: supervise ? 6 : 4, monitorIntervalSeconds: 5, queueCacheIntervalSeconds: 5, schema: "pgboss", application_name: "aihot-jobs", schedule: supervise, useListenNotify: supervise, supervise });
     b.on("error", (err) => console.error("[pg-boss]", logError(err)));
     try {
       await b.start();
@@ -141,7 +149,11 @@ export async function stopBoss(): Promise<void> {
   if (boss) {
     const draining = boss;
     const started = performance.now();
+    // Producer-only processes (such as JSON-printing CLI scripts) have no workers to drain;
+    // avoid polluting their stdout while still logging drain progress for worker processes.
+    const reportDrain = supervising || draining.getWipData({ includeInternal: true }).length > 0;
     const report = (phase: "start" | "waiting" | "complete") => {
+      if (!reportDrain) return;
       // Read this process's workers, including scheduled/internal work. Never log payloads or errors:
       // they can contain credentials and reader data. Multiple workers on one queue count together.
       const queues = new Map<string, { queue: string; count: number; oldestMs: number }>();
@@ -186,6 +198,9 @@ function queueOptionsChanged(existing: Awaited<ReturnType<PgBoss["getQueue"]>>, 
 }
 
 export async function ensureQueue(name: string, options: QueueOptions = QUEUE_OPTIONS[name as QueueName] ?? {}): Promise<void> {
+  if (name.startsWith("cron.")) {
+    throw new Error(`Refusing to create pg-boss cron queue "${name}": register scheduled tasks in packages/backend/src/jobs/scheduler.ts instead`);
+  }
   if (ensured.has(name)) return;
   const b = await getBoss();
   const existing = await b.getQueue(name);
@@ -200,6 +215,24 @@ export async function ensureQueue(name: string, options: QueueOptions = QUEUE_OP
 
 function queueDb(tx: Db) {
   return { executeSql: async (text: string, values?: unknown[]) => ({ rows: await tx.unsafe(text, (values ?? []) as never[]) }) };
+}
+
+export type BatchJob<Q extends QueueName = QueueName> = {
+  [K in Q]: { name: K; data: JobData[K]; singletonKey: string; priority: number }
+}[Q];
+
+export async function enqueueBatch(jobs: BatchJob[], tx?: Db): Promise<number> {
+  if (!jobs.length) return 0;
+  const boss = await getBoss();
+  let total = 0;
+  for (const [name, group] of Map.groupBy(jobs, job => job.name)) {
+    await ensureQueue(name);
+    if (name === QUEUES.republishSource && tx) await notifyPublicCache("all", tx);
+    const ids = await boss.insert(name, group.map(({ data, singletonKey, priority }) => ({ data, singletonKey, priority })),
+      { returnId: true, ...(tx && { db: queueDb(tx) }) });
+    total += ids?.length ?? 0;
+  }
+  return total;
 }
 
 /** Enqueues a job. With `tx`, the job commits atomically with the caller's business write. */
@@ -243,11 +276,10 @@ export async function retryReleasedReceiptJobs(): Promise<number> {
 /** The worker's handler for one queue (jobs/*.ts), called with each job's data. */
 export async function work<Q extends QueueName>(boss: PgBoss, name: Q, options: WorkOptions, handler: (data: JobData[Q]) => Promise<unknown>): Promise<void> {
   await ensureQueue(name);
-  await boss.work<JobData[Q]>(name, options, async ([job]) => {
-    if (!job) return undefined;
+  const run = async (data: JobData[Q]) => {
     const started = performance.now();
     try {
-      return await handler(job.data);
+      return await handler(data);
     } catch (error) {
       if (failureKind(error) !== "budget") {
         const logged = logError(error);
@@ -257,14 +289,25 @@ export async function work<Q extends QueueName>(boss: PgBoss, name: Q, options: 
       }
       throw error;
     }
-  });
+  };
+  if ((options.batchSize ?? 1) > 1) {
+    await boss.work<JobData[Q]>(name, { notifyPollingIntervalSeconds: 5, ...options, perJobResults: true, burstWhenBatchFull: true }, async jobs => {
+      const results = await Promise.allSettled(jobs.map(job => run(job.data)));
+      return results.map((result, i) => result.status === "fulfilled"
+        ? { id: jobs[i]!.id, status: "completed" as const, output: result.value }
+        : { id: jobs[i]!.id, status: "failed" as const, output: result.reason });
+    });
+  } else {
+    await boss.work<JobData[Q]>(name, { notifyPollingIntervalSeconds: 10, burstWhenReadyExceeds: 1, ...options },
+      async ([job]) => job && run(job.data));
+  }
 }
 
 /** The worker's handlers for the site's modules' queues. */
 export async function workModuleQueues(boss: PgBoss): Promise<void> {
   for (const queue of serverModules().flatMap((m) => m.queues ?? [])) {
     await ensureQueue(queue.name, { notify: true, ...queue.options });
-    await boss.work(queue.name, { ...queue.worker, perJobResults: true }, async (jobs) => {
+    await boss.work(queue.name, { notifyPollingIntervalSeconds: 10, ...queue.worker, perJobResults: true }, async (jobs) => {
       const started = performance.now();
       try {
         const output = await queue.run(jobs.map(job => job.data) as never[]);

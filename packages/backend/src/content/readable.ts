@@ -6,14 +6,14 @@ import { stripTags } from "../lib/text.ts";
 import { embeddedVideoLink, isVideoPageUrl } from "../lib/video-url.ts";
 import { articleUtcOffset, readPublicationDate, type PublicationDate } from "../sources/dates.ts";
 import type { SourceRow } from "../sources/types.ts";
-import { sanitizeBody, trimTrailingChrome } from "./sanitize.ts";
+import { sanitizeBody, srcsetCandidates, trimTrailingChrome, widestCandidate } from "./sanitize.ts";
 import { declaredCover, hasPicture, type Cover } from "./cover.ts";
 
 export interface ExtractedBody {
   html: string;
   text: string;
   images: Array<{ kind: "image"; url: string; width: number | null; height: number | null }>;
-  via: "readability" | "jina" | "text";
+  via: "readability" | "jina" | "text" | "markdown";
   /** The page's publication metadata; neither modification time nor dates mentioned in its prose. */
   publishedAt?: Date | null;
   publicationTime?: string | null;
@@ -22,6 +22,18 @@ export interface ExtractedBody {
    * the body where it is shown. A caller that fetched the page checks it against the site's own (articleCover).
    */
   cover?: Cover | null;
+}
+
+/** Extracts up to 12 `<img src>` entries from sanitized article HTML. */
+export function extractBodyImages(clean: string): ExtractedBody["images"] {
+  const images: ExtractedBody["images"] = [];
+  for (const m of clean.matchAll(/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/gi)) {
+    const w = /\bwidth="(\d+)"/.exec(m[0]);
+    const h = /\bheight="(\d+)"/.exec(m[0]);
+    images.push({ kind: "image", url: m[1]!.replace(/&amp;/g, "&"), width: w ? Number(w[1]) : null, height: h ? Number(h[1]) : null });
+    if (images.length >= 12) break;
+  }
+  return images;
 }
 
 export const MIN_BODY_CHARS = 200;
@@ -69,7 +81,7 @@ export function isSignInRedirect(asked: string, landed: string): boolean {
 }
 
 /** Restore only completed React streaming boundaries, without evaluating any page script. */
-function settleStreamedContent(document: ReturnType<typeof parseHTML>["document"]) {
+export function settleStreamedContent(document: ReturnType<typeof parseHTML>["document"]) {
   for (const script of document.querySelectorAll("script:not([src])")) {
     const type = script.getAttribute("type")?.toLowerCase();
     if (type && type !== "text/javascript" && type !== "application/javascript") continue;
@@ -441,7 +453,7 @@ function addressesIn(el: El, names: string[]): string[] {
   return images.flatMap((img) => names.flatMap((name) => {
     const value = img.getAttribute(name)?.trim() ?? "";
     // A data: URI holds commas of its own; only a srcset lists addresses separated by them.
-    return name.endsWith("srcset") ? value.split(",").map((entry: string) => entry.trim().split(/\s+/)[0] ?? "") : [value];
+    return name.endsWith("srcset") ? srcsetCandidates(value).map((c) => c.url) : [value];
   })).filter((address) => address && !/^data:/i.test(address));
 }
 /** Every address an image shows, or loads once a script runs. */
@@ -473,12 +485,13 @@ function repairedAddress(img: El): string | null {
 
 /**
  * The addresses a stored body keeps for an image: the lazy address sanitizeBody puts in src (data-src,
- * data-original), its src, or the one Readability's lazy-image repair gives it. A srcset is not kept.
+ * data-original, the widest of data-srcset), its src, or the one Readability's lazy-image repair gives it.
+ * A srcset is not kept.
  */
 function keptAddresses(el: El): string[] {
   const img = el.localName === "img" ? el : el.querySelector("img");
   if (!img) return [];
-  const kept = addressesIn(img, ["data-src", "data-original", "src"]);
+  const kept = [...addressesIn(img, ["data-src", "data-original"]), widestCandidate(img.getAttribute("data-srcset") ?? undefined), ...addressesIn(img, ["src"])].filter(Boolean);
   if (kept.length) return kept;
   const repaired = repairedAddress(img);
   return repaired ? [repaired] : [];
@@ -515,7 +528,7 @@ function showNoscriptPictures(document: Doc) {
 }
 
 /** The words of a button that only says what a click on its picture does. */
-const ZOOM_LABEL = /^(?:(?:zoom|in|expand|enlarge|view|open|full|size|image|photo|picture|\d+)\s*)+$/i;
+const ZOOM_LABEL = /^(?:zoom|in|expand|enlarge|view|open|full|size|image|photo|picture|\d+)(?:\s+(?:zoom|in|expand|enlarge|view|open|full|size|image|photo|picture|\d+))*$/i;
 
 /**
  * Readability removes every button, and a picture the page opens larger on a click sits in one: the button went
@@ -622,11 +635,31 @@ function unwrapFigureBoxes(document: Doc) {
   // Innermost first: a box of boxes of figures (columns of figures) is judged once its own boxes are gone.
   for (const box of [...document.querySelectorAll("div")].reverse()) {
     if (unseen(box) || namedBeside(box) || !box.querySelector("figure img, figure picture, figure video")) continue;
-    const rest = box.cloneNode(true) as El;
-    for (const figure of rest.querySelectorAll("figure")) figure.remove();
-    const words = collapsed(rest.textContent);
-    const lines = rest.querySelectorAll("p");
-    const caption = lines.length === 1 && !lines[0]!.querySelector("a") && collapsed(lines[0]!.textContent) === words;
+    let paragraphs = 0;
+    let words = false, outside = false, linked = false;
+    let depth = 0;
+    let node = box.firstChild;
+    while (node) {
+      if (node.nodeType === 3 && node.textContent?.trim()) {
+        words = true;
+        if (!depth) outside = true;
+      } else if (node.nodeType === 1) {
+        const name = (node as El).tagName.toLowerCase();
+        if (name === "p") paragraphs++;
+        if (depth && name === "a") linked = true;
+        if (name !== "figure" && node.firstChild) {
+          if (name === "p") depth++;
+          node = node.firstChild;
+          continue;
+        }
+      }
+      while (!node.nextSibling && node.parentNode !== box) {
+        node = node.parentNode as El;
+        if ((node as El).tagName.toLowerCase() === "p") depth--;
+      }
+      node = node.nextSibling;
+    }
+    const caption = paragraphs === 1 && !linked && !outside;
     if (words && !caption) continue;
     box.replaceWith(...box.childNodes);
   }
@@ -778,12 +811,5 @@ export function readableDocument(document: Doc, url: string, rules: PageRules = 
     if (error instanceof UnavailablePageError) return null;
     throw error;
   }
-  const images: ExtractedBody["images"] = [];
-  for (const m of clean.matchAll(/<img\b[^>]*\bsrc="([^"]+)"[^>]*>/gi)) {
-    const w = /\bwidth="(\d+)"/.exec(m[0]);
-    const h = /\bheight="(\d+)"/.exec(m[0]);
-    images.push({ kind: "image", url: m[1]!.replace(/&amp;/g, "&"), width: w ? Number(w[1]) : null, height: h ? Number(h[1]) : null });
-    if (images.length >= 12) break;
-  }
-  return { html: clean, text, images, via: "readability", ...date, cover: hasPicture(clean) ? null : declared };
+  return { html: clean, text, images: extractBodyImages(clean), via: "readability", ...date, cover: hasPicture(clean) ? null : declared };
 }

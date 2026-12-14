@@ -479,7 +479,7 @@ test("a podcast episode without a page links to its media file, keeps its guid's
     "a page link or an address guid still wins; without page or media file the guid stays");
   const [episode] = rows;
   assert.equal(episode!.identity_key, identityKeyFor({ sourceId: id, url: "Buzzsprout-1", title: "Episode 1", via: "fetch" }), "the identity an episode stored under its guid had");
-  assert.deepEqual([episode!.body_status, episode!.job], ["none", QUEUES.analyze], "judged on the feed: the media file is no page to extract");
+  assert.deepEqual([episode!.body_status, episode!.job], ["none", QUEUES.prefilter], "judged on the feed: the media file is no page to extract");
   assert.equal((await collectSource(id)).created, 0);
 });
 
@@ -622,7 +622,7 @@ test("with the first 60 known, the tail is still created and revised, and queued
   assert.deepEqual([saved!.title, saved!.body_text, saved!.revision], [rows[60]!.title, rows[60]!.summary, 2]);
   assert.ok(saved!.processing_queued_at);
   const [job] = await sql`SELECT name FROM pgboss.job WHERE data->>'articleId'=${tail!.id}`;
-  assert.equal(job!.name, QUEUES.analyze);
+  assert.equal(job!.name, QUEUES.prefilter);
   const beforeJobs = await jobs(id);
   assert.deepEqual(await collectSource(id), { sourceId: id, status: "ok", found: 61, created: 0, revised: 0 });
   assert.equal(await count(id), 61);

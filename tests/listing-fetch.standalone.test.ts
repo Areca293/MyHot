@@ -62,6 +62,16 @@ test("RSS, HTML and JSON listings recover from a dropped connection, a second dr
   assert.equal(mockAgent.pendingInterceptors().filter(i => i.path === "/twice").length, 1);
 });
 
+test("identical listing bytes can skip parsing, but a forced fetch and changed rules still read them", async () => {
+  const config = { feedUrl: origin + "/same" };
+  mockAgent.get(origin).intercept({ path: "/same" }).reply(200, xml).times(4);
+  const first = await fetchRss(source("rss", config));
+  const cursor = { rss: first.validator };
+  assert.equal((await fetchRss(source("rss", config, cursor))).notModified, true);
+  assert.equal((await fetchRss(source("rss", config, cursor), { force: true })).candidates.length, 1);
+  assert.equal((await fetchRss(source("rss", { ...config, publishedAtUtcOffset: "+08:00" }, cursor))).candidates.length, 1);
+});
+
 test("YouTube's intermittent 404 is retried with the same validators and accepts a valid 304", async () => {
   const s = source("rss", { feedUrl: youtube + channelPath });
   mockAgent.get(youtube).intercept({ path: channelPath }).reply(200, xml, { headers: { etag: '"saved"' } });

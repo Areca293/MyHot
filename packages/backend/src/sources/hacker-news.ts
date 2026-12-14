@@ -1,6 +1,6 @@
 // Fixed, free public API. The only URLs fetched are Hacker News item and list endpoints.
 import { z } from "zod";
-import { guardedFetch, requireOk } from "../lib/http-fetch.ts";
+import { forEachConcurrent, guardedFetch, requireOk } from "../lib/http-fetch.ts";
 
 export const HACKER_NEWS_ADAPTER = "hacker_news";
 const API = "https://hacker-news.firebaseio.com/v0/";
@@ -25,19 +25,31 @@ async function readItem(read: HnRead, id: number): Promise<HnItem | null> {
   return value.success && value.data.id === id ? value.data : null;
 }
 
+// Read mutable scores, thread links and tombstones afresh. A missing reply is never a deletion.
+async function readItems(read: HnRead, ids: number[]) {
+  const items = new Array<HnItem | null>(ids.length);
+  const errors: unknown[] = [];
+  await forEachConcurrent(ids, 16, async (id, index) => {
+    try { items[index] = await readItem(read, id); }
+    catch (error) {
+      items[index] = null;
+      errors.push(error);
+    }
+  });
+  if (errors.length && errors.length === ids.length) throw errors[0];
+  return items;
+}
+
 export async function hackerNewsStories(read: HnRead) {
   const [recent, top] = await Promise.all([read("newstories"), read("topstories")]);
   // New submissions with few votes often never reach the front page. The top list also catches active older threads.
   const ids = [...new Set([...z.array(ItemId).parse(recent).slice(0, 500), ...z.array(ItemId).parse(top).slice(0, 100)])];
   const stories: HnStory[] = [];
   const removed: number[] = [];
-  for (let i = 0; i < ids.length; i += 16) {
-    const items = await Promise.all(ids.slice(i, i + 16).map((id) => readItem(read, id)));
-    for (const item of items) {
-      if (item?.type !== "story") continue;
-      if (item.dead || item.deleted) removed.push(item.id);
-      else if (item.url && item.title && item.time) stories.push({ ...item, url: item.url, title: item.title, time: item.time });
-    }
+  for (const item of await readItems(read, ids)) {
+    if (item?.type !== "story") continue;
+    if (item.dead || item.deleted) removed.push(item.id);
+    else if (item.url && item.title && item.time) stories.push({ ...item, url: item.url, title: item.title, time: item.time });
   }
   return { lookedUp: ids.length, stories, removed };
 }
@@ -56,7 +68,7 @@ export async function hackerNewsComments(read: HnRead, root: HnItem, limit: numb
       seen.add(entry.id);
       batch.push(entry);
     }
-    const items = await Promise.all(batch.map(({ id }) => readItem(read, id)));
+    const items = await readItems(read, batch.map(({ id }) => id));
     inspected += batch.length;
     for (const [i, item] of items.entries()) {
       if (!item || item.type !== "comment" || item.parent !== batch[i]!.parent) continue;

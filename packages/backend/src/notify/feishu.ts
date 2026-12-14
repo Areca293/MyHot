@@ -109,6 +109,7 @@ async function toldThroughHub(pieces: string[], messageId?: string): Promise<str
         method: "POST", redirect: "error", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
         body: JSON.stringify({ key: `${id}-${i}`, text: piece }), signal: AbortSignal.timeout(15_000),
       });
+      await res.body?.cancel();
       if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     } catch (error) {
       console.error(JSON.stringify({ level: "warn", msg: "alert not taken by the hub", taken: i, error: String(error) }));
@@ -166,6 +167,21 @@ function webhookPieces(text: string): string[] {
   }
   pieces.push(rest);
   return pieces;
+}
+
+/**
+ * Feishu asks custom bots to avoid the hour and the half hour (its example: 10:00, 17:30): under that
+ * load it refuses sends (11232), and nothing resends a refused card. Busy from half a minute before
+ * until the end of that minute, so a push of several groups that starts just before stays clear of it.
+ * Returns when it is over, or null outside it. Beijing time is a whole number of hours from UTC, so the
+ * minutes agree.
+ */
+export function feishuBusyUntil(now: Date): Date | null {
+  const minute = now.getUTCMinutes() % 30;
+  if (minute !== 0 && !(minute === 29 && now.getUTCSeconds() >= 30)) return null;
+  const end = new Date(now);
+  end.setUTCMinutes(now.getUTCMinutes() + (minute === 0 ? 1 : 2), 0, 0);
+  return end;
 }
 
 /** Custom-bot webhook for content groups (selected cards and other pushes). */

@@ -28,7 +28,7 @@ docker compose up -d --build
 
 启动后打开 `http://服务器地址:3000`，后台在 `/admin`，用管理员密码登录。第一次启动会导入示范信源，一两分钟后开始出现内容；第一次导入的一百多条资料大约半小时处理完（每条都要预筛、评分、结构化、写标题摘要，再归组）。
 
-`docker compose` 会起五个容器：`db`（PostgreSQL 17）、`setup`（每次启动先跑数据库迁移和种子数据，然后退出）、`api`、`worker`（抓取、模型处理、定时任务）、`web`（网页）。`web` 只接收网站地址、API 地址等网页配置，通过 HTTP 读取 API；数据库、模型和管理员密钥，以及数据卷，只交给后端容器。
+`docker compose` 会起六个容器：`db`（PostgreSQL 17）、`setup`（每次启动先跑数据库迁移和种子数据，然后退出）、`api`、`media`（图片和分享图）、`worker`（抓取、模型处理、定时任务）、`web`（网页）。`web` 只接收网站地址、API 地址等网页配置，通过 HTTP 读取 API；数据库、模型和管理员密钥，以及数据卷，只交给后端容器。
 
 ### 在中国大陆的服务器上
 
@@ -62,13 +62,51 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 ### 更新
 
+Compose 现在挂载 `deploy/postgresql.conf`，以 4 GiB 以上 SSD 主机为基线。小主机先下调共享缓存、维护内存与并发数，容器内存上限合计可以超过物理内存。每个 API 进程默认最多 16 个公开连接、4 个后台连接，另计通知、队列及维护连接。扩容 `API_WORKERS` 和 `WEB_WORKERS` 前按进程数核算数据库连接和容器内存，调整 `API_MEMORY_LIMIT`、`WEB_MEMORY_LIMIT`。默认各 1 进程，`UV_THREADPOOL_SIZE` 默认 8。健康检查使用 `/healthz` 与 `/api/healthz`，数据库和通知就绪检查使用 `/api/readyz`。HTTPS 入口由 Caddy 直接分流至 API 和媒体服务。不要对外映射 3001、3002 端口。
+
+Docker 桥接网络部署时，用 `openssl rand -hex 32` 生成 `INTERNAL_API_SECRET`，仅供 Web 和 API 两端使用。未配置时仅直连回环地址支持缓存通知和批量统计，Web 会停用跨请求缓存。构建前将 `AIHOT_RELEASE` 设为当前 Git SHA。反向代理必须屏蔽 `/api/internal/*` 并覆盖转发地址。仅在请求来自可信代理时启用 `TRUST_PROXY=true`。
+
+#### 中英文列表可读状态与索引切换
+
+本次更新的验证记录见 [系统优化验收](system-optimization.md)。常规发布会执行 `0304` 至 `0319`。最后两条迁移仅新增可空的 `zh_ready`、`en_ready` 列。历史行的空值在读取时沿用原判断。发布、撤回、抑制原文和保存翻译时，写入进程在同一事务内维护状态。
+
+1. 先完成全部写入进程的升级。混用旧写入程序会使已计算的值过期。升级全部进程后再开始回填。
+2. 在项目目录运行 `node scripts/backfill-reader-ready.ts`，或在 Compose 下运行 `docker compose run --rm --no-deps setup node scripts/backfill-reader-ready.ts`。脚本使用当前部署的数据库连接，每批 200 行，间隔 100 毫秒，跳过锁定行。退出码非零时查明原因并重跑，直到输出 `remaining` 为 0。
+3. 后续两个 SQL 文件放在 [deploy/after-reader-backfill](../deploy/after-reader-backfill/)，由运维分步执行。数据库账号需有对应表的索引权限。以下 Compose 示例每次只执行一条在线语句，不要用事务包裹。自管数据库可用同样的 SQL 文件配合 `psql -v ON_ERROR_STOP=1`。
+
+```bash
+docker compose exec -T db psql -U aihot -d aihot -v ON_ERROR_STOP=1 < deploy/after-reader-backfill/0320_publications_ready_cover.sql
+docker compose exec -T db psql -U aihot -d aihot -c "SELECT indisvalid, indisready FROM pg_index WHERE indexrelid = 'publications_pool_timeline_ready_idx'::regclass"
+```
+
+两项都为 `t` 后重启 API 和 Worker。它们会检测有效索引及剩余空值，确认就绪后直接按布尔列筛选。检查中英文列表、撤回、恢复和执行计划。若建索引中断，保留旧索引并先处理无效的新索引，`IF NOT EXISTS` 不会修复无效索引。确认切换完成后再执行下列命令，移除被替代的覆盖索引，不删除文章。
+
+```bash
+docker compose exec -T db psql -U aihot -d aihot -v ON_ERROR_STOP=1 < deploy/after-reader-backfill/0321_drop_previous_timeline_cover.sql
+```
+
+如需回滚到不维护这两列的版本，恢复新写入程序后应先重新核对旧程序写入期间变更的文章与译文。回填脚本只处理空值，无法检测过期的布尔值。
+
+#### 源站观测
+
+Web 的 `/internal/metrics` 只接受回环直连。API 的 `/api/internal/metrics` 使用和缓存通知相同的内部鉴权。反向代理须屏蔽这两段内部路径。指标按进程统计，`hit_ratio` 是新鲜缓存命中与查询次数之比，`prefresh` 是当前预刷新数量，`pg_checkout_ms` 是采样时从公开连接池取得连接的耗时，`loop_p95_ms` 是进程启动以来的事件循环延迟采样 p95，采样间隔为 20 毫秒。
+
+`node scripts/smoke.ts --base http://127.0.0.1:3000` 在本机直连时额外检查匿名请求的 Brotli、ETag 和 304，并打印 40 次请求的 p95。其他主机地址可按需加 `--performance`，应直接指向 Web 服务，避免代理重新编码影响结果。
+
+#### 合并上游引擎更新
+
+升级时按完整文件名应用新增迁移。媒体撤回与图片展示记录会新增表，向量新增紧凑存储，部分旧索引会移除。启用归组覆盖配置的站点统一使用 `GROUP_MODEL`。
+
+每日清理会压缩已结算回执中的原始响应，普通推理保留 30 天，采集类原始响应保留 3 天，额度和请求尝试记录继续保留。纯讨论信号的原始正文和原帖负载保留 30 天，既有信号关联和热度证据继续保留。图片预热覆盖列表和首图，其余正文图片由图片代理在读取时生成。
+
+
 #### Cloudflare Workers AI 免费翻译
 
 升级时应用迁移 `0266` 创建译文片段缓存。已有译文与回执继续保留。配置默认关闭。启用前确认 Cloudflare 账户的 Workers Free 套餐、创建推理与账单只读令牌，并按 [Cloudflare 免费翻译](cloudflare-translation.md) 核对用量与做真实接口验收。
 
 #### Fortytwo 与三档免费路由
 
-此版本无需新的数据库迁移，额度、账单核对和熔断沿用现有回执与 settings。Fortytwo 默认关闭。原 `AI_PRIMARY_PROVIDER` 配置已由 `AI_PROVIDER_TIERS` 取代，可从本地配置移除。启用仅免费托管路由时，Cloudflare 进入第二档翻译路线，Groq 移到最后。现有译文与历史用量保留。 [Fortytwo 接入](fortytwo.md) · [三档路由](ai-routing.md)
+此版本无需新的数据库迁移，额度、账单核对和熔断沿用现有回执与 settings。Fortytwo 默认关闭。原 `AI_PRIMARY_PROVIDER` 配置已由 `AI_PROVIDER_TIERS` 取代，可从本地配置移除。启用仅免费托管路由时，Cloudflare 有独立的翻译优先通道，Groq 位于通用路由最后一档。现有译文与历史用量保留。 [Fortytwo 接入](fortytwo.md) · [三档路由](ai-routing.md)
 
 #### Gemini 与 Groq 免费档配置
 
@@ -78,7 +116,7 @@ OpenRouter ERNIE 的 Key、只读诊断、当前启用条件与应急操作见 [
 
 #### 原文与图片
 
-在信源明确允许站内展示时开启 `site_fulltext`，由 Worker 重新发布已经保存的原文。详情页默认显示原文，正文内的图片和订阅附图会提前进入现有图片缓存。MyHot 暂停自动全文翻译，已有译文仍可在详情中切换。原文、图片和中文编辑稿分别按发布权限与就绪状态读取。没有数据库迁移。
+在信源明确允许站内展示时开启 `site_fulltext`，由 Worker 重新发布已经保存的原文。详情页默认显示原文，列表图片和正文首图会提前进入缓存，余下正文图按需生成。MyHot 暂停自动全文翻译，已有译文仍可在详情中切换。原文、图片和中文编辑稿分别按发布权限与就绪状态读取。没有数据库迁移。
 
 #### 双语阅读
 
@@ -310,7 +348,7 @@ docker compose logs -f --tail 100 api worker web
 
 ## 花多少钱
 
-- **模型**：每条新资料先预筛一次；过了预筛的再评两次分、做一次结构化、写一次标题摘要，然后归组（有相近的报道时才调用），另外还有事件综述、周报月报的总述和精选的全文翻译。空正文、纯链接的 X 帖子不调用写作或翻译模型。日报按规则编排，不调用模型。我们用示范信源在本地试跑，第一次导入的 152 条资料一共用了大约 930 次模型调用。之后每天用多少，取决于你的信源每天更新多少条。后台“模型与评测”页能看到每一步的调用次数和输入输出 token 数。
+- **模型**：每条新资料先预筛一次；过了预筛的再评分，距入选线不超过 12 分才独立复评，然后结构化并写标题摘要，然后归组（有相近的报道时才调用），另外还有事件综述、周报月报的总述和精选的全文翻译。空正文、纯链接的 X 帖子不调用写作或翻译模型。日报按规则编排，不调用模型。我们用示范信源在本地试跑，第一次导入的 152 条资料一共用了大约 930 次模型调用。之后每天用多少，取决于你的信源每天更新多少条。后台“模型与评测”页能看到每一步的调用次数和输入输出 token 数。
 - **付费采集**（X、公众号、Jina）：按请求计费，默认不启用，填了 key 才会用。
 - 所有付费服务都有每分钟、每小时、每天的调用上限（后台“设置 → 付费请求上限”），超过就暂停，不会一夜之间刷爆账单。填 0 表示立即停用这个服务。
 

@@ -8,7 +8,8 @@ import type { PgBoss } from "pg-boss";
 import { config, modelCallsEnabled } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { extractArticleBody, pageFetchable } from "../content/extract.ts";
-import { analyzeArticle, awaitsMaterial, loadAnalyzeInput, waitsForPage } from "../editorial/analyze.ts";
+import { analyzeArticle, awaitsMaterial, waitsForPage } from "../editorial/analyze.ts";
+import { loadPrefilterInputs } from "../editorial/input.ts";
 import { prefilterBatchSize, warmPrefilterBatch } from "../editorial/prefilter.ts";
 import { ANALYSIS_PURPOSES } from "../editorial/models.ts";
 import { isHistorical, STALE_ON_DISCOVERY_MS } from "../content/materials.ts";
@@ -19,9 +20,9 @@ import { isFortytwoShortWindowBudget } from "../providers/fortytwo.ts";
 import { isOpenRouterMinuteBudget } from "../providers/openrouter.ts";
 import { BudgetExceededError, budgetMessage, failedReceiptId, failureKind } from "../providers/receipts.ts";
 import { editorialPolicy } from "../modules.ts";
-import { readsWhole, sourceFetchesBody } from "../sources/uses.ts";
+import { readsWholePost, sourceFetchesBody } from "../sources/uses.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
-import { articlePriority, enqueue, ensureQueue, QUEUES, work } from "./queue.ts";
+import { articlePriority, enqueue, enqueueBatch, type BatchJob, ensureQueue, QUEUES, work } from "./queue.ts";
 
 /** Minutes to wait after the n-th failed attempt; one more failure after the last ends in "failed". */
 const RETRY_MINUTES = [5, 10, 20, 40, 60, 120, 240, 360];
@@ -60,17 +61,17 @@ function enqueueAnalysis(articleId: string, priority: number, opts: { attemptTag
  * history adds no heat). A post of a source a module reads (sources.uses) is fetched like a report
  * while it is news: the module reads all of it.
  */
-type RouteRow = { body_status: string; site_fulltext: boolean; participation_mode: string; kind: string; config: Record<string, unknown>; uses: string[]; url: string; bare: boolean; backfill: boolean; published_at: Date | null; discovered_at: Date };
+type RouteRow = { title: string; excerpt: string | null; body_text: string | null; body_status: string; site_fulltext: boolean; participation_mode: string; kind: string; config: Record<string, unknown>; uses: string[]; url: string; bare: boolean; backfill: boolean; published_at: Date | null; discovered_at: Date };
 
 const routeRows = sql`
-    SELECT a.id, a.body_status, s.site_fulltext, s.participation_mode, s.kind, s.config, s.uses, a.url, (coalesce(a.body_text, '') = '' AND a.x_post IS NULL) AS bare,
+    SELECT a.id, a.body_status, s.site_fulltext, s.participation_mode, s.kind, s.config, s.uses, a.url, a.title, a.excerpt, a.body_text, (coalesce(a.body_text, '') = '' AND a.x_post IS NULL) AS bare,
            a.backfill, a.published_at, a.discovered_at
     FROM articles a JOIN sources s ON s.id = a.source_id`;
 
 function route(row: RouteRow): Route {
   const historical = isHistorical(row);
   const signal = row.participation_mode !== "editorial";
-  const whole = readsWhole(row) && (!signal || !historical);
+  const whole = readsWholePost(row, { title: row.title, excerpt: row.excerpt, bodyText: row.body_text, url: row.url }) && (!signal || !historical);
   const pending = row.body_status === "pending";
   const wantsBody = sourceFetchesBody(row.kind, row.config, row.site_fulltext);
   const needsPage = whole && pageFetchable(row.url, row.kind) && (wantsBody || row.bare);
@@ -93,19 +94,21 @@ export async function queueProcessing(articleId: string, opts: { step?: Step; at
     WHERE id = ${articleId} RETURNING processing_attempt_tag`;
   if (!queued) return null;
   // Extraction and the sweep only carry articleId; retain the current evaluation's paid identity.
-  return enqueueRouted(articleId, r, opts.step ?? r.step, queued.processing_attempt_tag ?? undefined, opts.db);
+  const job = routedJob(articleId, r, opts.step ?? r.step, queued.processing_attempt_tag ?? undefined);
+  return enqueue(job.name, job.data, { singletonKey: job.singletonKey, priority: job.priority }, opts.db);
 }
 
-function enqueueRouted(articleId: string, r: Route, step: Step, attemptTag: string | undefined, db?: Db) {
-  if (step === "extract") return enqueue(QUEUES.extractBody, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, db);
+function routedJob(articleId: string, r: Route, step: Step, attemptTag?: string): BatchJob {
+  const priority = processingPriority(r);
+  if (step === "extract") return { name: QUEUES.extractBody, data: { articleId }, singletonKey: articleId, priority };
   if (r.signal && !attemptTag) {
-    return enqueue(QUEUES.groupSignal, { articleId, signalOnly: true }, { singletonKey: articleId, priority: articlePriority(r) }, db);
+    return { name: QUEUES.groupSignal, data: { articleId, signalOnly: true }, singletonKey: articleId, priority: articlePriority(r) };
   }
-  const tagged = !!attemptTag;
-  if (!tagged && modelCallsEnabled() && prefilterBatchSize() > 1) {
-    return enqueue(QUEUES.prefilter, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, db);
+  if (!attemptTag && modelCallsEnabled() && prefilterBatchSize() > 1) {
+    return { name: QUEUES.prefilter, data: { articleId }, singletonKey: articleId, priority };
   }
-  return enqueueAnalysis(articleId, processingPriority(r), { attemptTag, db: db });
+  return { name: QUEUES.analyze, data: { articleId, attemptTag }, priority,
+    singletonKey: attemptTag ? `manual:analyze:${articleId}:${attemptTag}` : articleId };
 }
 
 /**
@@ -122,12 +125,15 @@ export function needsGrouping(m: { participationMode: string; historical: boolea
  * never reaches public surfaces). Returns whether it is discussion evidence to group.
  */
 export async function settleNonEditorial(articleId: string): Promise<{ group: boolean }> {
-  const [row] = await sql<{ participation_mode: string; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
+  const [row] = await sql<{ participation_mode: string; backfill: boolean; published_at: Date | null; discovered_at: Date; has_pub: boolean }[]>`
     UPDATE articles a SET processing_state = 'skipped', processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
     FROM sources s WHERE s.id = a.source_id AND a.id = ${articleId} AND s.participation_mode <> 'editorial'
-    RETURNING s.participation_mode, a.backfill, a.published_at, a.discovered_at`;
+    RETURNING s.participation_mode, a.backfill, a.published_at, a.discovered_at,
+      EXISTS (SELECT 1 FROM publications p WHERE p.article_id = a.id) AS has_pub`;
   if (!row) return { group: false };
-  await publishArticle(articleId);
+  // Non-editorial material (hot_signal / isolated) never creates new publication rows; only an
+  // existing row (from an editorial source later downgraded) is updated so old visibility retracts.
+  if (row.has_pub) await publishArticle(articleId);
   return { group: needsGrouping({ participationMode: row.participation_mode, historical: isHistorical(row) }) };
 }
 
@@ -169,8 +175,18 @@ async function processRevision(articleId: string, row: NonNullable<Awaited<Retur
       return { state: "fetching-body" };
     }
     if (result.stale) return { state: "stale" }; // the newer revision has its own job
-    await publishArticle(articleId);
-    if (needsGrouping({ participationMode: row.participation_mode, historical: row.historical, relevance: result.output.relevance })) await enqueue(QUEUES.group, { articleId }, { singletonKey: articleId, priority: articlePriority({ signal: false, historical: row.historical }) });
+    const willGroup = needsGrouping({ participationMode: row.participation_mode, historical: row.historical, relevance: result.output.relevance });
+    if (willGroup) {
+      // Brand-new editorial reports publish once after grouping settles fact_id/story_id/selected,
+      // eliminating redundant double publications/pool_search writes and cache purges. Existing
+      // rows publish immediately to retract stale copy. English-first copy also goes out while grouping is queued.
+      if (result.copyLocale === "en" || (await sql`SELECT 1 FROM publications WHERE article_id = ${articleId}`).length) {
+        await publishArticle(articleId);
+      }
+      await enqueue(QUEUES.group, { articleId }, { singletonKey: articleId, priority: articlePriority({ signal: false, historical: row.historical }) });
+    } else {
+      await publishArticle(articleId);
+    }
     await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
               WHERE id = ${articleId} AND revision = ${row.revision}`;
     return { state: result.output.relevance };
@@ -236,8 +252,8 @@ export async function registerContentJobs(boss: PgBoss) {
   await work(boss, QUEUES.analyze, { localConcurrency: config.analysisConcurrency, pollingIntervalSeconds: 2 }, ({ articleId, attemptTag }) => processArticle(articleId, { attemptTag }));
   await ensureQueue(QUEUES.prefilter);
   // Drain existing jobs even when an operator turns batching off between deployments.
-  await boss.work<{ articleId: string }>(QUEUES.prefilter, { batchSize: prefilterBatchSize(), pollingIntervalSeconds: 2, perJobResults: true }, async jobs => {
-    const inputs = await Promise.all(jobs.map(job => loadAnalyzeInput(job.data.articleId)));
+  await boss.work<{ articleId: string }>(QUEUES.prefilter, { batchSize: prefilterBatchSize(), notifyPollingIntervalSeconds: 5, burstWhenBatchFull: true, pollingIntervalSeconds: 2, perJobResults: true }, async jobs => {
+    const inputs = await loadPrefilterInputs(jobs.map(job => job.data.articleId));
     const candidates = inputs.flatMap(input => input && !waitsForPage(input) && !awaitsMaterial(input) ? [input] : []);
     const failures = modelCallsEnabled() ? await warmPrefilterBatch(candidates) : new Map<string, unknown>();
     return Promise.all(jobs.map(async job => {
@@ -306,14 +322,7 @@ export async function sweepUnprocessed(): Promise<{ enqueued: number }> {
         AND (a.processing_queued_at IS NULL OR a.processing_queued_at < now() - ${QUEUED_STALE}::interval)
       ORDER BY a.discovered_at DESC LIMIT 500 FOR UPDATE OF a SKIP LOCKED`;
     if (!rows.length) return { enqueued: 0 };
-    const stamped = await tx<{ id: string; processing_attempt_tag: string | null }[]>`
-      UPDATE articles SET processing_queued_at = now() WHERE id = ANY(${rows.map(r => r.id)}::text[]) RETURNING id, processing_attempt_tag`;
-    const tags = new Map(stamped.map(r => [r.id, r.processing_attempt_tag]));
-    let enqueued = 0;
-    for (const row of rows) {
-      const r = route(row);
-      if (await enqueueRouted(row.id, r, r.step, tags.get(row.id) ?? undefined, tx)) enqueued++;
-    }
+    const enqueued = await queueRows(tx, rows);
     return { enqueued };
   });
 }
@@ -331,6 +340,16 @@ export async function resumeAfterRelease(receipt: { purpose: string; subject: st
   return !!a && !!(await queueProcessing(article, { step: "analyze", db }));
 }
 
+async function queueRows(tx: Db, rows: (RouteRow & { id: string })[]) {
+  const stamped = await tx<{ id: string; processing_attempt_tag: string | null }[]>`
+    UPDATE articles SET processing_queued_at = now() WHERE id = ANY(${rows.map(r => r.id)}::text[]) RETURNING id, processing_attempt_tag`;
+  const tags = new Map(stamped.map(r => [r.id, r.processing_attempt_tag]));
+  return enqueueBatch(rows.map(row => {
+    const r = route(row);
+    return routedJob(row.id, r, r.step, tags.get(row.id) ?? undefined);
+  }), tx);
+}
+
 /** How the runs page groups failures: the message with ids and numbers masked. */
 export const failureGroupSql = (column = "processing_error") =>
   sql.unsafe(`regexp_replace(left(coalesce(${column}, '(no message)'), 120), '[0-9a-f]{8,}|[0-9]{4,}', '…', 'g')`);
@@ -345,6 +364,10 @@ export async function requeueFailed(group: string | null): Promise<{ requeued: n
     WHERE processing_state = 'failed' AND discovered_at > now() - interval '30 days'
       AND (${group}::text IS NULL OR ${failureGroupSql()} = ${group})
     RETURNING id`;
-  for (const r of rows.slice(0, 500)) await queueProcessing(r.id);
+  if (rows.length) await sql.begin(async tx => {
+    const selected = await tx<(RouteRow & { id: string })[]>`${routeRows}
+      WHERE a.id = ANY(${rows.slice(0, 500).map(row => row.id)}::text[]) AND a.processing_state = 'new' FOR UPDATE OF a`;
+    await queueRows(tx, selected);
+  });
   return { requeued: rows.length };
 }

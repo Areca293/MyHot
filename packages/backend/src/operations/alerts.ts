@@ -27,9 +27,11 @@ import { sendAlert } from "../notify/feishu.ts";
 import { stepsOnService } from "../editorial/models.ts";
 import { backupConfigured, lastBackupStatus } from "./backup.ts";
 import { GROUPING_WARN_AFTER_MS, waitingSelectedNews } from "./grouping.ts";
+import { currentSignals } from "../events/hot.ts";
 import { upstreamFindings } from "../media/upstream.ts";
 import { serverModules } from "../modules.ts";
 import { awaitingRelease, providerAccessRefused } from "../providers/receipts.ts";
+import { evidenceCondition, listedCondition, selectedCondition } from "../publication/scope.ts";
 import { SOURCE_PROBLEMS, sourceHealth } from "../sources/health.ts";
 
 const REPEAT_MS: Record<Exclude<Level, "later">, number> = { now: 3600_000, today: 24 * 3600_000 };
@@ -80,6 +82,7 @@ const INCIDENT_CHECKS: Check[] = [
 const ALL_CHECKS: Check[] = [
   ...INCIDENT_CHECKS,
   sourceFollowUps,
+  missedHotStories,
   baiduPushFailing,
   unknownOutcomes,
   waitingQueues,
@@ -93,9 +96,11 @@ export async function collectFindings(now = Date.now(), open?: AlertState): Prom
 
 async function readFindings(now: number, open?: AlertState, checks = ALL_CHECKS): Promise<FindingWithCoverage[]> {
   const announced = open ?? await alertState();
-  const out: FindingWithCoverage[] = [];
-  for (const check of checks) out.push(...(await check(now, announced)));
-  return out;
+  const batches = await Promise.allSettled(checks.map((check) => check(now, announced)));
+  // A failed check gives no evidence that an existing incident has recovered.
+  const failed = batches.filter(result => result.status === "rejected");
+  if (failed.length) throw new AggregateError(failed.map(result => result.reason), "Alert checks failed");
+  return batches.flatMap(result => result.status === "fulfilled" ? result.value : []);
 }
 
 function withoutCoveredFindings(findings: FindingWithCoverage[]): Finding[] {
@@ -111,9 +116,13 @@ async function contentCollection(now: number, open: AlertState): Promise<Finding
     JOIN sources s ON s.id = a.source_id WHERE s.participation_mode = 'editorial' AND a.discovered_at > now() - interval '1 day'`;
   const quietFor = last?.at ? now - last.at.getTime() : Infinity;
   if (quietFor <= QUIET_MINUTES * 60_000) return [];
-  // Fetches still succeeding with nothing new is the sources being quiet, not collection stopping.
-  const [fetching] = quietFor <= QUIET_FETCHING_MINUTES * 60_000 ? await sql`SELECT 1 FROM fetch_runs f JOIN sources s ON s.id = f.source_id
-    WHERE s.participation_mode = 'editorial' AND f.status = 'ok' AND f.started_at > ${new Date(now - QUIET_MINUTES * 60_000)} LIMIT 1` : [];
+  // Fetches still succeeding with nothing new (including unchanged 304 heartbeats on sources.last_ok_at) is the sources being quiet, not collection stopping.
+  const quietSince = new Date(now - QUIET_MINUTES * 60_000);
+  const [fetching] = quietFor <= QUIET_FETCHING_MINUTES * 60_000 ? await sql`SELECT 1 WHERE
+    EXISTS (SELECT 1 FROM fetch_runs f JOIN sources s ON s.id = f.source_id
+      WHERE s.participation_mode = 'editorial' AND f.status = 'ok' AND f.started_at > ${quietSince})
+    OR EXISTS (SELECT 1 FROM sources s
+      WHERE s.enabled AND s.participation_mode = 'editorial' AND s.health = 'ok' AND s.last_ok_at > ${quietSince})` : [];
   if (fetching) return [];
   // A site without an enabled source has nothing to collect.
   const [anySource] = await sql`SELECT 1 FROM sources WHERE enabled AND participation_mode = 'editorial' LIMIT 1`;
@@ -165,17 +174,20 @@ async function sourcesFailing(now: number, open: AlertState): Promise<FindingWit
       WHERE f.source_id = s.id AND f.status IN ('ok', 'failed') AND f.started_at <= ${new Date(now)}
       ORDER BY started_at DESC LIMIT 1) r
     WHERE s.enabled`;
-  const [r] = await sql<{ fetched: number; failing: number; answered: string[] | null }[]>`
+  const [r] = await sql<{ fetched: number; failing: number; answered: string[] | null; errors: { error: string; n: number; first: string }[] }[]>`
+    WITH recent AS MATERIALIZED (${latest}), grouped AS (
+      SELECT left(coalesce(error, ''), 120) AS error, count(*)::int AS n, min(started_at) AS first
+      FROM recent WHERE status = 'failed' GROUP BY 1
+    )
     SELECT count(*)::int AS fetched, count(*) FILTER (WHERE status = 'failed')::int AS failing,
-      array_agg(id) FILTER (WHERE status = 'failed' AND error ~ ${PROVIDER_ANSWER}) AS answered FROM (${latest}) l`;
+      array_agg(id) FILTER (WHERE status = 'failed' AND error ~ ${PROVIDER_ANSWER}) AS answered,
+      (SELECT jsonb_agg(grouped ORDER BY n DESC, error) FROM grouped) AS errors FROM recent`;
   const many = (n: number) => n >= FAILING_SOURCES && n >= r!.fetched * FAILING_SHARE;
   if (!r || !many(r.failing)) return [];
   const answered = r.answered ?? [];
   const otherFailures = r.failing - answered.length;
   const providerOutage = many(answered.length) || (answered.length >= FAILING_SOURCES && otherFailures < FAILING_SOURCES);
-  const errors = await sql<{ error: string; n: number; first: Date }[]>`
-    SELECT left(coalesce(error, ''), 120) AS error, count(*)::int AS n, min(started_at) AS first FROM (${latest}) l
-    WHERE status = 'failed' GROUP BY 1 ORDER BY 2 DESC`;
+  const errors = r.errors.map(row => ({ ...row, first: new Date(row.first) }));
   const detail = `失败信源占 ${Math.round((r.failing / r.fetched) * 100)}%（门槛 ${FAILING_SHARE * 100}% 且至少 ${FAILING_SOURCES} 个），其中服务商回了错误的 ${answered.length} 个；常见错误：${errors.slice(0, 3).map((e) => `${e.error || "（无）"} ×${e.n}`).join("；")}`;
   const since = new Date(Math.min(...errors.map((e) => e.first.getTime())));
   if (many(otherFailures) || !providerOutage) return [{
@@ -345,9 +357,8 @@ async function baiduPushFailing(now: number): Promise<FollowUp[]> {
 
 /** What the site's modules find. */
 async function moduleAlerts(now: number): Promise<Finding[]> {
-  const out: Finding[] = [];
-  for (const m of serverModules()) if (m.alerts) out.push(...(await m.alerts(now)));
-  return out;
+  const batches = await Promise.all(serverModules().map((m) => (m.alerts ? m.alerts(now) : Promise.resolve([]))));
+  return batches.flat();
 }
 
 /**
@@ -360,6 +371,60 @@ async function sourceFollowUps(now: number): Promise<FollowUp[]> {
     key: `sources.${p.problem}.${s.id}`, level: "later", title: `${group.name}信源「${s.name}」${p.title}`,
     detail: `${s.id}：${p.describe(s)}；${p.action}`, observedAt: p.observedAt(s) ?? undefined,
   }))));
+}
+
+/**
+ * Hot stories in the last 24 hours with broad independent participation (≥ 10), zero selected public
+ * reports and at most one editorial source: usually a missing official account or editorial blind spot.
+ * Stays agent-only in the 09:00 digest so the owner is never pinged while ops patrol can investigate.
+ */
+const HOT_BLIND_SPOT_PARTICIPANTS = 10;
+
+async function missedHotStories(now: number): Promise<FollowUp[]> {
+  if (!collectionEnabled() || !modelsOn()) return [];
+  const at = new Date(now);
+  const since = new Date(now - DAY_MS);
+  const rows = await sql<{ story_id: number; title: string; parts: number; ed_sources: number }[]>`
+    WITH hot AS (
+      SELECT cs.story_id, count(DISTINCT cs.participant_key)::int AS parts
+      FROM ${currentSignals()} cs
+      WHERE cs.observed_at > ${since} AND cs.observed_at <= ${at}
+      GROUP BY cs.story_id
+      HAVING count(DISTINCT cs.participant_key) >= ${HOT_BLIND_SPOT_PARTICIPANTS}
+    ),
+    blind AS (
+      SELECT h.story_id, st.title, h.parts,
+             (SELECT count(DISTINCT p.source_id)::int
+              FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id
+              JOIN publications p ON p.article_id = fa.article_id
+              JOIN sources s ON s.id = p.source_id
+              WHERE f.story_id = h.story_id AND ${evidenceCondition()}
+                AND ${listedCondition(at)} AND NOT p.backfill
+                AND s.participation_mode = 'editorial' AND s.tier <> 'EXCLUDE_MP'
+                AND p.timeline_at <= ${at}) AS ed_sources
+      FROM hot h
+      JOIN stories st ON st.id = h.story_id AND st.merged_into IS NULL
+      WHERE NOT EXISTS (
+        SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id
+        JOIN publications p ON p.article_id = fa.article_id
+        WHERE f.story_id = h.story_id AND ${evidenceCondition()} AND ${selectedCondition(at)}
+      )
+    )
+    SELECT story_id, title, parts, ed_sources
+    FROM blind
+    WHERE ed_sources <= 1
+    ORDER BY parts DESC, story_id ASC`;
+  if (rows.length === 0) return [];
+  const shown = rows.slice(0, 5).map((r) => `s=${r.story_id}「${r.title.slice(0, 40)}」（${r.parts} 家参与，编辑信源 ${r.ed_sources} 家）`).join("；");
+  const extra = rows.length > 5 ? `；另 ${rows.length - 5} 条（${rows.slice(5).map((r) => `s=${r.story_id}`).join("、")}）` : "";
+  return [{
+    key: "hot.blind-spot",
+    level: "later",
+    agentOnly: true,
+    agentType: "alert.hot-coverage",
+    title: `${rows.length} 条高热事件缺少精选和足够编辑信源覆盖`,
+    detail: `${shown}${extra}；排查是否缺少官方信源、信源未挂归属主体，或原文抓取受阻`,
+  }];
 }
 
 /** Paid requests and content-group pushes whose outcome is not known yet. */
@@ -389,9 +454,8 @@ async function waitingQueues(now: number): Promise<FollowUp[]> {
 
 /** The site's modules' follow-ups. */
 async function moduleFollowUps(now: number): Promise<FollowUp[]> {
-  const out: FollowUp[] = [];
-  for (const m of serverModules()) if (m.followUps) out.push(...(await m.followUps(now)));
-  return out;
+  const batches = await Promise.all(serverModules().map((m) => (m.followUps ? m.followUps(now) : Promise.resolve([]))));
+  return batches.flat();
 }
 
 /** Current routing describes possible impact; recent failed calls do not prove every step has stopped. */
@@ -408,7 +472,6 @@ const PROVIDERS: Record<string, { name: string; where: string; stops?: string }>
   mimo: { name: "小米 MiMo", where: "小米 MiMo 开放平台" },
   socialdata: { name: "SocialData", stops: "X（推特）上的新内容收不到", where: "SocialData 后台" },
   jina: { name: "Jina", stops: "部分文章取不到正文", where: "Jina 后台" },
-  dajiala: { name: "极致了（Dajiala）", stops: "公众号新文章收不到", where: "极致了后台" },
 };
 const provider = (service: string) => serverModules().find((module) => module.providers?.[service])?.providers?.[service] ?? PROVIDERS[service];
 export const providerName = (service: string) => provider(service)?.name ?? service;
@@ -587,6 +650,7 @@ async function settleDailies(open: AlertState, found: Set<string>, now: number):
       continue;
     }
     await sendAlert(`${date} 的日报没能补出，停止提醒`, [`读者看不到 ${date} 的日报；缺期从 ${beijingStamp(new Date(open[key]!.since))} 起，已超出七天的检查范围`]);
+    await sql`UPDATE settings SET value = value - ${key}::text, updated_at = now() WHERE key = 'alerts.state'`;
     sent.push(`${key}:expired`);
     delete open[key];
   }
@@ -612,8 +676,13 @@ export async function checkAlerts(now = Date.now()) {
       state[key] = entry;
     }
     if (await sendAlert(notice.title, notice.lines, notice.id) === "pending") return;
-    if (notice.recovery) delete state[key];
-    else state[key] = { ...entry, sentAt: new Date(now).toISOString(), privateNotice: undefined };
+    if (notice.recovery) {
+      await sql`UPDATE settings SET value = value - ${key}::text, updated_at = now() WHERE key = 'alerts.state'`;
+      delete state[key];
+    } else {
+      state[key] = { ...entry, sentAt: new Date(now).toISOString(), privateNotice: undefined };
+      await saveAlertEntry(key, state[key]!);
+    }
     sent.push(notice.recovery ? `${key}:recovered` : key);
   }
   for (const [key, entry] of Object.entries(state)) {
@@ -643,6 +712,8 @@ export async function checkAlerts(now = Date.now()) {
           const msg = formatReturn(f, earlier + 1);
           await sendAlert(msg.title, msg.lines);
           returns[f.key] = new Date(now).toISOString();
+          await sql`INSERT INTO settings (key, value, updated_by) VALUES ('alerts.returns', ${sql.json(returns)}, 'alerts')
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
           sent.push(`${f.key}:repeated`);
         }
         state[f.key] = { title: f.title, since: open?.since ?? (f.since ?? new Date(now)).toISOString(), handedAt };
@@ -676,6 +747,7 @@ export async function checkAlerts(now = Date.now()) {
     }
     await sendAlert(msg.title, msg.lines);
     state[f.key] = { ...entry, sentAt: new Date(now).toISOString(), level: f.level };
+    await saveAlertEntry(f.key, state[f.key]!);
     sent.push(f.key);
   }
   for (const f of all) {
@@ -713,6 +785,7 @@ export async function checkAlerts(now = Date.now()) {
         AND EXISTS(SELECT 1 FROM audit_log a WHERE a.action='delivery.drop' AND a.subject='delivery:' || d.id AND a.created_at>=d.updated_at)` : [];
     if (dropped?.n) await sendAlert(`已结束跟进：${open.title}`, [`${dropped.n} 条旧通知已决定不再补发，未确认送达`]);
     else await sendAlert(msg.title, msg.lines);
+    await sql`UPDATE settings SET value = value - ${key}::text, updated_at = now() WHERE key = 'alerts.state'`;
     sent.push(`${key}:${dropped?.n ? "closed" : "recovered"}`);
     delete state[key];
   }

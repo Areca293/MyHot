@@ -19,13 +19,16 @@ type Member = RepresentativeIdentity & {
 
 /**
  * Each fact of the story with a selected report still evidence of it: its representative, the facts
- * ordered by when they first appeared. Follows merged story aliases to the surviving story.
+ * ordered by when they first appeared. Follows merged story aliases to the surviving story. The facts a
+ * page already lists (`exclude`: its row's of that day, by fact) are left out before the list is cut.
  */
-export async function loadStoryFollowups(storyPublicId: string, now?: Date, lang?: Locale): Promise<StoryFollowupsResponse | null> {
-  return now ? read(storyPublicId, now, lang) : current({ id: storyPublicId, lang });
+export async function loadStoryFollowups(storyPublicId: string, now?: Date, excludeOrLang: readonly string[] | Locale = [], locale?: Locale): Promise<StoryFollowupsResponse | null> {
+  const lang = typeof excludeOrLang === "string" ? excludeOrLang : locale;
+  const exclude = typeof excludeOrLang === "string" ? [] : [...excludeOrLang];
+  return now ? read(storyPublicId, now, lang, exclude) : current({ id: storyPublicId, lang, exclude });
 }
 
-const current = cachedByKey((query: { id: string; lang?: Locale }) => JSON.stringify([query.id, query.lang]), (query) => read(query.id, new Date(), query.lang), {
+const current = cachedByKey((query: { id: string; lang?: Locale; exclude: string[] }) => JSON.stringify([query.id, query.lang, query.exclude]), (query) => read(query.id, new Date(), query.lang, query.exclude), {
   freshMs: 60_000, maxStaleMs: 120_000, maxKeys: 500, listenHealthy: isCacheNotifyConnected, requireListen: true,
 });
 
@@ -35,16 +38,21 @@ registerLocalCacheInvalidator((scope) => {
   }
 });
 
-async function read(storyPublicId: string, now: Date, lang?: Locale): Promise<StoryFollowupsResponse | null> {
+async function read(storyPublicId: string, now: Date, lang: Locale | undefined, exclude: string[]): Promise<StoryFollowupsResponse | null> {
   const found = await resolveStory(storyPublicId);
   if (found.kind === "not_found") return null;
   const members = await sql<Member[]>`
     SELECT p.fact_id, f.public_id AS fact_public_id, ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title, p.article_id AS id, s.id AS source_id, s.name AS source_name,
       p.body_mode, p.score, p.timeline_at, p.sort_at, ${REPRESENTATIVE_COLUMNS}
-    FROM stories st JOIN publications p ON p.story_id = st.id JOIN sources s ON s.id = p.source_id JOIN facts f ON f.id = p.fact_id
+    FROM stories st JOIN facts f ON f.story_id = st.id
+    JOIN publications p ON p.fact_id = f.id AND p.story_id = st.id JOIN sources s ON s.id = p.source_id
     WHERE st.id = ${found.storyId} AND st.merged_into IS NULL AND ${selectedCondition(now)} AND ${ownFactEvidenceCondition()} AND ${readerReady(lang)}`;
   const byFact = new Map<number, Member[]>();
-  for (const m of members) byFact.set(m.fact_id, [...(byFact.get(m.fact_id) ?? []), m]);
+  for (const m of members) {
+    const group = byFact.get(m.fact_id);
+    if (group) group.push(m);
+    else byFact.set(m.fact_id, [m]);
+  }
   if (byFact.size === 0) return null;
   const facts = [...byFact.values()]
     .map((reports) => ({
@@ -53,11 +61,10 @@ async function read(storyPublicId: string, now: Date, lang?: Locale): Promise<St
       representative: pickRepresentative(reports),
     }))
     .sort((a, b) => b.first - a.first || a.factId.localeCompare(b.factId));
-  return {
-    items: facts.slice(0, SHOWN).map(({ factId, representative: r }) => ({
-      factId,
-      representative: { id: r.id, title: r.title, source: { id: r.source_id, name: publicSourceName(r.source_name) }, timelineAt: r.timeline_at.toISOString() },
-    })),
-    more: facts.length > SHOWN,
-  };
+  const visible = facts.filter((fact) => !exclude.includes(fact.factId));
+  const items = visible.slice(0, SHOWN).map(({ factId, representative: r }) => ({
+    factId,
+    representative: { id: r.id, title: r.title, source: { id: r.source_id, name: publicSourceName(r.source_name) }, timelineAt: r.timeline_at.toISOString() },
+  }));
+  return { items, more: visible.length > SHOWN };
 }

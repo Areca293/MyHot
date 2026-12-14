@@ -52,7 +52,7 @@ const pictureKey = (url: string) => {
   return /\.[a-z0-9]{2,5}$/i.test(u.pathname) ? u.origin + u.pathname : u.toString();
 };
 
-const PAGE_READ = { timeoutMs: 15_000, maxBytes: 1024 * 1024, truncate: true };
+const PAGE_READ = { timeoutMs: 15_000, maxBytes: 96 * 1024, truncate: true };
 
 /** A page's declared share picture (pictureKey); none for a page that cannot be read. */
 async function readSharePicture(url: string): Promise<string | null> {
@@ -127,8 +127,11 @@ export async function articleCover(cover: Cover | null, articleUrl: string, page
   const page = new URL(pageUrl);
   const own = pictureKey(cover.url);
   const segments = page.pathname.split("/").filter(Boolean);
-  if ((await sitePagePicture(new URL("/", page).toString())) === own) return null;
-  if (segments.length > 1 && (await sitePagePicture(new URL(`/${segments[0]}`, page).toString())) === own) return null;
+  const site = await Promise.all([
+    sitePagePicture(new URL("/", page).toString()),
+    segments.length > 1 ? sitePagePicture(new URL(`/${segments[0]}`, page).toString()) : null,
+  ]);
+  if (site.includes(own)) return null;
   return (await otherArticlePicture(articleUrl, sourceId)) === own ? null : cover;
 }
 

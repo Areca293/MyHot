@@ -20,7 +20,7 @@ OpenRouter 的免费目录和端点 API 确认以下模型的输入和输出均�
 
 OpenRouter 是 Tier 1 的第二个供应商。可用时先尝试 ERNIE，再试本部署在 `OPENROUTER_FALLBACK_MODELS` 登记的精确备用 ID。保留仅经过费用及输出验证的路线。Tier 1 不足后，Gemini 在第二档，Cloudflare 仅供翻译，Groq 作为最终保底。图片由支持图像的路线处理。 [三档路由](ai-routing.md)
 
-`OPENROUTER_LIMITS` 复用额度 JSON 格式。三个模型和所有 Worker 共享滚动一分钟 18/20、UTC 自然日 990/1,000，计入失败及重试，配置只能下调这两个硬限制。普通任务在账户计数达到 `softRpd`（默认 990 次）后让出额度。标记为高优先级的任务可用剩余次数，并受 1,000 次日硬上限约束。多个独立部署若共用账户，应共用 PostgreSQL 配额。本地统计只包含本站请求，供应商的账户级 429 仍具权威性。 [免费模型限额](https://openrouter.ai/collections/free-models) · [账户级限流与 UTC 重置](https://openrouter.ai/blog/tutorials/llm-api-rate-limits/)
+`OPENROUTER_LIMITS` 复用额度 JSON 格式。三个模型和所有 Worker 共享滚动一分钟 18/20、UTC 自然日 990/1,000，计入已送达的失败及重试，排除建连失败，配置只能下调这两个硬限制。普通任务在账户计数达到 `softRpd`（默认 990 次）后让出额度。标记为高优先级的任务可用剩余次数，并受 1,000 次日硬上限约束。多个独立部署若共用账户，应共用 PostgreSQL 配额。本地统计只包含本站请求，供应商的账户级 429 仍具权威性。 [免费模型限额](https://openrouter.ai/collections/free-models) · [账户级限流与 UTC 重置](https://openrouter.ai/blog/tutorials/llm-api-rate-limits/)
 
 ### HTTP 429
 
@@ -32,8 +32,8 @@ OpenRouter 是 Tier 1 的第二个供应商。可用时先尝试 ERNIE，再试�
 
 - 每个模型有独立的共享价格缓存，最多 300 秒。每次发送前要求模型和固定上游仍存在，输入、输出和所有列出的费用均为零。缓存过期又无法刷新、价格不明、模型下架和端点校验失败时拒绝请求。
 - 出站仅允许固定模型和文本消息，显式关闭流式传输、推理与供应商回退，保留 `require_parameters:true` 和三项 `max_price:0`。禁止模型列表、预设、插件、联网、文件、图像、音频、服务端工具与缓存配置。模型和端点都从后端固定，OpenRouter 地址或 Key 无法通过旧模型预设或向量客户端使用。
-- 发出请求前，同一事务保存额度尝试并占用该账号的单请求槽位。调用时仍要求有效的官方零价报价。模型目录或固定上游显示非零价格、缺少必要价格字段，或价格缓存过期又无法刷新时，阻止该路线，按现有顺序尝试其他合格免费路线。
-- 同一 Worker 的并行编辑步骤按顺序等待该槽位，最多等待 25 秒。距离本站分钟额度恢复不超过 8 秒时，会等到恢复再做一次准入检查。尚不能准入的文章按恢复时间留在优先队列，到期继续处理。多个 Worker 仍共享统一的计费保护和配额。
+- 发出请求前，同一事务保存额度尝试并占用该账号的并发槽位，`OPENROUTER_MAX_CONCURRENCY` 默认为 2，可设为 1–3。任一请求触发费用或策略违规时，整个账号停用，需人工复核。每笔占位 135 秒后自动过期。调用时仍要求有效的官方零价报价。模型目录或固定上游显示非零价格、缺少必要价格字段，或价格缓存过期又无法刷新时，阻止该路线，按现有顺序尝试其他合格免费路线。
+- 同一 Worker 的并行编辑步骤按顺序等待该槽位，最多等待 2.5 秒。距离本站分钟额度恢复不超过 8 秒时，会释放本地槽位，等到恢复再做一次准入检查。尚不能准入的文章按恢复时间留在优先队列，到期继续处理。多个 Worker 仍共享统一的计费保护和配额。
 - 记录响应中的模型、Generation ID、Tokens、账户费用和价格核对时间。费用字段缺失或响应超时时保留为未核实，正常业务无需逐笔查询 `/generation`。超时只为当前模型启动冷却，其他免费路线仍可用。`ops.recover` 每十分钟处理退出 Worker 留下的请求槽位，并在价格验证通过后清理旧版按未知费用设置的停用状态。未知结果回执保留原状态，避免复发原请求。
 - 实际扣费、BYOK、意外模型或服务端拒绝零价格配置时仍触发跨重启的计费熔断。上游报告的内部成本不进入账户支出汇总。手动核账时，Generation API 的版本化 `:free` ID 须精确匹配登记版本和固定上游。 [用量字段](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [Generation API](https://openrouter.ai/docs/api/api-reference/generations/get-generation)
 

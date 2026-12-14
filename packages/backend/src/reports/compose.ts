@@ -18,7 +18,7 @@ import { chatJson } from "../providers/llm.ts";
 import { BudgetExceededError, completeReceipt } from "../providers/receipts.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { emit } from "../modules.ts";
-import { arrangeDaily, candidates, dailyEdition, dailyPicks, periodEntries, sectionKeyOf, SECTIONS, type Candidate, type EditionEntry } from "./edition.ts";
+import { arrangeDaily, countCandidates, dailyEdition, dailyPicks, periodEntries, sectionKeyOf, SECTIONS, type Candidate, type EditionEntry } from "./edition.ts";
 
 export const REPORT_VERSION = promptVersion("report-period", "report-period-sections", "report-period-no-sections");
 
@@ -226,7 +226,7 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     if (reason === undefined && !hasEntries) throw new MissingReportInputs(message);
     throw new Error(message);
   }
-  const selected = await candidates(start, end);
+  const selectedCount = await countCandidates(start, end);
   const groups = SECTIONS
     .map((s) => ({ key: s.key, label: s.label, items: top.filter((e) => sectionKeyOf(e.category) === s.key) }))
     .filter((g) => g.items.length > 0);
@@ -265,7 +265,7 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     overview,
     themes: groups.map((g) => ({ key: g.key, heading: g.label, summary: intro(g), storyRefs: g.items.map(({ category: _c, factKey: _f, ...e }) => e) })),
     storyOrder: top.map((e) => e.itemId),
-    metrics: { totalStories: top.length, selectedCount: selected.length, reportsCovered: issues },
+    metrics: { totalStories: top.length, selectedCount, reportsCovered: issues },
     generator: { version: REPORT_VERSION, model, written: overview !== null },
   };
   await saveReport(kind, key, start, end, content, reason, receiptId === null ? [] : [receiptId]);

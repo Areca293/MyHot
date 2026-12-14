@@ -19,9 +19,10 @@ async function reader(starred: unknown[] = []) {
     setItem: (key: string, value: string) => { if (denied) throw new Error("full"); map.set(key, value); },
     removeItem: (key: string) => { if (denied) throw new Error("full"); map.delete(key); },
   });
+  if (instance) window.dispatchEvent(new Event("pagehide"));
   Object.defineProperty(globalThis, "window", {
     configurable: true,
-    value: { localStorage: makeStore(values), sessionStorage: makeStore(session) },
+    value: Object.assign(new EventTarget(), { localStorage: makeStore(values), sessionStorage: makeStore(session) }),
   });
   // Reopening the page starts with an empty snapshot cache.
   const state: typeof import("../app/lib/local-state.ts") = await import(`../app/lib/local-state.ts?test=${instance++}`);
@@ -84,6 +85,11 @@ test("a cached tab merges newer saved bookmarks and read marks before writing", 
   state.markRead("new");
   assert.deepEqual(state.getStarred().map((s) => s.id), ["new", "other-tab", "old"]);
   assert.deepEqual(state.getReadIds(), ["new", "other-tab"]);
+  state.markRead("newer");
+  assert.equal(values.get(state.KEYS.read), JSON.stringify(["other-tab"]));
+  values.set(state.KEYS.read, JSON.stringify(["third", "other-tab"]));
+  window.dispatchEvent(new Event("pagehide"));
+  assert.deepEqual(JSON.parse(values.get(state.KEYS.read)!), ["newer", "new", "third", "other-tab"]);
 });
 
 test("a bookmark taken out on the 收藏 page goes back as it was, in its place", async () => {

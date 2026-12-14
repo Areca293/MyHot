@@ -9,12 +9,13 @@ import { DEPLOYMENT } from "@aihot/site";
 import { assertProductionSecrets, config } from "@aihot/backend/config";
 import { closeDb, setDbSessionTimeouts, sql } from "@aihot/backend/db";
 import { stopBoss } from "@aihot/backend/jobs/queue";
+import { dispatchLocalCacheInvalidation, listenPublicCache } from "@aihot/backend/lib/cache-notify";
 import { errorSignature, logError } from "@aihot/backend/lib/log-error";
 import { installModules, notifyServerError, serverModules, stopModules } from "@aihot/backend/modules";
 import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { registerMedia } from "./routes/media.ts";
 import { registerOg } from "./routes/og.ts";
-import { sendProblem } from "./http/respond.ts";
+import { limitPublicReads, sendProblem } from "./http/respond.ts";
 
 class MediaRequestLogs extends LogController {
   readonly failures = new WeakSet<IncomingMessage>();
@@ -35,7 +36,7 @@ export async function buildMediaApp(): Promise<FastifyInstance> {
       serializers: { err: logError, req: (req) => ({ method: req.method, path: req.url.split("?")[0] }) },
     },
     logController: logs,
-    trustProxy: true,
+    trustProxy: process.env.TRUST_PROXY === "true" ? (_address, index) => index === 0 : false,
     keepAliveTimeout: 65_000,
     requestTimeout: 65_000,
     genReqId: (req) => {
@@ -46,6 +47,7 @@ export async function buildMediaApp(): Promise<FastifyInstance> {
   });
 
   app.server.headersTimeout = 66_000;
+  limitPublicReads(app);
 
   app.setChildLoggerFactory((logger, bindings, options, request) => {
     const child = logger.child({ ...bindings, method: request.method, path: (request.url ?? "/").split("?")[0] }, options);
@@ -86,6 +88,8 @@ export async function buildMediaApp(): Promise<FastifyInstance> {
       return reply.code(decision.status).type("text/plain; charset=utf-8").send(decision.status === 410 ? "Gone" : "Not found");
     }
   });
+
+  app.get("/api/healthz", async (_req, reply) => reply.header("Cache-Control", "no-store").send({ ok: true }));
 
   app.get("/api/health", async (_req, reply) => {
     const started = performance.now();
@@ -148,6 +152,18 @@ if (import.meta.main) {
     ...DEPLOYMENT.requiredSecrets,
   ]);
   const app = await buildMediaApp();
+  const stopCacheListen = await listenPublicCache(
+    (scope) => dispatchLocalCacheInvalidation(scope),
+    {
+      allowDegradedStart: true,
+      onConnectError: err => app.log.warn({ err }, "media cache LISTEN reconnecting"),
+      onConnect: () => dispatchLocalCacheInvalidation("media-revocations"),
+      onDisconnect: () => dispatchLocalCacheInvalidation("media-revocations"),
+    },
+  ).catch((error) => {
+    app.log.warn({ err: error }, "media cache LISTEN unavailable; checking revocations directly against DB");
+    return null;
+  });
   await app.listen({ port: config.apiPort, host: process.env.API_HOST || "127.0.0.1" });
 
   process.on("unhandledRejection", (reason) => {
@@ -159,6 +175,7 @@ if (import.meta.main) {
     if (stopping) return;
     stopping = true;
     setTimeout(() => process.exit(1), 10_000).unref();
+    await stopCacheListen?.();
     await app.close();
     await stopModules();
     await stopBoss();

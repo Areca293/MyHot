@@ -2,6 +2,7 @@
 // settings retain the open circuit and the single recovery probe across workers and restarts.
 import { randomUUID } from "node:crypto";
 import { sql, type Db } from "../db.ts";
+import { closedModelCircuit, nextModelCircuitFailure, type ModelCircuit } from "../lib/circuit.ts";
 import { ProviderRejectedError } from "./receipts.ts";
 
 const FAILURE_WINDOW_MS = 5 * 60_000;
@@ -9,15 +10,27 @@ const OPEN_MS = 5 * 60_000;
 const FAILURE_LIMIT = 10;
 const keyOf = (service: string) => `model.circuit.${service}`;
 const dirtyServices = new Set<string>();
+const paused = new Map<string, number>();
 
-export type ModelCircuit = {
-  failures: number;
-  firstFailureAt: number;
-  openUntil: number;
-  probe: string | null;
-  probeUntil: number;
-};
-const closed = (): ModelCircuit => ({ failures: 0, firstFailureAt: 0, openUntil: 0, probe: null, probeUntil: 0 });
+export function checkLocalCircuit(service: string) {
+  const until = paused.get(service);
+  if (until && until > Date.now()) throw new CircuitOpenError(service);
+  paused.delete(service);
+}
+
+export async function releaseProbe(service: string, probe: string) {
+  await sql`UPDATE settings SET value = value || '{"probe":null,"probeUntil":0}'::jsonb, updated_at = now()
+    WHERE key = ${keyOf(service)} AND value->>'probe' = ${probe}`;
+  paused.delete(service);
+}
+
+export type { ModelCircuit };
+
+export function activeCircuitUntil(state: ModelCircuit | undefined, now = Date.now()): number | null {
+  const until = state?.openUntil ? Math.max(state.openUntil, state.probeUntil) : 0;
+  return until > now ? until : null;
+}
+
 export interface CircuitPermit { probe: string | null; dirty?: boolean }
 
 export class CircuitOpenError extends ProviderRejectedError {
@@ -25,16 +38,21 @@ export class CircuitOpenError extends ProviderRejectedError {
 }
 
 /** Called inside paidRequest's service lock, before recording a paid attempt. */
-export async function enterModelCircuit(tx: Db, service: string, timeoutMs: number): Promise<CircuitPermit> {
+export async function enterModelCircuit(tx: Db, service: string, timeoutMs: number, reserve?: () => Promise<void>): Promise<CircuitPermit> {
   const key = keyOf(service);
   const [row] = await tx<{ value: ModelCircuit }[]>`SELECT value FROM settings WHERE key = ${key} FOR UPDATE`;
-  const state = row?.value ?? closed();
+  const state = row?.value ?? closedModelCircuit();
   if (!row) await tx`INSERT INTO settings (key, value, updated_by) VALUES (${key}, ${tx.json(state)}, 'model.circuit')`;
   const dirty = state.failures > 0 || state.openUntil > 0;
   if (dirty) dirtyServices.add(service);
+  const until = activeCircuitUntil(state);
+  if (until) {
+    paused.set(service, Math.min(until, Date.now() + 1000));
+    throw new CircuitOpenError(service);
+  }
+  await reserve?.();
   if (!state.openUntil) return { probe: null, dirty };
   const now = Date.now();
-  if (state.openUntil > now || state.probeUntil > now) throw new CircuitOpenError(service);
   state.probe = randomUUID();
   state.probeUntil = now + timeoutMs;
   await tx`UPDATE settings SET value = ${tx.json(state)}, updated_at = now() WHERE key = ${key}`;
@@ -48,25 +66,19 @@ export async function recordModelHealth(service: string, permit: CircuitPermit, 
   await sql.begin(async tx => {
     const key = keyOf(service);
     const [row] = await tx<{ value: ModelCircuit }[]>`SELECT value FROM settings WHERE key = ${key} FOR UPDATE`;
-    const state = row!.value;
+    const state = row?.value ?? closedModelCircuit();
     // A call admitted before opening, or a probe whose lease was replaced, cannot close the circuit.
     if (state.openUntil && (!permit.probe || state.probe !== permit.probe)) return;
     if (!state.openUntil && permit.probe) return;
     if (!unavailable) {
-      if (state.failures || state.openUntil) await tx`UPDATE settings SET value = ${tx.json(closed())}, updated_at = now() WHERE key = ${key}`;
+      if (state.failures || state.openUntil) await tx`UPDATE settings SET value = ${tx.json(closedModelCircuit())}, updated_at = now() WHERE key = ${key}`;
       dirtyServices.delete(service);
       return;
     }
-    const now = Date.now();
-    if (!state.firstFailureAt || now - state.firstFailureAt > FAILURE_WINDOW_MS) {
-      state.firstFailureAt = now;
-      state.failures = 0;
-    }
-    state.failures++;
-    if (permit.probe || state.failures >= FAILURE_LIMIT) state.openUntil = now + OPEN_MS;
-    state.probe = null;
-    state.probeUntil = 0;
-    await tx`UPDATE settings SET value = ${tx.json(state)}, updated_at = now() WHERE key = ${key}`;
+    const next = nextModelCircuitFailure(state, { probe: Boolean(permit.probe), windowMs: FAILURE_WINDOW_MS, limit: FAILURE_LIMIT, openMs: OPEN_MS });
+    if (row) await tx`UPDATE settings SET value = ${tx.json(next)}, updated_at = now() WHERE key = ${key}`;
+    else await tx`INSERT INTO settings (key, value, updated_by) VALUES (${key}, ${tx.json(next)}, 'model.circuit')
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
     // A success may have cleared the mark while this failure waited for the row lock.
     dirtyServices.add(service);
   }).catch((error: unknown) => {

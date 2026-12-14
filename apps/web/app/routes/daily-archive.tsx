@@ -20,8 +20,9 @@ export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: { request: Request }) {
-  const { items: index } = await loadOr404<ReportIndexResponse>(apiIn("/reports/daily", localeOf(pagePathname(request))), { signal: request.signal });
-  return cachedPage(600, { index, today: beijingDate(Date.now()) });
+  const upstream = new Headers();
+  const { items: index } = await loadOr404<ReportIndexResponse>(apiIn("/reports/daily", localeOf(pagePathname(request))), { responseHeaders: upstream, signal: request.signal });
+  return cachedPage(600, { index, today: beijingDate(Date.now()) }, upstream);
 }
 
 export function meta({ loaderData, location }: { loaderData?: { index: ReportIndexEntry[] }; location: { pathname: string } }) {
@@ -62,11 +63,11 @@ export default function DailyArchive() {
               {t(<>共 <span className="num">{issues}</span> 期</>, <><span className="num">{formatCount(issues, "en")}</span> {issues === 1 ? "issue" : "issues"}</>)}
             </span>
           </div>
-          <div className="py-6 @[880px]:py-8">
-            <h1 id="report-start" data-page-title="">
+          <div data-page-title="" className="py-6 @[880px]:py-8">
+            <h1 id="report-start" className="scroll-mt-[calc(var(--bar-h)+1.5rem)]">
               <span className="sr-only">{t("日报合订本", "Daily archive")}</span>
-              <Nameplate which="archive" className="block h-[50px] w-auto @[520px]:h-[70px] @[880px]:h-[98px]" />
             </h1>
+            <Nameplate which="archive" className="block h-[50px] w-auto @[520px]:h-[70px] @[880px]:h-[98px]" />
           </div>
           <div aria-hidden="true" className="border-t border-line-strong" />
         </header>

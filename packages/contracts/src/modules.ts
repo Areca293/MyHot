@@ -44,6 +44,7 @@ export interface ModuleDeclaration {
   redirects?: RedirectRule[];
   /** Paths the api process answers; the web server and the internal router send them there. */
   apiPaths?: RegExp[];
+  authCookies?: readonly string[];
 }
 
 export function defineModule(module: ModuleDeclaration): ModuleDeclaration {

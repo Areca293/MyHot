@@ -1,3 +1,4 @@
+import { internalHeaders } from "./internal.server.ts";
 import { isConnectRefused, markApiUnhealthy, orderedApiUpstreams } from "./api.server.ts";
 import { logError } from "./errors.server.ts";
 
@@ -42,7 +43,7 @@ async function drain() {
       items.push({ ...read, count });
       read.count -= count;
       if (read.count === 0) counts.delete(key);
-      if (items.length === 500) break;
+      if (items.length === 100) break;
     }
     // Once dispatched, a lost acknowledgement cannot safely be replayed as new reads.
     const body = JSON.stringify({ items });
@@ -51,7 +52,7 @@ async function drain() {
       let result: Response;
       try {
         result = await fetch(upstream + "/api/internal/bot-reads", {
-          method: "POST", redirect: "manual", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(8_000),
+          method: "POST", redirect: "manual", headers: { ...internalHeaders(), "content-type": "application/json" }, body, signal: AbortSignal.timeout(8_000),
         });
       } catch (error) {
         if (!isConnectRefused(error)) throw error;

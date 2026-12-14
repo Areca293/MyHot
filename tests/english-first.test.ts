@@ -7,6 +7,7 @@ import { upsertMaterial } from "@aihot/backend/content/materials";
 import { translateChineseCopy } from "@aihot/backend/editorial/chinese";
 import { processArticle } from "@aihot/backend/jobs/content";
 import { stopBoss } from "@aihot/backend/jobs/queue";
+import { backfillReaderReady } from "../packages/backend/src/publication/reader-copy.ts";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { analysisStep, englishCopy, SELECTING_SCORE, wantsEnglishCopy } from "./analysis-steps.ts";
 import { pointModels, Reply, stub } from "./setup.ts";
@@ -74,6 +75,15 @@ test("current English goes out after one original writing pass and Chinese waits
     assert.equal(p!.selected, false, "scoring alone cannot admit a pick");
     await publishArticle(articleId, { releasedAt: new Date(Date.now() - 60_000) });
   }
+  const readiness = async () => {
+    const [row] = await sql`SELECT zh_ready, en_ready FROM publications WHERE article_id = ${en.articleId}`;
+    return { ...row };
+  };
+  assert.deepEqual(await readiness(), { zh_ready: false, en_ready: true });
+  await sql`UPDATE publications SET zh_ready = NULL, en_ready = NULL WHERE article_id = ${en.articleId}`;
+  assert.equal((await backfillReaderReady("")).count, 1);
+  assert.deepEqual(await readiness(), { zh_ready: false, en_ready: true });
+  assert.equal((await backfillReaderReady("")).count, 0);
   const writes = calls.filter((call) => call.step === "understand");
   assert.equal(writes.length, 2);
   assert.ok(writes.every((call) => call.english));
@@ -107,6 +117,7 @@ test("current English goes out after one original writing pass and Chinese waits
   assert.equal((await curated("zh")).items.length, 0);
   translationBusy = false;
   assert.equal((await translateChineseCopy()).stored, 2);
+  assert.deepEqual(await readiness(), { zh_ready: true, en_ready: true });
   const localized = await get("/api/site/timeline");
   assert.ok(localized.cards.some(({ item }: any) => item.id === en.articleId && needsEnglish(item.title)));
   assert.ok((await get("/api/v1/items?lang=zh&q=评分方法")).items.some((item: any) => item.id === en.articleId));
@@ -117,6 +128,6 @@ test("current English goes out after one original writing pass and Chinese waits
   assert.ok(!(await get("/api/v1/items?lang=en&q=atlas")).items.some((item: any) => item.id === en.articleId));
   await sql`INSERT INTO editorial_overrides (article_id, visibility) VALUES (${zh.articleId}, 'withdrawn') ON CONFLICT DO NOTHING`;
   await publishArticle(zh.articleId);
-  assert.equal((await app.inject(`/api/site/en/items/${zh.articleId}`)).statusCode, 404);
+  assert.equal((await app.inject(`/api/site/en/items/${zh.articleId}`)).statusCode, 410);
   assert.equal((await curated("en")).items.length, 0);
 });

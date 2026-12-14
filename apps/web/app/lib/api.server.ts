@@ -1,6 +1,7 @@
 // Server-side HTTP client for route loaders, and the cache lifetimes routes give their pages. The web
 // process never touches the database; SSR reads the api over loopback with keep-alive, one or two
 // requests per page.
+import { Pool } from "undici";
 import { createContext, data, redirect, type HeadersArgs } from "react-router";
 import { logError } from "./errors.server.ts";
 
@@ -8,6 +9,9 @@ import { logError } from "./errors.server.ts";
 export const API_BASE_URL = process.env.API_BASE_URL || "http://127.0.0.1:3001";
 const fallback = process.env.API_FALLBACK_URL?.trim();
 export const API_UPSTREAMS: readonly string[] = fallback && fallback !== API_BASE_URL ? [API_BASE_URL, fallback] : [API_BASE_URL];
+const pools = new Map(API_UPSTREAMS.map(base => [base, new Pool(new URL(base).origin, {
+  connections: 64, keepAliveTimeout: 60_000, keepAliveMaxTimeout: 60_000, connectTimeout: 2_000, headersTimeout: 5_000,
+})]));
 const unhealthyUntil = new Map<string, number>();
 
 export function markApiUnhealthy(url: string) {
@@ -39,8 +43,12 @@ export async function fetchApi(path: string, { timeoutMs, signal, ...init }: Req
     signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(timeoutMs);
     try {
-      const response = await fetch(url + path, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-      signal?.throwIfAborted();
+      const options = { ...init, dispatcher: pools.get(url), signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+      const response = await fetch(url + path, options);
+      if (signal?.aborted) {
+        await response.body?.cancel();
+        signal.throwIfAborted();
+      }
       return response;
     } catch (error) {
       signal?.throwIfAborted();
@@ -78,11 +86,11 @@ export async function apiGet<T>(path: string, init?: { signal?: AbortSignal; hea
     const res = await fetchApi(path, {
       headers: { accept: "application/json", "accept-encoding": "identity", "x-aihot-ssr": "1", ...init?.headers },
       redirect: "manual",
-      signal: init?.signal, timeoutMs: 15_000,
+      signal: init?.signal, timeoutMs: 7_000,
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { mergedInto?: string } | null;
-      throw new ApiError(res.status, res.status === 308 ? (body?.mergedInto ?? null) : null, res.headers.get("X-Request-Id"));
+      throw new ApiError(res.status, (res.status === 307 || res.status === 308) ? (body?.mergedInto ?? null) : null, res.headers.get("X-Request-Id"));
     }
     res.headers.forEach((value, name) => init?.responseHeaders?.set(name, value));
     return (await res.json()) as T;
@@ -107,7 +115,8 @@ export async function loadOr404<T>(path: string, opts: { busyRedirect?: string; 
     if (opts.signal?.aborted) throw error;
     if (error instanceof ApiError) {
       if (error.status === 404) throw data({ message: "not_found" }, { status: 404 });
-      if (error.mergedInto && opts.merged) throw redirect(opts.merged(error.mergedInto), 308);
+      if (error.status === 410) throw data({ message: "gone" }, { status: 410 });
+      if (error.mergedInto && opts.merged) throw redirect(opts.merged(error.mergedInto), error.status === 307 ? 307 : 308);
       if (error.status === 503 && opts.busyRedirect) throw redirect(opts.busyRedirect);
       if (error.status === 400) throw data({ message: "bad_request" }, { status: 400 });
     }
@@ -129,18 +138,20 @@ export function edgeTtl(seconds: number): Record<string, string> {
  * reuses the result until `expiresAt`, that same deadline but at most BROWSER_MAX_SECONDS from now.
  * Time the page already spent in a cache is used up, and a revisit never renews it. Pair it with `pageHeaders`.
  */
-export function cachedPage<T extends object>(seconds: number, value: T, upstream?: Headers) {
+export function cachedPage<T extends object>(seconds: number, value: T, ...upstreams: Headers[]) {
   const now = Date.now();
   const second = Math.floor(now / 1000);
   let deadline = second + seconds;
-  const sourceDeadline = upstream?.get("X-Accel-Expires");
-  if (sourceDeadline?.startsWith("@")) deadline = Math.min(deadline, Number(sourceDeadline.slice(1)));
-  if (sourceDeadline === "0" || /(?:no-cache|no-store)/i.test(upstream?.get("Cache-Control") ?? "")) deadline = second;
+  for (const upstream of upstreams) {
+    const sourceDeadline = upstream.get("X-Accel-Expires");
+    if (sourceDeadline?.startsWith("@")) deadline = Math.min(deadline, Number(sourceDeadline.slice(1)));
+    if (sourceDeadline === "0" || /(?:private|no-cache|no-store)/i.test(upstream.get("Cache-Control") ?? "")) deadline = second;
+  }
   const left = (until: number) => Math.floor(until - now / 1000);
   const browserDeadline = Math.min(deadline, second + BROWSER_MAX_SECONDS);
   return data(
     { ...value, expiresAt: left(browserDeadline) > 0 ? browserDeadline * 1000 : 0 },
-    { headers: left(deadline) > 0 ? { ...edgeTtl(left(deadline)), "X-Accel-Expires": `@${deadline}` } : { "Cache-Control": "no-cache", "X-Accel-Expires": "0" } },
+    { headers: seconds <= 0 ? { "Cache-Control": "private, no-store", "X-Accel-Expires": "0" } : left(deadline) > 0 ? { ...edgeTtl(left(deadline)), "X-Accel-Expires": `@${deadline}` } : { "Cache-Control": "no-cache", "X-Accel-Expires": "0" } },
   );
 }
 

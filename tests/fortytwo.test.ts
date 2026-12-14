@@ -143,9 +143,12 @@ test("an input review is bound to the exact public content, purpose, prompt, and
 
 test("a changed or unavailable price or catalog stops dispatch after the verified snapshot expires", async t => {
   const { sent, mock } = setup(t);
+  let now = Date.now() + 60_000;
+  t.mock.method(Date, "now", () => now);
   mock.catalog = () => Response.json({ data: [{ id: FORTYTWO_MODEL.slice(0, -5) }] });
   await assert.rejects(chatJson(request("delisted")), /official free status/);
   mock.catalog = () => Response.json({ data: [{ id: FORTYTWO_MODEL }] });
+  now += 16_000;
   await chatJson(request("verified"));
   await sql`UPDATE settings SET value = jsonb_set(value, '{verifiedAt}', '0') WHERE key LIKE 'model.fortytwo.pricing.%'`;
   mock.price = () => new Response(pricing("$0.01"));

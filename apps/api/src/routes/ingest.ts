@@ -43,7 +43,7 @@ export function unauthorized(reply: FastifyReply) {
 }
 
 export function registerIngest(app: FastifyInstance) {
-  app.post("/api/ingest/items", async (req, reply) => {
+  app.post("/api/ingest/items", { bodyLimit: 10 * 1024 * 1024 }, async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     if (!authorized(req)) return unauthorized(reply);
     if (RATE_LIMIT > 0 && limited(`items:${clientIp(req)}`, RATE_LIMIT)) return reply.code(429).header("Retry-After", "60").send({ ok: false, error: "rate limited" });

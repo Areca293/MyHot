@@ -61,7 +61,7 @@ async function wakeAnalysis() {
 }
 
 /** The analysis jobs just queued, queued a minute ago: the fetch's `start_after <= now` holds even when the VM's clock steps back (on the CI VMs by as much as 0.4 s). */
-const queuedMinuteAgo = () => sql`UPDATE pgboss.job SET start_after = start_after - interval '1 minute' WHERE name = ${QUEUES.analyze} AND state = 'created'`;
+const queuedMinuteAgo = () => sql`UPDATE pgboss.job SET start_after = start_after - interval '1 minute' WHERE name IN (${QUEUES.analyze}, ${QUEUES.prefilter}) AND state = 'created'`;
 
 async function waitFor(check: () => Promise<boolean>) {
   await pollFor(check, "queue to settle", 15_000);
@@ -76,9 +76,9 @@ test("recent articles move ahead of live work left behind by a multi-day outage"
   await queueProcessing(recent);
   await queuedMinuteAgo();
   const boss = await getBoss();
-  const [next] = await boss.fetch<{ articleId: string }>(QUEUES.analyze);
+  const [next] = await boss.fetch<{ articleId: string }>(QUEUES.prefilter);
   assert.equal(next?.data.articleId, recent);
-  await boss.complete(QUEUES.analyze, next!.id);
+  await boss.complete(QUEUES.prefilter, next!.id);
 });
 
 test("a failed audit rolls back the receipt release and the processing job", async () => {
@@ -103,8 +103,8 @@ test("a failed audit rolls back the receipt release and the processing job", asy
   assert.equal((await sql`SELECT 1 FROM audit_log WHERE subject=${`receipt:${receipt!.id}`} AND action='receipt.release'`).length, 1);
   const boss = await getBoss();
   await queuedMinuteAgo();
-  const jobs = await boss.fetch(QUEUES.analyze);
-  for (const job of jobs) await boss.complete(QUEUES.analyze, job.id);
+  const jobs = await boss.fetch(QUEUES.prefilter);
+  for (const job of jobs) await boss.complete(QUEUES.prefilter, job.id);
 });
 
 test("an authorized recovery preserves unknown billing instead of claiming no charge", async () => {
@@ -130,7 +130,7 @@ test("a manual re-evaluation survives extraction, a lost job, and receipt releas
   await queuedMinuteAgo();
   const [job] = await boss.fetch(QUEUES.analyze);
   assert.ok(job);
-  await boss.complete(QUEUES.analyze, job.id);
+  await boss.complete(QUEUES.prefilter, job.id);
   // The extraction job carries only articleId; its handoff must retain the evaluation identity.
   await queueProcessing(id, { step: "analyze" });
   await queuedMinuteAgo();

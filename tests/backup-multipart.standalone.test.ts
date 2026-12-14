@@ -108,11 +108,13 @@ test("a dump above the threshold goes up in parts, each its own request, and the
   const { file, data, sha } = await fixture(2 * 1024 * 1024 + 512 * 1024);
   await upload(store, "daily/dump.bin", file, sha, data.length, { partSize: 1024 * 1024, threshold: 1024 * 1024 });
   assert.equal(creates, 1, "one multipart start");
-  assert.deepEqual(uploads.map((p) => p.number), [1, 2, 3], "the parts arrive in order");
+  uploads.sort((a, b) => a.number - b.number);
+  assert.deepEqual(uploads.map((p) => p.number), [1, 2, 3]);
   assert.deepEqual(uploads.map((p) => p.bytes.length), [1024 * 1024, 1024 * 1024, 512 * 1024]);
   assert.equal(Buffer.concat(uploads.map((p) => p.bytes)).equals(data), true, "the parts carry the file unchanged");
   assert.ok(completed !== null && !completed.includes("<UploadId>"), "the completion body lists parts, not the upload id");
-  for (const number of [1, 2, 3]) assert.ok(completed?.includes(`<ETag>"etag-${number}"</ETag>`), `part ${number} is completed`);
+  assert.deepEqual([...completed.matchAll(/<PartNumber>(\d+)<\/PartNumber><ETag>"etag-(\d+)"<\/ETag>/g)].map(m => m.slice(1)),
+    [["1", "1"], ["2", "2"], ["3", "3"]], "completion lists the matching ETags in part order");
   assert.equal(aborted, null, "a finished upload is not aborted");
   assert.equal(singlePuts, 0);
 });
@@ -123,7 +125,7 @@ test("a part the store refuses is sent again, and the upload still finishes", as
   failPart = 2;
   await upload(store, "daily/retry.bin", file, sha, data.length, { partSize: 1024 * 1024, threshold: 1024 * 1024 });
   assert.equal(failedOnce, true, "the fixture refused one part once");
-  assert.deepEqual(uploads.map((p) => p.number), [1, 2]);
+  assert.deepEqual(uploads.map((p) => p.number).sort(), [1, 2]);
   assert.ok(completed, "the retried part still completed the upload");
 });
 

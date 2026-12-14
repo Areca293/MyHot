@@ -9,6 +9,9 @@ import { collapseWhitespace, stripTags } from "../lib/text.ts";
 import { isSignInRedirect, isSignInUrl, pagePublicationDate, pageRules, readableDocument, type ExtractedBody } from "../content/readable.ts";
 import { sanitizeBody } from "../content/sanitize.ts";
 import { articleCover } from "../content/cover.ts";
+import {
+  detectBlockedBody, extractMarkdownBody, extractRscBody, fetchAlternateMarkdown, htmlPageMeta,
+} from "../content/web-page.ts";
 import { JINA_PREFIX, jinaRead } from "../providers/jina.ts";
 import { articleUtcOffset, readPublicationDate, readRelativeDate, type PublicationDate } from "./dates.ts";
 import { FetchError, type Candidate, type SourceRow } from "./types.ts";
@@ -72,7 +75,7 @@ function absolute(href: string | undefined, base: string): string | null {
   }
 }
 
-async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {}): Promise<{ text: string; document?: ReturnType<typeof contentDocument>; viaJina: boolean; base: string; validator: ListingValidator | null; notModified: boolean }> {
+async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {}): Promise<{ text: string; document?: ReturnType<typeof contentDocument>; viaJina: boolean; base: string; validator: ListingValidator | null; notModified: boolean; unchangedStatus?: number }> {
   const url = String(source.config.url ?? "");
   if (!url) throw new FetchError("url missing");
   if (url.startsWith(JINA_PREFIX)) {
@@ -83,14 +86,23 @@ async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {
     const page = await jinaRead(target, { purpose: "source_listing", subject: `source:${source.id}`, cacheToleranceSeconds: source.config.cacheToleranceSeconds, format, removeSelector: "script,style,svg", perRead: true });
     return { text: page.markdown, viaJina: true, base: source.config.baseUrl ?? target, validator: null, notModified: false };
   }
-  const plain = { accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8", ...languageHeaders(source.config.acceptLanguage) };
+  const wantsMarkdown = source.config.parseMode === "markdown" || source.config.parseMode === "markdown_changelog";
+  const plain = {
+    accept: wantsMarkdown
+      ? "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5"
+      : "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+    ...languageHeaders(source.config.acceptLanguage),
+  };
   // The MiMo homepage's validators only cover the shell. Its blog list lives in a separate script.
   const { res, validator, notModified } = source.config.adapter === "mimo_home"
     ? { res: await fetchListing(url, { headers: plain, timeoutMs: 25_000 }), validator: null, notModified: false }
     : await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "listing", timeoutMs: 25_000 });
-  if (notModified) return { text: "", viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: true };
+  if (notModified) return { text: "", viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: true, unchangedStatus: res.status };
   requireOk(res);
   const text = res.text();
+  const contentType = res.headers.get("content-type") ?? "";
+  const blocked = detectBlockedBody(text, contentType, url, res.url || url, res.status);
+  if (blocked) throw new UnavailablePageError(blocked.reason);
   const document = contentDocument(text);
   return { text, document, viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: false };
 }
@@ -355,8 +367,8 @@ async function fromMimoHome(html: string, base: string, source: SourceRow): Prom
 }
 
 export async function readWebList(source: SourceRow, opts: { force?: boolean } = {}): Promise<ListingRead> {
-  const { text, document, viaJina, base, validator, notModified } = await fetchListingText(source, opts);
-  if (notModified) return { candidates: [], validator, notModified: true };
+  const { text, document, viaJina, base, validator, notModified, unchangedStatus } = await fetchListingText(source, opts);
+  if (notModified) return { candidates: [], validator, notModified: true, unchangedStatus };
   const mode = source.config.adapter === "mimo_home" ? "mimo_home" : source.config.parseMode ?? (viaJina ? "markdown" : "html");
   let out: Candidate[];
   if (mode === "mimo_home") out = await fromMimoHome(text, base, source);
@@ -410,7 +422,10 @@ export async function fetchDetail(url: string, source: SourceRow, need: DetailNe
     // A sign-in form is no detail page: its title, date and text are not the post's.
     if (isSignInRedirect(url, res.url)) throw new UnavailablePageError("redirected to a sign-in form");
     html = res.text();
-    page = { document: contentDocument(html), url: res.url, whole: !res.truncated && /html/.test(res.headers.get("content-type") ?? "") };
+    const contentType = res.headers.get("content-type") ?? "";
+    const blocked = detectBlockedBody(html, contentType, url, res.url || url, res.status, { truncated: res.truncated });
+    if (blocked) throw new UnavailablePageError(blocked.reason);
+    page = { document: contentDocument(html), url: res.url, whole: !res.truncated && /html/i.test(contentType) };
   }
   const document = page?.document;
 
@@ -444,8 +459,15 @@ export async function fetchDetail(url: string, source: SourceRow, need: DetailNe
   // The body last, from the same document: Readability changes what it reads.
   let body: ExtractedBody | null = null;
   if (need.body && page?.whole && !d.bodyUrlSuffix) {
-    try { body = readableDocument(page.document, page.url, pageRules(source.config)); }
-    catch { /* A failed extraction must not discard the detail metadata. */ }
+    const rules = pageRules(source.config);
+    try {
+      const alt = html ? await fetchAlternateMarkdown(html, page.url, { headers: languageHeaders(rules.acceptLanguage), timeoutMs: 20_000 }) : null;
+      if (alt?.status === "ok" && !detectBlockedBody(alt.text, alt.contentType, alt.askedUrl, alt.url, 200)) {
+        body = extractMarkdownBody(alt.text, alt.url, htmlPageMeta(html!, page.url, rules.utcOffset));
+      }
+      if (!body) body = readableDocument(page.document, page.url, rules);
+      if (!body && html) body = extractRscBody(html, page.url, rules);
+    } catch { /* A failed extraction must not discard the detail metadata. */ }
     // Outside it: a failure of the store while checking the cover fails the read, which is retried.
     if (body) body = { ...body, cover: await articleCover(body.cover ?? null, url, page.url, source.id) };
   }

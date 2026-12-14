@@ -1,8 +1,8 @@
+import { SIGN_IN_HOME } from "@aihot/contracts/admin";
+import { ADMIN } from "@aihot/site";
 // Run after `npm run build -w @aihot/web`. Real production server/router, synthetic HTTP API only.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { ADMIN } from "@aihot/site";
-import { SIGN_IN_HOME } from "@aihot/contracts/admin";
 import { ENGLISH } from "@aihot/contracts/english";
 import { isPrivatePage } from "@aihot/contracts/http-policy";
 import { CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
@@ -36,6 +36,7 @@ const api = fakeApi(async (url, res, req) => {
     res.setHeader("Content-Disposition", 'attachment; filename="article.md"');
     return res.end("# Article");
   }
+  if (url.pathname === "/api/site/stats") return { sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } };
   if (url.pathname === "/api/site/contact") return { wechatQr: contactQr, feishuQr: "/qr.png" };
   if (url.pathname === "/api/site/stories/merged") {
     res.statusCode = 308;
@@ -319,7 +320,7 @@ test("a visitor cannot name its own address to the api without a trusted proxy i
 // The real listener must own its ephemeral port; reserving and releasing one before spawn races
 // another CI process. Canonical URLs still have to identify the listener's actual address.
 test("a web server assigned port zero serves its own canonical address", async () => {
-  const ephemeral = await startWebServer(fakeApi(), { WEB_PORT: "0", SITE_URL: "http://127.0.0.1:0" });
+  const ephemeral = await startWebServer(fakeApi(), { API_PORT: "0", SITE_URL: "http://127.0.0.1:0" });
   try {
     const response = await fetch(`${ephemeral.origin}/about`);
     assert.equal(response.status, 200);

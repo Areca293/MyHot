@@ -33,13 +33,18 @@ const secure = (req: FastifyRequest) => req.protocol === "https";
 const attempts = new Map<string, number[]>();
 function over(key: string, limit: number, now: number): boolean {
   const recent = (attempts.get(key) ?? []).filter((t) => now - t < 15 * 60_000);
+  if (recent.length >= limit) return true;
   recent.push(now);
   attempts.set(key, recent);
-  return recent.length > limit;
+  return false;
 }
 function tooManyAttempts(ip: string): boolean {
   const now = Date.now();
-  if (attempts.size > 5000) attempts.clear();
+  if (attempts.size > 5000) {
+    for (const key of attempts.keys()) {
+      if (key.startsWith("ip:")) { attempts.delete(key); break; }
+    }
+  }
   const perClient = over(`ip:${ip}`, 10, now);
   return over("all", 50, now) || perClient;
 }

@@ -1,3 +1,5 @@
+import { providerTransport, responseText } from "./transport.ts";
+import { refreshPrice } from "./price-refresh.ts";
 import { sql, type Db } from "../db.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { shutdownSignal } from "../lib/shutdown.ts";
@@ -5,16 +7,23 @@ import {
   enabledOpenRouterBackups, isZero, money, openRouterBlockReason, openRouterConfigured, openRouterKey, openRouterPrice,
   OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROUTES, openRouterRoute, parseOpenRouterJson, record, requireOpenRouter, type OpenRouterRoute,
 } from "./openrouter-policy.ts";
-import { assertOpenRouterAvailable, openRouterRateLimit, openRouterThrottleStatus, settleOpenRouterThrottle } from "./openrouter-throttle.ts";
+import { OpenRouterRouteLimitError, assertOpenRouterAvailable, openRouterRateLimit, openRouterThrottleStatus, settleOpenRouterThrottle } from "./openrouter-throttle.ts";
 import { ModelCapacityError } from "./model-quota.ts";
-import { annotateReceiptAttempt, BudgetExceededError, budgetMessage, ModelUnavailableError } from "./receipts.ts";
+import { ProviderRejectedError, annotateReceiptAttempt, BudgetExceededError, budgetMessage, ModelUnavailableError } from "./receipts.ts";
 
 const PRICE_KEY = "model.openrouter.pricing";
 const priceKey = (route: OpenRouterRoute) => route.id === OPENROUTER_MODEL ? PRICE_KEY : `${PRICE_KEY}.${encodeURIComponent(route.id)}`;
 const BILLING_KEY = "model.openrouter.billing";
 const LOCK = "budget:openrouter";
 const METADATA_TIMEOUT_MS = 5_000;
-let dispatchTail: Promise<unknown> | undefined;
+function concurrency() {
+  const value = Number(process.env.OPENROUTER_MAX_CONCURRENCY ?? 2);
+  if (!Number.isInteger(value) || value < 1 || value > 3) throw new ModelUnavailableError("OpenRouter concurrency must be 1–3");
+  return value;
+}
+
+let active = 0;
+const waiting = new Set<() => void>();
 
 export function isOpenRouterMinuteBudget(error: unknown, includeAccount = false): error is BudgetExceededError {
   return error instanceof BudgetExceededError && (error.message === budgetMessage("openrouter", "shared minute soft quota")
@@ -22,34 +31,34 @@ export function isOpenRouterMinuteBudget(error: unknown, includeAccount = false)
     || includeAccount && error.message === budgetMessage("openrouter", "account minute quota"));
 }
 
-/** Let parallel steps in one worker share the slot. Postgres still guards the account across workers. */
-export async function inOpenRouterDispatchOrder<T>(send: () => Promise<T>): Promise<T> {
-  const previous = dispatchTail ?? Promise.resolve();
-  let expired: BudgetExceededError | undefined;
-  let timer: ReturnType<typeof setTimeout>;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      expired = new BudgetExceededError("openrouter", "waiting for request cost audit", 15);
-      reject(expired);
-    }, 25_000);
-  });
-  const queued = previous.then(async () => {
-    clearTimeout(timer);
-    if (expired) throw expired;
+async function withSlot<T>(send: () => Promise<T>): Promise<T> {
+  if (active >= concurrency()) {
+    await new Promise<void>((resolve, reject) => {
+      const wake = () => { clearTimeout(timer); waiting.delete(wake); resolve(); };
+      const timer = setTimeout(() => {
+        waiting.delete(wake);
+        reject(new BudgetExceededError("openrouter", "waiting for request cost audit", 3));
+      }, 25_000);
+      waiting.add(wake);
+    });
+  } else active++;
+  try {
     shutdownSignal.signal.throwIfAborted();
-    try { return await send(); }
-    catch (error) {
-      // A saturated local minute can clear before the next content sweep. The first admission
-      // failed before a receipt or an HTTP request, so wait briefly and check the same cap again.
-      if (!isOpenRouterMinuteBudget(error) || error.retryAfterSeconds > 8) throw error;
-      await sleep(error.retryAfterSeconds * 1000, undefined, { signal: shutdownSignal.signal });
-      return send();
-    }
-  });
-  const tail = queued.then(() => {}, () => {});
-  dispatchTail = tail;
-  void tail.then(() => { if (dispatchTail === tail) dispatchTail = undefined; });
-  return await Promise.race([queued, deadline]);
+    return await send();
+  } finally {
+    const next = waiting.values().next().value;
+    if (next) next();
+    else active--;
+  }
+}
+
+export async function inOpenRouterDispatchOrder<T>(send: () => Promise<T>): Promise<T> {
+  try { return await withSlot(send); }
+  catch (error) {
+    if (!isOpenRouterMinuteBudget(error) || error.retryAfterSeconds > 8) throw error;
+    await sleep(error.retryAfterSeconds * 1000, undefined, { signal: shutdownSignal.signal });
+    return withSlot(send);
+  }
 }
 
 type Price = NonNullable<ReturnType<typeof openRouterPrice>> & { verifiedAt: number };
@@ -76,11 +85,15 @@ function ttl(): number {
 
 async function metadata(path: string, key?: string): Promise<unknown> {
   const response = await fetch(OPENROUTER_ENDPOINT + path, {
+    ...providerTransport,
     redirect: "error", signal: AbortSignal.timeout(METADATA_TIMEOUT_MS),
     ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}),
   });
-  if (!response.ok) throw new Error(`OpenRouter metadata HTTP ${response.status}`);
-  return parseOpenRouterJson(await response.text());
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`OpenRouter metadata HTTP ${response.status}`);
+  }
+  return parseOpenRouterJson(await responseText(response));
 }
 
 async function priceCache(db: Db, route: OpenRouterRoute): Promise<Price | null> {
@@ -88,17 +101,35 @@ async function priceCache(db: Db, route: OpenRouterRoute): Promise<Price | null>
   return row?.value ?? null;
 }
 
-async function verifyPrice(tx: Db, route: OpenRouterRoute, refresh = false): Promise<Price> {
-  const cached = await priceCache(tx, route);
+let catalog: Promise<unknown> | undefined;
+function models() {
+  return catalog ??= metadata("/models").finally(() => { catalog = undefined; });
+}
+
+export async function prepareOpenRouterPrice(route: OpenRouterRoute, beforeFetch?: () => Promise<void>) {
+  requireOpenRouter(route.id);
+  const cached = await priceCache(sql, route);
+  if (!cached || Date.now() - cached.verifiedAt >= ttl()) await beforeFetch?.();
+  await refreshPrice(priceKey(route), cached?.verifiedAt, ttl(), () => verifyPrice(route));
+}
+
+async function currentPrice(db: Db, route: OpenRouterRoute) {
+  const price = await priceCache(db, route);
+  if (!price || Date.now() < price.verifiedAt || Date.now() - price.verifiedAt >= ttl()) {
+    throw new ModelUnavailableError("OpenRouter quote expired before dispatch");
+  }
+  return price;
+}
+
+async function verifyPrice(route: OpenRouterRoute) {
   const maxAge = ttl();
-  if (!refresh && cached && Date.now() >= cached.verifiedAt && Date.now() - cached.verifiedAt < maxAge) return cached;
   const checkedAt = Date.now();
   let validated: ReturnType<typeof openRouterPrice>;
   try {
-    const [models, endpoints] = await Promise.all([
-      metadata("/models"), metadata(`/models/${route.id}/endpoints`),
+    const [catalogData, endpoints] = await Promise.all([
+      models(), metadata(`/models/${route.id}/endpoints`),
     ]);
-    validated = openRouterPrice(models, endpoints, route);
+    validated = openRouterPrice(catalogData, endpoints, route);
   } catch {
     throw new ModelUnavailableError("OpenRouter price metadata unavailable");
   }
@@ -106,19 +137,19 @@ async function verifyPrice(tx: Db, route: OpenRouterRoute, refresh = false): Pro
     throw new ModelUnavailableError("OpenRouter live pricing or endpoint capabilities could not be verified");
   }
   const price = { ...validated, verifiedAt: checkedAt };
-  await tx`
-    INSERT INTO settings (key, value, updated_by) VALUES (${priceKey(route)}, ${tx.json(price)}, 'openrouter')
+  await sql`
+    INSERT INTO settings (key, value, updated_by) VALUES (${priceKey(route)}, ${sql.json(price)}, 'openrouter')
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = clock_timestamp()`;
-  return price;
 }
 
 export async function checkOpenRouterPrice(route: OpenRouterRoute = OPENROUTER_ROUTES[0]): Promise<Price> {
+  await prepareOpenRouterPrice(route);
   return sql.begin(async tx => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK}))`;
     // Older releases stored upstream 429s as account cooldowns with no source evidence.
     await tx`DELETE FROM settings WHERE key = 'model.quota.openrouter'
       AND value->>'reason' IN ('provider rate limit', 'provider daily quota')`;
-    const price = await verifyPrice(tx, route);
+    const price = await currentPrice(tx, route);
     const state = await billingState(tx);
     if (state && await mayReleasePriceHold(tx, state)) await releasePriceHold(tx, state);
     return price;
@@ -149,17 +180,21 @@ async function releasePriceHold(tx: Db, state: Billing) {
 
 export async function recoverOpenRouterAvailability() {
   if (openRouterBlockReason()) return { status: "disabled" };
+  const prior = await billingState(sql);
+  if (!prior) return { status: "clear" };
+  if (!await mayReleasePriceHold(sql, prior)) return { status: prior.status, attemptId: prior.attemptId };
+  let verified: OpenRouterRoute | undefined;
+  for (const route of [OPENROUTER_ROUTES[0], ...enabledOpenRouterBackups()]) {
+    try { await prepareOpenRouterPrice(route); verified = route; break; }
+    catch (error) { if (!(error instanceof ModelUnavailableError)) throw error; }
+  }
+  if (!verified) return { status: "price-unverified", attemptId: prior.attemptId };
   return sql.begin(async tx => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK}))`;
     const state = await billingState(tx);
     if (!state) return { status: "clear" };
-    if (!await mayReleasePriceHold(tx, state)) return { status: state.status, attemptId: state.attemptId };
-    let verified = false;
-    for (const route of [OPENROUTER_ROUTES[0], ...enabledOpenRouterBackups()]) {
-      try { await verifyPrice(tx, route); verified = true; break; }
-      catch (error) { if (!(error instanceof ModelUnavailableError)) throw error; }
-    }
-    if (!verified) return { status: "price-unverified", attemptId: state.attemptId };
+    if (state.attemptId !== prior.attemptId || !await mayReleasePriceHold(tx, state)) return { status: state.status, attemptId: state.attemptId };
+    await currentPrice(tx, verified);
     await releasePriceHold(tx, state);
     return { status: "recovered", attemptId: state.attemptId };
   });
@@ -172,8 +207,16 @@ export async function admitOpenRouter(tx: Db, route: OpenRouterRoute, input: num
     const pending = billing.status === "pending";
     throw new BudgetExceededError("openrouter", pending ? "waiting for request cost audit" : "billing circuit", pending ? 15 : 300);
   }
-  await assertOpenRouterAvailable(tx, route);
-  const price = await verifyPrice(tx, route);
+  // Count live claims under the same account lock as quota and INSERT. A crashed worker
+  // cannot block new work beyond the HTTP deadline plus a short settlement allowance.
+  const pending = await tx<{ model: string }[]>`
+    SELECT model FROM receipt_attempts WHERE service = 'openrouter' AND origin = 'live'
+      AND started_at > clock_timestamp() - interval '135 seconds'
+      AND status = 'pending' AND usage#>>'{openrouter,status}' = 'pending'`;
+  if (pending.length >= concurrency()) throw new BudgetExceededError("openrouter", "waiting for request cost audit", 3);
+  const probing = await assertOpenRouterAvailable(tx, route);
+  if (probing && pending.length) throw new OpenRouterRouteLimitError("model", Date.now() + 3000, Date.now(), "probe");
+  const price = await currentPrice(tx, route);
   if (billing) await releasePriceHold(tx, billing);
   if (input + output > price.context || output > price.output) throw new ModelCapacityError("OpenRouter request exceeds the verified endpoint limits");
   return price.verifiedAt;
@@ -190,10 +233,8 @@ async function saveBilling(tx: Db, value: Billing, actor = "openrouter"): Promis
 }
 
 /** Same receipt transaction as quota and the attempt, before the POST can leave this process. */
-export async function claimOpenRouter(tx: Db, attemptId: number, priceVerifiedAt: number): Promise<void> {
-  const audit = blank("pending");
-  await saveBilling(tx, { ...audit, attemptId });
-  await annotateReceiptAttempt(tx, attemptId, { openrouter: audit, priceVerifiedAt });
+export function openRouterReservation(priceVerifiedAt: number) {
+  return { openrouter: blank("pending"), priceVerifiedAt };
 }
 
 const generationId = (id: unknown): string | null =>
@@ -240,12 +281,11 @@ async function writeAudit(attemptId: number, route: OpenRouterRoute, audit: Audi
   event?: Parameters<typeof settleOpenRouterThrottle>[2]) {
   const cooldown = await sql.begin(async tx => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK}))`;
-    const state = await billingState(tx);
-    if (state?.attemptId !== attemptId || state.status !== "pending") throw new Error("OpenRouter billing claim changed unexpectedly");
     await saveAttemptAudit(tx, attemptId, audit, usage);
     const limited = event === undefined ? undefined : await settleOpenRouterThrottle(tx, route, event);
-    if (audit.status === "free" || audit.status === "rejected" || audit.status === "unverified") await tx`DELETE FROM settings WHERE key = ${BILLING_KEY}`;
-    else await saveBilling(tx, { ...audit, attemptId });
+    if (audit.status === "charged" || audit.status === "violation") {
+      await saveBilling(tx, { ...audit, attemptId });
+    }
     return limited;
   });
   if (audit.status === "charged" || audit.status === "violation") {
@@ -261,6 +301,8 @@ export async function checkOpenRouterDispatch(attemptId: number, route: OpenRout
   try {
     shutdownSignal.signal.throwIfAborted();
     requireOpenRouter(route.id);
+    const stop = await billingState(sql);
+    if (stop) throw new ProviderRejectedError("OpenRouter billing circuit", null, false, true);
     if (Date.now() < verifiedAt || Date.now() - verifiedAt >= ttl()) {
       throw new ModelUnavailableError("OpenRouter quote expired before dispatch");
     }
@@ -270,7 +312,8 @@ export async function checkOpenRouterDispatch(attemptId: number, route: OpenRout
   }
 }
 
-export async function recordOpenRouterTransportLoss(attemptId: number, route: OpenRouterRoute, headerId: string | null): Promise<void> {
+export async function recordOpenRouterTransportLoss(attemptId: number, route: OpenRouterRoute, headerId: string | null, unsent = false): Promise<void> {
+  if (unsent) return void await writeAudit(attemptId, route, blank("rejected"));
   await writeAudit(attemptId, route, { ...blank("unverified"), generationId: generationId(headerId) }, undefined,
     { scope: "model", source: "transport_loss", delayMs: 60_000, daily: false });
 }
@@ -311,20 +354,24 @@ export async function auditOpenRouter(
 
 export async function resetOpenRouterBilling(attemptId: number): Promise<void> {
   requireOpenRouter(OPENROUTER_MODEL);
+  const prior = await billingState(sql);
+  if (prior?.attemptId !== attemptId) throw new Error("OpenRouter billing stop does not match the reviewed attempt");
+  const [attempt] = await sql<{ status: string; model: string }[]>`SELECT status, model FROM receipt_attempts WHERE id = ${attemptId} AND service = 'openrouter'`;
+  if (!attempt || attempt.status === "pending") throw new Error("Wait for the attempt to finish or for stale receipt recovery");
+  const route = openRouterRoute(attempt.model);
+  if (!route) throw new Error("Attempt is outside the guarded OpenRouter model list");
+  await verifyPrice(route);
+  const uncertain = prior.status === "pending" || prior.status === "unverified";
+  const confirmed = uncertain && prior.generationId ? await fromGeneration(prior.generationId, openRouterKey()!, route) : null;
+  if (uncertain && confirmed?.status !== "free") throw new Error("OpenRouter still cannot verify a free generation for this attempt");
   await sql.begin(async tx => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK}))`;
     const current = await billingState(tx);
-    if (current?.attemptId !== attemptId) throw new Error("OpenRouter billing stop does not match the reviewed attempt");
-    const [attempt] = await tx<{ status: string; model: string }[]>`SELECT status, model FROM receipt_attempts WHERE id = ${attemptId} AND service = 'openrouter'`;
-    if (!attempt || attempt.status === "pending") throw new Error("Wait for the attempt to finish or for stale receipt recovery");
-    const route = openRouterRoute(attempt.model);
-    if (!route) throw new Error("Attempt is outside the guarded OpenRouter model list");
-    await verifyPrice(tx, route, true);
-    if (current.status === "pending" || current.status === "unverified") {
-      const confirmed = current.generationId && await fromGeneration(current.generationId, openRouterKey()!, route);
-      if (!confirmed || confirmed.status !== "free") throw new Error("OpenRouter still cannot verify a free generation for this attempt");
-      await saveAttemptAudit(tx, attemptId, confirmed);
+    if (current?.attemptId !== attemptId || current.status !== prior.status || current.generationId !== prior.generationId) {
+      throw new Error("OpenRouter billing stop does not match the reviewed attempt");
     }
+    await currentPrice(tx, route);
+    if (confirmed) await saveAttemptAudit(tx, attemptId, confirmed);
     await annotateReceiptAttempt(tx, attemptId, { openrouterReviewedAt: new Date().toISOString() });
     await tx`DELETE FROM settings WHERE key = ${BILLING_KEY}`;
   });

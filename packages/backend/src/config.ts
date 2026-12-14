@@ -45,6 +45,7 @@ const credentialsDir = env.AIHOT_CREDENTIALS_DIR || DEPLOYMENT.credentialsDir;
 
 export const config = {
   databaseUrl: str("DATABASE_URL", "postgres://127.0.0.1:5432/aihot"),
+  get internalApiSecret() { return env.INTERNAL_API_SECRET || ""; },
   apiPort: int("API_PORT", 3001),
   analysisConcurrency: Math.max(1, int("CONTENT_ANALYSIS_CONCURRENCY", 6)),
   // Every generated absolute link uses this address, whatever Host a request arrives with.
@@ -72,7 +73,6 @@ export const config = {
   // Name of this deployment in alerts ("production" sends them without a prefix).
   environmentName: str("AIHOT_ENVIRONMENT", isProduction ? "production" : "development"),
   devAdmin: env.DEV_AUTH_ROLE === "admin" ? { displayName: env.DEV_AUTH_DISPLAY_NAME || "Dev Admin" } : null,
-  /** The admin password (at least 12 characters), for sites with admin pages. */
   adminPassword: env.ADMIN_PASSWORD || null,
 };
 

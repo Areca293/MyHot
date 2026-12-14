@@ -1,5 +1,5 @@
 // URL normalisation for material identity, and the fetcher's network guard.
-import { lookup } from "node:dns/promises";
+import { lookup, resolve4, resolve6 } from "node:dns/promises";
 import net from "node:net";
 
 const TRACKING_PARAMS = /^(utm_[a-z]+|spm|from|ref|ref_src|ref_url|source|share_source|share_token|fbclid|gclid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|scene|chksm|sessionid|srcid|clicktime|enterid|mkt_tok)$/i;
@@ -208,6 +208,38 @@ function blockedHostname(host: string): boolean {
   return name === "localhost" || name.endsWith(".localhost") || name.endsWith(".internal") || name === "metadata.google.internal";
 }
 
+const publicAnswers = new Map<string, { until: number; addresses: string[] }>();
+const queries = new Map<string, Promise<string[]>>();
+
+// Cache only the preflight. Every connection still resolves and validates the actual socket
+// addresses independently, including mixed or changed answers. Private feeds use the host resolver.
+async function preflight(host: string) {
+  const cached = publicAnswers.get(host);
+  if (cached && cached.until > Date.now()) {
+    publicAnswers.delete(host);
+    publicAnswers.set(host, cached);
+    return cached.addresses;
+  }
+  const pending = queries.get(host);
+  if (pending) return pending;
+  const work = Promise.allSettled([resolve4(host, { ttl: true }), resolve6(host, { ttl: true })]).then(results => {
+    const records = results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    if (!records.length) {
+      const failure = results.find(result => result.status === "rejected");
+      if (failure) throw failure.reason;
+    }
+    const addresses = records.map(record => record.address);
+    const ttl = Math.min(60, ...records.map(record => record.ttl));
+    if (addresses.length && ttl > 0 && !addresses.some(isBlockedAddress)) {
+      if (publicAnswers.size >= 2048) publicAnswers.delete(publicAnswers.keys().next().value!);
+      publicAnswers.set(host, { addresses, until: Date.now() + ttl * 1000 });
+    }
+    return addresses;
+  }).finally(() => queries.delete(host));
+  queries.set(host, work);
+  return work;
+}
+
 /**
  * Rejects non-HTTP URLs and private destinations. Direct requests check the system DNS again at
  * connect time; proxy requests supply their outbound resolver and pin its answer in the tunnel.
@@ -222,9 +254,10 @@ export async function assertPublicUrl(url: string, allowPrivate = false, resolve
   const listed = privateHosts.includes(host);
   if (!listed && blockedHostname(host)) throw new Error(`Blocked host ${host}`);
   const literal = net.isIP(host) !== 0;
-  const addresses = literal ? [{ address: host }] : resolve ? (await resolve(host)).map((address) => ({ address })) : await lookup(host, { all: true });
+  const addresses = literal ? [host] : resolve ? await resolve(host) : listed
+    ? (await lookup(host, { all: true })).map(a => a.address) : await preflight(host);
   if (addresses.length === 0) throw new Error(`No address for ${host}`);
-  for (const { address } of addresses) {
+  for (const address of addresses) {
     if (refusedAddress(address, listed)) throw new Error(`Blocked private address for ${host}`);
   }
   return u;

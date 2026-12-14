@@ -203,21 +203,59 @@ test("OpenRouter shares verified prices and receipts while preserving the origin
 test("expired or unavailable price metadata never falls back to stale pricing", async t => {
   configure(t, { AI_FALLBACK_ENABLED: "false" });
   const { hits, mock } = transport(t);
+  let now = Date.now() + 60_000;
+  t.mock.method(Date, "now", () => now);
   mock.models = () => new Response(null, { status: 503 });
   await assert.rejects(chatJson(opts("cold")), /metadata unavailable/);
   mock.models = () => Response.json(models());
+  await assert.rejects(chatJson(opts("cooldown")), /metadata unavailable/);
+  assert.equal(hits.model, 1);
+  now += 16_000;
   await chatJson(opts("warm"));
   mock.models = () => new Response(null, { status: 503 });
   await chatJson(opts("valid-cache"));
   await sql`UPDATE settings SET value = value || '{"verifiedAt":0}' WHERE key = 'model.openrouter.pricing'`;
   await assert.rejects(chatJson(opts("expired")), /metadata unavailable/);
   mock.models = () => Response.json(models({ ...zeroPrices, completion: "0.1" }));
+  now += 16_000;
   await assert.rejects(chatJson(opts("new-price")), /pricing or endpoint capabilities/);
   assert.equal(hits.posts.length, 2);
 });
 
-test("locally queued requests wait, and another worker cannot claim a pending billing slot", async t => {
+test("a second slot can complete while a sibling is pending and a billing stop survives that sibling", async t => {
   configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { mock, hits } = transport(t);
+  const entered = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<Response>();
+  mock.complete = () => {
+    if (hits.posts.length > 1) return Response.json(result("charged", 1));
+    entered.resolve();
+    return response.promise;
+  };
+  const first = chatJson(opts("sibling"));
+  await entered.promise;
+  try {
+    await assert.rejects(chatJson(opts("second-slot")), /billing audit charged/);
+  } finally { response.resolve(Response.json(result("first"))); await first; }
+  await assert.rejects(chatJson(opts("paused")), /billing circuit/);
+  assert.equal(hits.posts.length, 2);
+});
+
+test("a stale dispatch slot expires independently from its unknown billing outcome", async t => {
+  configure(t, { OPENROUTER_MAX_CONCURRENCY: "1", AI_FALLBACK_ENABLED: "false" });
+  const { hits } = transport(t);
+  const { receiptId } = await chatJson(opts("before-crash"));
+  await sql`UPDATE receipt_attempts SET status = 'pending', usage = '{"openrouter":{"status":"pending"}}'
+    WHERE receipt_id = ${receiptId}`;
+  await assert.rejects(chatJson(opts("full")), /waiting for request cost audit/);
+  await sql`UPDATE receipt_attempts SET started_at = clock_timestamp() - interval '136 seconds' WHERE receipt_id = ${receiptId}`;
+  await chatJson(opts("new-work"));
+  assert.equal(hits.posts.length, 2);
+  assert.equal((await sql`SELECT status FROM receipt_attempts WHERE receipt_id = ${receiptId}`)[0]!.status, "pending");
+});
+
+test("locally queued requests wait, and another worker cannot claim a pending billing slot", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false", OPENROUTER_MAX_CONCURRENCY: "1" });
   const { mock, hits } = transport(t);
   const entered = Promise.withResolvers<void>();
   const response = Promise.withResolvers<Response>();
@@ -579,6 +617,8 @@ test("legacy uncertainty and finished dispatch slots recover automatically only 
   await assert.rejects(chatJson(opts("pricing-changed")), /pricing or endpoint capabilities/);
   assert.equal(hits.posts.length, 1);
   mock.models = () => Response.json(models());
+  const later = Date.now() + 16_000;
+  t.mock.method(Date, "now", () => later);
   assert.equal((await recoverOpenRouterAvailability()).status, "recovered");
   const [audit] = await sql`SELECT cost, usage->'openrouter' AS audit FROM receipt_attempts WHERE id = ${old!.id}`;
   assert.equal(audit?.cost, null);
