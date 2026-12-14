@@ -311,6 +311,7 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   feedback_bans: "bounded",
   feedback_submission_state: "bounded",
   fetch_runs: "bounded",
+  source_daily_stats: "core",
   grouping_decisions: "bounded",
   hot_rankings: "bounded",
   ingest_events: "bounded",

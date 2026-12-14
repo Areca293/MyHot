@@ -17,6 +17,9 @@ import { getBoss, stopBoss } from "@aihot/backend/jobs/queue";
 import { collectFindings, dismissedFollowUps, dismissFollowUp, restoreFollowUp, sendDigest } from "@aihot/backend/operations/alerts";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
 import { sourceHealth, RHYTHM_WINDOW_DAYS } from "@aihot/backend/sources/health";
+import { rollupSourceDays } from "@aihot/backend/sources/daily-stats";
+import { sourceQuality, sourceDailyTrend } from "@aihot/backend/admin/source-quality";
+import { batchSourceUpdate, sourceDetail } from "@aihot/backend/admin/sources";
 import { defineServerModule, installModules } from "@aihot/backend/modules";
 import { ALERTS } from "@aihot/site";
 
@@ -60,6 +63,59 @@ async function detailRun(sourceId: string, attempts: number, failures: number) {
     VALUES(${sourceId},${new Date(now - 3600_000)},${new Date(now - 3600_000)},'ok',1,0,
       ${sql.json({ detailAttempts: attempts, detailFailures: failures })})`;
 }
+
+test("the source funnel combines closed Beijing days with today and excludes provider outages from reliability", async t => {
+  const id = await source("analytics");
+  t.after(async () => {
+    await sql`DELETE FROM articles WHERE source_id = ${id}`;
+    await sql`DELETE FROM sources WHERE id = ${id}`;
+  });
+  const date = new Date("2031-07-14T16:30:00Z");
+  await sql`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, detail) VALUES
+    (${id}, '2031-07-14T15:40:00Z', '2031-07-14T15:40:02Z', 'ok', '{"skippedOk":2,"skipped304":2,"detailAttempts":3,"detailFailures":1}'),
+    (${id}, '2031-07-14T15:50:00Z', '2031-07-14T15:50:00Z', 'skipped', '{"failureScope":"provider","twitterProvider":"weir"}'),
+    (${id}, '2031-07-14T16:01:00Z', '2031-07-14T16:01:00Z', 'ok', '{"notModified":true}'),
+    (${id}, '2031-07-14T16:20:00Z', '2031-07-14T16:20:04Z', 'failed', '{}')`;
+  for (const [i, state] of ["analyzed", "blocked", "skipped", "new"].entries()) {
+    const url = `https://example.test/${id}/${i}`;
+    await sql`INSERT INTO articles (id,source_id,identity_key,url,title,discovered_at,timeline_at,processing_state)
+      VALUES (${`${id}-${i}`},${id},${url},${url},${state},'2031-07-14T15:30:00Z','2031-07-14T15:30:00Z',${state})`;
+  }
+  const read = async () => (await sourceQuality("7d", id, date))[0]!.metrics;
+  const initial = await read();
+  await rollupSourceDays(date);
+  await rollupSourceDays(date);
+  assert.deepEqual(await read(), initial);
+  assert.deepEqual(initial.fetches, {
+    total: 6, ok: 4, failed: 1, providerFailed: 1, budget: 0, notModified: 3,
+    found: 0, created: 0, detailAttempts: 3, detailFailures: 1, averageMs: 3000,
+  });
+  assert.equal(initial.rates.success, .8);
+  assert.equal(initial.rates.prefilterPass, .5);
+  assert.equal(initial.funnel.skipped, 1);
+  assert.equal(initial.funnel.pending, 1);
+  const trend = await sourceDailyTrend(id, date);
+  assert.deepEqual(trend.slice(-2).map(d => [d.day, d.ok, d.failed, d.providerFailed]), [
+    ["2031-07-14", 3, 0, 1], ["2031-07-15", 1, 1, 0],
+  ]);
+});
+
+test("a stale source in a batch leaves every source unchanged", async t => {
+  const a = await source("batch-a"), b = await source("batch-b");
+  t.after(async () => {
+    await sql`DELETE FROM audit_log WHERE subject = ANY(${[`source:${a}`, `source:${b}`]})`;
+    await sql`DELETE FROM sources WHERE id = ANY(${[a, b]})`;
+  });
+  const version = async (id: string) => new Date((await sourceDetail(id))!.source.updated_at).toISOString();
+  const both = [{ id: a, version: await version(a) }, { id: b, version: await version(b) }];
+  const stale = [both[0], { id: b, version: new Date(0).toISOString() }];
+  await assert.rejects(batchSourceUpdate({ sources: stale, action: "pause" }, "test"), { code: "conflict" });
+  assert.equal((await sourceDetail(a))!.source.enabled, true);
+  assert.deepEqual(await batchSourceUpdate({ sources: both, action: "pause" }, "test"), { updated: 2 });
+  assert.equal((await sourceDetail(b))!.source.enabled, false);
+  const [record] = await sql`SELECT reason FROM audit_log WHERE subject = ${`source:${a}`} AND action = 'source.update'`;
+  assert.equal(record?.reason, null);
+});
 /** A first import: history that arrived in one delivery, so its publication dates reach further back
  * than the day the source started producing anything we could see. */
 async function firstImport(sourceId: string, publishedDaysAgo: number[], discoveredDaysAgo: number) {

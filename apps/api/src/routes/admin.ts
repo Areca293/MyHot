@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { OPERATOR_IDS, type AdminMe, type AdminSourceUpdate } from "@aihot/contracts/admin";
+import { OPERATOR_IDS, SOURCE_WINDOWS, type AdminMe, type AdminSourceUpdate } from "@aihot/contracts/admin";
 import { actorOf } from "@aihot/backend/admin/auth";
 import { navCounts } from "@aihot/backend/admin/navigation";
 import { listAudit } from "@aihot/backend/audit";
@@ -17,7 +17,8 @@ import { requeueFailedArticles, runsOverview } from "@aihot/backend/admin/runs";
 import { resolveDelivery } from "@aihot/backend/notify/deliver";
 import { releaseReceipt } from "@aihot/backend/operations/recover";
 import { replaceContactQr, setTargetEnabled, settingsOverview, updateBudget } from "@aihot/backend/admin/settings";
-import { createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource } from "@aihot/backend/admin/sources";
+import { batchSourceUpdate, createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource, type SourceListFilters } from "@aihot/backend/admin/sources";
+import { cachedByKey } from "@aihot/backend/lib/cache";
 import { clampedInt, sendProblem } from "../http/respond.ts";
 import { adminHandler } from "./admin-auth.ts";
 
@@ -30,6 +31,9 @@ const orNotFound = <T>(req: FastifyRequest, reply: FastifyReply, value: T | null
 const page = (req: FastifyRequest) => clampedInt(q(req).page, 1, 10_000, 1);
 const positiveInt = z.number().int().positive();
 const requiredReason = z.string().trim().min(1);
+const sourceWindow = z.enum(SOURCE_WINDOWS).default("7d");
+const sourceList = cachedByKey((filters: SourceListFilters) => JSON.stringify(filters), listSources,
+  { freshMs: 40_000, maxStaleMs: 45_000, maxKeys: 40 });
 
 function positiveIntParam(req: FastifyRequest): number {
   return z.string().regex(/^[0-9]+$/).transform(Number).pipe(positiveInt).parse(param(req, "id"));
@@ -48,14 +52,28 @@ export function registerAdmin(app: FastifyInstance) {
   // Sources
   app.get("/api/admin/sources", adminHandler(async (req) => {
     const f = q(req);
-    return listSources({ q: f.q, kind: f.kind, health: f.health, mode: f.mode, use: f.use, enabled: f.enabled as "true" | "false" | undefined, page: page(req) });
+    return sourceList({ q: f.q, kind: f.kind, health: f.health, mode: f.mode, use: f.use,
+      enabled: f.enabled as "true" | "false" | undefined, page: page(req), window: sourceWindow.parse(f.window),
+      sort: f.sort, dir: f.dir, preset: f.preset });
   }));
-  app.post("/api/admin/sources", adminHandler(async (req, _reply, admin) => createSource(body(req), actorOf(admin))));
+  app.post("/api/admin/sources", adminHandler(async (req, _reply, admin) => {
+    const result = await createSource(body(req), actorOf(admin));
+    sourceList.clear();
+    return result;
+  }));
+  app.post("/api/admin/sources/batch", adminHandler(async (req, _reply, admin) => {
+    const result = await batchSourceUpdate(req.body, actorOf(admin));
+    sourceList.clear();
+    return result;
+  }));
   app.post("/api/admin/sources/preview", adminHandler(async (req) => previewSource(body(req) as never)));
-  app.get("/api/admin/sources/:id", adminHandler(async (req, reply) => orNotFound(req, reply, await sourceDetail(param(req, "id")))));
+  app.get("/api/admin/sources/:id", adminHandler(async (req, reply) => orNotFound(req, reply,
+    await sourceDetail(param(req, "id"), sourceWindow.parse(q(req).window)))));
   app.patch("/api/admin/sources/:id", adminHandler(async (req, reply, admin) => {
     const b = body<AdminSourceUpdate>(req);
-    return orNotFound(req, reply, await updateSource(param(req, "id"), b, actorOf(admin)));
+    const updated = await updateSource(param(req, "id"), b, actorOf(admin));
+    if (updated) sourceList.clear();
+    return orNotFound(req, reply, updated);
   }));
   app.post("/api/admin/sources/:id/preview", adminHandler(async (req, reply) => orNotFound(req, reply, await previewStoredSource(param(req, "id")))));
   app.post("/api/admin/sources/:id/fetch", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await fetchNow(param(req, "id"), actorOf(admin)))));

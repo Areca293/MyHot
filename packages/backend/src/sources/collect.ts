@@ -1,6 +1,7 @@
 // Collection run for one source: fetch listing → filter → store material → enqueue processing.
 // A failed fetch never advances the success cursor; the source's health reflects consecutive failures.
 import { ALERTS } from "@aihot/site";
+import { beijingAt, beijingDate } from "@aihot/contracts/time";
 import { forEachConcurrent, HttpStatusError } from "../lib/http-fetch.ts";
 import { sql, type Db } from "../db.ts";
 import { fillScheduledPublications, FUTURE_TOLERANCE_MS, resolveMaterialIdentity, reuseExternalMaterialIdentities, STALE_ON_DISCOVERY_MS, upsertMaterial } from "../content/materials.ts";
@@ -339,17 +340,41 @@ const HEARTBEAT_JITTER_MS = 5 * 60_000;
  * Flushed into `fetch_runs.detail.skippedOk` on the next heartbeat or settled run so 7-day sourceHealth()
  * failure ratios keep the exact poll denominator without per-poll fetch_runs inserts.
  */
-const skippedOkCounts = new Map<string, number>();
+type SkippedPolls = { skippedOk: number; skipped304: number };
+const skippedOkCounts = new Map<string, Map<string, SkippedPolls>>();
 
-function recordSkippedOk(sourceId: string): void {
-  skippedOkCounts.set(sourceId, (skippedOkCounts.get(sourceId) ?? 0) + 1);
+function recordSkippedOk(sourceId: string, day: string, notModified: boolean): void {
+  const days = skippedOkCounts.get(sourceId) ?? new Map<string, SkippedPolls>();
+  const counts = days.get(day) ?? { skippedOk: 0, skipped304: 0 };
+  days.set(day, { skippedOk: counts.skippedOk + 1, skipped304: counts.skipped304 + Number(notModified) });
+  skippedOkCounts.set(sourceId, days);
 }
 
-function consumeSkippedOk(sourceId: string, flushed: number): void {
-  if (flushed <= 0) return;
-  const remaining = (skippedOkCounts.get(sourceId) ?? 0) - flushed;
-  if (remaining > 0) skippedOkCounts.set(sourceId, remaining);
-  else skippedOkCounts.delete(sourceId);
+function consumeSkippedOk(sourceId: string, day: string, flushed: SkippedPolls | undefined): void {
+  const days = skippedOkCounts.get(sourceId);
+  const current = days?.get(day);
+  if (!days || !current || !flushed) return;
+  if (current.skippedOk > flushed.skippedOk) days.set(day, {
+    skippedOk: current.skippedOk - flushed.skippedOk, skipped304: current.skipped304 - flushed.skipped304,
+  });
+  else days.delete(day);
+  if (!days.size) skippedOkCounts.delete(sourceId);
+}
+
+/** Make quiet polls durable without inventing latency or moving their Beijing collection day. */
+export async function flushSkippedOkCounts(closedBefore?: string) {
+  for (const [sourceId, days] of skippedOkCounts) {
+    for (const [day, counts] of days) {
+      if (closedBefore && day >= closedBefore) continue;
+      const start = beijingAt(day, "00:00");
+      const first304 = counts.skipped304 > 0;
+      const detail = { skippedOk: counts.skippedOk - 1, skipped304: counts.skipped304 - Number(first304),
+        notModified: first304, unmeasured: true };
+      await sql`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, detail)
+        SELECT id, ${start}, ${start}, 'ok', ${sql.json(detail)} FROM sources WHERE id = ${sourceId}`;
+      consumeSkippedOk(sourceId, day, counts);
+    }
+  }
 }
 
 /**
@@ -383,7 +408,8 @@ async function recordFetch(
   run: { found: number; created: number; detail: object | null; startedAt?: Date; owner?: unknown }
     & ({ cursor: Record<string, unknown> } | { error: string; cause: FailureCause }),
 ): Promise<void> {
-  const detail = run.detail ? db.json(run.detail as never) : null;
+  const fields = "error" in run ? { ...run.detail, failureScope: run.cause } : run.detail;
+  const detail = fields ? db.json(fields as never) : null;
   if ("cursor" in run) {
     if (runId === null) {
       const fullDetail = run.owner ? { ...(run.detail ?? {}), owner: run.owner } : run.detail;
@@ -403,7 +429,7 @@ async function recordFetch(
     return;
   }
   if (runId === null) {
-    const fullDetail = run.owner ? { ...(run.detail ?? {}), owner: run.owner } : run.detail;
+    const fullDetail = run.owner ? { ...(fields ?? {}), owner: run.owner } : fields;
     await db`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, found_count, new_count, error, detail)
       VALUES (${sourceId}, ${run.startedAt ?? new Date()}, now(), 'failed', ${run.found}, ${run.created}, ${run.error},
         ${fullDetail ? db.json(fullDetail as never) : null})`;
@@ -443,6 +469,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
   }
 
   const startedAt = new Date();
+  const fetchDay = beijingDate(startedAt);
   const isHttp = source.kind === "rss" || source.kind === "web_list" || source.kind === "json_list";
   const firstImport = !source.cursor?.initializedAt;
   // Already-healthy recurring HTTP polls defer writing fetch_runs until we know whether anything changed or failed,
@@ -568,11 +595,11 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
         || source.next_fetch_at.getTime() < nowMs + intervalMs - marginMs
         || source.next_fetch_at.getTime() > nowMs + intervalMs + marginMs;
       if (needsHeartbeat) {
-        const flushedSkipped = skippedOkCounts.get(sourceId) ?? 0;
-        const heartbeatDetail = flushedSkipped > 0 ? { skippedOk: flushedSkipped } : null;
+        const flushedSkipped = skippedOkCounts.get(sourceId)?.get(fetchDay);
+        const heartbeatDetail = { ...flushedSkipped, ...(notModified ? { notModified } : {}) };
         await sql.begin(async (tx) => {
           await tx`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, found_count, new_count, detail)
-            VALUES (${sourceId}, ${startedAt}, now(), 'ok', ${found}, 0, ${heartbeatDetail ? tx.json(heartbeatDetail as never) : null})`;
+            VALUES (${sourceId}, ${startedAt}, now(), 'ok', ${found}, 0, ${tx.json(heartbeatDetail)})`;
           if (needsNextFetch) {
             await tx`UPDATE sources SET last_fetch_at = now(), last_ok_at = now(),
               next_fetch_at = now() + make_interval(mins => interval_minutes) WHERE id = ${sourceId}`;
@@ -581,12 +608,12 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
             await tx`UPDATE sources SET last_fetch_at = now(), last_ok_at = now() WHERE id = ${sourceId}`;
           }
         });
-        consumeSkippedOk(sourceId, flushedSkipped);
+        consumeSkippedOk(sourceId, fetchDay, flushedSkipped);
       } else {
         if (needsNextFetch) {
           await sql`UPDATE sources SET next_fetch_at = now() + make_interval(mins => interval_minutes) WHERE id = ${sourceId}`;
         }
-        recordSkippedOk(sourceId);
+        recordSkippedOk(sourceId, fetchDay, notModified);
       }
       return { sourceId, status: "ok", found, created, revised };
     }
@@ -595,8 +622,8 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     nextCursor.lastOkAt = new Date().toISOString();
     delete nextCursor.lastOkMature;
     const owner = runId === null ? await runOwner() : undefined;
-    const flushedSkipped = skippedOkCounts.get(sourceId) ?? 0;
-    const runDetail = flushedSkipped > 0 ? { ...(detail ?? {}), skippedOk: flushedSkipped } : detail;
+    const flushedSkipped = skippedOkCounts.get(sourceId)?.get(fetchDay);
+    const runDetail = { ...detail, ...flushedSkipped, ...(notModified ? { notModified } : {}) };
     await sql.begin(async (tx) => {
       await recordFetch(tx, sourceId, runId, { found, created, detail: runDetail, cursor: nextCursor, startedAt, owner });
       if (learnedXUserId) {
@@ -604,7 +631,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
       }
       for (const receiptId of paidReceiptIds) await completeReceipt(tx, receiptId);
     });
-    consumeSkippedOk(sourceId, flushedSkipped);
+    consumeSkippedOk(sourceId, fetchDay, flushedSkipped);
     return { sourceId, status: "ok", found, created, revised };
   } catch (error) {
     if (shutdownSignal.signal.aborted) {
@@ -618,10 +645,10 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     }
     const message = String(error instanceof Error ? error.message : error).slice(0, 1000);
     const owner = runId === null ? await runOwner() : undefined;
-    const flushedSkipped = skippedOkCounts.get(sourceId) ?? 0;
-    const failDetail = flushedSkipped > 0 ? { skippedOk: flushedSkipped } : null;
+    const flushedSkipped = skippedOkCounts.get(sourceId)?.get(fetchDay);
+    const failDetail = flushedSkipped ?? null;
     await sql.begin(tx => recordFetch(tx, sourceId, runId, { found, created, detail: failDetail, error: message, cause: failureCause(error), startedAt, owner }));
-    consumeSkippedOk(sourceId, flushedSkipped);
+    consumeSkippedOk(sourceId, fetchDay, flushedSkipped);
     return { sourceId, status: "failed", found, created, revised, error: message };
   }
 }

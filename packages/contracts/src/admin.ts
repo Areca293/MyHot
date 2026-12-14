@@ -115,13 +115,42 @@ export interface AdminSourceRow {
   last_error: string | null;
   first_party: boolean;
   next_fetch_at: Timestamp | null;
-  items_7d: number;
-  selected_30d: number;
+  updated_at: Timestamp;
+  icon_url: string | null;
+  metrics: AdminSourceMetrics;
+}
+
+export const SOURCE_WINDOWS = ["7d", "30d", "90d", "all"] as const;
+export type SourceWindow = typeof SOURCE_WINDOWS[number];
+
+export interface AdminSourceMetrics {
+  fetches: {
+    total: number; ok: number; failed: number; providerFailed: number; budget: number; notModified: number;
+    found: number; created: number; detailAttempts: number; detailFailures: number; averageMs: number | null;
+  };
+  funnel: { ingested: number; prefilterPassed: number; prefilterBlocked: number; skipped: number; pending: number; pool: number; selected: number };
+  rates: { success: number | null; prefilterPass: number | null; selected: number | null; exclusive: number | null };
+  contribution: { discoveries: number; duplicateDiscoveries: number; stories: number };
+  qualityScore: number;
+  qualityTier: "S" | "A" | "B" | "C" | "D" | "new";
+}
+
+export interface AdminSourceTrend {
+  day: string;
+  ok: number;
+  failed: number;
+  providerFailed: number;
+  ingested: number;
+  prefilterPassed: number;
+  selected: number;
 }
 
 export interface AdminSources {
   page: number;
+  window: SourceWindow;
+  hasMore: boolean;
   rows: AdminSourceRow[];
+  summary: { sources: number; fetches: number; success: number | null; ingested: number; selected: number; stories: number };
   totals: { total: number; enabled: number; failing: number; degraded: number };
   /** The uses the installed modules declare, by name: what the admin calls each. */
   useLabels: Record<string, string>;
@@ -158,9 +187,13 @@ export interface AdminSource {
 
 export interface AdminSourceDetail {
   source: AdminSource;
+  window: SourceWindow;
+  metrics: AdminSourceMetrics;
+  dailyTrend: AdminSourceTrend[];
   runs: Array<{
     id: number; started_at: Timestamp; finished_at: Timestamp | null; status: string; found_count: number | null; new_count: number | null; error: string | null;
-    detail: { pages?: number; backlog?: number; dropped?: number } | null;
+    detail: { pages?: number; backlog?: number; dropped?: number; skippedOk?: number; skipped304?: number;
+      notModified?: boolean; unmeasured?: boolean; detailAttempts?: number; detailFailures?: number; twitterProvider?: string; failureScope?: string } | null;
   }>;
   items: Array<{ id: string; title: string; url: string; discovered_at: Timestamp; published_at: Timestamp | null; processing_state: string; selected: boolean | null; visibility: string | null; title_zh: string | null }>;
   stats: { total: number; last7d: number; selected: number };

@@ -8,6 +8,7 @@ import { useAdminTime, duration, num } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, SELECTION_CLASS_LABEL, TIER_LABEL, VISIBILITY_LABEL } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTone, Input, Json, KV, ReasonDialog, Select, Stat, Textarea, Time } from "../../features/admin/ui";
 import { Link } from "../../lib/link";
+import { SourceQualityDetail } from "../../features/admin/source-quality";
 
 
 /** X runs: pages read, and older stretches still to read (backlog) or given up (dropped). */
@@ -15,7 +16,8 @@ import { Link } from "../../lib/link";
 
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  return adminGet<AdminSourceDetail>(request, `/api/admin/sources/${encodeURIComponent(params.id)}`);
+  const window = new URL(request.url).searchParams.get("window") || "7d";
+  return adminGet<AdminSourceDetail>(request, `/api/admin/sources/${encodeURIComponent(params.id)}?window=${encodeURIComponent(window)}`);
 }
 
 export const meta: Route.MetaFunction = ({ loaderData }) => [{ title: `${loaderData?.source.name ?? "信源"} · ${SITE.name} 后台` }];
@@ -141,6 +143,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
         <Stat label="入选精选" value={num(stats.selected)} />
       </div>
       {s.last_error && s.health !== "ok" && <div className="mb-5 rounded-card bg-hot-soft px-4 py-3 text-ui-label text-hot ring-1 ring-hot/20">{s.last_error}</div>}
+      <SourceQualityDetail metrics={loaderData.metrics} trend={loaderData.dailyTrend} />
 
       {preview && (
         <Card className="mb-5" title={`预览：${preview.count} 条（${preview.ms}ms，未入库）`} right={<button onClick={() => setPreview(null)}>收起</button>}>
@@ -289,14 +292,20 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
                   label: "结果",
                   render: (r) => (
                     <span className="inline-flex gap-1">
-                      <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>{r.status}</Badge>
+                      <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>
+                        {r.detail?.failureScope === "provider" ? "运营商故障" : r.detail?.failureScope === "budget" ? "额度不足" : r.status}
+                      </Badge>
+                      {!!(Number(r.detail?.notModified ?? false) + (r.detail?.skipped304 ?? 0)) &&
+                        <Badge>+{Number(r.detail?.notModified ?? false) + (r.detail?.skipped304 ?? 0)} 304</Badge>}
+                      {!!r.detail?.detailFailures && <Badge tone="warn">详情失败 {r.detail.detailFailures}</Badge>}
+                      {r.detail?.twitterProvider && <Badge>{r.detail.twitterProvider === "weir" ? "Weir" : "Bright Data"}</Badge>}
                       {!!r.detail?.dropped && <Badge tone="bad" title="有一段更早的帖子没能读完，其中的内容可能漏采">可能漏采</Badge>}
                       {!r.detail?.dropped && !!r.detail?.backlog && <Badge tone="warn" title="帖子多于一轮能读的页数，余下的在后面几轮接着读">续读 {r.detail.backlog} 段</Badge>}
                     </span>
                   ),
                 },
                 { key: "n", label: "发现/新增", align: "right", render: (r) => `${r.found_count ?? "—"}/${r.new_count ?? "—"}` },
-                { key: "ms", label: "耗时", align: "right", render: (r) => duration(r.started_at, r.finished_at) },
+                { key: "ms", label: "耗时", align: "right", render: (r) => r.detail?.notModified || r.detail?.unmeasured ? "—" : duration(r.started_at, r.finished_at) },
               ]}
             />
           </Card>

@@ -97,6 +97,10 @@ Web 的 `/internal/metrics` 只接受回环直连。API 的 `/api/internal/metri
 
 升级 Web、API 和 Worker 后，后台使用新的 MyHOT 会话 Cookie，旧的有效会话可继续使用到期。运营商面板从回执和额度账本读取用量，官方余额单独显示。OpenRouter 和 Cloudflare 的只读令牌均为选填，配置方式见 [OpenRouter](openrouter.md#dashboard-设置) 和 [Cloudflare](cloudflare-translation.md#配置与启动)。
 
+#### 信源质量统计
+
+迁移 `0320` 至 `0322` 新增按北京时间自然日保存的抓取汇总及查询索引。每日清理先汇总已经结束的日期，再清理旧抓取记录。升级后的第一次清理会回填数据库中仍保留的抓取记录。历史上已清理的逐次记录无法补回。
+
 #### 合并上游引擎更新
 
 升级时按完整文件名应用新增迁移。媒体撤回与图片展示记录会新增表，向量新增紧凑存储，部分旧索引会移除。启用归组覆盖配置的站点统一使用 `GROUP_MODEL`。

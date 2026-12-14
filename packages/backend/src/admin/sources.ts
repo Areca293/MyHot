@@ -4,11 +4,12 @@ import { adminReads } from "./parallel.ts";
 import { z } from "zod";
 import { SOURCE_DEFAULTS } from "@aihot/site";
 import { SELECTION } from "@aihot/industry/selection";
-import type { AdminSource, AdminSourceCreated, AdminSourceDetail, AdminSourcePreview, AdminSourceRow, AdminSources, BeforeJson } from "@aihot/contracts/admin";
+import type { AdminSource, AdminSourceCreated, AdminSourceDetail, AdminSourcePreview, AdminSourceRow, AdminSources, BeforeJson, SourceWindow } from "@aihot/contracts/admin";
 import { REPLACEABLE_SOURCE_KINDS } from "@aihot/contracts/admin";
 import { audit, auditHistory, Conflict } from "../audit.ts";
 import { groupingReset } from "../content/provenance.ts";
-import { adminSql as sql, type Db } from "../db.ts";
+import { adminSql as sql, type Db, type Tx } from "../db.ts";
+import { proxiedImage } from "../media/imgproxy.ts";
 import { enqueue, QUEUES } from "../jobs/queue.ts";
 import { republishKey, requestRepublish } from "../jobs/publication.ts";
 import { normalizeUrl } from "../lib/url.ts";
@@ -27,6 +28,7 @@ import { fetchXSearch } from "../sources/x.ts";
 import { twitterAccount } from "../sources/twitter/accounts.ts";
 import { xHandle } from "../sources/account.ts";
 import { SourceUses, useLabels } from "../sources/uses.ts";
+import { measures, sourceDailyTrend, sourceQuality } from "./source-quality.ts";
 
 
 export interface SourceListFilters {
@@ -38,41 +40,81 @@ export interface SourceListFilters {
   /** A use of sources a module declares (sources/uses.ts). */
   use?: string;
   page?: number;
+  window?: SourceWindow;
+  preset?: string;
+  sort?: string;
+  dir?: string;
 }
 
 export async function listSources(f: SourceListFilters): Promise<BeforeJson<AdminSources>> {
   const page = Math.max(1, f.page ?? 1);
+  const window = f.window ?? "7d";
+  const now = new Date();
   const q = f.q?.trim() ? `%${f.q.trim()}%` : null;
-  const [rows, [totals]] = await adminReads([
-    () => sql<BeforeJson<AdminSourceRow>[]>`
+  const [rows, [totals], quality] = await adminReads([
+    () => sql<(BeforeJson<Omit<AdminSourceRow, "metrics">> & { created_at: Date })[]>`
     SELECT s.id, s.name, s.kind, s.tier, s.selection_class, s.participation_mode, s.uses, s.enabled, s.health, s.fail_count, s.interval_minutes,
-           s.last_ok_at, s.last_fetch_at, s.last_error, (s.tier = 'T1') AS first_party, s.next_fetch_at,
-           (SELECT count(*)::int FROM articles a WHERE a.source_id = s.id AND a.discovered_at > now() - interval '7 days') AS items_7d,
-           (SELECT count(*)::int FROM publications p WHERE p.source_id = s.id AND p.selected AND p.discovered_at > now() - interval '30 days') AS selected_30d
-    FROM (
-      SELECT * FROM sources
+           s.last_ok_at, s.last_fetch_at, s.last_error, (s.tier = 'T1') AS first_party, s.next_fetch_at, s.icon_url, s.updated_at, s.created_at
+    FROM sources s
       WHERE (${q}::text IS NULL OR name ILIKE ${q} OR id ILIKE ${q} OR config::text ILIKE ${q})
         AND (${f.kind ?? null}::text IS NULL OR kind = ${f.kind ?? null})
         AND (${f.health ?? null}::text IS NULL OR health = ${f.health ?? null})
         AND (${f.mode ?? null}::text IS NULL OR participation_mode = ${f.mode ?? null})
         AND (${f.use ?? null}::text IS NULL OR ${f.use ?? null} = ANY(uses))
         AND (${f.enabled ?? null}::text IS NULL OR enabled = (${f.enabled ?? null} = 'true'))
-      ORDER BY enabled DESC, CASE health WHEN 'failing' THEN 0 WHEN 'degraded' THEN 1 ELSE 2 END, name, id
-      LIMIT 100 OFFSET ${(page - 1) * 100}
-    ) s
     ORDER BY s.enabled DESC, CASE s.health WHEN 'failing' THEN 0 WHEN 'degraded' THEN 1 ELSE 2 END, s.name, s.id`,
     () => sql<{ total: number; enabled: number; failing: number; degraded: number }[]>`
     SELECT count(*)::int AS total, count(*) FILTER (WHERE enabled)::int AS enabled,
            count(*) FILTER (WHERE health = 'failing')::int AS failing, count(*) FILTER (WHERE health = 'degraded')::int AS degraded
     FROM sources`,
+    () => sourceQuality(window, undefined, now),
   ]);
-  return { page, rows, totals, useLabels: useLabels() };
+  const byId = new Map(quality.map(row => [row.id, row]));
+  const matches = rows.flatMap(({ created_at, ...row }) => {
+    const analytics = byId.get(row.id);
+    const metrics = analytics?.metrics ?? measures({}, row.participation_mode);
+    const { rates, funnel, qualityTier } = metrics;
+    const activeAt = analytics?.latest ?? created_at;
+    switch (f.preset) {
+      case "high-yield": if (qualityTier !== "S" && qualityTier !== "A") return []; break;
+      case "noise": if (row.participation_mode !== "editorial" || funnel.selected > 0 || funnel.ingested < 5) return []; break;
+      case "failing": if (rates.success === null || rates.success >= .8) return []; break;
+      case "duplicates": if (rates.exclusive === null || rates.exclusive >= .3) return []; break;
+      case "dormant": if (now.getTime() - activeAt.getTime() < 14 * 86_400_000) return []; break;
+    }
+    return [{ ...row, icon_url: proxiedImage(row.icon_url, "avatar-48"), metrics }];
+  });
+  const sortValue = (row: typeof matches[number]) => {
+    switch (f.sort) {
+      case "quality": return row.metrics.qualityScore;
+      case "success": return row.metrics.rates.success;
+      case "ingested": return row.metrics.funnel.ingested;
+      case "selected": return row.metrics.funnel.selected;
+      case "exclusive": return row.metrics.rates.exclusive;
+      case "stories": return row.metrics.contribution.stories;
+      default: return null;
+    }
+  };
+  if (f.sort) matches.sort((a, b) => {
+    const l = sortValue(a), r = sortValue(b);
+    if (l === null) return r === null ? 0 : 1;
+    if (r === null) return -1;
+    return f.dir === "asc" ? l - r : r - l;
+  });
+  const sum = quality.reduce((s, { metrics: m }) => ({
+    fetches: s.fetches + m.fetches.total, ok: s.ok + m.fetches.ok, failed: s.failed + m.fetches.failed,
+    ingested: s.ingested + m.funnel.ingested, selected: s.selected + m.funnel.selected, stories: s.stories + m.contribution.stories,
+  }), { fetches: 0, ok: 0, failed: 0, ingested: 0, selected: 0, stories: 0 });
+  const summary = { sources: totals!.total, fetches: sum.fetches, success: sum.ok + sum.failed ? sum.ok / (sum.ok + sum.failed) : null,
+    ingested: sum.ingested, selected: sum.selected, stories: sum.stories };
+  return { page, window, rows: matches.slice((page - 1) * 100, page * 100), hasMore: page * 100 < matches.length,
+    summary, totals: totals!, useLabels: useLabels() };
 }
 
-export async function sourceDetail(id: string): Promise<BeforeJson<AdminSourceDetail> | null> {
+export async function sourceDetail(id: string, window: SourceWindow = "7d"): Promise<BeforeJson<AdminSourceDetail> | null> {
   const [source] = await sql<BeforeJson<AdminSource>[]>`SELECT * FROM sources WHERE id = ${id}`;
   if (!source) return null;
-  const [runs, items, [stats], history, [republish]] = await adminReads([
+  const [runs, items, [stats], history, [republish], [quality], dailyTrend] = await adminReads([
     () => sql<BeforeJson<AdminSourceDetail["runs"][number]>[]>`SELECT id, started_at, finished_at, status, found_count, new_count, error, detail FROM fetch_runs WHERE source_id = ${id} ORDER BY started_at DESC LIMIT 30`,
     () => sql<BeforeJson<AdminSourceDetail["items"][number]>[]>`
     SELECT a.id, a.title, a.url, a.discovered_at, a.published_at, a.processing_state, p.selected, p.visibility, p.title AS title_zh
@@ -83,8 +125,11 @@ export async function sourceDetail(id: string): Promise<BeforeJson<AdminSourceDe
     FROM articles a WHERE a.source_id = ${id}`,
     () => auditHistory(`source:${id}`),
     () => sql<{ value: Record<string, unknown> }[]>`SELECT value FROM settings WHERE key = ${republishKey(id)}`,
+    () => sourceQuality(window, id),
+    () => sourceDailyTrend(id),
   ]);
-  return { source, runs, items, stats: stats!, history, republish: republish?.value ?? null, useLabels: useLabels() };
+  return { source, runs, items, stats: stats!, history, republish: republish?.value ?? null, useLabels: useLabels(),
+    window, metrics: quality?.metrics ?? measures({}, source.participation_mode), dailyTrend };
 }
 
 /** A stored source fetched now without storing anything; null when there is no such source. */
@@ -168,8 +213,8 @@ export async function updateSource(id: string, input: { patch: unknown; version:
   return (await sql`SELECT * FROM sources WHERE id = ${id}`)[0];
 }
 
-async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { version: string; reason?: string }, actor: string) {
-  return sql.begin(async (tx) => {
+async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { version: string; reason?: string | null }, actor: string, db?: Tx) {
+  const write = async (tx: Tx) => {
     // Creation and address edits share the lock: checking then inserting must not race.
     if (patch.config) await tx`SELECT pg_advisory_xact_lock(hashtext('admin-source-identity'))`;
     const [before] = await tx`SELECT * FROM sources WHERE id = ${id} FOR UPDATE`;
@@ -223,7 +268,7 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
         WHERE a.source_id = ${id} AND NOT EXISTS (
           SELECT 1 FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance IS NOT NULL)`;
     }
-    await audit(actor, "source.update", `source:${id}`, input.reason ?? null,
+    await audit(actor, "source.update", `source:${id}`, input.reason?.trim() || null,
       { ...Object.fromEntries(keys.map((k) => [k, before[k]])), ...(kindChanged ? { cursor: before.cursor } : {}) },
       { ...patch, ...(kindChanged ? { cursor } : {}) }, { db: tx });
     // What public exits show for this source's articles is derived from these fields: re-derive them
@@ -236,6 +281,26 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
       await emit("sourceLeftEditorial", { sourceId: id }, tx);
     }
     return after;
+  };
+  return db ? write(db) : sql.begin(write);
+}
+
+export async function batchSourceUpdate(input: unknown, actor: string) {
+  const request = z.object({
+    sources: z.array(z.object({ id: z.string().min(1).max(120), version: z.iso.datetime() })).min(1).max(100)
+      .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, "Source IDs must be unique"),
+    action: z.enum(["pause", "enable", "editorial", "hot_signal", "isolated"]),
+    reason: z.string().trim().max(500).nullish(),
+  }).parse(input);
+  const patch = request.action === "pause" || request.action === "enable"
+    ? { enabled: request.action === "enable" } : { participation_mode: request.action };
+  return sql.begin(async tx => {
+    const sources = [...request.sources].sort((a, b) => a.id.localeCompare(b.id));
+    for (const source of sources) {
+      const updated = await saveSource(source.id, { ...patch }, { version: source.version, reason: request.reason }, actor, tx);
+      if (!updated) throw new Conflict("有信源已移除，请刷新列表后再操作");
+    }
+    return { updated: sources.length };
   });
 }
 

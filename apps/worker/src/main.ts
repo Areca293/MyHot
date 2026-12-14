@@ -12,6 +12,7 @@ import { installModules, startModules, stopModules } from "@aihot/backend/module
 import { SERVER_MODULES } from "@aihot/site/modules/server";
 import { registerContentJobs } from "@aihot/backend/jobs/content";
 import { registerSourceJobs } from "@aihot/backend/jobs/sources";
+import { flushSkippedOkCounts } from "@aihot/backend/sources/collect";
 import { registerEventJobs } from "@aihot/backend/jobs/events";
 import { registerNotifyJobs } from "@aihot/backend/jobs/notify";
 import { registerPublicationJobs } from "@aihot/backend/jobs/publication";
@@ -78,6 +79,7 @@ const shutdown = async (code = 0) => {
   try {
     const searchIndexStopped = stopSearchIndex().catch(failed);
     await Promise.all([stopScheduler().catch(failed), stopBoss().catch(failed)]);
+    await flushSkippedOkCounts().catch(failed);
     await stopCacheListener().catch(failed);
     await searchIndexStopped;
     await stopModules().catch(failed);
