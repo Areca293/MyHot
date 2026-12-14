@@ -32,11 +32,9 @@ function escapeAttrValue(value: string): string {
  * 3. Client cache or synchronous DOM read from `[data-article-body]` during initial hydration.
  */
 export function resolveArticleBody(
-  item: { id: string; bodyLanguage: "zh" | "original"; body: { zh: string | null; original: string | null } | null },
+  item: { id: string; bodyLanguage: "zh" | "en" | "original"; body: { zh: string | null; en?: string | null; original: string | null } | null },
 ): string | null {
-  const inline = item.bodyLanguage === "zh"
-    ? (item.body?.zh ?? item.body?.original ?? null)
-    : (item.body?.original ?? item.body?.zh ?? null);
+  const inline = item.body?.[item.bodyLanguage] ?? item.body?.original ?? item.body?.zh ?? null;
   if (inline) return inline;
   const fromServer = serverBodies.get(item);
   if (fromServer) return fromServer;

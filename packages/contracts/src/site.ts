@@ -216,7 +216,7 @@ export interface SiteItemDetail extends ItemSummary {
   readingMode: "full" | "summary-only";
   author: string | null;
   /** Whitelisted HTML of the language shown; the other one is null. */
-  body: { zh: string | null; original: string | null; zhKind: "translation" | "original" | null; complete: boolean } | null;
+  body: { zh: string | null; en?: string | null; original: string | null; zhKind: "translation" | "original" | null; complete: boolean } | null;
   outline: OutlineEntry[];
   relatedStories: StoryRef[];
   /** The topics the report belongs to. */
@@ -236,7 +236,7 @@ export interface SiteItemDetail extends ItemSummary {
   /** Inlined story follow-ups ("事件后续"), matching `/api/site/stories/:publicId/followups`. */
   followups?: StoryFollowupsResponse | null;
   hasTranslation: boolean;
-  bodyLanguage: "zh" | "original";
+  bodyLanguage: "zh" | "en" | "original";
   /** On sites with an English edition, true only when the EN page passes atomic readiness and is not a Chinese-origin stub. */
   enIndexable?: boolean;
   /** On English item responses, true when a Chinese-origin body was stripped so the EN page stays noindex. */

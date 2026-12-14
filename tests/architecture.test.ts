@@ -181,6 +181,7 @@ const OWNERS: Record<string, string> = {
   reports: "reports/", report_revisions: "reports/",
   article_discoveries: "content/materials.ts", article_revisions: "content/materials.ts",
   english_copy: "editorial/english.ts", quote_translations: "editorial/translate.ts", translation_attempts: "editorial/translate.ts",
+  quote_translations_en: "editorial/translate.ts", translation_attempts_en: "editorial/translate.ts",
   admin_sessions: "admin/auth.ts", admin_users: "admin/auth.ts", editorial_overrides: "admin/content.ts",
   selectbench_runs: "admin/selectbench.ts", selectbench_results: "admin/selectbench.ts",
   audit_log: "audit.ts",
@@ -337,6 +338,7 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   pool_search: "core",
   publications: "core",
   quote_translations: "core",
+  quote_translations_en: "core",
   receipt_attempts: "core",
   report_revisions: "core",
   reports: "core",
@@ -353,6 +355,7 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   story_links: "core",
   story_signals: "core",
   translation_attempts: "core",
+  translation_attempts_en: "core",
   translations: "core",
 };
 

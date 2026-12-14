@@ -352,7 +352,7 @@ const ENGINE_API_PATHS: RegExp[] = [
   /^\/(og|contact)\//,
   ...(CONTACT_ALIASES.length ? [new RegExp(`^\\/(${CONTACT_ALIASES.map((a) => literal(a.file)).join("|")})$`)] : []),
   /^\/[0-9a-f]{32}\.txt$/,
-  /^\/items\/[^/]+\/markdown$/,
+  /^\/(?:en\/)?items\/[^/]+\/markdown$/,
 ];
 
 type CompiledRedirect = RedirectRule & { pattern?: RegExp };

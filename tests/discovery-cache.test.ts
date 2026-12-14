@@ -27,6 +27,9 @@ test("sitemap responses and rebuild failures preserve the original freshness dea
   assert.ok(first.body.includes(`/sitemaps/items-${month}.xml</loc>`));
   assert.ok((await app.inject(`/sitemaps/items-${month}.xml`)).body.includes(`/items/${id}</loc>`));
   assert.ok((await app.inject("/sitemaps/items.xml")).body.includes(`/items/${id}</loc>`));
+  for (const invalid of ["/sitemaps/constructor", "/sitemaps/toString", "/sitemaps/__proto__"]) {
+    assert.equal((await app.inject(invalid)).statusCode, 404, `${invalid} must return 404`);
+  }
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${id}`;
   t.mock.timers.tick(240_000);
   const cached = await app.inject({ url: "/sitemap.xml", headers: { "if-none-match": String(first.headers.etag) } });

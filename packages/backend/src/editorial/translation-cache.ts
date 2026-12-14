@@ -94,7 +94,7 @@ export async function pruneTranslationCache(before: Date) {
 }
 
 export async function translateSegments(opts: {
-  model: string; purpose: "translate_body" | "translate_quoted"; subject: string; attemptTag?: string;
+  model: string; purpose: "translate_body" | "translate_quoted" | "translate_copy_zh"; subject: string; attemptTag?: string;
   sourceLanguage: string | null; targetLanguage: string; parts: string[]; valid: (text: string, index: number) => boolean;
 }) {
   const language = opts.sourceLanguage?.trim().toLowerCase().replaceAll("_", "-") || "auto";

@@ -102,6 +102,7 @@ interface ReportRow {
   window_end: Date;
   content: Record<string, any>;
   generated_at: Date;
+  zh_copy?: ReportChineseCopy | null;
 }
 
 interface Availability {
@@ -504,7 +505,9 @@ async function leadCover(itemId: string): Promise<{ url: string; srcSet?: string
 }
 
 function readingMinutes(text: string): number {
-  return Math.max(1, Math.round([...text].length / 450));
+  const latinWords = text.match(/\p{Script=Latin}+(?:['’-]\p{Script=Latin}+)*/gu)?.length ?? 0;
+  const hanChars = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  return Math.max(1, Math.round(latinWords / 220 + hanChars / 450));
 }
 
 async function neighbors(kind: ReportKind, key: string): Promise<{ prev: string | null; next: string | null }> {
@@ -531,8 +534,14 @@ function issueAvailability(c: Record<string, any>, lang?: Locale) {
 }
 
 /** Localize the exact cited copy when a report was composed from English-first articles. */
-async function chineseReportContent(content: Record<string, any>, lang?: Locale, batch?: Awaited<ReturnType<typeof chineseVersions>>): Promise<Record<string, any>> {
+type ReportChineseCopy = { overview: string | null; sections: Record<string, string | null> };
+
+async function chineseReportContent(content: Record<string, any>, lang?: Locale, batch?: Awaited<ReturnType<typeof chineseVersions>>, local?: ReportChineseCopy | null): Promise<Record<string, any>> {
   if (lang !== "zh") return content;
+  if (content.editorialLocale === "en") {
+    content = { ...content, overview: local?.overview ?? null,
+      themes: content.themes?.map((row: Record<string, any>) => ({ ...row, summary: local?.sections[row.key] ?? null })) };
+  }
   const versions = batch ?? await chineseVersions(issueIds(content));
   if (!versions.size) return content;
   const cite = (raw: Record<string, any>): Record<string, any> => {
@@ -589,15 +598,15 @@ function issueAsShown(kind: ReportKind, c: Record<string, any>, avail: Map<strin
 
 export async function loadReport(kind: ReportKind, key: string, lang?: Locale): Promise<ReportDetail | null> {
   // Persisted issue_number stays fixed; fallback counts every issue up to it for unbackfilled rows.
-  const [r] = await sql<(Pick<ReportRow, "content" | "generated_at" | "window_start" | "window_end"> & { issue_number: number })[]>`
-    SELECT r.content, r.generated_at, r.window_start, r.window_end,
+  const [r] = await sql<(Pick<ReportRow, "content" | "generated_at" | "window_start" | "window_end"> & { issue_number: number; zh_copy: ReportChineseCopy | null })[]>`
+    SELECT r.content, r.zh_copy, r.generated_at, r.window_start, r.window_end,
       coalesce(r.issue_number, (SELECT count(*)::int FROM reports earlier WHERE earlier.kind = r.kind AND earlier.key <= r.key)) AS issue_number
     FROM reports r WHERE r.kind = ${kind} AND r.key = ${key}`;
   if (!r) return null;
-  const c = await chineseReportContent(r.content, lang);
+  const c = await chineseReportContent(r.content, lang, undefined, r.zh_copy);
   const avail = await issueAvailability(c, lang);
   const { sections, all, highlights, flashes, gone, hasCitedLead, named, leadItem, leadItemId } = issueAsShown(kind, c, avail);
-  const text = [c.lead?.leadParagraph ?? "", c.overview ?? "", ...all.flatMap((i: ReportCitation) => [`${i.title}${i.summary ?? ""}`, ...(i.related ?? []).map((r) => r.title)])].join("");
+  const text = [c.lead?.leadParagraph ?? "", c.overview ?? "", ...all.flatMap((i: ReportCitation) => [`${i.title} ${i.summary ?? ""}`, ...(i.related ?? []).map((r) => r.title)])].join(" ");
   const period = kind === "daily" ? null : periodOverview(c, kind, gone);
   const overview = kind === "daily" ? c.overview ?? null : period!.text;
   // An earlier weekly's or monthly's picture is captioned with the item it comes from.
@@ -719,17 +728,18 @@ export function reportIndex(kind: ReportKind) {
   return entry.get();
 }
 
-export async function listReports(kind: ReportKind, limit = INDEX_LIMIT): Promise<ReportIndexEntry[]> {
+export async function listReports(kind: ReportKind, limit = INDEX_LIMIT, lang?: Locale): Promise<ReportIndexEntry[]> {
   const index = await reportIndex(kind);
   const rows = index.rows.slice(0, limit);
   const shape = kind === "daily" ? "daily" : "periodic";
   const gone = index.gone;
-  return rows.map((r) => ({
+  const versions = lang === "zh" ? await chineseVersions(rows.flatMap(r => issueIds(r.content))) : undefined;
+  return Promise.all(rows.map(async (r) => ({
     key: r.key,
     issueNumber: r.issue_number,
-    title: issueLead(r.content, shape, gone)?.title ?? null,
+    title: issueLead(await chineseReportContent(r.content, lang, versions), shape, gone)?.title ?? null,
     count: entriesOf(r.content, shape).length,
-  }));
+  })));
 }
 
 // v1
@@ -865,7 +875,7 @@ export interface FeedIssue {
  */
 export async function feedIssues(kind: ReportKind, limit: number, lang?: Locale): Promise<FeedIssue[]> {
   const rows = kind === "daily"
-    ? await sql<{ key: string; generated_at: Date; content: Record<string, any> }[]>`
+    ? await sql<{ key: string; generated_at: Date; content: Record<string, any>; zh_copy?: ReportChineseCopy | null }[]>`
       SELECT key, generated_at, jsonb_build_object(
         'lead', content->'lead', 'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
         'sections', (SELECT coalesce(jsonb_agg(jsonb_build_object('key', s->'key', 'label', s->'label', 'items',
@@ -873,9 +883,10 @@ export async function feedIssues(kind: ReportKind, limit: number, lang?: Locale)
            FROM jsonb_array_elements(coalesce(s->'items', '[]'::jsonb)) WITH ORDINALITY AS e(i, ord))) ORDER BY sord), '[]'::jsonb)
           FROM jsonb_array_elements(coalesce(content->'sections', '[]'::jsonb)) WITH ORDINALITY AS x(s, sord))) AS content
       FROM reports WHERE kind = 'daily' ORDER BY key DESC LIMIT ${limit}`
-    : await sql<{ key: string; generated_at: Date; content: Record<string, any> }[]>`
-      SELECT key, generated_at, jsonb_build_object(
+    : await sql<{ key: string; generated_at: Date; content: Record<string, any>; zh_copy?: ReportChineseCopy | null }[]>`
+      SELECT key, generated_at, zh_copy, jsonb_build_object(
         'headline', content->'headline', 'title', content->'title', 'overview', content->'overview',
+        'editorialLocale', content->'editorialLocale',
         'leadItemId', content->'leadItemId', 'highlights', content->'highlights',
         'themes', (SELECT coalesce(jsonb_agg(jsonb_build_object('heading', t->'heading', 'storyRefs',
           (SELECT coalesce(jsonb_agg(jsonb_build_object('itemId', i->'itemId', 'title', i->'title') ORDER BY ord), '[]'::jsonb)
@@ -885,7 +896,7 @@ export async function feedIssues(kind: ReportKind, limit: number, lang?: Locale)
   const shape = kind === "daily" ? "daily" : "periodic";
   if (lang === "zh") {
     const versions = await chineseVersions(rows.flatMap(row => issueIds(row.content)));
-    for (const row of rows) row.content = await chineseReportContent(row.content, lang, versions);
+    for (const row of rows) row.content = await chineseReportContent(row.content, lang, versions, row.zh_copy);
   }
   const gone = await unavailableIds(rows.flatMap((r) => entriesOf(r.content, shape).map((i) => i.itemId)), lang);
   const leads = kind === "daily" ? await dailyLeads(rows, gone) : null;
@@ -941,10 +952,10 @@ export async function v1Periods(kind: PeriodKind, limit: number) {
  */
 export async function v1Period(kind: PeriodKind, key: string | "latest", lang?: Locale): Promise<V1PeriodResponse | null> {
   const [r] = key === "latest"
-    ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT 1`
-    : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at FROM reports WHERE kind = ${kind} AND key = ${key}`;
+    ? await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at, zh_copy FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT 1`
+    : await sql<ReportRow[]>`SELECT kind, key, window_start, window_end, content, generated_at, zh_copy FROM reports WHERE kind = ${kind} AND key = ${key}`;
   if (!r) return null;
-  const c = await chineseReportContent(r.content, lang);
+  const c = await chineseReportContent(r.content, lang, undefined, r.zh_copy);
   const raw: Array<Record<string, any>> = (c.themes ?? []).flatMap((t: any) => t.storyRefs ?? []);
   const avail = await availability([...new Set(raw.map((i) => i.itemId).filter(Boolean))] as string[], lang);
   const ok = (i: Record<string, any>) => !i.itemId || (avail.get(i.itemId)?.available ?? true);
@@ -991,10 +1002,10 @@ export function reportNavigation(kind: ReportKind, index: ReportIndexEntry[], ke
   }));
 }
 
-export async function loadReportNavigation(kind: ReportKind, key: string) {
-  return reportNavigation(kind, await listReports(kind), key);
+export async function loadReportNavigation(kind: ReportKind, key: string, lang?: Locale) {
+  return reportNavigation(kind, await listReports(kind, undefined, lang), key);
 }
 
-export async function loadReportMonth(kind: ReportKind, month: string) {
-  return (await listReports(kind)).filter((e) => e.key.startsWith(month)).map(({ key, issueNumber, title }) => ({ key, issueNumber, title }));
+export async function loadReportMonth(kind: ReportKind, month: string, lang?: Locale) {
+  return (await listReports(kind, undefined, lang)).filter((e) => e.key.startsWith(month)).map(({ key, issueNumber, title }) => ({ key, issueNumber, title }));
 }

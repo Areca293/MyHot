@@ -111,9 +111,10 @@ export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: s
 
 export function registerStatic(app: FastifyInstance) {
   const sendSitemap = async (req: FastifyRequest, reply: FastifyReply, file: string) => {
+    if (!/^[a-z0-9._-]+\.xml$/i.test(file)) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
     try {
       const { files, expiresAt } = await loadSitemap();
-      const xml = files[file];
+      const xml = Object.hasOwn(files, file) ? files[file] : undefined;
       if (xml === undefined) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
       const seconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
       return sendTextWithEtag(req, reply, xml, { etagPrefix: "sitemap", cacheControl: seconds > 0 ? `public, max-age=0, s-maxage=${seconds}, must-revalidate` : "no-store", contentType: "application/xml" });

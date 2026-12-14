@@ -122,6 +122,8 @@ export const POLICY = {
   xPostIsFullText: true,
   /** Original articles are collected even when automatic full-body translation is disabled. */
   translateArticleBodies: false,
+  /** Translate licensed selected bodies into English for the English edition. */
+  translateEnglishBodies: true,
 } as const;
 
 /** 导航（电脑侧栏、手机底栏、“我的”页）。 */

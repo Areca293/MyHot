@@ -219,3 +219,21 @@ test("the session cookie is Secure only when the request itself is HTTPS, whatev
   assert.doesNotMatch(await sessionCookie("/api/auth/logout", {}), /;\s*Secure\b/);
   assert.match(await sessionCookie("/api/auth/logout", { "x-forwarded-proto": "https" }), /;\s*Secure\b/);
 });
+
+test("one client hammering wrong passwords does not exhaust the global login quota for other clients", { skip: !ADMIN }, async () => {
+  const login = (pwd: string, ip: string) => realFetch(`${base}/api/auth/password`, {
+    method: "POST",
+    redirect: "manual",
+    body: `password=${encodeURIComponent(pwd)}`,
+    headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": ip },
+  });
+  for (let i = 0; i < 60; i++) {
+    const res = await login("wrong-password-attempt", "198.51.100.10");
+    assert.equal(res.status, 303);
+  }
+  const blocked = await login(PASSWORD_A, "198.51.100.10");
+  assert.match(blocked.headers.get("location") ?? "", /error=too-many/);
+  const otherClient = await login(PASSWORD_A, "198.51.100.20");
+  assert.equal(otherClient.status, 303);
+  assert.doesNotMatch(otherClient.headers.get("location") ?? "", /error=/);
+});

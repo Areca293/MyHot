@@ -380,7 +380,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
   const strippedImages = normalizeStrippedImages(awaitingReview ? [] : analysis?.output?.strippedImages ?? []);
   const bodyMode = suppressOriginal || summaryOnlyByAnalysis ? "summary" : bodyModeOf(source, article.body_status, hasBody);
   const syndicate = suppressOriginal ? false : mayRedistribute(source, bodyMode);
-  const originalTitle = !allowOriginal || (isChineseTitle && title === collapseWhitespace(article.title)) ? null : collapseWhitespace(article.title);
+  const originalTitle = !allowOriginal || title === collapseWhitespace(article.title) ? null : collapseWhitespace(article.title);
 
   // Waiting candidates are readable in the pool, with no selected seat, sync entry or push.
   // Completion stamps the actual release after lock waits, including across report cutoffs.

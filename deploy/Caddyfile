@@ -7,7 +7,13 @@
 	header ?X-Content-Type-Options "nosniff"
 	header ?Referrer-Policy "strict-origin-when-cross-origin"
 	header ?Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	header ?Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 	request_header -X-Internal-Api-Secret
+	request_header -X-Aihot-Accel
+	request_header -X-Aihot-L0-Accel
+	request_header -X-Aihot-L0-Skip
+	request_header -X-Aihot-Internal-Prefresh
+	request_header -X-Aihot-Internal-L0
 	handle /internal/* {
 		respond 404
 	}
@@ -23,7 +29,7 @@
 			flush_interval -1
 		}
 	}
-	@api path_regexp api ^/(api/.*|(?:en/)?feed(?:\.xml|/.*)?|rss(?:\.xml)?|atom\.xml|openapi-v1\.json|(?:en/)?llms\.txt|robots\.txt|sitemap\.xml|sitemaps/.*|manifest\.webmanifest|\.well-known/.*|contact/.*|[0-9a-f]{32}\.txt|items/[^/]+/markdown|favicon\.ico|icon\.png|apple-touch-icon\.png)$
+	@api path_regexp api ^/(api/.*|(?:en/)?feed(?:\.xml|/.*)?|rss(?:\.xml)?|atom\.xml|openapi-v1\.json|(?:en/)?llms\.txt|robots\.txt|sitemap\.xml|sitemaps/.*|manifest\.webmanifest|\.well-known/.*|contact/.*|[0-9a-f]{32}\.txt|(?:en/)?items/[^/]+/markdown|favicon\.ico|icon\.png|apple-touch-icon\.png)$
 	handle @api {
 		reverse_proxy api:3001
 	}

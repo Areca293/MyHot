@@ -189,3 +189,33 @@ export function guessLanguage(s: string): "zh" | "en" | "other" {
   if (/[a-z]/i.test(s)) return "en";
   return "other";
 }
+/** Translate text with an explicit foreign-language hint or evidence that it is not English. */
+export function isNonEnglishBody(text: string, hint?: string | null): boolean {
+  const language = hint?.trim().toLowerCase().split(/[-_]/, 1)[0];
+  if (language && !["en", "und", "mul", "zxx", "unknown"].includes(language) && /^[a-z]{2,3}$/.test(language)) return true;
+  const prose = text.replace(/https?:\/\/\S+|@[\w]+/g, " ");
+  const letters = prose.match(/\p{L}/gu)?.length ?? 0;
+  if (!letters) return false;
+  const nonLatin = (prose.match(/\p{L}/gu) ?? []).filter(letter => !/\p{Script=Latin}/u.test(letter)).length;
+  if (nonLatin >= Math.max(2, letters / 15)) return true;
+  const words = prose.toLowerCase().match(/\p{Script=Latin}+/gu) ?? [];
+  const english = words.filter(word => ENGLISH_BODY_WORDS.has(word)).length;
+  const foreign = Math.max(...FOREIGN_BODY_WORDS.map(set => words.filter(word => set.has(word)).length));
+  if (language === "en" && foreign <= english) return false;
+  if (foreign >= 2 && foreign > english) return true;
+  const accented = words.filter(word => /[^a-z]/.test(word)).length;
+  return accented >= 2 && !english;
+}
+
+const ENGLISH_BODY_WORDS = new Set("a about according and are as at based be been by can could during for from has have in into is it its new of on one our releases said should than that the their there these this those to we were what when which will with would you your".split(" "));
+const FOREIGN_BODY_WORDS = [
+  "avec aux cette dans des elle elles est et les leur leurs nous pour que qui sont sur une vous été",
+  "auch auf aus bei das dem den der die eine einem einen eines für haben hat ich ist mit nicht oder sich sind und von wurde zum zur",
+  "cómo con del desde donde durante esta estos está fue han hasta las los más para pero por que se según sin sobre sus una uno",
+  "ainda aos como com das dos ela eles este foram mais não nos para pela pelos por que sua suas também uma você",
+  "agli alla alle anche che con dalla dai dei della delle degli essere hanno nelle non per quale questa questi sono sulle una",
+  "aan deze door een eens het hun naar niet onder ook over tot uit van veel voor waren werd zijn",
+  "aby albo bez będzie był dla gdy jest które nie oraz przez się także tego tych więc",
+  "att eller efter ett från har inte med och som till under var över",
+  "ancak aşırı bazı böyle bütün için kadar nasıl olan olarak sonra tarafından veya",
+].map(list => new Set(list.split(" ")));

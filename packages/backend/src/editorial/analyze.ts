@@ -30,7 +30,7 @@ import { pageFetchable } from "../content/extract.ts";
 import { syncArticleEventCopyTx } from "../events/copy.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
-  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, buildWritingDirectives, enforceIdentity, finalizeCopy, isShortTweetInput, looksZh, missingEvidence,
+  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, buildWritingDirectives, compactAnswerFirstSummary, enforceIdentity, finalizeCopy, isShortTweetInput, looksZh, missingEvidence,
   needsShortTweetTranslation, parseTranslateOutput, translateInputOf, truncateBodyHeadTail, UNDERSTAND_SYSTEM, understandUser,
   type IdentityGuard,
 } from "./writing.ts";
@@ -50,6 +50,7 @@ export const PROMPT_VERSIONS = {
   understand: promptVersion("understand"),
   summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "identity-context"),
   structure: promptVersion("structure"),
+  structureEnglish: promptVersion("structure-en"),
   structureSummarizeEnglish: promptVersion("structure-summarize-en"),
   structureSummarize: promptVersion("structure-summarize", "identity-context"),
   wording: promptVersion("mend-wording"),
@@ -133,7 +134,7 @@ export function buildScoreInput(a: AnalyzeInputArticle): string {
 
 const FactSchema = z
   .object({
-    title: z.string().max(80),
+    title: z.string().max(120),
     subject: z.string().max(80).nullable().optional(),
     action: z.string().max(80).nullable().optional(),
     object: z.string().max(160).nullable().optional(),
@@ -205,6 +206,7 @@ const STRUCTURE_PROMPT_VARS = {
 
 /** The structure step owns the public category and tags, as well as grouping evidence (filled from the pack's vocabulary). */
 export const STRUCTURE_SYSTEM = promptText("structure", STRUCTURE_PROMPT_VARS);
+export const ENGLISH_STRUCTURE_SYSTEM = promptText("structure-en", STRUCTURE_PROMPT_VARS);
 
 /** Merged structure + summary prompt for unselected articles when both steps share a model. */
 export const ENGLISH_STRUCTURE_SUMMARIZE_SYSTEM = promptText("structure-summarize-en", STRUCTURE_PROMPT_VARS);
@@ -347,14 +349,15 @@ export async function runSelectionScores(
 }
 
 export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<NonNullable<AnalysisRun["structure"]>> {
+  const english = copyLocale(opts) === "en";
   const route = await modelRoute("structure");
   checkAnalysisRunning();
   const res = await chatJson({
     ...route,
     purpose: "structure_article",
     subject: subjectOf(a),
-    promptVersion: PROMPT_VERSIONS.structure,
-    system: STRUCTURE_SYSTEM,
+    promptVersion: english ? PROMPT_VERSIONS.structureEnglish : PROMPT_VERSIONS.structure,
+    system: english ? ENGLISH_STRUCTURE_SYSTEM : STRUCTURE_SYSTEM,
     user: buildMaterial(a),
     schema: StructureSchema,
     groqSchema: GroqStructureSchema,
@@ -393,14 +396,14 @@ async function runStructureAndSummarize(
   const d = res.data;
   const structure = { ...normalizeStructure(d, a), model: res.model, receiptId: res.receiptId, reused: res.reused };
   if (english) {
-    const { identityGuard } = enforceIdentity(t, d);
-    if (identityGuard.outcome !== "pass") {
+    const { identityGuard, titleZh } = enforceIdentity(t, d, "en");
+    if (identityGuard.unsupportedSummaryEntityIds.length || !titleZh) {
       const message = "English copy introduced an unsupported entity";
       await rejectReceivedResponse(res.receiptId, message);
       throw new ModelOutputError(message, res.receiptId);
     }
     return { structure, writing: {
-      kind: "summarize", locale: "en", model: res.model, titleZh: d.titleZh, summaryZh: d.summaryZh,
+      kind: "summarize", locale: "en", model: res.model, titleZh, summaryZh: compactAnswerFirstSummary(d.summaryZh, 500, "en"),
       reasonZh: null, identityGuard, receiptIds: [res.receiptId], reused: res.reused,
     } };
   }
@@ -469,15 +472,15 @@ async function writeEnglish(a: AnalyzeInputArticle, full: boolean, opts: StepOpt
     }
   }
   const { title, summary, reason, itemType, authorRole } = res.data;
-  const { identityGuard } = enforceIdentity(original, { titleZh: title, summaryZh: [summary, full ? reason : null].filter(Boolean).join("\n") });
-  if (identityGuard.outcome !== "pass") {
+  const { identityGuard, titleZh } = enforceIdentity(original, { titleZh: title, summaryZh: [summary, full ? reason : null].filter(Boolean).join("\n") }, "en");
+  if (identityGuard.unsupportedSummaryEntityIds.length || !titleZh) {
     const message = "English copy introduced an unsupported entity";
     await rejectReceivedResponse(res.receiptId, message);
     throw new ModelOutputError(message, res.receiptId);
   }
   return {
     kind: full ? "understand" : "summarize", locale: "en", model: res.model,
-    titleZh: title, summaryZh: summary, reasonZh: full ? reason : null, itemType, authorRole, identityGuard,
+    titleZh, summaryZh: compactAnswerFirstSummary(summary, 500, "en"), reasonZh: full ? reason : null, itemType, authorRole, identityGuard,
     receiptIds: [res.receiptId], reused: res.reused,
   };
 }

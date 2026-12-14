@@ -1,10 +1,12 @@
 // Admin sign-in and the /api/admin guard. Public routes never read the session.
+import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ZodError } from "zod";
 import { safeReturn, SIGN_IN_HOME } from "@aihot/contracts/admin";
 import { ADMIN } from "@aihot/site";
 import { config } from "@aihot/backend/config";
 import { Conflict } from "@aihot/backend/audit";
+import { logError } from "@aihot/backend/lib/log-error";
 import {
   cookie,
   endSession,
@@ -47,8 +49,15 @@ function tooManyAttempts(ip: string): boolean {
       if (key.startsWith("ip:")) { attempts.delete(key); break; }
     }
   }
-  const perClient = over(`ip:${ip}`, 10, now);
-  return over("all", 50, now) || perClient;
+  if (over(`ip:${ip}`, 10, now)) return true;
+  return over("all", 50, now);
+}
+
+function csrfMatches(header: unknown, expected: string): boolean {
+  if (typeof header !== "string") return false;
+  const a = Buffer.from(header);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 const loginPage = (returnTo: string, error?: string) => `/admin/login?${new URLSearchParams({ return: safeReturn(returnTo), ...(error ? { error } : {}) })}`;
@@ -61,7 +70,7 @@ export function adminHandler(fn: AdminHandler) {
     reply.header("Cache-Control", "no-store");
     const admin = await sessionPrincipal(req.headers.cookie);
     if (!admin) return sendProblem(req, reply, { status: 401, code: "unauthorized", detail: "Sign in to the admin first." });
-    if (req.method !== "GET" && req.method !== "HEAD" && req.headers["x-csrf-token"] !== admin.csrf) {
+    if (req.method !== "GET" && req.method !== "HEAD" && !csrfMatches(req.headers["x-csrf-token"], admin.csrf)) {
       return sendProblem(req, reply, { status: 403, code: "forbidden", detail: "Missing or stale CSRF token." });
     }
     try {
@@ -81,7 +90,7 @@ function handlerError(req: FastifyRequest, reply: FastifyReply, error: unknown) 
   }
   if (error instanceof Conflict) return sendProblem(req, reply, { status: 409, code: error.code, detail: error.message });
   req.log.error({ err: error, path: req.url.split("?")[0] }, "admin api error");
-  return sendProblem(req, reply, { status: 500, code: "internal_error", detail: String((error as Error).message).slice(0, 300) });
+  return sendProblem(req, reply, { status: 500, code: "internal_error", detail: logError(error).message.slice(0, 300) });
 }
 
 function readOnlyAccessHandler(

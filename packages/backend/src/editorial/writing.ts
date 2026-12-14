@@ -246,12 +246,12 @@ export interface IdentityGuard {
  * A model only words the copy; it cannot introduce a company the input does not name. A title that
  * does falls back to the original Chinese title (or nothing), a summary that does is dropped.
  */
-export function enforceIdentity(input: TranslateInput, copy: { titleZh: string; summaryZh: string }) {
+export function enforceIdentity(input: TranslateInput, copy: { titleZh: string; summaryZh: string }, locale: "zh" | "en" = "zh") {
   const allowed = new Set(identityContext(input).allowed);
   const unsupportedTitleEntityIds = matchEntityIds([copy.titleZh]).filter((id) => !allowed.has(id));
   const unsupportedSummaryEntityIds = matchEntityIds([copy.summaryZh]).filter((id) => !allowed.has(id));
   return {
-    titleZh: unsupportedTitleEntityIds.length ? (looksZh(input.title) ? input.title : "") : copy.titleZh,
+    titleZh: unsupportedTitleEntityIds.length ? ((locale === "zh") === looksZh(input.title) ? input.title : "") : copy.titleZh,
     summaryZh: unsupportedSummaryEntityIds.length ? "" : copy.summaryZh,
     identityGuard: {
       outcome: unsupportedTitleEntityIds.length || unsupportedSummaryEntityIds.length ? "fallback" : "pass",
@@ -263,8 +263,22 @@ export function enforceIdentity(input: TranslateInput, copy: { titleZh: string; 
 
 // Answer-first summary length
 
-export function compactAnswerFirstSummary(summary: string, maxChars = 190): string {
+export function compactAnswerFirstSummary(summary: string, maxChars = 190, locale: "zh" | "en" = "zh"): string {
   const text = summary.trim().replace(/\s*\n+\s*/g, " ");
+  if (locale === "en") {
+    const fits = (value: string) => value.length <= maxChars && value.split(/\s+/).length <= 100;
+    if (fits(text)) return text;
+    const sentences = text.split(/(?<=[.!?])\s+/);
+    let result = "";
+    for (const sentence of sentences) {
+      const next = result ? `${result} ${sentence}` : sentence;
+      if (!fits(next)) break;
+      result = next;
+    }
+    if (result) return result;
+    const cut = text.slice(0, maxChars - 1).replace(/\s+\S*$/, "").split(/\s+/).slice(0, 100).join(" ");
+    return cut ? `${cut}…` : text.slice(0, maxChars);
+  }
   if (text.length <= maxChars) return text;
   const sentences = text.match(/[^。！？!?]+[。！？!?]?/gu) ?? [text];
   let result = "";

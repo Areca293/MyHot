@@ -108,7 +108,11 @@ export function registerAdmin(app: FastifyInstance) {
     const data = file ? await readFile(file).catch(() => null) : null;
     if (!data) return notFound(req, reply);
     const ext = file!.split(".").pop();
-    return reply.type(ext === "jpeg" || ext === "jpg" ? "image/jpeg" : `image/${ext}`).send(data);
+    return reply
+      .header("X-Content-Type-Options", "nosniff")
+      .header("Content-Security-Policy", "default-src 'none'; sandbox")
+      .type(ext === "jpeg" || ext === "jpg" ? "image/jpeg" : `image/${ext}`)
+      .send(data);
   }));
   app.post("/api/admin/feedback-bans", adminHandler(async (req, reply, admin) => {
     const b = z.union([

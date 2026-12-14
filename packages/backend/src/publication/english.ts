@@ -210,8 +210,7 @@ export const timeline: Overlay<TimelineResponse> = (r, c) => ({
 export const pool: Overlay<PoolResponse> = (r, c) => ({ ...r, items: r.items.map((it) => feedItem(it, c)).filter((it) => it.title) });
 
 /**
- * An article page in English. Reader copy is localized, and the authorized original keeps its source language.
- * The Markdown export is the Chinese page's.
+ * The English detail uses the body edition already chosen by the licensed detail read.
  */
 export const itemDetail: Overlay<SiteItemDetail> = async (d, c) => {
   const [title, summary, reason] = c.all([["headline", d.title], ["text", d.summary], ["text", d.reason]], d.id);
@@ -225,11 +224,10 @@ export const itemDetail: Overlay<SiteItemDetail> = async (d, c) => {
     relatedStories: d.relatedStories.map((s) => ({ ...s, title: c.one("headline", s.title) })),
     ...(d.sameEvent ? { sameEvent: { ...d.sameEvent, title: c.one("headline", d.sameEvent.title, d.sameEvent.id) } } : {}),
     topics: d.topics.map(topicLink),
-    x: d.x && { ...d.x, authorName: c.one("name", d.x.authorName), quoted: d.x.quoted && { ...d.x.quoted, authorName: c.one("name", d.x.quoted.authorName), translationHtml: null } },
+    x: d.x && { ...d.x, authorName: c.one("name", d.x.authorName), quoted: d.x.quoted && { ...d.x.quoted, authorName: c.one("name", d.x.quoted.authorName) } },
     body: d.body && { ...d.body, zh: null, zhKind: null },
-    hasTranslation: false,
-    bodyLanguage: "original",
-    markdownAvailable: false,
+    hasTranslation: d.body?.en !== undefined && d.hasTranslation,
+    bodyLanguage: d.bodyLanguage === "zh" ? "original" : d.bodyLanguage,
     mentions: await c.mentions([summary]),
   };
 };

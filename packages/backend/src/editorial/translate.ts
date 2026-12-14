@@ -17,7 +17,8 @@ import { htmlAltText, rebaseTranslation } from "../content/presentation.ts";
 import { chatJson } from "../providers/llm.ts";
 import { cloudflareTranslationEnabled } from "../providers/cloudflare.ts";
 import { completeReceipt, failureKind, providerContentRefused, rejectReceivedResponse, stopsBatchRun } from "../providers/receipts.ts";
-import { collapseWhitespace, htmlBlockText, isChineseText, mergeDistinctText } from "../lib/text.ts";
+import { collapseWhitespace, htmlBlockText, isChineseText, isNonEnglishBody, mergeDistinctText } from "../lib/text.ts";
+import { notifyPublicCache } from "../lib/cache-notify.ts";
 import { isEmptyOrLinkOnly, quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
 import { sha256 } from "../lib/ids.ts";
 import { modelFor, modelRoute } from "./models.ts";
@@ -46,6 +47,10 @@ const SYSTEM_BODY = promptText("translate-body");
 const SYSTEM_RETRY = promptText("translate-body-retry");
 
 const SYSTEM_POST = promptText("translate-post");
+type BodyLanguage = "en" | "zh";
+function needsBodyTranslation(text: string, language: string | null, target: BodyLanguage) {
+  return target === "en" ? isNonEnglishBody(text, language) : !isChineseText(text, language);
+}
 
 export interface TranslateResult {
   articleId: string;
@@ -103,7 +108,7 @@ async function translateBatch(articleId: string, revision: number, index: number
 /** Translates batches, retaining every paid receipt used before the final body is committed. */
 async function translateAll(
   articleId: string, revision: number, parts: string[], system: string, concurrency: number, signal: AbortSignal, attemptTag?: string,
-  cloudflare?: { sourceLanguage: string | null; valid: (text: string, index: number) => boolean },
+  cloudflare?: { sourceLanguage: string | null; targetLanguage: "en" | "zh-CN"; valid: (text: string, index: number) => boolean },
 ): Promise<{ translations: Array<string | null>; receiptIds: number[] }> {
   const out: Array<string | null> = new Array(parts.length).fill(null);
   const receiptIds: number[] = [];
@@ -127,7 +132,7 @@ async function translateAll(
       signal.throwIfAborted();
       const { translated, receiptIds: received } = await translateSegments({
         model: await modelFor("translate"), purpose: "translate_body", subject: `article:${articleId}@${revision}#${index}`,
-        attemptTag, sourceLanguage: cloudflare.sourceLanguage, targetLanguage: "zh-CN", parts: batch,
+        attemptTag, sourceLanguage: cloudflare.sourceLanguage, targetLanguage: cloudflare.targetLanguage, parts: batch,
         valid: (text, offset) => cloudflare.valid(text, start + offset),
       });
       receiptIds.push(...received);
@@ -217,10 +222,11 @@ async function suppressFromTranslation(articleId: string, revision: number, rece
   });
 }
 
-export async function translateArticle(articleId: string, expectedRevision?: number, concurrency = 3, signal = shutdownSignal.signal): Promise<TranslateResult> {
-  const [row] = await sql<{ revision: number; channel: string; language: string | null; body_html: string | null; body_text: string | null; x_post: { text?: string } | null; x_article: { title?: string; text?: string; html?: string } | null; title: string; selected: boolean; body_mode: string; visibility: string }[]>`
-    SELECT a.revision, p.channel, a.language, a.body_html, a.body_text, a.x_post, a.x_article, p.title, p.selected, p.body_mode, p.visibility
-    FROM publications p JOIN articles a ON a.id = p.article_id WHERE p.article_id = ${articleId}
+export async function translateArticle(articleId: string, expectedRevision?: number, concurrency = 3, signal = shutdownSignal.signal, targetLang: BodyLanguage = "zh"): Promise<TranslateResult> {
+  const [row] = await sql<{ revision: number; channel: string; language: string | null; body_html: string | null; body_text: string | null; x_post: { text?: string } | null; x_article: { title?: string; text?: string; html?: string } | null; title: string; selected: boolean; body_mode: string; visibility: string; licensed: boolean }[]>`
+    SELECT a.revision, p.channel, a.language, a.body_html, a.body_text, a.x_post, a.x_article, p.title, p.selected, p.body_mode, p.visibility,
+      (s.site_fulltext AND NOT p.suppress_original) AS licensed
+    FROM publications p JOIN articles a ON a.id = p.article_id JOIN sources s ON s.id = p.source_id WHERE p.article_id = ${articleId}
       AND (${expectedRevision ?? null}::int IS NULL OR a.revision = ${expectedRevision ?? null})`;
   if (!row) return { articleId, revision: expectedRevision, status: "skipped", reason: "not published at the requested revision" };
   const result = (r: Omit<TranslateResult, "articleId" | "revision">): TranslateResult => ({ articleId, revision: row.revision, ...r });
@@ -229,10 +235,12 @@ export async function translateArticle(articleId: string, expectedRevision?: num
     for (const id of new Set(receiptIds)) await rejectReceivedResponse(id, `unusable translation: ${reason}`);
     return result({ status: "failed", reason });
   };
-  if (!row.selected || row.visibility !== "public" || row.body_mode !== "full") {
+  if (!row.selected || row.visibility !== "public" || row.body_mode !== "full" || (targetLang === "en" && !row.licensed)) {
     return result({ status: "skipped", reason: "not a selected full-text item" });
   }
   const reviewer = editorialPolicy().reviewTranslation;
+  const segmentRoute = targetLang === "en" || cloudflareTranslationEnabled();
+  const targetLanguage: "en" | "zh-CN" = targetLang === "en" ? "en" : "zh-CN";
 
   // A post with a saved long article reads as an article (publication/detail.ts), so it is translated as an
   // article's body is: the post's own words and the article as laid out (xArticleBody), never the post's
@@ -243,12 +251,12 @@ export async function translateArticle(articleId: string, expectedRevision?: num
     const text = String(row.x_post?.text ?? row.body_text ?? "").trim();
     if (isEmptyOrLinkOnly(text)) return result({ status: "skipped", reason: "no text to translate" });
     const meaningful = collapseWhitespace(text.replace(/https?:\/\/\S+/g, ""));
-    if (isChineseText(text, row.language)) return result({ status: "skipped", reason: "already Chinese" });
-    if (meaningful.length < X_MIN_CHARS) return result({ status: "skipped", reason: "short post" });
+    if (!needsBodyTranslation(text, row.language, targetLang)) return result({ status: "skipped", reason: targetLang === "en" ? "already English" : "already Chinese" });
+    if (targetLang === "zh" && meaningful.length < X_MIN_CHARS) return result({ status: "skipped", reason: "short post" });
     let translated;
     try {
       translated = await translateAll(articleId, row.revision, [text], SYSTEM_POST, concurrency, signal, undefined,
-        cloudflareTranslationEnabled() ? { sourceLanguage: row.language, valid: () => true } : undefined);
+        segmentRoute ? { sourceLanguage: row.language, targetLanguage, valid: () => true } : undefined);
     } catch (error) {
       if (reviewer && providerContentRefused(error)) {
         const verdict = await reviewer({ subject: `article:${articleId}@${row.revision}`, title: row.title, sourceText: text, translatedText: "", contentRefused: true });
@@ -268,21 +276,21 @@ export async function translateArticle(articleId: string, expectedRevision?: num
         const suppressed = await suppressFromTranslation(articleId, row.revision, allReceipts, verdict.reason ?? "original suppressed");
         return result({ status: "skipped", reason: suppressed ? (verdict.reason ?? "original suppressed") : "stale revision" });
       }
-      await store(articleId, row.revision, row.title, textToHtml(t), t, true, allReceipts);
+      await store(articleId, row.revision, row.title, textToHtml(t), t, true, allReceipts, undefined, targetLang);
       return result({ status: "translated", segments: 1 });
     }
-    await store(articleId, row.revision, row.title, textToHtml(t), t, true, translated.receiptIds);
+    await store(articleId, row.revision, row.title, textToHtml(t), t, true, translated.receiptIds, undefined, targetLang);
     return result({ status: "translated", segments: 1 });
   }
 
-  const source = article ? xArticleBody(String(row.x_post?.text ?? ""), article.html!) : row.body_html;
+  const source = article ? xArticleBody(String(row.x_post?.text ?? ""), article.html!) : row.body_html || (targetLang === "en" && row.body_text ? textToHtml(row.body_text) : null);
   if (!source) return result({ status: "skipped", reason: "no foreign-language body" });
   const renderedText = mergeDistinctText(htmlBlockText(source), htmlAltText(source));
   const sourceText = article
     ? mergeDistinctText(row.x_post?.text, article.title, article.text, renderedText)
     : mergeDistinctText(row.body_text, renderedText);
   const languageBasis = (article ? article.text : row.body_text) || sourceText;
-  if (isChineseText(languageBasis, row.language)) return result({ status: "skipped", reason: "no foreign-language body" });
+  if (!needsBodyTranslation(languageBasis, row.language, targetLang)) return result({ status: "skipped", reason: "no foreign-language body" });
   const $ = cheerio.load(source, null, false);
   const blocks = segmentsOf($);
   if (!blocks.length) return result({ status: "skipped", reason: "no translatable text" });
@@ -302,9 +310,9 @@ export async function translateArticle(articleId: string, expectedRevision?: num
   if (!chosen.length) return result({ status: "skipped", reason: "no batch translated" });
   const restore = (answers: Array<string | null>) => answers.map((t, i) => (t === null ? null : unshield(t, shielded[i]!)));
   const receiptIds: number[] = [];
-  const protectedRoute = cloudflareTranslationEnabled();
-  const validation = (indices: number[]) => protectedRoute ? {
+  const validation = (indices: number[]) => segmentRoute ? {
     sourceLanguage: row.language,
+    targetLanguage,
     valid: (text: string, index: number) => unshield(text, shielded[indices[index]!]!) !== null,
   } : undefined;
   let translations: Array<string | null>;
@@ -353,34 +361,39 @@ export async function translateArticle(articleId: string, expectedRevision?: num
     }
   }
   await store(articleId, row.revision, row.title, html, translatedText, complete, receiptIds,
-    { html: source, xArticle: !!article });
+    { html: source, xArticle: !!article }, targetLang);
   return result({ status: complete ? "translated" : "partial", segments: done });
 }
 
-async function store(articleId: string, revision: number, title: string, html: string, text: string, complete: boolean, receiptIds: number[], source?: { html: string; xArticle?: boolean; exact?: boolean }) {
+async function store(articleId: string, revision: number, title: string, html: string, text: string, complete: boolean, receiptIds: number[], source?: { html: string; xArticle?: boolean; exact?: boolean }, targetLang: BodyLanguage = "zh") {
   // Never over a translation of a later revision (a slow run finishing after a newer one).
   await sql.begin(async (tx) => {
     // A layout refresh can finish while the model is answering the same semantic revision.
     // Serialize with material writes and attach the answer to the current presentation.
-    const [current] = await tx<{ revision: number; body_html: string | null; x_html: string | null; x_text: string | null }[]>`
-      SELECT revision,body_html,x_article->>'html' AS x_html,x_post->>'text' AS x_text FROM articles WHERE id=${articleId} FOR UPDATE`;
-    const currentHtml = source?.xArticle && current?.x_html ? xArticleBody(current.x_text ?? "", current.x_html) : current?.body_html ?? "";
+    const [current] = await tx<{ revision: number; body_html: string | null; body_text: string | null; x_html: string | null; x_text: string | null }[]>`
+      SELECT revision,body_html,body_text,x_article->>'html' AS x_html,x_post->>'text' AS x_text FROM articles WHERE id=${articleId} FOR UPDATE`;
+    const currentHtml = source?.xArticle && current?.x_html ? xArticleBody(current.x_text ?? "", current.x_html)
+      : current?.body_html ?? (targetLang === "en" && current?.body_text ? textToHtml(current.body_text) : "");
     if (source?.exact && (current?.revision !== revision || currentHtml !== source.html)) throw new Error("Translation source changed; import rejected");
     if (source && current?.revision === revision && currentHtml !== source.html) {
       html = rebaseTranslation(source.html, currentHtml, html);
     }
-    const changed = await tx`
+    const licensed = targetLang === "zh" || (current?.revision === revision && (await tx`SELECT 1 FROM publications p
+      JOIN sources s ON s.id = p.source_id WHERE p.article_id = ${articleId} AND p.selected AND p.visibility = 'public'
+        AND p.body_mode = 'full' AND NOT p.suppress_original AND s.site_fulltext`).length > 0);
+    const changed = licensed ? await tx`
       INSERT INTO translations (article_id, lang, revision, title, body_html, body_text, complete, origin)
-      VALUES (${articleId}, 'zh', ${revision}, ${title}, ${html}, ${text}, ${complete}, 'model')
+      VALUES (${articleId}, ${targetLang}, ${revision}, ${title}, ${html}, ${text}, ${complete}, 'model')
       ON CONFLICT (article_id, lang) DO UPDATE SET revision = EXCLUDED.revision, title = EXCLUDED.title, body_html = EXCLUDED.body_html,
         body_text = EXCLUDED.body_text, complete = EXCLUDED.complete, origin = 'model', created_at = now()
       WHERE translations.origin <> 'source' AND translations.revision <= EXCLUDED.revision
         AND (translations.revision, translations.title, translations.body_html, translations.body_text, translations.complete, translations.origin)
           IS DISTINCT FROM (EXCLUDED.revision, EXCLUDED.title, EXCLUDED.body_html, EXCLUDED.body_text, EXCLUDED.complete, EXCLUDED.origin)
-      RETURNING article_id`;
+      RETURNING article_id` : [];
     if (changed.length) {
       await refreshShownMedia(tx, articleId);
       await emit("articleChanged", { id: articleId, kind: "body", reason: "body translation" }, tx);
+      if (targetLang === "en") await notifyPublicCache("english", tx);
     }
     for (const receiptId of new Set(receiptIds)) await completeReceipt(tx, receiptId);
   });
@@ -412,9 +425,9 @@ export async function importBodyTranslation(input: { articleId: string; sourceHt
 }
 
 /** A quoted post worth translating: at least a few letters beyond its links, and not already Chinese. */
-function quoteTranslatable(text: string): boolean {
+function quoteTranslatable(text: string, target: BodyLanguage): boolean {
   const words = collapseWhitespace(text.replace(/https?:\/\/\S+/g, " "));
-  return words.length >= 10 && (words.match(/\p{L}/gu) ?? []).length >= 2 && !isChineseText(words);
+  return words.length >= 10 && (words.match(/\p{L}/gu) ?? []).length >= 2 && needsBodyTranslation(words, null, target);
 }
 
 /**
@@ -422,19 +435,23 @@ function quoteTranslatable(text: string): boolean {
  * translation of the quoted post's own item is reused when it was collected and translated, else
  * DeepSeek (the translate model) translates it. Returns how many were stored.
  */
-export async function translateQuotes(opts: { days?: number; limit?: number; budgetMs?: number } = {}): Promise<number> {
+export async function translateQuotes(opts: { days?: number; limit?: number; budgetMs?: number; targetLang?: BodyLanguage } = {}): Promise<number> {
   const started = Date.now();
+  const target = opts.targetLang ?? "zh";
+  const table = sql(target === "en" ? "quote_translations_en" : "quote_translations");
+  const column = sql(target === "en" ? "text" : "text_zh");
   const rows = await sql<{ tweet_id: string; text: string; text_hash: string | null; own_zh: string | null }[]>`
     SELECT DISTINCT ON (q.tweet_id) q.tweet_id, a.x_post->'quoted'->>'text' AS text, qt.text_hash,
-      (SELECT tr.body_text FROM articles o JOIN translations tr ON tr.article_id = o.id AND tr.lang = 'zh' AND tr.revision >= o.revision
+      (SELECT tr.body_text FROM articles o JOIN translations tr ON tr.article_id = o.id AND tr.lang = ${target} AND tr.revision >= o.revision
        WHERE o.identity_key = 'x:' || q.tweet_id AND tr.complete AND coalesce(tr.body_text, '') <> ''
          -- A post with a saved long article is translated as that article: its translation is not the post's words.
          AND coalesce(o.x_article->>'text', '') = '') AS own_zh
-    FROM publications p JOIN articles a ON a.id = p.article_id
+    FROM publications p JOIN articles a ON a.id = p.article_id JOIN sources s ON s.id = p.source_id
     CROSS JOIN LATERAL (SELECT ${quotedTweetIdSql()} AS tweet_id) q
-    LEFT JOIN quote_translations qt ON qt.tweet_id = q.tweet_id
+    LEFT JOIN ${table} qt ON qt.tweet_id = q.tweet_id
     WHERE p.channel = 'x' AND p.selected AND p.visibility = 'public' AND p.body_mode = 'full'
       AND p.discovered_at > now() - make_interval(days => ${opts.days ?? 3})
+      AND (${target === "zh"} OR (s.site_fulltext AND NOT p.suppress_original))
       AND q.tweet_id IS NOT NULL AND coalesce(a.x_post->'quoted'->>'text', '') <> ''
     ORDER BY q.tweet_id, p.discovered_at DESC`;
   const reviewer = editorialPolicy().reviewTranslation;
@@ -453,16 +470,16 @@ export async function translateQuotes(opts: { days?: number; limit?: number; bud
   for (const r of rows) {
     if (stored >= (opts.limit ?? 30) || Date.now() - started > (opts.budgetMs ?? 2 * 60_000) || shutdownSignal.signal.aborted) break;
     const hash = sha256(r.text);
-    if (r.text_hash === hash || !quoteTranslatable(r.text)) continue;
+    if (r.text_hash === hash || !quoteTranslatable(r.text, target)) continue;
     let zh = r.own_zh;
     let origin: "reused" | "model" = "reused";
     let receiptId: number | null = null;
     if (!zh) {
       origin = "model";
       try {
-        if (cloudflareTranslationEnabled()) {
+        if (target === "en" || cloudflareTranslationEnabled()) {
           const res = await translateSegments({ model: await modelFor("translate"), purpose: "translate_quoted", subject: `quote:${r.tweet_id}`,
-            sourceLanguage: null, targetLanguage: "zh-CN", parts: [r.text], valid: () => true });
+            sourceLanguage: null, targetLanguage: target === "en" ? "en" : "zh-CN", parts: [r.text], valid: () => true });
           receiptId = res.receiptIds[0] ?? null;
           zh = res.translated[0] ?? null;
         } else {
@@ -500,16 +517,16 @@ export async function translateQuotes(opts: { days?: number; limit?: number; bud
     }
     const changed = await sql.begin(async (tx) => {
       const saved = await tx`
-        INSERT INTO quote_translations (tweet_id, text_hash, text_zh, origin) VALUES (${r.tweet_id}, ${hash}, ${zh}, ${origin})
-        ON CONFLICT (tweet_id) DO UPDATE SET text_hash = EXCLUDED.text_hash, text_zh = EXCLUDED.text_zh, origin = EXCLUDED.origin, created_at = now()
-        WHERE (quote_translations.text_hash, quote_translations.text_zh, quote_translations.origin)
-          IS DISTINCT FROM (EXCLUDED.text_hash, EXCLUDED.text_zh, EXCLUDED.origin)
+        INSERT INTO ${table} AS saved (tweet_id, text_hash, ${column}, origin) VALUES (${r.tweet_id}, ${hash}, ${zh}, ${origin})
+        ON CONFLICT (tweet_id) DO UPDATE SET text_hash = EXCLUDED.text_hash, ${column} = EXCLUDED.${column}, origin = EXCLUDED.origin, created_at = now()
+        WHERE (saved.text_hash, saved.${column}, saved.origin) IS DISTINCT FROM (EXCLUDED.text_hash, EXCLUDED.${column}, EXCLUDED.origin)
         RETURNING tweet_id`;
       if (saved.length) {
         const cited = await tx<{ id: string }[]>`
           SELECT a.id FROM articles a JOIN publications p ON p.article_id = a.id
           WHERE ${quotedTweetIdSql()} = ${r.tweet_id}`;
         for (const { id } of cited) await emit("articleChanged", { id, kind: "body", reason: "quoted post translation" }, tx);
+        if (target === "en") await notifyPublicCache("english", tx);
       }
       for (const id of new Set(allReceipts)) await completeReceipt(tx, id);
       return saved.length > 0;
@@ -520,35 +537,39 @@ export async function translateQuotes(opts: { days?: number; limit?: number; bud
 }
 
 /**
- * Every few minutes: selected full-text items discovered or revised in the last three days that lack a
- * translation of their current revision, then the posts selected X posts quote. Stops after a time
+ * Every few minutes: selected full-text items that lack a translation of their current revision,
+ * then the posts selected X posts quote. The Chinese queue is limited to recently discovered or
+ * revised items. The English queue also handles older articles with full-text permission. Stops after a time
  * budget. A translation of an older revision is not shown (items.ts), so a revised item is translated
  * again whatever its age. Three failed attempts give an item up; only failures of the item itself count.
  */
-export async function translatePending(opts: { limit?: number; budgetMs?: number } = {}): Promise<{ done: TranslateResult[]; quotes: number }> {
+export async function translatePending(opts: { limit?: number; budgetMs?: number; targetLang?: BodyLanguage } = {}): Promise<{ done: TranslateResult[]; quotes: number }> {
   const started = Date.now();
-  const protectedRoute = cloudflareTranslationEnabled();
+  const target = opts.targetLang ?? "zh";
+  const attempts = sql(target === "en" ? "translation_attempts_en" : "translation_attempts");
+  const protectedRoute = target === "en" || cloudflareTranslationEnabled();
   const pending = await sql<{ article_id: string; revision: number; language: string | null; text: string | null }[]>`
     SELECT p.article_id, a.revision, a.language,
       CASE WHEN p.channel = 'x' THEN coalesce(nullif(a.x_article->>'text', ''), a.x_post->>'text', a.body_text)
            ELSE a.body_text END AS text
-    FROM publications p JOIN articles a ON a.id = p.article_id
-    LEFT JOIN translations tr ON tr.article_id = p.article_id AND tr.lang = 'zh'
+    FROM publications p JOIN articles a ON a.id = p.article_id JOIN sources s ON s.id = p.source_id
+    LEFT JOIN translations tr ON tr.article_id = p.article_id AND tr.lang = ${target}
     WHERE p.selected AND p.visibility = 'public' AND p.body_mode = 'full'
-      AND (p.channel='x' OR a.body_html IS NOT NULL)
-      AND (p.discovered_at > now() - interval '3 days'
-           OR (${protectedRoute} AND EXISTS (SELECT 1 FROM translation_attempts held WHERE held.article_id = a.id
+      AND (p.channel='x' OR a.body_html IS NOT NULL OR (${target === "en"} AND a.body_text IS NOT NULL))
+      AND (${target === "zh"} OR (s.site_fulltext AND NOT p.suppress_original))
+      AND (${target === "en"} OR p.discovered_at > now() - interval '3 days'
+           OR (${protectedRoute} AND EXISTS (SELECT 1 FROM ${attempts} held WHERE held.article_id = a.id
                  AND held.revision = a.revision AND held.reason = ${TRANSLATION_DEFERRED}))
            OR EXISTS (SELECT 1 FROM article_revisions r WHERE r.article_id = a.id AND r.revision = a.revision AND r.revision > 1
                       AND r.created_at > now() - interval '3 days'))
       AND (tr.article_id IS NULL OR (tr.origin <> 'source' AND tr.revision < a.revision))
-      AND NOT EXISTS (SELECT 1 FROM translation_attempts t WHERE t.article_id = p.article_id AND t.revision = a.revision
+      AND NOT EXISTS (SELECT 1 FROM ${attempts} t WHERE t.article_id = p.article_id AND t.revision = a.revision
                       AND (t.outcome IN ('translated', 'partial') OR t.attempts >= 3
                         OR (t.outcome='skipped' AND t.reason NOT IN ('already Chinese','no foreign-language body'))))
-      AND split_part(replace(lower(coalesce(a.language, '')), '_', '-'), '-', 1) <> 'zh'
+      AND (${target === "en"} OR split_part(replace(lower(coalesce(a.language, '')), '_', '-'), '-', 1) <> 'zh')
     ORDER BY p.discovered_at DESC`;
   // Apply the shared text heuristic before taking the batch so Chinese originals cannot crowd it out.
-  const rows = pending.filter(row => !isChineseText(row.text ?? "", row.language)).slice(0, opts.limit ?? 30);
+  const rows = pending.filter(row => needsBodyTranslation(row.text ?? "", row.language, target)).slice(0, opts.limit ?? 30);
   const done: TranslateResult[] = [];
   const batchStop = new AbortController();
   await forEachConcurrent(rows, 3, async r => {
@@ -559,7 +580,7 @@ export async function translatePending(opts: { limit?: number; budgetMs?: number
     // consume a corrected body's retry budget, or overwrite a newer run's attempt.
     const revision = r.revision;
     try {
-      const result = await translateArticle(r.article_id, revision, rows.length === 1 ? 3 : 1, batchStop.signal);
+      const result = await translateArticle(r.article_id, revision, rows.length === 1 ? 3 : 1, batchStop.signal, target);
       done.push(result);
       outcome = result.status;
       reason = result.reason ?? null;
@@ -570,13 +591,12 @@ export async function translatePending(opts: { limit?: number; budgetMs?: number
       if (shutdownSignal.signal.aborted || stopsBatchRun(error)) {
         batchStop.abort(error);
         if (protectedRoute && !shutdownSignal.signal.aborted) await sql`
-          INSERT INTO translation_attempts (article_id, revision, attempts, outcome, reason)
+          INSERT INTO ${attempts} AS saved (article_id, revision, attempts, outcome, reason)
           SELECT id, revision, 0, 'failed', ${TRANSLATION_DEFERRED} FROM articles WHERE id = ${r.article_id} AND revision = ${revision}
           ON CONFLICT (article_id) DO UPDATE SET revision = EXCLUDED.revision,
-            attempts = CASE WHEN translation_attempts.revision = EXCLUDED.revision THEN translation_attempts.attempts ELSE 0 END,
+            attempts = CASE WHEN saved.revision = EXCLUDED.revision THEN saved.attempts ELSE 0 END,
             outcome = EXCLUDED.outcome, reason = EXCLUDED.reason, updated_at = now()
-          WHERE translation_attempts.revision < EXCLUDED.revision OR (translation_attempts.revision = EXCLUDED.revision
-            AND translation_attempts.outcome = 'failed')`;
+          WHERE saved.revision < EXCLUDED.revision OR (saved.revision = EXCLUDED.revision AND saved.outcome = 'failed')`;
         return;
       }
       // A request that may have been billed waits for its release (operations/recover.ts), which lets
@@ -588,12 +608,12 @@ export async function translatePending(opts: { limit?: number; budgetMs?: number
       reason = message.slice(0, 300);
     }
     await sql`
-      INSERT INTO translation_attempts (article_id, revision, attempts, outcome, reason)
+      INSERT INTO ${attempts} AS saved (article_id, revision, attempts, outcome, reason)
       SELECT ${r.article_id}, ${revision}, 1, ${outcome}, ${reason} FROM articles a WHERE a.id = ${r.article_id}
       ON CONFLICT (article_id) DO UPDATE SET
-        attempts = CASE WHEN translation_attempts.revision = EXCLUDED.revision THEN translation_attempts.attempts + 1 ELSE 1 END,
+        attempts = CASE WHEN saved.revision = EXCLUDED.revision THEN saved.attempts + 1 ELSE 1 END,
         revision = EXCLUDED.revision, outcome = EXCLUDED.outcome, reason = EXCLUDED.reason, updated_at = now()
-      WHERE translation_attempts.revision <= EXCLUDED.revision`;
+      WHERE saved.revision <= EXCLUDED.revision`;
   });
   if (batchStop.signal.aborted) return { done, quotes: 0 };
   const budgetMs = opts.budgetMs ?? 4 * 60_000;
@@ -601,7 +621,7 @@ export async function translatePending(opts: { limit?: number; budgetMs?: number
   const left = budgetMs - (Date.now() - started);
   if (left > 0 && !shutdownSignal.signal.aborted) {
     try {
-      quotes = await translateQuotes({ budgetMs: left });
+      quotes = await translateQuotes({ budgetMs: left, targetLang: target });
     } catch (error) {
       if (stopsBatchRun(error)) return { done, quotes };
       throw error;

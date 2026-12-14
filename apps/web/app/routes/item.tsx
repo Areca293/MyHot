@@ -40,6 +40,7 @@ import { BarButton, PhoneBar } from "../components/shell/PhoneBar";
 import { isPhone, type Screen } from "../components/shell/screens";
 import { Link } from "../lib/link";
 import { L, localeOf, localizePath, translator, useLocale, useT, type Locale } from "../lib/i18n";
+import { inLanguage } from "@aihot/contracts/i18n";
 
 export const handle: Screen = { home: "featured", toolbar: true };
 export { pageHeaders as headers } from "../lib/api.server";
@@ -60,6 +61,7 @@ function hydrateBody<T extends Loaded | Pending>(loaded: T): T {
   const html = resolveArticleBody(loaded.item);
   if (html && loaded.item.body) {
     if (loaded.item.bodyLanguage === "zh" && !loaded.item.body.zh) loaded.item.body.zh = html;
+    else if (loaded.item.bodyLanguage === "en" && !loaded.item.body.en) loaded.item.body.en = html;
     else if (loaded.item.bodyLanguage === "original" && !loaded.item.body.original) loaded.item.body.original = html;
   }
   return loaded;
@@ -94,7 +96,7 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
     title: item.title,
     description: item.summary ?? undefined,
     path: `/items/${item.id}`,
-    markdown: item.markdownAvailable ? `/items/${item.id}/markdown` : undefined,
+    markdown: item.markdownAvailable ? inLanguage(`/items/${item.id}/markdown`, locale) : undefined,
     image: `/og/items/${item.id}.png`,
     type: "article",
     noindex: !item.indexable || thinEnglish || enNotReady,
@@ -243,6 +245,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
   const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
+  const markdownPath = inLanguage(`/items/${item.id}/markdown`, locale);
   const hasTranslation = item.hasTranslation;
   const lang = item.bodyLanguage;
   const [posterRequested, setPosterRequested] = useState(false);
@@ -270,7 +273,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
   };
   const copyMarkdown = async () => {
     try {
-      const res = await fetch(`/items/${item.id}/markdown`);
+      const res = await fetch(markdownPath);
       if (!res.ok) throw new Error(String(res.status));
       await copyText(await res.text());
       setToast(t("Markdown 已复制", "Markdown copied"));
@@ -280,7 +283,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
   };
 
   const bodyHtml = resolveArticleBody(item);
-  const bodyLabel = !item.body ? null : lang === "zh" && item.body.zhKind === "translation" ? t("正文 · AI 翻译", "Full text · AI translation") : lang === "original" ? t("正文 · 原文", "Full text · Original") : t("正文", "Full text");
+  const bodyLabel = !item.body ? null : lang === "en" || (lang === "zh" && item.body.zhKind === "translation") ? t("正文 · AI 翻译", "Full text · AI translation") : lang === "original" ? t("正文 · 原文", "Full text · Original") : t("正文", "Full text");
   const isX = item.channel === "x" && !!item.x;
   // A post reads under its author; one that publishes a long X Article reads like an article, under its headline.
   const isPost = isX && !item.x!.article;
@@ -337,7 +340,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
     ...(item.markdownAvailable
       ? [inWeChat()
         ? { key: "markdown", label: t("复制 Markdown", "Copy as Markdown"), icon: (s: number) => <IconDownload size={s} />, onSelect: () => void copyMarkdown() }
-        : { key: "markdown", label: t("导出 Markdown", "Export as Markdown"), icon: (s: number) => <IconDownload size={s} />, href: `/items/${item.id}/markdown`, download: true }]
+        : { key: "markdown", label: t("导出 Markdown", "Export as Markdown"), icon: (s: number) => <IconDownload size={s} />, href: markdownPath, download: true }]
       : []),
   ];
   const moreMenu = (
@@ -568,13 +571,13 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
                     label={t("正文语言", "Full text language")}
                     active={lang}
                     items={[
-                      { key: "zh", label: t("中文", "Chinese"), prefetchOnPress: true, replace: true, to: `/items/${item.id}?body=zh` },
-                      { key: "original", label: t("原文", "Original"), prefetchOnPress: true, replace: true, to: `/items/${item.id}` },
+                      { key: locale, label: t("中文", "English"), prefetchOnPress: true, replace: true, to: `/items/${item.id}${locale === "zh" ? "?body=zh" : ""}` },
+                      { key: "original", label: t("原文", "Original"), prefetchOnPress: true, replace: true, to: `/items/${item.id}${locale === "en" ? "?body=original" : ""}` },
                     ]}
                   />
                 )}
               </div>
-              {hasTranslation && lang === "zh" && !item.body.complete && (
+              {hasTranslation && lang !== "original" && !item.body.complete && (
                 <p className="mb-5 rounded-control bg-bg-sunk px-3 py-2 text-ui-label text-ink-3">{t("译文尚不完整，完整内容请切换到原文。", "The translation isn't complete yet. Switch to the original for the full text.")}</p>
               )}
               <div key={lang} className={switched || arrived ? "anim-fade-in" : undefined}>
@@ -584,7 +587,7 @@ function ItemView({ item, followups, arrived = false }: Loaded & { arrived?: boo
           )}
 
           {isX && item.x!.media.length > 0 && <MediaGallery media={item.x!.media} postUrl={item.links.original} />}
-          {isX && item.x!.quoted?.html && <QuotedPost quoted={item.x!.quoted} original={lang === "original"} />}
+          {isX && item.x!.quoted?.html && <QuotedPost quoted={item.x!.quoted} original={locale === "zh" && lang === "original"} />}
 
           <p className="mt-8 text-ui-label text-ink-4">
             {t("来源：", "Source: ")}

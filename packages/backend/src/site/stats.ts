@@ -2,8 +2,11 @@
 // ten minutes per process (the page itself is cached for five); an older copy is served while the
 // counts are read again, so no reader waits for the full-table counts.
 import type { SiteStats } from "@aihot/contracts/site";
+import type { Locale } from "@aihot/contracts/i18n";
 import { sql } from "../db.ts";
-import { cached } from "../lib/cache.ts";
+import { cachedByKey } from "../lib/cache.ts";
+import { matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
+import { readerReady } from "../publication/reader-copy.ts";
 import { publicSourceName } from "../publication/rules.ts";
 import { selectedCondition } from "../publication/scope.ts";
 
@@ -12,13 +15,17 @@ export type { SiteStats };
 /** How many sources the about page's river draws, at most. */
 const SAMPLE = 180;
 
-const stats = cached(() => querySiteStats(new Date()), { freshMs: 10 * 60_000, maxStaleMs: 60 * 60_000 });
+const stats = cachedByKey((lang?: Locale) => lang ?? "", lang => querySiteStats(new Date(), lang),
+  { freshMs: 10 * 60_000, maxStaleMs: 60 * 60_000, maxKeys: 3 });
+registerLocalCacheInvalidator(scope => {
+  if (matchesCacheScope(scope, ["chinese", "english"])) stats.clear();
+});
 
-export function loadSiteStats(): Promise<SiteStats> {
-  return stats.get();
+export function loadSiteStats(lang?: Locale): Promise<SiteStats> {
+  return stats(lang);
 }
 
-async function querySiteStats(now: Date): Promise<SiteStats> {
+async function querySiteStats(now: Date, lang?: Locale): Promise<SiteStats> {
   const dayAgo = new Date(now.getTime() - 24 * 3600_000);
   const [[row], kinds, sample, latest] = await Promise.all([
     sql<Array<Omit<SiteStats, "sourceKinds" | "day" | "sampleSources" | "latest"> & { collected: number; selectedDay: number }>>`
@@ -34,8 +41,9 @@ async function querySiteStats(now: Date): Promise<SiteStats> {
       SELECT name, kind, participation_mode = 'hot_signal' AS heat_only FROM sources WHERE enabled
       ORDER BY md5(id::text || ${now.toISOString().slice(0, 10)}), id LIMIT ${SAMPLE}`,
     sql<{ id: string; title: string; source: string }[]>`
-      SELECT p.article_id AS id, p.title, s.name AS source FROM publications p JOIN sources s ON s.id = p.source_id
-      WHERE ${selectedCondition(now)} ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT 8`,
+      SELECT p.article_id AS id, ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title,
+        s.name AS source FROM publications p JOIN sources s ON s.id = p.source_id
+      WHERE ${selectedCondition(now)} AND ${readerReady(lang)} ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT 8`,
   ]);
   const { collected, selectedDay, ...totals } = row!;
   const value: SiteStats = {

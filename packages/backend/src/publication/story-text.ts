@@ -7,6 +7,9 @@ import { sql } from "../db.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
 import { compositeCondition, evidenceCondition, listedCondition, storyReportCondition } from "./scope.ts";
 import { digestInputsHashMatches, digestReports } from "./story-evidence.ts";
+import type { Locale } from "@aihot/contracts/i18n";
+
+type StoryCopy = { source: { title: string; digest: string | null; summary: string | null }; title: string | null; digest: string | null; summary: string | null };
 
 export interface StoryText {
   digest: string | null;
@@ -19,29 +22,31 @@ export interface StoryText {
   latest: { id: string; title: string; at: Date } | null;
 }
 
-export async function storyTexts(storyIds: number[], now?: Date): Promise<Map<number, StoryText>> {
+export async function storyTexts(storyIds: number[], now?: Date, lang?: Locale): Promise<Map<number, StoryText>> {
   if (storyIds.length === 1 && !now) {
     const id = storyIds[0]!;
-    const text = await singleText(id);
+    const text = await singleText({ id, lang });
     return text ? new Map([[id, text]]) : new Map();
   }
-  return readTexts(storyIds, now ?? new Date());
+  return readTexts(storyIds, now ?? new Date(), lang);
 }
 
-const singleText = cachedByKey((id: number) => String(id), async (id) => (await readTexts([id], new Date())).get(id), {
+const singleText = cachedByKey(({ id, lang }: { id: number; lang?: Locale }) => `${id}:${lang ?? ""}`,
+  async ({ id, lang }) => (await readTexts([id], new Date(), lang)).get(id), {
   freshMs: 60_000, maxStaleMs: 120_000, maxKeys: 500, listenHealthy: isCacheNotifyConnected, requireListen: true,
 });
 
 registerLocalCacheInvalidator((scope) => {
-  if (matchesCacheScope(scope, ["hot", "lists"])) {
+  if (matchesCacheScope(scope, ["hot", "lists", "chinese"])) {
     singleText.clear();
   }
 });
 
-async function readTexts(storyIds: number[], now: Date): Promise<Map<number, StoryText>> {
+async function readTexts(storyIds: number[], now: Date, lang?: Locale): Promise<Map<number, StoryText>> {
   if (storyIds.length === 0) return new Map();
-  const rows = await sql<{ id: number; digest: string | null; digest_updated_at: Date | null; digest_version: number | null; article_ids: string[] | null; inputs_hash: string | null; current: boolean; summary: string | null; single_report_summary: string | null; latest_id: string | null; latest_title: string; latest_at: Date }[]>`
+  const rows = await sql<{ id: number; digest: string | null; digest_updated_at: Date | null; digest_version: number | null; article_ids: string[] | null; inputs_hash: string | null; current: boolean; summary: string | null; single_report_summary: string | null; latest_id: string | null; latest_title: string; latest_at: Date; zh_copy: StoryCopy | null }[]>`
     SELECT st.id, st.digest, st.digest_updated_at, st.digest_version, saved.article_ids, saved.inputs_hash,
+      ${lang === "zh" ? sql`st.zh_copy` : sql`NULL`} AS zh_copy,
       CASE WHEN EXISTS (
         SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
         WHERE f.story_id = st.id AND p.summary = st.summary AND ${evidenceCondition()} AND ${listedCondition(now)}
@@ -57,8 +62,10 @@ async function readTexts(storyIds: number[], now: Date): Promise<Map<number, Sto
       WHERE story_id = st.id AND (st.digest_version IS NULL OR version = st.digest_version)
       ORDER BY version DESC LIMIT 1
     ) saved ON true LEFT JOIN LATERAL (
-      SELECT p.article_id AS id, p.title, coalesce(p.published_at, p.discovered_at) AS at,
-        CASE WHEN count(*) OVER () = 1 AND trim(p.summary) <> trim(p.title) THEN p.summary END AS single_report_summary
+      SELECT p.article_id AS id, ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title,
+        coalesce(p.published_at, p.discovered_at) AS at,
+        CASE WHEN count(*) OVER () = 1 AND trim(p.summary) <> trim(p.title)
+          THEN ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'summary', p.summary)` : sql`p.summary`} END AS single_report_summary
       FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
       WHERE f.story_id = st.id AND ${evidenceCondition()} AND ${listedCondition(now)}
       GROUP BY p.article_id
@@ -73,9 +80,9 @@ async function readTexts(storyIds: number[], now: Date): Promise<Map<number, Sto
     const current = r.current && saved.size > 0 && !!r.inputs_hash
       && digestInputsHashMatches((byStory.get(Number(r.id)) ?? []).filter((p) => saved.has(p.id)), r.inputs_hash, r.digest_version);
     return [Number(r.id), {
-      digest: current ? r.digest : null,
+      digest: current ? (r.zh_copy?.source.digest === r.digest ? r.zh_copy?.digest ?? r.digest : r.digest) : null,
       digestUpdatedAt: current ? r.digest_updated_at : null,
-      summary: r.summary,
+      summary: r.zh_copy?.source.summary === r.summary ? r.zh_copy?.summary ?? r.summary : r.summary,
       singleReportSummary: r.single_report_summary,
       latest: r.latest_id ? { id: r.latest_id, title: r.latest_title, at: r.latest_at } : null,
     }];
@@ -86,7 +93,7 @@ async function readTexts(storyIds: number[], now: Date): Promise<Map<number, Sto
  * For stories without a current digest or summary, resolves the fallback excerpt summary
  * (first development's representative report summary) matching loadStoryDetail/storyHeading.
  */
-export async function storyOriginSummaries(storyIds: number[], now = new Date()): Promise<Map<number, string>> {
+export async function storyOriginSummaries(storyIds: number[], now = new Date(), lang?: Locale): Promise<Map<number, string>> {
   if (storyIds.length === 0) return new Map();
   type Row = RepresentativeIdentity & {
     story_id: number;
@@ -101,7 +108,8 @@ export async function storyOriginSummaries(storyIds: number[], now = new Date())
     role: string;
   };
   const rows = await sql<Row[]>`
-    SELECT DISTINCT ON (f.story_id, p.article_id) f.story_id, f.id AS fact_id, p.article_id AS id, p.summary, p.selected,
+    SELECT DISTINCT ON (f.story_id, p.article_id) f.story_id, f.id AS fact_id, p.article_id AS id,
+      ${lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'summary', p.summary)` : sql`p.summary`} AS summary, p.selected,
       p.body_mode, p.score, p.timeline_at, coalesce(p.published_at, p.discovered_at) AS at,
       CASE WHEN ${compositeCondition()} THEN 'mention' ELSE fa.role END AS role, ${REPRESENTATIVE_COLUMNS}
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id

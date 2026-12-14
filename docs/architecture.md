@@ -11,11 +11,12 @@ flowchart LR
   P --> O["网页 · RSS · API v1 · MCP · llms.txt · 站点地图 · 分享图"]
 ```
 
-## 三个进程
+## 进程构成
 
 | 进程 | 位置 | 做什么 |
 |---|---|---|
-| api | `apps/api/` | Fastify。网站自用接口（`/api/site/`）、公开 API（`/api/v1/`）、RSS、MCP、后台接口、图片代理、分享图 |
+| api | `apps/api/` | Fastify。网站自用接口（`/api/site/`）、公开 API（`/api/v1/`）、RSS、MCP、后台接口；单机开发时也提供图片代理与分享图 |
+| media | `apps/api/src/media-main.ts` | 独立的图片代理（`/api/img-proxy`）与分享图（`/og/*`）进程；Docker Compose 中默认拆出监听 3002 端口以隔离图像处理负载 |
 | worker | `apps/worker/` | pg-boss 任务队列和定时任务：抓信源、调模型、归组、热度、日报、告警、清理 |
 | web | `apps/web/` | React Router 服务端渲染的网页。只通过 HTTP 读 api，不碰数据库 |
 
@@ -28,7 +29,7 @@ flowchart LR
 - **缓存不延长旧内容的寿命**：可变内容按响应的 `Cache-Control` 到期重新验证，站点地图的进程、磁盘与 HTTP 缓存共用同一个截止时间，不能在发送时重新计时；MCP 的 HTTP 响应使用 `no-store`。自建代理或 CDN 同样要遵守，配置要求见 [部署](deploy.md#配域名和-https) 的“配域名和 HTTPS”。
 - **页面不调模型**：读者打开页面只读数据库里已经有的结果；模型只在 worker 的任务里调用。
 - **花钱的请求有回执**：每个付费请求（模型、X、公众号、Jina）先记一张回执，拿到结果先存再用。进程重启、任务重试时，复用已经付过钱的结果，不重复花钱（`providers/receipts.ts`）。结果不明的回执超过 30 分钟后自动放行一次；因它停在失败状态的文章会重新入队，继续未完成的正文提取或分析。再次结果不明时，由管理员在“运行”页核对后放行。
-- **预算熔断**：每个付费服务有每分钟、每小时、每天的上限，超过就暂停（可通过 `packages/backend/src/admin/settings.ts` 调整）。
+- **预算熔断**：每个付费服务有每分钟、每小时、每天的上限，超过就暂停（可在后台 `/admin/settings` 或 `packages/backend/src/admin/settings.ts` 调整）。
 - **安全阀**：`COLLECT_ENABLED`、`MODEL_CALLS_ENABLED`、`FEISHU_CONTENT_PUSH_ENABLED`、`DINGTALK_CONTENT_PUSH_ENABLED`、`FEISHU_INTERNAL_ENABLED`、`INDEXNOW_SUBMIT_ENABLED`、`BAIDU_PUSH_ENABLED` 只决定“发不发出去”，不决定走哪套逻辑；只有设成 `true` 才打开，没写就是关。`scripts/init-env.ts` 生成的 `.env` 会打开采集和模型调用，只调界面时可以改成 `false`；测试里推送一直关着，采集和模型调用只连本地假服务。
 - **公开内容匿名**：所有公开访问看到的一样；读者的收藏、已读存在浏览器里。
 - **旧文不刷屏**：发现时已发布超过 48 小时的资料、新信源第一次导入的存量、回灌的推送，按原文时间归档，不进“今天”、不推送；第一次导入之后不再收列表里更早的存量。没有可信发布时间的资料先不公开，读到日期后再判断新旧。
@@ -52,9 +53,9 @@ flowchart LR
 | `packages/backend/src/publication/` | 公开读取层 |
 | `packages/backend/src/reports/` | 日报、周报、月报 |
 | `packages/backend/src/providers/` | 模型、向量、X、公众号、Jina 的调用，回执与预算 |
-| `packages/backend/src/notify/` | 飞书推送 |
+| `packages/backend/src/notify/` | 飞书、钉钉与 Webhook Hub 通知推送 |
 | `packages/backend/src/operations/` | 告警、备份、清理、IndexNow、百度推送 |
-| `packages/backend/src/admin/` | 运维函数与预览/模块后台鉴权 |
+| `packages/backend/src/admin/` | `/admin` 管理后台对应的运维函数与预览/模块后台鉴权 |
 | `apps/web/app/routes/` | 每个页面一个文件，路由表在 `apps/web/app/routes.ts` |
 | `database/migrations/` | 数据库迁移，按完整文件名排序执行和记账 |
 | `scripts/` | 初始化、迁移、种子数据、评测、检查脚本 |
@@ -93,11 +94,11 @@ flowchart LR
 
 | 地址 | 内容 |
 |---|---|
-| `/` `/all` `/hot` `/topics` `/daily` `/weekly` `/monthly` | 精选、全部动态、热门事件、主题、日报周报月报 |
-| `/feed.xml` `/feed/full.xml` `/feed/all.xml` `/feed/daily.xml` `/feed/weekly.xml` `/feed/monthly.xml` | RSS：精选、精选全文、全部、日报、周报、月报；另有按分类的 `/feed/category/<key>.xml` 和分类全文版 `/feed/full/category/<key>.xml` |
-| `/api/v1/` | 公开 API，文档在 `/openapi-v1.json`；给 Agent 读的 Markdown 从 `/api/v1/agent` 开始；说明页在 `/agent` |
+| `/` `/all` `/hot` `/stories` `/topics` `/daily` `/weekly` `/monthly`（以及英文版 `/en/*`） | 精选、全部动态、热门事件、多源事件归档、主题、日报周报月报（启用 `ENGLISH` 时提供对应 `/en/*` 页面） |
+| `/feed.xml` `/feed/full.xml` `/feed/all.xml` `/feed/daily.xml` `/feed/weekly.xml` `/feed/monthly.xml`（及 `/en/feed*.xml`） | RSS：精选、精选全文、全部、日报、周报、月报；另有按分类的 `/feed/category/<key>.xml` 和分类全文版 `/feed/full/category/<key>.xml` |
+| `/api/v1/` | 公开 API（读者接口支持 `?lang=zh\|en`），文档在 `/openapi-v1.json`；给 Agent 读的 Markdown 从 `/api/v1/agent` 开始；说明页在 `/agent` |
 | `/api/mcp` | MCP 服务：最新、搜索、热点、事件、日报、周报、月报各一个工具，工具名前缀是 `site/site.ts` 的 `mcpPrefix` |
-| `/llms.txt` `/sitemap.xml` `/robots.txt` | 给大模型和搜索引擎的说明（`robots.txt` 等根目录文件在 `site/public/`） |
+| `/llms.txt` `/en/llms.txt` `/sitemap.xml` `/robots.txt` | 给大模型和搜索引擎的说明（`robots.txt` 等根目录文件在 `site/public/`） |
 
 ## 测试
 

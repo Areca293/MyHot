@@ -262,7 +262,7 @@ function registerIn(app: FastifyInstance, lang: Locale) {
       return reply.code(308).header("Location", `${og}/stories/${found.target}.png`).header("Cache-Control", CONTENT_IMAGE_CACHE).send();
     }
     if (found.kind !== "found") return notFound(reply);
-    const detail = await loadStoryShare(found.storyId);
+    const detail = await loadStoryShare(found.storyId, undefined, lang);
     if (!detail) return notFound(reply);
     const s = en ? await english.inEnglish(detail, english.storyHeading) : detail;
     const { rank } = s;

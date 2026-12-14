@@ -104,10 +104,13 @@ function reportView(r: ReportRow): StoryReportView {
 /** The story's public heading, its reports newest first, and its developments. */
 async function storyContent(storyId: number, now: Date, textClock?: Date, lang?: Locale) {
   const [[s], reports, facts, texts] = await Promise.all([
-    sql<{ public_id: string; title: string; latest_at: Date | null }[]>`SELECT public_id::text, title, latest_at FROM stories WHERE id = ${storyId}`,
+    sql<{ public_id: string; title: string; title_zh: string | null; latest_at: Date | null }[]>`
+      SELECT public_id::text, title, CASE WHEN zh_copy->'source'->>'title' = title THEN zh_copy->>'title' END AS title_zh,
+        latest_at FROM stories WHERE id = ${storyId}`,
     storyReports(storyId, now, lang),
-    sql<{ id: number; public_id: string; title: string }[]>`SELECT id, public_id, title FROM facts WHERE story_id = ${storyId}`,
-    storyTexts([storyId], textClock),
+    sql<{ id: number; public_id: string; title: string }[]>`SELECT id, public_id, ${lang === "zh" ? sql`coalesce(title_zh, title)` : sql`title`} AS title
+      FROM facts WHERE story_id = ${storyId}`,
+    storyTexts([storyId], textClock, lang),
   ]);
   if (!s || !reports.length) return null;
   reports.sort((a, b) => b.at.getTime() - a.at.getTime() || a.id.localeCompare(b.id));
@@ -137,7 +140,7 @@ async function storyContent(storyId: number, now: Date, textClock?: Date, lang?:
   const excerpt = !text.digest && !text.summary && origin?.summary ? { itemId: origin.id, text: origin.summary, sourceId: origin.source_id, sourceName: publicSourceName(origin.source_name) } : null;
   const head = {
     publicId: s.public_id,
-    title: lang === "zh" && latestReport.localized ? latestReport.title : s.title,
+    title: lang === "zh" ? s.title_zh ?? (latestReport.localized ? latestReport.title : s.title) : s.title,
     status: storyStatusFor(latestAt, now.getTime()),
     reportCount: reports.length,
     sourceCount: new Set(reports.map((r) => r.source_id)).size,
@@ -154,9 +157,11 @@ async function storyContent(storyId: number, now: Date, textClock?: Date, lang?:
   return { head, reports, primaryReports, developments, signalLatestAt: signalLatestAt.toISOString() };
 }
 
-async function relatedStories(storyId: number, now: Date) {
+async function relatedStories(storyId: number, now: Date, lang?: Locale) {
   return sql<{ public_id: string; title: string; relation: "storyline" | "related" }[]>`
-    SELECT st.public_id::text, st.title, l.relation FROM story_links l JOIN stories st ON st.id = l.other_id
+    SELECT st.public_id::text, ${lang === "zh"
+      ? sql`CASE WHEN st.zh_copy->'source'->>'title' = st.title THEN coalesce(st.zh_copy->>'title', st.title) ELSE st.title END`
+      : sql`st.title`} AS title, l.relation FROM story_links l JOIN stories st ON st.id = l.other_id
     LEFT JOIN LATERAL (
       SELECT count(*) FILTER (WHERE valid) AS reports, bool_and(valid) AS unchanged
       FROM ${relatedEvidence(sql`l.story_id`, sql`l.other_id`, now)} evidence
@@ -176,8 +181,8 @@ async function storyRank(storyId: number): Promise<number | null> {
 }
 
 /** The public fields the share image draws, from the same reports and ranking as the story page. */
-export async function loadStoryShare(storyId: number, now?: Date) {
-  const content = await storyContent(storyId, now ?? new Date(), now);
+export async function loadStoryShare(storyId: number, now?: Date, lang?: Locale) {
+  const content = await storyContent(storyId, now ?? new Date(), now, lang);
   return content && { ...content.head, signalLatestAt: content.signalLatestAt, rank: await storyRank(storyId) };
 }
 
@@ -202,7 +207,7 @@ export async function loadStoryDetail(storyId: number, clock?: Date, knownRank?:
   const { head, reports, primaryReports, developments } = content;
   const [[why], rank, heat, related, mentions] = await Promise.all([
     whyAndPartial(storyId, now), knownRank ?? storyRank(storyId), heatSeries(storyId, now),
-    relatedStories(storyId, now), mentionsIn([head.digest ?? head.summary ?? head.excerpt?.text]),
+    relatedStories(storyId, now, lang), mentionsIn([head.digest ?? head.summary ?? head.excerpt?.text]),
   ]);
   return {
     ...head,
@@ -267,10 +272,11 @@ export function cardText(text: string | null, max = 480): string | null {
   return chars && chars.length > max ? chars.slice(0, max).join("") + "…" : text;
 }
 
-const hotTexts = cachedByKey((ranking: HotRanking) => String(ranking.id), (ranking) => storyTexts(ranking.entries.map((e) => e.storyId)), hotOptions);
+const hotTexts = cachedByKey(({ ranking, lang }: { ranking: HotRanking; lang?: Locale }) => `${ranking.id}:${lang ?? ""}`,
+  ({ ranking, lang }) => storyTexts(ranking.entries.map(e => e.storyId), undefined, lang), hotOptions);
 
 registerLocalCacheInvalidator(scope => {
-  if (matchesCacheScope(scope, ["lists", "hot", "stories"])) {
+  if (matchesCacheScope(scope, ["lists", "hot", "stories", "chinese"])) {
     hotCovers.clear();
     hotTexts.clear();
     storiesArchiveIndex.clear();
@@ -284,6 +290,7 @@ export interface StoryArchiveIndexRow {
   id: number;
   publicId: string;
   title: string;
+  titleZh?: string | null;
   sourceCount: number;
   reportCount: number;
   firstReportAt: Date | null;
@@ -295,12 +302,14 @@ async function readStoriesArchiveIndex(now: Date): Promise<StoryArchiveIndexRow[
     id: number;
     public_id: string;
     title: string;
+    title_zh: string | null;
     source_count: number;
     report_count: number;
     first_report_at: Date | null;
     latest_at: Date | null;
   }[]>`
     SELECT st.id, st.public_id::text AS public_id, st.title,
+      CASE WHEN st.zh_copy->'source'->>'title' = st.title THEN st.zh_copy->>'title' END AS title_zh,
       members.sources::int AS source_count,
       members.reports::int AS report_count,
       members.first_report_at,
@@ -323,6 +332,7 @@ async function readStoriesArchiveIndex(now: Date): Promise<StoryArchiveIndexRow[
     id: Number(r.id),
     publicId: r.public_id,
     title: r.title,
+    titleZh: r.title_zh,
     sourceCount: Number(r.source_count),
     reportCount: Number(r.report_count),
     firstReportAt: r.first_report_at,
@@ -365,7 +375,7 @@ export function archiveStoryStatus(latestAt: Date | null, now: number): "active"
 }
 
 /** Browseable paginated archive of indexable multi-source stories (Chinese edition). */
-export async function loadStoriesArchive(page: number, now?: Date): Promise<StoriesArchiveResponse | null> {
+export async function loadStoriesArchive(page: number, now?: Date, lang?: Locale): Promise<StoriesArchiveResponse | null> {
   if (!Number.isInteger(page) || page < 1) return null;
   const rows = await getStoriesArchiveIndex(now);
   const pageCount = Math.max(1, Math.ceil(rows.length / STORIES_ARCHIVE_PAGE_SIZE));
@@ -374,20 +384,20 @@ export async function loadStoriesArchive(page: number, now?: Date): Promise<Stor
   const slice = rows.slice((page - 1) * STORIES_ARCHIVE_PAGE_SIZE, page * STORIES_ARCHIVE_PAGE_SIZE);
   const ids = slice.map((r) => r.id);
   const [texts, topicsMap] = await Promise.all([
-    storyTexts(ids, now),
+    storyTexts(ids, now, lang),
     storyTopicsByStoryId(ids, at),
   ]);
   const needOrigin = ids.filter((id) => {
     const t = texts.get(id);
     return !t?.digest && !t?.summary;
   });
-  const origins = needOrigin.length ? await storyOriginSummaries(needOrigin, at) : new Map<number, string>();
+  const origins = needOrigin.length ? await storyOriginSummaries(needOrigin, at, lang) : new Map<number, string>();
   const entries: StoryArchiveEntry[] = slice.map((r) => {
     const t = texts.get(r.id);
     const latestAt = effectiveStoryLatestAt(r, t);
     return {
       publicId: r.publicId,
-      title: r.title,
+      title: lang === "zh" ? r.titleZh ?? r.title : r.title,
       summary: cardText(t?.digest ?? t?.summary ?? origins.get(r.id) ?? null, 240),
       status: storyStatusFor(latestAt, at.getTime()),
       sourceCount: r.sourceCount,
@@ -425,7 +435,7 @@ export async function loadHot(clip: (text: string | null) => string | null = car
     ),
     hotCovers(ranking),
     rankingParticipants(ranking),
-    hotTexts(ranking),
+    hotTexts({ ranking, lang }),
     hotEntries(ranking, lang),
   ]);
   const fallbackIds = ranking.entries
@@ -440,8 +450,8 @@ export async function loadHot(clip: (text: string | null) => string | null = car
   const repSummaries = fallbackIds.length
     ? new Map(
         (await sql<{ article_id: string; summary: string }[]>`
-          SELECT article_id, summary FROM publications
-          WHERE article_id = ANY(${fallbackIds}::text[]) AND visibility = 'public' AND summary IS NOT NULL`
+          SELECT article_id, ${lang === "zh" ? sql`coalesce(reader_copy->'zh'->>'summary', summary)` : sql`summary`} AS summary
+          FROM publications WHERE article_id = ANY(${fallbackIds}::text[]) AND visibility = 'public'`
         ).map((r) => [r.article_id, r.summary]),
       )
     : new Map<string, string>();
@@ -507,7 +517,7 @@ export async function v1Story(storyId: number, lang?: Locale) {
   const content = await storyContent(storyId, now, undefined, lang);
   if (!content) return null;
   const { head, reports } = content;
-  const neighbors = (await relatedStories(storyId, now)).map((r) => {
+  const neighbors = (await relatedStories(storyId, now, lang)).map((r) => {
     const links = { aihot: storyUrl(r.public_id), api: v1StoryApiUrl(r.public_id) };
     return { publicId: r.public_id, title: r.title, relation: r.relation, links };
   });

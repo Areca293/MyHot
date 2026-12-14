@@ -14,7 +14,7 @@ import { SITE } from "@aihot/site";
  * How English cards and posters are set (englishText here and in poster.ts): changed with them, so English images
  * already drawn and cached are drawn again. Only English keys carry it; Chinese ones stay as they were.
  */
-export const ENGLISH_LAYOUT_VERSION = "en-2026-11-25.1";
+export const ENGLISH_LAYOUT_VERSION = "en-2026-12-14.2";
 const WIDTH = 1200;
 const HEIGHT = 630;
 const CACHE_DIR = path.join(config.dataDir, "ogcache");
@@ -108,9 +108,8 @@ export function clamp(text: string, max: number) {
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : chars.join("");
 }
 
-// English on the cards. Noto Sans SC gives Latin letters their own widths (ASCII_WIDTHS); its curly quotes and en dash
-// are as wide as a Chinese character, and it lacks most accented letters, so English is set with straight quotes, a
-// hyphen and plain letters. Lines break between words, so English is fitted line by line.
+// English cards use proportional Latin widths. Noto Sans supplies the Latin glyphs
+// missing from the primary CJK subset, including accented letters.
 
 /** Noto Sans SC's advance widths of printable ASCII (U+0020–U+007E), in thousandths of an em; tests check them against assets/og-fonts. */
 export const ASCII_WIDTHS: Record<400 | 700, number[]> = {
@@ -122,7 +121,7 @@ export const ASCII_WIDTHS: Record<400 | 700, number[]> = {
 export function ems(text: string, weight: 400 | 700 = 700): number {
   let width = 0;
   for (const ch of text) {
-    const code = ch.codePointAt(0)!;
+    const code = ch.normalize("NFD").codePointAt(0)!;
     width += code >= 0x20 && code <= 0x7e ? ASCII_WIDTHS[weight][code - 0x20]! / 1000 : 1;
   }
   return width;
@@ -130,7 +129,7 @@ export function ems(text: string, weight: 400 | 700 = 700): number {
 
 /** English as the cards' font sets it well. */
 export const plainEnglish = (text: string) =>
-  text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/–/g, "-").replace(/\s+/g, " ").trim();
+  text.normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/–/g, "-").replace(/\s+/g, " ").trim();
 
 /** A word, or a piece of one wider than a line (a hash, an address: `broken`), which the cards break there (wordBreak: break-word). */
 interface Token { text: string; gap: string; broken: boolean }

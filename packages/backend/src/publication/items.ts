@@ -192,9 +192,10 @@ function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "th
 export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<ItemRow, "quoted_zh" | "author_avatar_url" | "x_article" | "stripped_images">>, compact = false, responsive = compact): XPostView | null {
   const x = withXArticle(row.x_post, row.x_article ?? null);
   if (!x) return null;
+  const rawQuotedUrl = x.quoted && typeof x.quoted === "object" ? String(x.quoted.url ?? "").trim() : "";
   const quoted = x.quoted && typeof x.quoted === "object"
     ? {
-      authorName: String(x.quoted.authorName ?? ""), handle: String(x.quoted.handle ?? ""), text: String(x.quoted.text ?? ""), url: String(x.quoted.url ?? ""),
+      authorName: String(x.quoted.authorName ?? ""), handle: String(x.quoted.handle ?? ""), text: String(x.quoted.text ?? ""), url: /^https?:\/\//i.test(rawQuotedUrl) ? rawQuotedUrl : "",
       translation: !isEmptyOrLinkOnly(String(x.quoted.text ?? "")) && row.quoted_zh && row.quoted_zh.trim() !== String(x.quoted.text ?? "").trim() ? row.quoted_zh : null,
     }
     : null;

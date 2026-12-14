@@ -95,6 +95,7 @@ interface ItemDiscoveryRow {
   language: string | null;
   body_text: string | null;
   has_body_html: boolean;
+  has_en_translation: boolean;
   x_post: Record<string, any> | null;
   x_article: { text?: string; html?: string | null } | null;
   has_x_article_html: boolean;
@@ -144,7 +145,7 @@ async function itemRowsToEntries(
   if (ENGLISH) {
     const needed = new Set<string>();
     for (const it of rows) {
-      const zh = isChineseOriginItem(it);
+      const zh = isChineseOriginItem(it) && !it.has_en_translation;
       chineseOrigin.set(it.id, zh);
       if (zh || it.copy_pending) continue;
       for (const text of itemAtomicTexts(it)) if (needsEnglish(text)) needed.add(text);
@@ -396,6 +397,10 @@ async function queryItems(
       CASE WHEN p.selected AND p.seat THEN p.reason END AS reason,
       p.channel, p.body_mode, p.suppress_original,
       a.language, a.body_text, (a.body_html IS NOT NULL) AS has_body_html,
+      (s.site_fulltext AND p.body_mode = 'full' AND p.selected AND NOT p.suppress_original AND EXISTS (
+        SELECT 1 FROM translations et WHERE et.article_id = p.article_id AND et.lang = 'en'
+          AND et.revision = a.revision AND et.complete AND nullif(et.body_html, '') IS NOT NULL
+      )) AS has_en_translation,
       CASE WHEN NOT p.suppress_original THEN a.x_post END AS x_post,
       CASE WHEN p.body_mode = 'full' THEN a.x_article - 'html' END AS x_article,
       (p.body_mode = 'full' AND a.x_article->>'html' IS NOT NULL) AS has_x_article_html,

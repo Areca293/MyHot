@@ -64,7 +64,7 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 Compose 现在挂载 `deploy/postgresql.conf`，以 4 GiB 以上 SSD 主机为基线。小主机先下调共享缓存、维护内存与并发数，容器内存上限合计可以超过物理内存。每个 API 进程默认最多 16 个公开连接、4 个后台连接，另计通知、队列及维护连接。扩容 `API_WORKERS` 和 `WEB_WORKERS` 前按进程数核算数据库连接和容器内存，调整 `API_MEMORY_LIMIT`、`WEB_MEMORY_LIMIT`。默认各 1 进程，`UV_THREADPOOL_SIZE` 默认 8。健康检查使用 `/healthz` 与 `/api/healthz`，数据库和通知就绪检查使用 `/api/readyz`。HTTPS 入口由 Caddy 直接分流至 API 和媒体服务。不要对外映射 3001、3002 端口。
 
-Docker 桥接网络部署时，用 `openssl rand -hex 32` 生成 `INTERNAL_API_SECRET`，仅供 Web 和 API 两端使用。未配置时仅直连回环地址支持缓存通知和批量统计，Web 会停用跨请求缓存。构建前将 `AIHOT_RELEASE` 设为当前 Git SHA。反向代理必须屏蔽 `/api/internal/*` 并覆盖转发地址。仅在请求来自可信代理时启用 `TRUST_PROXY=true`。
+Docker 桥接网络部署时，`scripts/init-env.ts` 会自动生成 `INTERNAL_API_SECRET`（老 `.env` 可用 `openssl rand -hex 32` 补齐），仅供 Web 和 API 两端使用。未配置时仅直连回环地址支持缓存通知和批量统计，Web 会停用跨请求缓存。构建前将 `AIHOT_RELEASE` 设为当前 Git SHA。反向代理必须屏蔽 `/api/internal/*` 并剥离 `X-Internal-Api-Secret`、`X-Aihot-*` 内部头，同时覆盖转发地址。仅在请求来自可信代理时启用 `TRUST_PROXY=true`。
 
 #### 中英文列表可读状态与索引切换
 
@@ -100,6 +100,10 @@ Web 的 `/internal/metrics` 只接受回环直连。API 的 `/api/internal/metri
 #### 信源质量统计
 
 迁移 `0320` 至 `0322` 新增按北京时间自然日保存的抓取汇总及查询索引。每日清理先汇总已经结束的日期，再清理旧抓取记录。升级后的第一次清理会回填数据库中仍保留的抓取记录。历史上已清理的逐次记录无法补回。
+
+#### 双语编采与翻译
+
+迁移 `0323` 至 `0325` 新增事件、事实和刊物的中文稿字段。迁移 `0326` 至 `0327` 保存独立的英文全文重试状态和引文译稿，各语言的重试次数和译文互不影响。已有稿件和中文译文均可继续读取。报告和事件的新稿由 Worker 按已发布的证据写作，读者打开页面只读取已保存的稿件。英文全文遵循信源授权，可从详情切换到原文。
 
 #### 合并上游引擎更新
 
@@ -159,11 +163,11 @@ OpenRouter ERNIE 的 Key、只读诊断、当前启用条件与应急操作见 [
 ```bash
 git pull
 docker compose build
-docker compose stop api worker web
+docker compose stop api media worker web
 docker compose run --rm setup && docker compose up -d
 ```
 
-迁移成功后再启动服务；迁移失败时先查看错误，不要继续启动。使用 HTTPS 配置的站点继续保留 `--profile https`。旧的 API 和 worker 要在迁移前停下：迁移可能删表删列，旧代码还在跑会出错；正常关闭 worker 会等进行中的付费调用收尾（最长三分多钟）。非 Docker 部署也按“备份、构建、停止 API/worker/web、迁移（`scripts/migrate.ts`）、种子数据（`scripts/seed.ts`）、启动”的顺序更新。
+迁移成功后再启动服务；迁移失败时先查看错误，不要继续启动。使用 HTTPS 配置的站点继续保留 `--profile https`。旧的 API、media 和 worker 要在迁移前停下：迁移可能删表删列，旧代码还在跑会出错；正常关闭 worker 会等进行中的付费调用收尾（最长三分多钟）。非 Docker 部署也按“备份、构建、停止 API/media/worker/web、迁移（`scripts/migrate.ts`）、种子数据（`scripts/seed.ts`）、启动”的顺序更新。
 
 新迁移遇到长期占锁会报出文件名和等待超时，先处理占锁事务，再重跑 setup，不要跳过迁移或改写迁移账本。并发索引创建中断可能留下无效索引：核实报错中的对象后，用 `DROP INDEX CONCURRENTLY <索引名>` 清理该失败索引再重跑；有效但定义不同的同名索引须先核对差异。这些保护不改变上述 Docker 更新顺序，跨旧版本升级仍可能执行历史上的破坏性迁移。
 
@@ -341,7 +345,7 @@ docker compose exec -T db pg_dump -U aihot aihot | gzip > myhot-$(date +%F).sql.
 ### 看日志
 
 ```bash
-docker compose logs -f --tail 100 api worker web
+docker compose logs -f --tail 100 api media worker web
 ```
 
 后台的“运行”页能看到每个定时任务最近的结果，“信源”页能看到每个信源的抓取状况。
@@ -369,7 +373,7 @@ docker compose logs -f --tail 100 api worker web
 
 ## 不用 Docker
 
-需要 Node.js 24.11 以上和 PostgreSQL 16 或 17，系统用 Linux 或 macOS；Windows 上请在 WSL2 里运行，或者用上面的 Docker 方式。
+需要 Node.js 24.22.1 以上和 PostgreSQL 16 或 17，系统用 Linux 或 macOS；Windows 上请在 WSL2 里运行，或者用上面的 Docker 方式。
 
 ```bash
 npm ci

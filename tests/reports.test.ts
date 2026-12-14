@@ -10,7 +10,7 @@ import { upsertMaterial } from "@aihot/backend/content/materials";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { loadReport } from "@aihot/backend/publication/reports";
-import { composeDaily, dueDaily, dueMonthly, dueWeekly } from "@aihot/backend/reports/compose";
+import { composeDaily, dueDaily, dueMonthly, dueWeekly, fitted, grounded } from "@aihot/backend/reports/compose";
 import { correctReportClassification } from "@aihot/backend/reports/correct";
 import { dailyEdition } from "@aihot/backend/reports/edition";
 import { SELECTION } from "@aihot/industry/selection";
@@ -22,6 +22,14 @@ const WEEK = "2098-W20";
 after(async () => {
   await stopBoss();
   await closeDb();
+});
+
+test("English briefings retain ordinary sentence starters and exact figures", () => {
+  const corpus = "Anthropic released Claude 4.5 with a budget of $1.2B.";
+  assert.equal(grounded("This week saw Anthropic release Claude 4.5. The budget reached $1.2B.", corpus), true);
+  assert.equal(grounded("This week saw Anthropic release Claude 7.5.", corpus), false);
+  assert.equal(grounded("This week saw Northwind Labs release Claude 4.5.", corpus), false);
+  assert.equal(fitted("It reached $1.2B. The next sentence exceeds the limit.", 20), "It reached $1.2B.");
 });
 
 test("a late run writes the issue that was due, not today's", () => {

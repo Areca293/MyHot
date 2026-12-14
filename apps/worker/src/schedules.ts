@@ -1,13 +1,13 @@
 // Cron-style schedules (Asia/Shanghai), the engine's and then the site's modules'. Runs inside the
 // single worker's EventLoopScheduler; high-frequency ticks throttle idle job_runs heartbeats to 1h.
-import { collectionEnabled } from "@aihot/backend/config";
+import { collectionEnabled, modelCallsEnabled } from "@aihot/backend/config";
 import type { PgBoss } from "pg-boss";
 import { startScheduler, type SchedulerHandle } from "@aihot/backend/jobs/scheduler";
 import { serverModules, type Scheduled } from "@aihot/backend/modules";
 import { sweepUnprocessed } from "@aihot/backend/jobs/content";
 import { publishDelayedUngrouped } from "@aihot/backend/jobs/events";
 import { translatePending } from "@aihot/backend/editorial/translate";
-import { freshAnalysisPending, translateChineseCopy } from "@aihot/backend/editorial/chinese";
+import { freshAnalysisPending, translateChineseCopy, translateChineseEditorial } from "@aihot/backend/editorial/chinese";
 import { cloudflareTranslationEnabled } from "@aihot/backend/providers/cloudflare";
 import { translateEnglish } from "@aihot/backend/editorial/english";
 import { ENGLISH } from "@aihot/contracts/english";
@@ -61,6 +61,12 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   },
   // Full-body translation is optional and separate from editorial copy and original capture.
   { name: "content.translate", cron: "1-59/5 * * * *", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => (asRecord(r).done?.length ?? 0) > 0 || Number(asRecord(r).quotes ?? 0) > 0, when: () => POLICY.translateArticleBodies, run: async () => ENGLISH && await freshAnalysisPending() ? { skipped: true } : translatePending() },
+  { name: "content.translate-en-bodies", cron: "4-59/5 * * * *", quietHeartbeatMs: QUIET_HEARTBEAT_MS,
+    hasWork: (r) => (asRecord(r).done?.length ?? 0) > 0 || Number(asRecord(r).quotes ?? 0) > 0,
+    when: () => Boolean(ENGLISH && POLICY.translateEnglishBodies && modelCallsEnabled()),
+    run: async () => await freshAnalysisPending() ? { skipped: true } : translatePending({ targetLang: "en" }) },
+  { name: "content.localize-editorial", cron: "9-59/10 * * * *", quietHeartbeatMs: QUIET_HEARTBEAT_MS,
+    when: () => ENGLISH !== null && modelCallsEnabled(), hasWork: r => Number(asRecord(r).stored ?? 0) > 0, run: translateChineseEditorial },
   // Current Chinese copy first, then old missing English and historical Chinese copy.
   { name: "content.english", cron: cloudflareTranslationEnabled() ? "* * * * *" : "2-59/5 * * * *", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => ["current", "legacy", "history"].some(key => Number(asRecord(r)[key]?.stored ?? 0) > 0), when: () => ENGLISH !== null, run: async () => {
     const current = await runChineseBatches("current");

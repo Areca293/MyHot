@@ -146,6 +146,7 @@ export const STATIC_CACHE_SCOPES = [
   "all",
   "lists",
   "english",
+  "chinese",
   "story-digest",
   "hot",
   "stories",
@@ -173,9 +174,13 @@ export type PublicCacheScope = StaticCacheScope | PrefixedCacheScope;
  */
 export function shouldEvictPath(pathname: string, scope: string): boolean {
   if (!scope || scope === "all") return true;
-  if (scope === "english") return /^\/(?:api\/site\/)?en(?:\.data|\/|$)/.test(pathname) || new URLSearchParams(pathname.split("?")[1]).get("lang") === "en";
-  if (scope === "media-revocations") return false;
+  const queryLang = new URLSearchParams(pathname.split("?")[1]).get("lang");
   const path = canonicalCachePath(pathname);
+  if (scope === "english") return /^\/(?:api\/site\/|og\/)?en(?:\.data|\/|$)/.test(pathname) || queryLang === "en";
+  if (scope === "chinese") return queryLang === "zh" || (queryLang !== "en"
+    && /^\/(?:$|(?:api\/(?:site|v1)|og|items|stories|topics|hot|daily|weekly|monthly|feed(?:\.xml)?)(?:\/|\.data|$))/.test(path)
+    && !/^\/(?:api\/site\/|og\/)?en(?:\.data|\/|$)/.test(path));
+  if (scope === "media-revocations") return false;
   if (scope === "lists" || scope === "story-digest") {
     // Feeds contain article and issue text, never the story title or digest.
     if (scope === "story-digest" && /^\/(?:en\/)?feed(?:\.xml$|\/)/.test(path)) return false;
@@ -244,7 +249,7 @@ function sortedKey(path: string, params: URLSearchParams, allow?: Set<string>, d
 
 /** Keep the wire path. Different spellings need not reach the same router endpoint. */
 export function originCacheKey(path: string, search: string): string | null {
-  if (search && /^\/items\/[^/]+\/markdown$/.test(path)) return null; // strictQuery must reject it even on a warm cache.
+  if (search && /^\/(?:en\/)?items\/[^/]+\/markdown$/.test(path)) return null; // strictQuery must reject it even on a warm cache.
   if (!search || QUERYLESS_FILES.test(path)) return path;
   if (!path.startsWith("/api/v1/") && !path.startsWith("/api/site/")) return path + search;
   const params = new URLSearchParams(search);
@@ -253,7 +258,7 @@ export function originCacheKey(path: string, search: string): string | null {
     // Let the route handle NULs before dropping any parameters from the cache key.
     for (const [key, value] of params) if (key.includes("\0") || value.includes("\0")) return null;
     const route = path.replace(/^\/api\/site(?:\/en)?\//, "/");
-    if (path.startsWith("/api/site/items/") && ITEM_DETAIL.test(route)) {
+    if (ITEM_DETAIL.test(route)) {
       const body = params.getAll("body");
       if (body.length > 1) return path + search;
       return body[0] === "original" ? path + "?body=original" : path;
@@ -272,6 +277,9 @@ export function originCacheKey(path: string, search: string): string | null {
 export function pageCacheKey(path: string, search: string): string {
   if (!search || QUERYLESS_FILES.test(path)) return path;
   const route = path.replace(/\.data$/, "").replace(/^\/en(?=\/|$)/, "") || "/";
+  if (path.startsWith("/en/items/") && ITEM_DETAIL.test(route)) {
+    return new URLSearchParams(search).get("body") === "original" ? path + "?body=original" : path;
+  }
   if (path.startsWith("/items/") && ITEM_DETAIL.test(route)) {
     return new URLSearchParams(search).get("body") === "zh" ? path + "?body=zh" : path;
   }
