@@ -2,6 +2,9 @@ import { providerTransport, responseText } from "./transport.ts";
 import { refreshPrice } from "./price-refresh.ts";
 import { sql, type Db } from "../db.ts";
 import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
+import type { ProviderBalance } from "@aihot/contracts/admin";
+import { credential } from "../config.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
   enabledOpenRouterBackups, isZero, money, openRouterBlockReason, openRouterConfigured, openRouterKey, openRouterPrice,
@@ -56,7 +59,8 @@ export async function inOpenRouterDispatchOrder<T>(send: () => Promise<T>): Prom
   try { return await withSlot(send); }
   catch (error) {
     if (!isOpenRouterMinuteBudget(error) || error.retryAfterSeconds > 8) throw error;
-    await sleep(error.retryAfterSeconds * 1000, undefined, { signal: shutdownSignal.signal });
+    // The local timer and PostgreSQL's microsecond quota clock can land on opposite sides of the reset.
+    await sleep(error.retryAfterSeconds * 1000 + 10, undefined, { signal: shutdownSignal.signal });
     return withSlot(send);
   }
 }
@@ -94,6 +98,28 @@ async function metadata(path: string, key?: string): Promise<unknown> {
     throw new Error(`OpenRouter metadata HTTP ${response.status}`);
   }
   return parseOpenRouterJson(await responseText(response));
+}
+
+const keyBalance = z.object({ data: z.object({
+  limit: z.number().nullable(), limit_remaining: z.number().nullable(), usage: z.number().nonnegative(),
+  limit_reset: z.enum(["daily", "weekly", "monthly"]).nullish(),
+}) });
+const accountBalance = z.object({ data: z.object({ total_credits: z.number().nonnegative(), total_usage: z.number().nonnegative() }) });
+
+export async function openRouterBalance(): Promise<Omit<ProviderBalance, "checkedAt" | "syncedAt">> {
+  const key = openRouterKey();
+  const management = credential("models", "OPENROUTER_MANAGEMENT_KEY");
+  const [keyResult, accountResult] = await Promise.all([
+    key ? metadata("/key", key).catch(() => null) : null,
+    management ? metadata("/credits", management).catch(() => null) : null,
+  ]);
+  const info = keyBalance.safeParse(keyResult).data?.data;
+  const account = accountBalance.safeParse(accountResult).data?.data;
+  return {
+    status: account ? "official" : info ? "partial" : "unavailable",
+    ...(info && { keyLimit: { limit: info.limit, remaining: info.limit_remaining, used: info.usage, cycle: info.limit_reset ?? null } }),
+    ...(account && { balances: [{ currency: "USD", remaining: account.total_credits - account.total_usage, limit: account.total_credits }] }),
+  };
 }
 
 async function priceCache(db: Db, route: OpenRouterRoute): Promise<Price | null> {

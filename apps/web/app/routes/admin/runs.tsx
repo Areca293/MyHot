@@ -321,30 +321,14 @@ function TwitterStatus({ status }: { status: AdminTwitter }) {
         {router && <> · {twitterLabel(router.result)} · <Time at={router.last} /></>}
         {snapshot && <> · {twitterLabel(snapshot.status)}{snapshot.nextPoll && <> · 下次查询 <Time at={twitterTime(snapshot.nextPoll)} /></>}</>}
       </p>
-      <DataTable dense rows={providers} rowKey={provider => provider.name} columns={[
-        { key: "provider", label: "线路", render: row => TWITTER_PROVIDER_LABEL[row.name] },
-        { key: "status", label: "状态", render: row => {
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-2 text-ui-caption">
+        {providers.filter(row => row.configuration !== "missing-key" && row.configuration !== "disabled").map(row => {
           const circuit = row.circuit && row.circuit.until > Date.now() ? row.circuit : null;
-          return row.configuration ? twitterLabel(row.configuration) : circuit
-            ? <>{twitterLabel(circuit.reason)} · <Time at={twitterTime(circuit.until)} /></> : "可用";
-        } },
-        { key: "daily", label: "今日已用 / 上限", render: ({ quota }) => `${num(quota.daily.used)} / ${num(quota.dailyCap)} ${quota.unit}` },
-        { key: "monthly", label: "本月已用 / 上限", render: ({ quota }) => quota.official ? `${num(quota.monthly.used)} / ${num(quota.monthlyCap)} ${quota.unit}` : "待同步" },
-        { key: "held", label: "预留", render: ({ quota }) => num(quota.monthly.held) },
-        { key: "remaining", label: "可用 · 本地估算", render: ({ quota }) => num(quota.remaining) },
-        { key: "official", label: "官方余额同步", render: ({ quota }) => quota.official
-          ? <>{num(quota.official.remaining)} / {num(quota.official.free)} · <Time at={quota.official.syncedAt} /></> : "待同步" },
-      ]} />
-      {router?.switches.length ? (
-        <details className="px-4 py-3 text-ui-label text-ink-3">
-          <summary className="cursor-pointer">最近线路切换</summary>
-          <ul className="mt-2 space-y-1">
-            {[...router.switches].reverse().map(({ from, to, at }, index) => (
-              <li key={`${at}-${index}`}>{from ? TWITTER_PROVIDER_LABEL[from] : "暂停"} → {to ? TWITTER_PROVIDER_LABEL[to] : "暂停"} · <Time at={at} /></li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+          return <span key={row.name}>{TWITTER_PROVIDER_LABEL[row.name]} · {row.configuration
+            ? twitterLabel(row.configuration) : circuit ? twitterLabel(circuit.reason) : "可用"}</span>;
+        })}
+        <Link to="/admin/models#operators" className="text-accent hover:underline">查看额度与线路记录</Link>
+      </div>
     </Card>
   );
 }

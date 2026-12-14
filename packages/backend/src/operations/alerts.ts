@@ -31,6 +31,7 @@ import { currentSignals } from "../events/hot.ts";
 import { upstreamFindings } from "../media/upstream.ts";
 import { serverModules } from "../modules.ts";
 import { awaitingRelease, providerAccessRefused } from "../providers/receipts.ts";
+import { canSyncProvider, configuredProviders, readProviderBalances } from "../providers/balance-sync.ts";
 import { evidenceCondition, listedCondition, selectedCondition } from "../publication/scope.ts";
 import { SOURCE_PROBLEMS, sourceHealth } from "../sources/health.ts";
 
@@ -71,6 +72,7 @@ const INCIDENT_CHECKS: Check[] = [
   dailyReportFindings,
   // Money, and things only the owner can do
   providerFindings,
+  providerBalanceFindings,
   refusedDeliveries,
   backupAge,
   upstreamFindings,
@@ -472,6 +474,13 @@ const PROVIDERS: Record<string, { name: string; where: string; stops?: string }>
   mimo: { name: "小米 MiMo", where: "小米 MiMo 开放平台" },
   socialdata: { name: "SocialData", stops: "X（推特）上的新内容收不到", where: "SocialData 后台" },
   jina: { name: "Jina", stops: "部分文章取不到正文", where: "Jina 后台" },
+  fortytwo: { name: "Fortytwo", where: "Fortytwo 控制台" },
+  openrouter: { name: "OpenRouter", where: "OpenRouter 控制台" },
+  gemini: { name: "Google Gemini", where: "Google AI Studio" },
+  groq: { name: "Groq", where: "Groq Console" },
+  cloudflare: { name: "Cloudflare Workers AI", where: "Cloudflare Dashboard" },
+  weir: { name: "Weir", where: "Weir 后台", stops: "Weir 线路暂缓采集 X" },
+  brightdata: { name: "Bright Data", where: "Bright Data 后台", stops: "Bright Data 线路暂缓采集 X" },
 };
 const provider = (service: string) => serverModules().find((module) => module.providers?.[service])?.providers?.[service] ?? PROVIDERS[service];
 export const providerName = (service: string) => provider(service)?.name ?? service;
@@ -482,6 +491,41 @@ export const providerStops = async (service: string, models?: ReadonlySet<string
 export const providerConsole = (service: string) => provider(service)?.where ?? `${service} 后台`;
 
 const REFUSED_PREFIX = "provider.refused.";
+
+async function providerBalanceFindings(now: number): Promise<Finding[]> {
+  const configured = configuredProviders();
+  if (!(modelsOn() || collectionEnabled())) return [];
+  const balances = await readProviderBalances();
+  const out: Finding[] = [];
+  const add = (id: string, issue: string, title: string, detail: string) => out.push({
+    key: `provider.balance.${id}.${issue}`, level: "today", owner: true,
+    title: `${providerName(id)} ${title}`, detail,
+    impact: "相关任务可能等待额度恢复或切换供应商",
+    heals: "余额、配额或同步恢复后会自动关闭",
+    action: `到 ${providerConsole(id)} 查看账单、限额和密钥权限`,
+  });
+  if (configured.openrouter && modelsOn()) {
+    const [stop] = await sql<{ value: { status?: string } }[]>`SELECT value FROM settings WHERE key = 'model.openrouter.billing'`;
+    if (stop) add("openrouter", "billing", "账单熔断", stop.value.status ?? "等待人工核账");
+  }
+  for (const id of Object.keys(configured) as Array<keyof typeof configured>) {
+    const value = balances[id];
+    if (!configured[id] || !value) continue;
+    if (canSyncProvider(id) && (value.status === "unavailable" || (value.syncedAt && now - Date.parse(value.syncedAt) > 3600_000))) {
+      add(id, "sync", "官方数据同步异常", `最近尝试 ${value.checkedAt}`);
+      continue;
+    }
+    if (!value.syncedAt || now - Date.parse(value.syncedAt) > 3600_000) continue;
+    const lowBalance = value.balances?.find(b => b.remaining < (b.currency === "USD" ? 1 : 10)
+      || (b.limit && b.remaining < .15 * b.limit));
+    if (lowBalance) add(id, lowBalance.currency, "官方余额偏低", `剩余 ${lowBalance.remaining} ${lowBalance.currency}`);
+    const near = value.nearLimitSince;
+    if (near && now - Date.parse(near) >= 5 * 60_000 && (!value.monthly?.resetAt || Date.parse(value.monthly.resetAt) > now)) {
+      add(id, "quota", "配额持续达到 85%", `首次发现于 ${near}`);
+    }
+  }
+  return out;
+}
 
 /** Paid services that refuse us (no balance, a dead key), and daily budgets used up. */
 async function providerFindings(now: number, open: AlertState): Promise<Finding[]> {

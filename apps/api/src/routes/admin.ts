@@ -3,12 +3,13 @@
 import { readFile } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { AdminMe, AdminSourceUpdate } from "@aihot/contracts/admin";
+import { OPERATOR_IDS, type AdminMe, type AdminSourceUpdate } from "@aihot/contracts/admin";
 import { actorOf } from "@aihot/backend/admin/auth";
 import { navCounts } from "@aihot/backend/admin/navigation";
 import { listAudit } from "@aihot/backend/audit";
 import { importSelectBenchRun, listSelectBenchRuns, selectBenchRun } from "@aihot/backend/admin/selectbench";
 import { modelsOverview, switchModel } from "@aihot/backend/admin/models";
+import { providersOverview, syncAdminProviders, updateProviderPrice } from "@aihot/backend/admin/providers";
 import { contentChain, overrideFields, rerun, searchContent, setSeoIndexed, setVisibility } from "@aihot/backend/admin/content";
 import { detachFromFact, mergeStories } from "@aihot/backend/events/corrections";
 import { banFeedbackEmail, banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@aihot/backend/admin/feedback";
@@ -125,6 +126,12 @@ export function registerAdmin(app: FastifyInstance) {
 
 
   // Models and evaluation
+  app.get("/api/admin/providers", adminHandler(async (req) => providersOverview(
+    clampedInt(q(req).days, 1, 30, 7), q(req).includeUnconfigured === "true",
+  )));
+  app.post("/api/admin/providers/sync", adminHandler(async () => syncAdminProviders()));
+  app.post("/api/admin/providers/:id/sync", adminHandler(async req => syncAdminProviders(z.enum(OPERATOR_IDS).parse(param(req, "id")))));
+  app.put("/api/admin/prices/:service", adminHandler(async (req, _reply, admin) => updateProviderPrice(param(req, "service"), req.body, actorOf(admin))));
   app.get("/api/admin/models", adminHandler(async (req) => modelsOverview(clampedInt(q(req).days, 1, 90, 7))));
   app.post("/api/admin/models/:capability", adminHandler(async (req, _reply, admin) => {
     const b = body<{ model: string | null; reason: string }>(req);

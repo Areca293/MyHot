@@ -29,6 +29,7 @@ interface UsageRow {
   tokens_in: string | null;
   /** Prompt tokens served from the provider's cache, among those without a cost of their own. */
   tokens_cached: string | null;
+  cached_total: string | null;
   tokens_out: string | null;
   fortytwo_cached: string | null;
   fortytwo_uncached: string | null;
@@ -72,6 +73,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
              sum((a.usage->>'prompt_tokens')::bigint) FILTER (WHERE a.cost IS NULL) AS tokens_in_uncosted,
              sum((a.usage->>'completion_tokens')::bigint) FILTER (WHERE a.cost IS NULL) AS tokens_out_uncosted,
              sum(${cachedTokensSql(sql`a.usage`)}) FILTER (WHERE a.cost IS NULL) AS tokens_cached,
+             sum(${cachedTokensSql(sql`a.usage`)}) AS cached_total,
              sum(a.cost) FILTER (WHERE a.cost_basis = 'actual') AS actual_cost, max(a.currency) AS currency
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
       WHERE a.started_at >= ${since} AND a.origin = 'live' AND a.model IS NOT NULL
@@ -86,7 +88,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
              (SELECT coalesce(jsonb_object_agg(key, value - 'sweep'), '{}'::jsonb) FROM jsonb_each(r.summary)) AS summary,
              created_at FROM selectbench_runs r ORDER BY created_at DESC LIMIT 8`,
     () => cloudflareOverview(undefined, sql),
-    () => translationCacheHits(since),
+    () => translationCacheHits(since, sql),
     () => sql<BeforeJson<NonNullable<AdminModels["cloudflare"]>["recent"][number]>[]>`
       SELECT a.id, a.started_at AS at, r.purpose,
              CASE WHEN a.usage ? 'translation_unusable' THEN 'failed' ELSE a.status END AS status,
@@ -141,6 +143,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
           p50: u.p50,
           p95: u.p95,
           tokensIn: Number(u.tokens_in ?? 0),
+          tokensCached: Number(u.cached_total ?? 0),
           tokensOut: Number(u.tokens_out ?? 0),
           ...(cloudflareTranslationPurpose(u.purpose) ? { translation: {
             reasoningTokens: u.reasoning_tokens === null ? null : Number(u.reasoning_tokens),

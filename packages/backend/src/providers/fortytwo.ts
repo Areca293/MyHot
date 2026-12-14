@@ -8,7 +8,7 @@ import { shutdownSignal } from "../lib/shutdown.ts";
 import { modelQuotaClock, ModelCapacityError } from "./model-quota.ts";
 import { managedUsage } from "./managed-transport.ts";
 import { isZero, money, parseOpenRouterJson, record } from "./openrouter-policy.ts";
-import { FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason } from "./fortytwo-policy.ts";
+import { FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason, fortytwoEnabled, fortytwoKey } from "./fortytwo-policy.ts";
 import { annotateReceiptAttempt, BudgetExceededError, ModelUnavailableError, ProviderRejectedError, rejectionDetail } from "./receipts.ts";
 
 const lock = "budget:fortytwo";
@@ -354,7 +354,12 @@ export async function reconcileFortytwo(account: string, entries: Array<{ id: nu
 
 export async function fortytwoOverview(db: Db = sql) {
   const account = fortytwoAccount();
-  if (!account) return null;
+  if (!account) {
+    if (!fortytwoEnabled() && !fortytwoKey()) return null;
+    return { model: FORTYTWO_MODEL, blocked: fortytwoBlockReason(), billing: null, priceVerifiedAt: null, priceCurrent: false,
+      pendingBilling: 0, used: { ...quota(() => 0), minuteReset: null, reserved: 0, inFlight: 0 }, limits: null,
+      remaining: null, concurrency: 0, cooldowns: [] };
+  }
   const { now, exact } = await modelQuotaClock(db);
   const [used, price, cooldown, pending] = await Promise.all([
     usageWindow(db, account, exact), get<Price>(db, setting(account, "pricing")),
@@ -365,10 +370,9 @@ export async function fortytwoOverview(db: Db = sql) {
   let caps;
   let blocked = fortytwoBlockReason();
   try { caps = limits(); } catch { blocked ??= "invalid quota configuration"; }
-  const { minuteReset: _minuteReset, ...usedSummary } = used;
   return { model: FORTYTWO_MODEL, blocked, billing: null, priceVerifiedAt: price ? new Date(price.verifiedAt).toISOString() : null,
     priceCurrent: Boolean(price && now.getTime() >= price.verifiedAt && now.getTime() - price.verifiedAt < PRICE_TTL),
-    pendingBilling: pending[0]!.count, used: usedSummary, limits: caps ?? null,
+    pendingBilling: pending[0]!.count, used, limits: caps ?? null,
     remaining: caps ? quota(metric => Math.max(0, caps.hard[metric] - used[metric])) : null,
     concurrency: cooldown.cap, cooldowns: cooldown.active.map(({ value }) => ({ reason: value.reason, until: new Date(value.until).toISOString() })),
   };

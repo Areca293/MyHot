@@ -29,6 +29,10 @@ MyHot 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.tr
 
 ## 配置与启动
 
+可在 Cloudflare Dashboard 的 API Tokens 创建免费的自定义令牌，权限选 `Account → Account Analytics → Read`，账户范围选运行翻译的账户。填入后端的 `CLOUDFLARE_ANALYTICS_API_KEY` 后，Worker 每 15 分钟读取一次当前 UTC 日的官方 Neurons，后台也支持手动同步。 [Cloudflare Analytics 令牌设置](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)
+
+分析服务可能延迟数分钟。令牌缺失、读取被拒，或官方查询暂时为空而本地已有用量时，后台继续显示本地账本。调用前的预算和预留额度始终以本地账本为准。
+
 1. 在 [Cloudflare Dashboard](https://dash.cloudflare.com/) 选中账户，在 **Workers & Pages** 核对当前计划，在 **Manage Account → Billing** 核对订阅与账单，确认是 **Workers Free**、没有待生效的升级或用于该流量的 AI Gateway 预付计费。到 Compute 的 **Workers AI** 页面看模型及 Neurons 用量。 [价格和控制台入口](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 2. 在账户首页复制 **Account ID**，也可以从 Workers AI REST API 示例获取。 [查找 Account ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)
 3. 在账户或个人主页的 **API Tokens** 创建令牌，限制到该账户。推理令牌使用 Workers AI REST API 模板，或授予 **Workers AI Read** 和 **Workers AI Edit**。订阅核验需要 **Billing Read**，可以用独立的只读令牌，也可以把该权限授予同一枚令牌。 [Workers AI REST 配置](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) · [令牌权限](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)

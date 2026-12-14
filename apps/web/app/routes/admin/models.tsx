@@ -1,18 +1,24 @@
 import { useState } from "react";
 import type { Route } from "./+types/models";
-import type { AdminModels } from "@aihot/contracts/admin";
+import type { AdminModels, AdminProvidersOverview } from "@aihot/contracts/admin";
 import { SITE } from "@aihot/site";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { useAdminTime, money, num, pct } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Empty, Field, FilterChips, ReasonDialog, Select } from "../../features/admin/ui";
 import { Link } from "../../lib/link";
+import { Operators } from "../../features/admin/operators";
 
 
 
 export async function loader({ request }: Route.LoaderArgs) {
-  const days = new URL(request.url).searchParams.get("days") ?? "7";
-  return adminGet<AdminModels>(request, `/api/admin/models?days=${encodeURIComponent(days)}`);
+  const params = new URL(request.url).searchParams;
+  const query = new URLSearchParams({ days: params.get("days") || "7" });
+  const [models, operators] = await Promise.all([
+    adminGet<AdminModels>(request, `/api/admin/models?${query}`),
+    adminGet<AdminProvidersOverview>(request, `/api/admin/providers?${query}&includeUnconfigured=${params.get("includeUnconfigured") === "true"}`),
+  ]);
+  return { ...models, operators };
 }
 
 export const meta: Route.MetaFunction = () => [{ title: `模型与评测 · ${SITE.name} 后台` }];
@@ -164,6 +170,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
       actions={<FilterChips param="days" options={[{ value: "1", label: "24 小时" }, { value: "", label: "7 天" }, { value: "30", label: "30 天" }]} />}
     >
       <div className="grid grid-cols-1 gap-5">
+        <Operators overview={m.operators} />
         {m.fortytwo && <FortytwoUsage usage={m.fortytwo} />}
         {m.cloudflare && <CloudflareUsage usage={m.cloudflare} />}
         {m.capabilities.map((c) => {
@@ -236,9 +243,9 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                       render: (u) => u.fortytwo ? u.actualCost === null ? "待核对" : (
                         <span className="whitespace-nowrap" title={`已有 ${u.fortytwo.billedCalls} 笔费用记录`}>${num(u.actualCost, 6)}</span>
                       ) : u.actualCost !== null ? (
-                          `${money(u.actualCost, u.service === "cloudflare" && u.currency === "USD" ? "USD" : "CNY")}${u.currency && u.currency !== "CNY" ? ` ${u.currency}` : ""}`
+                          `${money(u.actualCost, u.currency ?? undefined)}${u.currency && u.currency !== "CNY" ? ` ${u.currency}` : ""}`
                         ) : u.estimate ? (
-                          <span title="按用量 × 单价推算">≈ {money(u.estimate.amount)}{u.estimate.currency !== "CNY" ? ` ${u.estimate.currency}` : ""}</span>
+                          <span title="按用量 × 单价推算">≈ {money(u.estimate.amount, u.estimate.currency)}{u.estimate.currency !== "CNY" ? ` ${u.estimate.currency}` : ""}</span>
                         ) : (
                           u.service === "cloudflare" ? "未提供" : <Unpriced />
                         ),

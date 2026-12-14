@@ -11,6 +11,8 @@ import { stopBoss } from "@aihot/backend/jobs/queue";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 import { chatJson, MODELS } from "@aihot/backend/providers/llm";
 import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
+import { groqHeaderQuotas, readProviderBalances, syncProviderBalance } from "@aihot/backend/providers/balance-sync";
+import { providersOverview } from "@aihot/backend/admin/providers";
 import { admitOpenRouter, openRouterStatus, recoverOpenRouterAvailability, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
 import {
   isZero, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, OPENROUTER_ROUTES, openRouterPrice, openRouterWire,
@@ -19,6 +21,43 @@ import { openRouterRateLimit } from "@aihot/backend/providers/openrouter-throttl
 import { BudgetExceededError, ModelUnavailableError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 
 after(async () => { await stopBoss(); await closeDb(); });
+
+test("Groq headers report RPD and TPM with their own Go-duration reset offsets", () => {
+  const now = Date.parse("2026-12-14T08:00:00Z");
+  assert.deepEqual(groqHeaderQuotas(new Headers({
+    "x-ratelimit-limit-requests": "14400", "x-ratelimit-remaining-requests": "13000", "x-ratelimit-reset-requests": "1h3m",
+    "x-ratelimit-limit-tokens": "18000", "x-ratelimit-remaining-tokens": "7500", "x-ratelimit-reset-tokens": "2m59.56s",
+  }), now), {
+    rpd: { limit: 14400, remaining: 13000, resetAt: "2026-12-14T09:03:00.000Z" },
+    tpm: { limit: 18000, remaining: 7500, resetAt: "2026-12-14T08:02:59.560Z" },
+  });
+});
+
+test("OpenRouter snapshots keep unlimited key usage separate from account credits and dedupe concurrent sync", async t => {
+  configure(t, { OPENROUTER_MANAGEMENT_KEY: "local-management-fixture", MODEL_CALLS_ENABLED: "true" });
+  t.after(() => sql`DELETE FROM settings WHERE key = 'provider.balance.openrouter'`);
+  const hits: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    hits.push(url);
+    if (url === `${OPENROUTER_ENDPOINT}/key`) {
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer local-openrouter-test-key");
+      return Response.json({ data: { limit: null, limit_remaining: null, usage: 2 } });
+    }
+    assert.equal(url, `${OPENROUTER_ENDPOINT}/credits`);
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer local-management-fixture");
+    return Response.json({ data: { total_credits: 25, total_usage: 2 } });
+  });
+  const attempts = await Promise.all([syncProviderBalance("openrouter"), syncProviderBalance("openrouter")]);
+  assert.deepEqual(attempts.map(row => row.status).sort(), ["cooldown", "official"]);
+  const snapshot = (await readProviderBalances()).openrouter;
+  assert.equal(snapshot?.keyLimit?.remaining, null);
+  assert.deepEqual(snapshot?.balances, [{ currency: "USD", remaining: 23, limit: 25 }]);
+  const overview = await providersOverview(7, false);
+  assert.equal(overview.providers.find(p => p.id === "openrouter")?.official?.balances?.[0]?.remaining, 23);
+  assert.equal(overview.providers.some(p => p.id === "groq"), false);
+  assert.equal(hits.length, 2, "the overview uses only persisted snapshots");
+  assert.equal((await sql`SELECT 1 FROM receipt_attempts WHERE service = 'openrouter'`).length, 0);
+});
 
 const zeroPrices = { prompt: "0", completion: "0.000", request: "0e-1000" };
 const [, nemotron, gemma] = OPENROUTER_ROUTES;

@@ -56,6 +56,10 @@ node --env-file=.env scripts/openrouter-billing.ts reset <attempt-id> --reviewed
 
 ## Dashboard 设置
 
+在 [OpenRouter Management Keys](https://openrouter.ai/settings/management-keys) 免费创建一把管理密钥，填入后端的 `OPENROUTER_MANAGEMENT_KEY`。后台每十分钟读取一次账户余额，也可以在「模型与评测」手动同步。该密钥只传给 [账户额度接口](https://openrouter.ai/docs/api/api-reference/credits/get-credits)。
+
+未配置管理密钥或账户接口拒绝访问时，后台仍可通过普通 Key 查询其额度。未设单 Key 上限时显示「无单 Key 上限」。账户余额与单 Key 余额各自显示。
+
 - 为该站使用专用 Key，并在专用 Workspace 配置 Guardrail，将模型限制到已启用的完整免费 ID，并允许上表对应的固定上游。确认工作区和账户的继承设置均无 BYOK、默认插件或预设。完成配置并核查后才可设 `OPENROUTER_WORKSPACE_CONFIRMED=true`。 [工作区](https://openrouter.ai/docs/guides/features/workspaces/overview) · [Dashboard](https://openrouter.ai/)
 - 在 Credits 页面关闭自动充值。OpenRouter 支持 Key 消费限额及每日、每周、每月与不重置模式。零美元限额是否可保留该免费路线的可用性尚未验证。若平台以 402 拒绝，保持关闭并联系 OpenRouter 核实，余额与限额由账户持有人管理。 [Credits](https://openrouter.ai/settings/credits) · [Key 限额](https://openrouter.ai/docs/api/api-reference/api-keys/create-keys) · [限额语义](https://learn.openrouter.ai/courses/first-request/create-an-api-key)
 

@@ -14,6 +14,7 @@ import {
   cloudflareUsage, freeSubscriptionState, reserveCloudflare,
 } from "@aihot/backend/providers/cloudflare";
 import { chatJson, chatTranslation } from "@aihot/backend/providers/llm";
+import { syncProviderBalance, readProviderBalances } from "@aihot/backend/providers/balance-sync";
 import { BudgetExceededError, ModelUnavailableError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { buildApp } from "../apps/api/src/app.ts";
@@ -59,6 +60,7 @@ function setup(t: TestContext, env: Record<string, string> = {}) {
     billing: free,
     post: (_payload: Record<string, unknown>): Response | Promise<Response> => Response.json(answer()),
     fallback: (_url: string, _body: Record<string, unknown>) => Response.json(answer({ value: "备用译文" })),
+    analytics: () => Response.json({ data: { viewer: { accounts: [{ aiInferenceAdaptiveGroups: [] }] } } }),
   };
   t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
@@ -76,6 +78,10 @@ function setup(t: TestContext, env: Record<string, string> = {}) {
       assert.ok(init?.signal instanceof AbortSignal);
       return mock.post(body);
     }
+    if (url === "https://api.cloudflare.com/client/v4/graphql") {
+      assert.equal(headers.get("authorization"), "Bearer analytics-fixture");
+      return mock.analytics();
+    }
     if (url === GEMINI || url === GROQ) return mock.fallback(url, body);
     throw new Error(`Unexpected outbound request to ${url}`);
   });
@@ -83,6 +89,20 @@ function setup(t: TestContext, env: Record<string, string> = {}) {
 }
 
 const input = (body: Record<string, unknown>) => JSON.parse((body.messages as { content: string }[]).at(-1)!.content);
+
+test("empty or denied Cloudflare analytics leaves the live admission ledger authoritative", async t => {
+  const { mock } = setup(t, { CLOUDFLARE_ANALYTICS_API_KEY: "analytics-fixture" });
+  t.after(() => sql`DELETE FROM settings WHERE key = 'provider.balance.cloudflare'`);
+  await chatTranslation(request("analytics-ledger"));
+  const before = (await cloudflareOverview())!.used;
+  assert.ok(before > 0);
+  assert.equal((await syncProviderBalance("cloudflare")).status, "delayed");
+  assert.equal((await readProviderBalances()).cloudflare?.neurons, undefined);
+  await sql`UPDATE settings SET updated_at = clock_timestamp() - interval '20 seconds' WHERE key = 'provider.balance.cloudflare'`;
+  mock.analytics = () => new Response(null, { status: 403 });
+  assert.equal((await syncProviderBalance("cloudflare")).status, "ledger_only");
+  assert.equal((await cloudflareOverview())!.used, before);
+});
 
 test("Cloudflare uses the pinned direct chat route; meters reasoning inside completion tokens and reuses the saved answer", async t => {
   const { sent } = setup(t);

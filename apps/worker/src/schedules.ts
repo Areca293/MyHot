@@ -14,7 +14,7 @@ import { ENGLISH } from "@aihot/contracts/english";
 import { POLICY } from "@aihot/site";
 import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/collect";
 import { twitterEnabled } from "@aihot/backend/providers/twitter/config";
-import { brightDataUsageSyncEnabled, syncBrightDataUsage } from "@aihot/backend/providers/twitter/brightdata";
+import { canSyncProvider, syncProviderBalance } from "@aihot/backend/providers/balance-sync";
 import { collectTwitter } from "@aihot/backend/sources/twitter/collect";
 import { dajialaConfigured } from "@aihot/backend/providers/dajiala";
 import { scheduleMpReconcile } from "@aihot/backend/sources/mp";
@@ -111,7 +111,11 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
     const result = await collectTwitter();
     return { ...result, skipped: ["idle", "busy", "unavailable", "target-reached", "pending"].includes(result.status) };
   } },
-  { name: "sources.brightdata-usage", cron: "3-59/5 * * * *", when: brightDataUsageSyncEnabled, run: syncBrightDataUsage },
+  { name: "sources.brightdata-usage", cron: "3-59/5 * * * *", when: () => canSyncProvider("brightdata"), run: () => syncProviderBalance("brightdata") },
+  { name: "sources.weir-usage", cron: "4-59/10 * * * *", when: () => canSyncProvider("weir"), run: () => syncProviderBalance("weir") },
+  { name: "models.openrouter-usage", cron: "2-59/10 * * * *", when: () => canSyncProvider("openrouter"), run: () => syncProviderBalance("openrouter") },
+  { name: "models.cloudflare-usage", cron: "6-59/15 * * * *", when: () => canSyncProvider("cloudflare"), run: () => syncProviderBalance("cloudflare") },
+  { name: "models.direct-usage", cron: "8-59/15 * * * *", when: () => canSyncProvider("llm"), run: () => syncProviderBalance("llm") },
   { name: "sources.adapt-intervals", cron: "25 4 * * *", missed: "once", run: adaptIntervals, when: collectionEnabled },
   // X accounts quiet for three days: checked weekly so a renamed one is followed to its new handle (SocialData, paid per lookup).
   { name: "sources.x-renames", cron: "55 4 * * 1", missed: "once", run: () => followXRenames(), when: collectionEnabled },

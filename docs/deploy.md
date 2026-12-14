@@ -93,6 +93,10 @@ Web 的 `/internal/metrics` 只接受回环直连。API 的 `/api/internal/metri
 
 `node scripts/smoke.ts --base http://127.0.0.1:3000` 在本机直连时额外检查匿名请求的 Brotli、ETag 和 304，并打印 40 次请求的 p95。其他主机地址可按需加 `--performance`，应直接指向 Web 服务，避免代理重新编码影响结果。
 
+#### 后台品牌与运营商用量
+
+升级 Web、API 和 Worker 后，后台使用新的 MyHOT 会话 Cookie，旧的有效会话可继续使用到期。运营商面板从回执和额度账本读取用量，官方余额单独显示。OpenRouter 和 Cloudflare 的只读令牌均为选填，配置方式见 [OpenRouter](openrouter.md#dashboard-设置) 和 [Cloudflare](cloudflare-translation.md#配置与启动)。
+
 #### 合并上游引擎更新
 
 升级时按完整文件名应用新增迁移。媒体撤回与图片展示记录会新增表，向量新增紧凑存储，部分旧索引会移除。启用归组覆盖配置的站点统一使用 `GROUP_MODEL`。

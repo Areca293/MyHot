@@ -933,6 +933,7 @@ test("paid providers route through receipts and restrict unknown-outcome re-bill
   // Fortytwo pricing/catalog, OpenRouter metadata and Cloudflare subscription checks are read-only. The shared X transport is also used for balance and
   // snapshot reads. Twitter collection integration tests exercise the paid admission boundary.
   const transports = new Map([
+    [`${BACKEND}/providers/balance-sync.ts`, "accountMetadata"],
     [`${BACKEND}/providers/openrouter.ts`, "metadata"],
     [`${BACKEND}/providers/fortytwo.ts`, "verifyPrice"],
     [`${BACKEND}/providers/cloudflare.ts`, "checkCloudflareDispatch"],

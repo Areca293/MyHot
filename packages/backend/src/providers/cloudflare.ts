@@ -261,8 +261,8 @@ export async function countTranslationCacheHits(count: number) {
     ON CONFLICT (key) DO UPDATE SET value = to_jsonb(settings.value::int + ${count}::int), updated_at = now()`;
 }
 
-export async function translationCacheHits(since: Date) {
-  const [row] = await sql<{ hits: number }[]>`SELECT coalesce(sum(value::int), 0)::float8 AS hits FROM settings
+export async function translationCacheHits(since: Date, db: Db = sql) {
+  const [row] = await db<{ hits: number }[]>`SELECT coalesce(sum(value::int), 0)::float8 AS hits FROM settings
     WHERE key LIKE 'model.translation.cache_hits.%'
       AND key >= 'model.translation.cache_hits.' || (${since}::timestamptz AT TIME ZONE 'UTC')::date::text`;
   return row!.hits;
