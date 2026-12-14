@@ -38,7 +38,7 @@ async function withSlot<T>(send: () => Promise<T>): Promise<T> {
       const timer = setTimeout(() => {
         waiting.delete(wake);
         reject(new BudgetExceededError("openrouter", "waiting for request cost audit", 3));
-      }, 2500);
+      }, 25_000);
       waiting.add(wake);
     });
   } else active++;
