@@ -23,7 +23,18 @@ import { webModules } from "./site-modules";
 import { Link } from "./lib/link";
 import { feedPath, localeOf, translator, useLocale, useT } from "./lib/i18n";
 
-const PullToRefresh = lazy(() => import("./components/shell/PullToRefresh").then(m => ({ default: m.PullToRefresh })));
+const Noop = (): ReactNode => null;
+const PullToRefresh = lazy(() =>
+  import("./components/shell/PullToRefresh")
+    .then(m => ({ default: m.PullToRefresh as () => ReactNode }))
+    .catch(() => ({ default: Noop })),
+);
+
+function isStandaloneDisplay(): boolean {
+  return typeof window !== "undefined"
+    && (window.matchMedia("(display-mode: standalone)").matches
+      || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+}
 
 export const links: Route.LinksFunction = () => [
   { rel: "icon", href: "/favicon.ico?v=myhot", sizes: "any" },
@@ -112,7 +123,7 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
       </main>
       <TabBar changelogVersion={changelogVersion} />
       {interactive && <SearchOverlay />}
-      {interactive && <Suspense fallback={null}><PullToRefresh /></Suspense>}
+      {interactive && isStandaloneDisplay() && <Suspense fallback={null}><PullToRefresh /></Suspense>}
       <BackToTop />
       <EnglishHint />
     </div>
