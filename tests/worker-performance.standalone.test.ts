@@ -142,18 +142,20 @@ test("INT8 quantized vectors and ActiveEditorialIndex scale to 10,000 active fac
   const queryVec = basis(42);
   // Warmup
   for (let w = 0; w < 3; w++) index.recallFactCandidates(querySig, queryVec, 24);
+  // Measure thread CPU time so the synchronous scan budget does not depend on shared CI runner scheduling.
   const times: number[] = [];
   for (let r = 0; r < 15; r++) {
-    const t0 = performance.now();
+    const start = process.threadCpuUsage();
     const hits = index.recallFactCandidates(querySig, queryVec, 24);
-    times.push(performance.now() - t0);
+    const { user, system } = process.threadCpuUsage(start);
+    times.push((user + system) / 1000);
     assert.ok(hits.length > 0 && hits.length <= 24);
   }
   times.sort((x, y) => x - y);
   const p50 = times[Math.floor(times.length * 0.5)]!;
   const p95 = times[Math.min(times.length - 1, Math.floor(times.length * 0.95))]!;
-  assert.ok(p50 < 40, `10,000-fact ActiveEditorialIndex recall P50 took ${p50.toFixed(2)}ms (expected < 40ms)`);
-  assert.ok(p95 < 100, `10,000-fact ActiveEditorialIndex recall P95 took ${p95.toFixed(2)}ms (expected < 100ms)`);
+  assert.ok(p50 < 40, `10,000-fact ActiveEditorialIndex recall P50 used ${p50.toFixed(2)}ms CPU (expected < 40ms)`);
+  assert.ok(p95 < 100, `10,000-fact ActiveEditorialIndex recall P95 used ${p95.toFixed(2)}ms CPU (expected < 100ms)`);
   index.invalidateFact(42);
   assert.equal(index.size, 9_999);
   index.clear();

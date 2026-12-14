@@ -111,18 +111,32 @@ export function decodeInt8ToFloat(vec: Int8Vector): number[] {
  * Returns 0 if dimensions differ (e.g. EMBEDDING_DIMS=0 across providers) or either vector is zero.
  */
 export function dotInt8(a: Int8Vector, b: Int8Vector): number {
-  const dims = a.data.length;
-  if (dims === 0 || dims !== b.data.length || a.invQNorm === 0 || b.invQNorm === 0) return 0;
-  let dot = 0;
   const da = a.data;
   const db = b.data;
-  for (let i = 0; i < dims; i++) dot += da[i]! * db[i]!;
+  const dims = da.length;
+  if (dims === 0 || dims !== db.length || a.invQNorm === 0 || b.invQNorm === 0) return 0;
+  let dot = 0;
+  let i = 0;
+  const end = dims & ~7;
+  for (; i < end; i += 8) {
+    dot +=
+      da[i]! * db[i]! +
+      da[i + 1]! * db[i + 1]! +
+      da[i + 2]! * db[i + 2]! +
+      da[i + 3]! * db[i + 3]! +
+      da[i + 4]! * db[i + 4]! +
+      da[i + 5]! * db[i + 5]! +
+      da[i + 6]! * db[i + 6]! +
+      da[i + 7]! * db[i + 7]!;
+  }
+  for (; i < dims; i++) dot += da[i]! * db[i]!;
   return dot * a.invQNorm * b.invQNorm;
 }
 
 /** Computes a quantized unit centroid from a non-empty list of equal-dimension Int8Vectors. */
 export function averageInt8Vectors(vectors: readonly Int8Vector[]): Int8Vector | null {
   if (vectors.length === 0) return null;
+  if (vectors.length === 1) return vectors[0]!;
   const dims = vectors[0]!.data.length;
   if (dims === 0) return null;
   const acc = new Float32Array(dims);

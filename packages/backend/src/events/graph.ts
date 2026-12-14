@@ -154,8 +154,12 @@ function hasFactVec(fact: IndexedFact): boolean {
 /** Max similarity against centroid AND individual member vectors (eliminates single-rep blind spot). */
 export function factCosine(queryVec: Int8Vector | null, fact: IndexedFact): number {
   if (!queryVec) return 0;
-  let best = fact.centroid ? dotInt8(queryVec, fact.centroid) : 0;
-  for (const v of fact.repVecs) {
+  const centroid = fact.centroid;
+  let best = centroid ? dotInt8(queryVec, centroid) : 0;
+  const reps = fact.repVecs;
+  for (let i = 0; i < reps.length; i++) {
+    const v = reps[i]!;
+    if (v === centroid) continue;
     const c = dotInt8(queryVec, v);
     if (c > best) best = c;
   }

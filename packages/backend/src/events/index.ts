@@ -878,25 +878,27 @@ export class ActiveEditorialIndex {
 
     const scored: Array<{ fact: IndexedFact; score: number }> = [];
     if (vec !== null) {
-      // Fast pure-integer dot scan across all active facts (< 0.10 ms for 10k facts), with sparse fallback for unhydrated facts.
+      const hasCandidates = candidateIds.size > 0;
+      // Fast pure-integer dot scan across all active facts, with sparse fallback for unhydrated facts.
       for (const fact of this.facts.values()) {
         if (fact.maxMs !== null && fact.maxMs < cutoff) continue;
+        const inCandidates = hasCandidates && candidateIds.has(fact.factId);
         if (fact.centroid === null) {
           let bestSparse = 0;
           for (const rep of fact.repSigs) {
             const s = bilingualSim(sig, rep, idfPrior);
             if (s > bestSparse) bestSparse = s;
           }
-          if (bestSparse >= 0.25 || candidateIds.has(fact.factId)) {
-            scored.push({ fact, score: bestSparse + (candidateIds.has(fact.factId) ? 0.05 : 0) });
+          if (bestSparse >= 0.25 || inCandidates) {
+            scored.push({ fact, score: bestSparse + (inCandidates ? 0.05 : 0) });
           }
           continue;
         }
         const c = factCosine(vec, fact);
-        if (c >= THRESHOLDS.signalMinCos || candidateIds.has(fact.factId)) {
+        if (c >= THRESHOLDS.signalMinCos || inCandidates) {
           const dtDays = sig.effMs !== null && fact.maxMs !== null ? Math.max(0, Math.abs(sig.effMs - fact.maxMs) / 86_400_000) : 0;
           const decay = Math.exp(-Math.max(0, dtDays - 2) / 14);
-          scored.push({ fact, score: c * (0.85 + 0.15 * decay) + (candidateIds.has(fact.factId) ? 0.05 : 0) });
+          scored.push({ fact, score: c * (0.85 + 0.15 * decay) + (inCandidates ? 0.05 : 0) });
         }
       }
     } else {
