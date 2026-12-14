@@ -73,7 +73,7 @@ export class SsrCache {
   private save(entry: SsrCacheEntry) {
     this.store.put(entry.refreshUrl, entry);
     const key = entry.refreshUrl;
-    if (!isSnapshotPage(key)) return;
+    if (!isSnapshotPage(key) || entry.status && entry.status !== 200) return;
     this.removeSnapshot(key);
     const file = join(tmpdir(), "ssr-" + randomUUID() + ".html");
     const { raw, ...metadata } = entry;
@@ -239,11 +239,19 @@ export class SsrCache {
     req.end();
   }
 
+  metrics() {
+    return { ssr_cache_connected: this.connected, prefresh: this.prefreshing.size, ...this.store.metrics() };
+  }
+
   getFresh(key: string, nowMs = Date.now()) {
-    return this.connected || (this.paused && isFailOpenReadPath(key)) ? this.store.getFresh(key, nowMs) : null;
+    if (!this.connected && !(this.paused && isFailOpenReadPath(key))) return null;
+    const entry = this.store.getFresh(key, nowMs);
+    if (entry?.status === 410 && entry.deadlineSec - entry.origSharedSec + 60 <= nowMs / 1000) return null;
+    return entry;
   }
 
   served(entry: SsrCacheEntry, nowMs = Date.now()) {
+    if (entry.status && entry.status !== 200) return;
     entry.hits++;
     const refresh = this.options.refresh;
     const key = entry.refreshUrl;
@@ -304,7 +312,7 @@ export function writeSsrEntry(
   res.setHeader("ETag", entry.etag);
   res.setHeader("Vary", "Accept-Encoding");
 
-  if (!opts.forceNoStore) {
+  if (!opts.forceNoStore && (!entry.status || entry.status === 200)) {
     const asked = req.headers["if-none-match"];
     if (etagMatches(Array.isArray(asked) ? asked.join(", ") : asked, entry.etag)) {
       res.removeHeader("Content-Type");
@@ -321,7 +329,7 @@ export function writeSsrEntry(
   if (variant.body && variant.enc) res.setHeader("Content-Encoding", variant.enc);
   else res.removeHeader("Content-Encoding");
   res.setHeader("Content-Length", body.length);
-  res.writeHead(200);
+  res.writeHead(entry.status ?? 200);
   res.end(req.method === "HEAD" ? undefined : body);
-  return 200;
+  return entry.status ?? 200;
 }

@@ -654,7 +654,7 @@ async function decide(
 
   // Composite (multi-topic roundup): never founds or joins a fact/story; only records mention links and runs Plane 4.
   if (composite) {
-    const recalled = activeEditorialIndex.recallFactCandidates(sig, queryVec, 8);
+    const recalled = activeEditorialIndex.recallFactCandidates(sig, queryVec, 8, 15);
     let cands: CandidateView[] = [];
     let verdicts = new Map<number, Verdict>();
     if (recalled.length > 0) {

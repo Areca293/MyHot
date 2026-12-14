@@ -66,6 +66,33 @@ Compose 现在挂载 `deploy/postgresql.conf`，以 4 GiB 以上 SSD 主机为�
 
 Docker 桥接网络部署时，用 `openssl rand -hex 32` 生成 `INTERNAL_API_SECRET`，仅供 Web 和 API 两端使用。未配置时仅直连回环地址支持缓存通知和批量统计，Web 会停用跨请求缓存。构建前将 `AIHOT_RELEASE` 设为当前 Git SHA。反向代理必须屏蔽 `/api/internal/*` 并覆盖转发地址。仅在请求来自可信代理时启用 `TRUST_PROXY=true`。
 
+#### 中英文列表可读状态与索引切换
+
+本次更新的验证记录见 [系统优化验收](system-optimization.md)。常规发布会执行 `0304` 至 `0319`。最后两条迁移仅新增可空的 `zh_ready`、`en_ready` 列。历史行的空值在读取时沿用原判断。发布、撤回、抑制原文和保存翻译时，写入进程在同一事务内维护状态。
+
+1. 先完成全部写入进程的升级。混用旧写入程序会使已计算的值过期。升级全部进程后再开始回填。
+2. 在项目目录运行 `node scripts/backfill-reader-ready.ts`，或在 Compose 下运行 `docker compose run --rm --no-deps setup node scripts/backfill-reader-ready.ts`。脚本使用当前部署的数据库连接，每批 200 行，间隔 100 毫秒，跳过锁定行。退出码非零时查明原因并重跑，直到输出 `remaining` 为 0。
+3. 后续两个 SQL 文件放在 [deploy/after-reader-backfill](../deploy/after-reader-backfill/)，由运维分步执行。数据库账号需有对应表的索引权限。以下 Compose 示例每次只执行一条在线语句，不要用事务包裹。自管数据库可用同样的 SQL 文件配合 `psql -v ON_ERROR_STOP=1`。
+
+```bash
+docker compose exec -T db psql -U aihot -d aihot -v ON_ERROR_STOP=1 < deploy/after-reader-backfill/0320_publications_ready_cover.sql
+docker compose exec -T db psql -U aihot -d aihot -c "SELECT indisvalid, indisready FROM pg_index WHERE indexrelid = 'publications_pool_timeline_ready_idx'::regclass"
+```
+
+两项都为 `t` 后重启 API 和 Worker。它们会检测有效索引及剩余空值，确认就绪后直接按布尔列筛选。检查中英文列表、撤回、恢复和执行计划。若建索引中断，保留旧索引并先处理无效的新索引，`IF NOT EXISTS` 不会修复无效索引。确认切换完成后再执行下列命令，移除被替代的覆盖索引，不删除文章。
+
+```bash
+docker compose exec -T db psql -U aihot -d aihot -v ON_ERROR_STOP=1 < deploy/after-reader-backfill/0321_drop_previous_timeline_cover.sql
+```
+
+如需回滚到不维护这两列的版本，恢复新写入程序后应先重新核对旧程序写入期间变更的文章与译文。回填脚本只处理空值，无法检测过期的布尔值。
+
+#### 源站观测
+
+Web 的 `/internal/metrics` 只接受回环直连。API 的 `/api/internal/metrics` 使用和缓存通知相同的内部鉴权。反向代理须屏蔽这两段内部路径。指标按进程统计，`hit_ratio` 是新鲜缓存命中与查询次数之比，`prefresh` 是当前预刷新数量，`pg_checkout_ms` 是采样时从公开连接池取得连接的耗时，`loop_p95_ms` 是进程启动以来的事件循环延迟采样 p95，采样间隔为 20 毫秒。
+
+`node scripts/smoke.ts --base http://127.0.0.1:3000` 在本机直连时额外检查匿名请求的 Brotli、ETag 和 304，并打印 40 次请求的 p95。其他主机地址可按需加 `--performance`，应直接指向 Web 服务，避免代理重新编码影响结果。
+
 #### 合并上游引擎更新
 
 升级时按完整文件名应用新增迁移。媒体撤回与图片展示记录会新增表，向量新增紧凑存储，部分旧索引会移除。启用归组覆盖配置的站点统一使用 `GROUP_MODEL`。

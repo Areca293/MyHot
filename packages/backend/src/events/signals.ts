@@ -12,7 +12,7 @@ import { sql, type Db, type Tx } from "../db.ts";
 import { modelRoute } from "../editorial/models.ts";
 import { isHistorical, newsCondition } from "../content/materials.ts";
 import { quotedTweetId, quotedTweetIdSql } from "../content/posts.ts";
-import { articlePriority, enqueue, QUEUES } from "../jobs/queue.ts";
+import { articlePriority, enqueueBatch, QUEUES } from "../jobs/queue.ts";
 import { sha256 } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { chatJson } from "../providers/llm.ts";
@@ -708,13 +708,10 @@ async function reclaimWaiting(tweetId: string): Promise<number> {
     SELECT a.id FROM articles a JOIN sources s ON s.id = a.source_id
     WHERE a.discovered_at > now() - make_interval(hours => ${WAIT_HOURS}) AND ${unattachedSignal}
       AND (a.x_post->>'replyTo' = ${tweetId} OR ${quotedTweetIdSql()} = ${tweetId})`;
-  for (const p of posts) {
-    await enqueue(
-      QUEUES.groupSignal,
-      { articleId: p.id, signalOnly: true },
-      { singletonKey: p.id, priority: articlePriority({ signal: true, historical: false }) },
-    );
-  }
+  await enqueueBatch(posts.map(p => ({
+    name: QUEUES.groupSignal, data: { articleId: p.id, signalOnly: true },
+    singletonKey: p.id, priority: articlePriority({ signal: true, historical: false }),
+  })));
   return posts.length;
 }
 
@@ -862,13 +859,10 @@ async function rematchWaitingRing(task: RematchTask): Promise<number> {
       AND coalesce(a.published_at, a.discovered_at) > now() - make_interval(hours => ${HEAT_WINDOW_HOURS})
       AND ${unattachedSignal}`;
 
-  for (const p of stillWaiting) {
-    await enqueue(
-      QUEUES.groupSignal,
-      { articleId: p.id, signalOnly: true },
-      { singletonKey: p.id, priority: articlePriority({ signal: true, historical: false }) },
-    );
-  }
+  await enqueueBatch(stillWaiting.map(p => ({
+    name: QUEUES.groupSignal, data: { articleId: p.id, signalOnly: true },
+    singletonKey: p.id, priority: articlePriority({ signal: true, historical: false }),
+  })));
   return stillWaiting.length;
 }
 

@@ -139,11 +139,15 @@ const MONTHLY_INPUT = input({
 
 type Answer = ReturnType<typeof ok> | ReturnType<typeof fail>;
 type LoadAnswer = () => Promise<Answer>;
-const answers = new Map<string, { scopePath: string; cache: Cached<Answer, LoadAnswer> }>();
+const answers = new Map<string, { scopePath: string; bytes: number; cache: Cached<Answer, LoadAnswer> }>();
+let answerBytes = 0;
+function forgetAnswer(key: string) {
+  answerBytes -= answers.get(key)?.bytes ?? 0;
+  answers.delete(key);
+}
 registerLocalCacheInvalidator((scope) => {
-  if (!scope || scope === "all") return answers.clear();
   for (const [key, entry] of answers) {
-    if (shouldEvictPath(entry.scopePath, scope)) answers.delete(key);
+    if (!scope || scope === "all" || shouldEvictPath(entry.scopePath, scope)) forgetAnswer(key);
   }
 });
 
@@ -151,12 +155,21 @@ async function recent(key: string, scopePath: string, load: LoadAnswer, dated = 
   let entry = answers.get(key);
   if (!entry) {
     const ttl = dated ? 300_000 : 30_000;
-    entry = { scopePath, cache: cached((read: LoadAnswer) => read(), { freshMs: ttl, maxStaleMs: ttl }) };
-    if (answers.size >= 500) answers.delete(answers.keys().next().value!);
-    answers.set(key, entry);
-  }
+    entry = { scopePath, bytes: 0, cache: cached(async (read: LoadAnswer) => {
+      const result = await read();
+      if (answers.get(key) === entry) {
+        answerBytes -= entry!.bytes;
+        entry!.bytes = Buffer.byteLength(key) + Buffer.byteLength(JSON.stringify(result));
+        answerBytes += entry!.bytes;
+        while (answerBytes > 16 * 1024 * 1024) forgetAnswer(answers.keys().next().value!);
+      }
+      return result;
+    }, { freshMs: ttl, maxStaleMs: ttl }) };
+    if (answers.size >= 500) forgetAnswer(answers.keys().next().value!);
+  } else answers.delete(key);
+  answers.set(key, entry);
   const answer = await entry.cache.get(load);
-  if ("isError" in answer && answers.get(key) === entry) answers.delete(key);
+  if ("isError" in answer && answers.get(key) === entry) forgetAnswer(key);
   return answer;
 }
 

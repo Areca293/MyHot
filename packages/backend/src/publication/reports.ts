@@ -127,7 +127,7 @@ async function availability(ids: string[], lang?: Locale): Promise<Map<string, A
     LEFT JOIN LATERAL (
       SELECT root.public_id FROM (${survivingStory(sql`direct_st.merged_into`)}) root WHERE direct_st.merged_into IS NOT NULL
     ) merged_st ON direct_st.merged_into IS NOT NULL
-    WHERE p.article_id IN ${sql(ids)}`;
+    WHERE p.article_id = ANY(${ids}::text[])`;
   for (const r of rows) {
     out.set(r.id, {
       available: r.available,
@@ -531,9 +531,9 @@ function issueAvailability(c: Record<string, any>, lang?: Locale) {
 }
 
 /** Localize the exact cited copy when a report was composed from English-first articles. */
-async function chineseReportContent(content: Record<string, any>, lang?: Locale): Promise<Record<string, any>> {
+async function chineseReportContent(content: Record<string, any>, lang?: Locale, batch?: Awaited<ReturnType<typeof chineseVersions>>): Promise<Record<string, any>> {
   if (lang !== "zh") return content;
-  const versions = await chineseVersions(issueIds(content));
+  const versions = batch ?? await chineseVersions(issueIds(content));
   if (!versions.size) return content;
   const cite = (raw: Record<string, any>): Record<string, any> => {
     const version = versions.get(raw.itemId);
@@ -701,7 +701,7 @@ export async function firstDaily(itemId: string): Promise<{ key: string; lead: b
 const INDEX_LIMIT = 400;
 const indexes = new Map<ReportKind, Cached<{ rows: Awaited<ReturnType<typeof reportIndexRows>>; gone: Set<string> }>>();
 registerLocalCacheInvalidator(scope => {
-  if (matchesCacheScope(scope, ["reports", "lists"])) {
+  if (matchesCacheScope(scope, ["reports"])) {
     firstDailyMap.clear();
     for (const index of indexes.values()) index.clear();
   }
@@ -883,7 +883,10 @@ export async function feedIssues(kind: ReportKind, limit: number, lang?: Locale)
           FROM jsonb_array_elements(coalesce(content->'themes', '[]'::jsonb)) WITH ORDINALITY AS x(t, tord))) AS content
       FROM reports WHERE kind = ${kind} ORDER BY key DESC LIMIT ${limit}`;
   const shape = kind === "daily" ? "daily" : "periodic";
-  for (const row of rows) row.content = await chineseReportContent(row.content, lang);
+  if (lang === "zh") {
+    const versions = await chineseVersions(rows.flatMap(row => issueIds(row.content)));
+    for (const row of rows) row.content = await chineseReportContent(row.content, lang, versions);
+  }
   const gone = await unavailableIds(rows.flatMap((r) => entriesOf(r.content, shape).map((i) => i.itemId)), lang);
   const leads = kind === "daily" ? await dailyLeads(rows, gone) : null;
   return rows.map((r) => {

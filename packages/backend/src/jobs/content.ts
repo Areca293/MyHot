@@ -8,7 +8,8 @@ import type { PgBoss } from "pg-boss";
 import { config, modelCallsEnabled } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { extractArticleBody, pageFetchable } from "../content/extract.ts";
-import { analyzeArticle, awaitsMaterial, loadAnalyzeInput, waitsForPage } from "../editorial/analyze.ts";
+import { analyzeArticle, awaitsMaterial, waitsForPage } from "../editorial/analyze.ts";
+import { loadPrefilterInputs } from "../editorial/input.ts";
 import { prefilterBatchSize, warmPrefilterBatch } from "../editorial/prefilter.ts";
 import { ANALYSIS_PURPOSES } from "../editorial/models.ts";
 import { isHistorical, STALE_ON_DISCOVERY_MS } from "../content/materials.ts";
@@ -21,7 +22,7 @@ import { BudgetExceededError, budgetMessage, failedReceiptId, failureKind } from
 import { editorialPolicy } from "../modules.ts";
 import { readsWholePost, sourceFetchesBody } from "../sources/uses.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
-import { articlePriority, enqueue, ensureQueue, QUEUES, work } from "./queue.ts";
+import { articlePriority, enqueue, enqueueBatch, type BatchJob, ensureQueue, QUEUES, work } from "./queue.ts";
 
 /** Minutes to wait after the n-th failed attempt; one more failure after the last ends in "failed". */
 const RETRY_MINUTES = [5, 10, 20, 40, 60, 120, 240, 360];
@@ -93,19 +94,21 @@ export async function queueProcessing(articleId: string, opts: { step?: Step; at
     WHERE id = ${articleId} RETURNING processing_attempt_tag`;
   if (!queued) return null;
   // Extraction and the sweep only carry articleId; retain the current evaluation's paid identity.
-  return enqueueRouted(articleId, r, opts.step ?? r.step, queued.processing_attempt_tag ?? undefined, opts.db);
+  const job = routedJob(articleId, r, opts.step ?? r.step, queued.processing_attempt_tag ?? undefined);
+  return enqueue(job.name, job.data, { singletonKey: job.singletonKey, priority: job.priority }, opts.db);
 }
 
-function enqueueRouted(articleId: string, r: Route, step: Step, attemptTag: string | undefined, db?: Db) {
-  if (step === "extract") return enqueue(QUEUES.extractBody, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, db);
+function routedJob(articleId: string, r: Route, step: Step, attemptTag?: string): BatchJob {
+  const priority = processingPriority(r);
+  if (step === "extract") return { name: QUEUES.extractBody, data: { articleId }, singletonKey: articleId, priority };
   if (r.signal && !attemptTag) {
-    return enqueue(QUEUES.groupSignal, { articleId, signalOnly: true }, { singletonKey: articleId, priority: articlePriority(r) }, db);
+    return { name: QUEUES.groupSignal, data: { articleId, signalOnly: true }, singletonKey: articleId, priority: articlePriority(r) };
   }
-  const tagged = !!attemptTag;
-  if (!tagged && modelCallsEnabled() && prefilterBatchSize() > 1) {
-    return enqueue(QUEUES.prefilter, { articleId }, { singletonKey: articleId, priority: processingPriority(r) }, db);
+  if (!attemptTag && modelCallsEnabled() && prefilterBatchSize() > 1) {
+    return { name: QUEUES.prefilter, data: { articleId }, singletonKey: articleId, priority };
   }
-  return enqueueAnalysis(articleId, processingPriority(r), { attemptTag, db: db });
+  return { name: QUEUES.analyze, data: { articleId, attemptTag }, priority,
+    singletonKey: attemptTag ? `manual:analyze:${articleId}:${attemptTag}` : articleId };
 }
 
 /**
@@ -250,7 +253,7 @@ export async function registerContentJobs(boss: PgBoss) {
   await ensureQueue(QUEUES.prefilter);
   // Drain existing jobs even when an operator turns batching off between deployments.
   await boss.work<{ articleId: string }>(QUEUES.prefilter, { batchSize: prefilterBatchSize(), notifyPollingIntervalSeconds: 5, burstWhenBatchFull: true, pollingIntervalSeconds: 2, perJobResults: true }, async jobs => {
-    const inputs = await Promise.all(jobs.map(job => loadAnalyzeInput(job.data.articleId)));
+    const inputs = await loadPrefilterInputs(jobs.map(job => job.data.articleId));
     const candidates = inputs.flatMap(input => input && !waitsForPage(input) && !awaitsMaterial(input) ? [input] : []);
     const failures = modelCallsEnabled() ? await warmPrefilterBatch(candidates) : new Map<string, unknown>();
     return Promise.all(jobs.map(async job => {
@@ -319,14 +322,7 @@ export async function sweepUnprocessed(): Promise<{ enqueued: number }> {
         AND (a.processing_queued_at IS NULL OR a.processing_queued_at < now() - ${QUEUED_STALE}::interval)
       ORDER BY a.discovered_at DESC LIMIT 500 FOR UPDATE OF a SKIP LOCKED`;
     if (!rows.length) return { enqueued: 0 };
-    const stamped = await tx<{ id: string; processing_attempt_tag: string | null }[]>`
-      UPDATE articles SET processing_queued_at = now() WHERE id = ANY(${rows.map(r => r.id)}::text[]) RETURNING id, processing_attempt_tag`;
-    const tags = new Map(stamped.map(r => [r.id, r.processing_attempt_tag]));
-    let enqueued = 0;
-    for (const row of rows) {
-      const r = route(row);
-      if (await enqueueRouted(row.id, r, r.step, tags.get(row.id) ?? undefined, tx)) enqueued++;
-    }
+    const enqueued = await queueRows(tx, rows);
     return { enqueued };
   });
 }
@@ -344,6 +340,16 @@ export async function resumeAfterRelease(receipt: { purpose: string; subject: st
   return !!a && !!(await queueProcessing(article, { step: "analyze", db }));
 }
 
+async function queueRows(tx: Db, rows: (RouteRow & { id: string })[]) {
+  const stamped = await tx<{ id: string; processing_attempt_tag: string | null }[]>`
+    UPDATE articles SET processing_queued_at = now() WHERE id = ANY(${rows.map(r => r.id)}::text[]) RETURNING id, processing_attempt_tag`;
+  const tags = new Map(stamped.map(r => [r.id, r.processing_attempt_tag]));
+  return enqueueBatch(rows.map(row => {
+    const r = route(row);
+    return routedJob(row.id, r, r.step, tags.get(row.id) ?? undefined);
+  }), tx);
+}
+
 /** How the runs page groups failures: the message with ids and numbers masked. */
 export const failureGroupSql = (column = "processing_error") =>
   sql.unsafe(`regexp_replace(left(coalesce(${column}, '(no message)'), 120), '[0-9a-f]{8,}|[0-9]{4,}', '…', 'g')`);
@@ -358,6 +364,10 @@ export async function requeueFailed(group: string | null): Promise<{ requeued: n
     WHERE processing_state = 'failed' AND discovered_at > now() - interval '30 days'
       AND (${group}::text IS NULL OR ${failureGroupSql()} = ${group})
     RETURNING id`;
-  for (const r of rows.slice(0, 500)) await queueProcessing(r.id);
+  if (rows.length) await sql.begin(async tx => {
+    const selected = await tx<(RouteRow & { id: string })[]>`${routeRows}
+      WHERE a.id = ANY(${rows.slice(0, 500).map(row => row.id)}::text[]) AND a.processing_state = 'new' FOR UPDATE OF a`;
+    await queueRows(tx, selected);
+  });
   return { requeued: rows.length };
 }

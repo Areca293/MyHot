@@ -177,7 +177,7 @@ async function itemRowsToEntries(
  * Collection hubs receive real content-derived `<lastmod>` when building XML sitemaps (`forSitemap = true`),
  * while change notifications (`forSitemap = false`) track content revisions without clock drift.
  */
-async function loadCoreEntries(at: Date, forSitemap: boolean): Promise<Entry[]> {
+async function loadCoreEntries(at: Date, forSitemap: boolean, live = false): Promise<Entry[]> {
   const entries: Entry[] = [];
   const revisionColumn = (value: ReturnType<typeof sql>) => forSitemap ? sql`` : sql`, ${value} AS revision`;
   const [activity] = forSitemap
@@ -220,7 +220,7 @@ async function loadCoreEntries(at: Date, forSitemap: boolean): Promise<Entry[]> 
   const reportRevision = (kind: string) => forSitemap ? undefined : sha256(stableJson(reports.filter((r) => r.kind === kind).map((r) => [r.kind, r.key, r.revision])));
   const reportLastmod = (kind: ReportKind) => forSitemap ? maxDate(reports.filter((r) => r.kind === kind).map((r) => r.changed)) : undefined;
   const [topics, hotRanking] = await Promise.all([
-    topicPageCounts(at, !forSitemap),
+    topicPageCounts(live ? undefined : at, !forSitemap),
     latestHotRanking(),
   ]);
   const indexableTopics = topics.filter((t) => t.indexable);
@@ -591,7 +591,7 @@ async function build(at: Date): Promise<Record<string, string>> {
   // Query recently released selected items directly by `visible_after` so items whose `timeline_at`
   // sits in a closed historical month still appear in news.xml and en-news.xml once selected.
   const [coreZh, itemShards, recentNewsRows] = await Promise.all([
-    loadCoreEntries(at, true),
+    loadCoreEntries(at, true, true),
     buildItemMonthShards(at),
     queryItems(at, { forSitemap: true, newsSince: new Date(since), limit: MAX_NEWS_URLS }),
   ]);

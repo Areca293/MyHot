@@ -1,6 +1,7 @@
 // Server-side HTTP client for route loaders, and the cache lifetimes routes give their pages. The web
 // process never touches the database; SSR reads the api over loopback with keep-alive, one or two
 // requests per page.
+import { Pool } from "undici";
 import { createContext, data, redirect, type HeadersArgs } from "react-router";
 import { logError } from "./errors.server.ts";
 
@@ -8,6 +9,9 @@ import { logError } from "./errors.server.ts";
 export const API_BASE_URL = process.env.API_BASE_URL || "http://127.0.0.1:3001";
 const fallback = process.env.API_FALLBACK_URL?.trim();
 export const API_UPSTREAMS: readonly string[] = fallback && fallback !== API_BASE_URL ? [API_BASE_URL, fallback] : [API_BASE_URL];
+const pools = new Map(API_UPSTREAMS.map(base => [base, new Pool(new URL(base).origin, {
+  connections: 64, keepAliveTimeout: 60_000, keepAliveMaxTimeout: 60_000, connectTimeout: 2_000, headersTimeout: 5_000,
+})]));
 const unhealthyUntil = new Map<string, number>();
 
 export function markApiUnhealthy(url: string) {
@@ -39,8 +43,12 @@ export async function fetchApi(path: string, { timeoutMs, signal, ...init }: Req
     signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(timeoutMs);
     try {
-      const response = await fetch(url + path, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
-      signal?.throwIfAborted();
+      const options = { ...init, dispatcher: pools.get(url), signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+      const response = await fetch(url + path, options);
+      if (signal?.aborted) {
+        await response.body?.cancel();
+        signal.throwIfAborted();
+      }
       return response;
     } catch (error) {
       signal?.throwIfAborted();
@@ -78,7 +86,7 @@ export async function apiGet<T>(path: string, init?: { signal?: AbortSignal; hea
     const res = await fetchApi(path, {
       headers: { accept: "application/json", "accept-encoding": "identity", "x-aihot-ssr": "1", ...init?.headers },
       redirect: "manual",
-      signal: init?.signal, timeoutMs: 15_000,
+      signal: init?.signal, timeoutMs: 7_000,
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as { mergedInto?: string } | null;

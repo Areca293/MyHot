@@ -5,7 +5,7 @@ import { finishRematch, groupSignal } from "../events/signals.ts";
 import { composeStoryDigest, DIGEST_DEBOUNCE_SECONDS, shouldEnqueueDigest } from "../events/digest.ts";
 import { publishArticle } from "../publication/publish.ts";
 import { settleNonEditorial } from "./content.ts";
-import { articlePriority, enqueue, ensureQueue, QUEUES, work } from "./queue.ts";
+import { articlePriority, enqueue, enqueueBatch, ensureQueue, QUEUES, work } from "./queue.ts";
 import { sql } from "../db.ts";
 import { isHistorical, newsCondition } from "../content/materials.ts";
 import { BudgetExceededError } from "../providers/receipts.ts";
@@ -38,7 +38,7 @@ export async function registerEventJobs(boss: PgBoss) {
         const singletonKey = gate.delaySeconds > DIGEST_DEBOUNCE_SECONDS
           ? `story-cooldown:${result.storyId}`
           : `story:${result.storyId}`;
-        await enqueue(QUEUES.digest, { storyId: result.storyId }, {
+        await enqueue(QUEUES.digest, { storyId: result.storyId, recheck: gate.delaySeconds > DIGEST_DEBOUNCE_SECONDS }, {
           singletonKey,
           ...(gate.delaySeconds > 0 ? { startAfter: gate.delaySeconds } : {}),
         });
@@ -61,11 +61,15 @@ export async function registerEventJobs(boss: PgBoss) {
     }
     return res;
   });
-  await work(boss, QUEUES.digest, { localConcurrency: 2, pollingIntervalSeconds: 5 }, async ({ storyId }) => {
+  await work(boss, QUEUES.digest, { localConcurrency: 2, pollingIntervalSeconds: 5 }, async ({ storyId, recheck }) => {
+    if (recheck) {
+      const gate = await shouldEnqueueDigest(storyId);
+      if (!gate.enqueue || gate.delaySeconds > DIGEST_DEBOUNCE_SECONDS) return { updated: false };
+    }
     try { return await composeStoryDigest(storyId); }
     catch (error) {
       if (!managedRouting() || !(error instanceof BudgetExceededError)) throw error;
-      const jobId = await enqueue(QUEUES.digest, { storyId }, { singletonKey: `story:${storyId}`, startAfter: modelRetrySeconds(error) });
+      const jobId = await enqueue(QUEUES.digest, { storyId, recheck }, { singletonKey: `story:${storyId}`, startAfter: modelRetrySeconds(error) });
       return { waiting: true, jobId };
     }
   });
@@ -129,32 +133,22 @@ export async function sweepUngrouped(): Promise<{ enqueued: number; published: n
   await ensureQueue(QUEUES.group);
   await ensureQueue(QUEUES.groupSignal);
   const { enqueued } = await sql.begin(async (tx) => {
-    const candidates = (exclude: string[], limit: number) => tx<{ id: string; participation_mode: string; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
+    const ready = await tx<{ id: string; participation_mode: string; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
       SELECT a.id, s.participation_mode, a.backfill, a.published_at, a.discovered_at FROM articles a JOIN sources s ON s.id = a.source_id
       WHERE a.grouping_status = 'pending' AND NOT starts_with(a.identity_key, 'hn:item:') AND a.created_at < now() - interval '3 minutes'
         AND (s.participation_mode = 'editorial' AND a.processing_state = 'analyzed' AND EXISTS (
               SELECT 1 FROM analyses an WHERE an.article_id = a.id AND an.input_revision = a.revision AND an.relevance = 'pass')
           OR s.participation_mode = 'hot_signal' AND a.processing_state = 'skipped' AND ${newsCondition})
-      AND NOT a.id = ANY(${exclude}::text[])
-      ORDER BY a.created_at, a.id LIMIT ${limit} FOR UPDATE OF a SKIP LOCKED`;
-    const rows = await candidates([], 100);
-    if (!rows.length) return { enqueued: 0 };
-    const jobs = await tx<{ id: string }[]>`SELECT DISTINCT data->>'articleId' AS id FROM pgboss.job
-      WHERE name IN (${QUEUES.group}, ${QUEUES.groupSignal}) AND state IN ('created','retry','active')`;
-    const pending = new Set(jobs.map(job => job.id));
-    const ready = rows.filter(row => !pending.has(row.id));
-    if (rows.length === 100 && ready.length < 100) {
-      ready.push(...await candidates([...pending, ...ready.map(r => r.id)], 100 - ready.length));
-    }
-    let enqueued = 0;
-    for (const row of ready) {
+      AND NOT EXISTS (SELECT 1 FROM pgboss.job j WHERE j.name IN (${QUEUES.group}, ${QUEUES.groupSignal})
+        AND j.singleton_key = a.id AND j.state IN ('created','retry','active'))
+      ORDER BY a.created_at, a.id LIMIT 100 FOR UPDATE OF a SKIP LOCKED`;
+    const enqueued = await enqueueBatch(ready.map(row => {
       const signal = row.participation_mode !== "editorial";
       const priority = articlePriority({ signal, historical: isHistorical(row) });
-      const ok = signal
-        ? await enqueue(QUEUES.groupSignal, { articleId: row.id, signalOnly: true }, { singletonKey: row.id, priority }, tx)
-        : await enqueue(QUEUES.group, { articleId: row.id }, { singletonKey: row.id, priority }, tx);
-      if (ok) enqueued += 1;
-    }
+      return signal
+        ? { name: QUEUES.groupSignal, data: { articleId: row.id, signalOnly: true }, singletonKey: row.id, priority }
+        : { name: QUEUES.group, data: { articleId: row.id }, singletonKey: row.id, priority };
+    }), tx);
     return { enqueued };
   });
 

@@ -22,6 +22,7 @@ import { translateEnglish } from "@aihot/backend/editorial/english";
 import { loadChangelog } from "@aihot/backend/site/meta";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
+import { refreshReaderReady } from "@aihot/backend/publication/reader-copy";
 import { copyKey, englishOf, report as englishReport, wantedIn } from "@aihot/backend/publication/english";
 import { cardText } from "@aihot/backend/media/og";
 import { posterText } from "@aihot/backend/media/poster";
@@ -540,7 +541,7 @@ test("v1, the Agent addresses and the MCP tools in English: English pages, the n
 test("a tool's Markdown and JSON see one set of stored translations", { skip: ENGLISH === null }, async () => {
   let reads = 0;
   const debug = sql.options.debug;
-  sql.options.debug = (_connection, query) => { if (/SELECT c\.zh_hash, c\.en FROM english_copy/i.test(query)) reads++; };
+  sql.options.debug = (_connection, query) => { if (/SELECT c\.zh_hash, c\.en\b.* FROM english_copy/i.test(query)) reads++; };
   try {
     const answer = await tool(MCP_TOOL_NAMES.story, { public_id: site.story, lang: "en" });
     assert.ok(!answer.isError);
@@ -615,6 +616,7 @@ test("both searches and public clients match the translated wording, including w
   for (const [zh, en, kind] of [[title, "Editor shares a method", "headline"], [summary, "For coordinating several models", "text"], ["这有新意。", "It adds information.", "text"]] as const) {
     await sql`INSERT INTO english_copy (zh_hash, zh, kind, en, original_of) VALUES (${copyKey(zh)}, ${zh}, ${kind}, ${en}, ${id})`;
   }
+  await sql.begin(tx => refreshReaderReady(tx, [id]));
   const query = new URLSearchParams({ q: "editor shares a method for coordinating" });
   for (const base of ["/api/site/pool", "/api/site/en/pool"]) {
     for (const tab of ["time", "relevance"]) {
@@ -630,6 +632,7 @@ test("both searches and public clients match the translated wording, including w
     assert.deepEqual([current.title, current.summary], expected);
   }
   await sql`UPDATE publications SET suppress_original = true WHERE article_id = ${id}`;
+  await sql.begin(tx => refreshReaderReady(tx, [id]));
   assert.equal((await get("/api/site/en/pool?q=coordinating+models")).total, 0);
   assert.deepEqual((await get("/api/v1/items?mode=all&q=coordinating+models&lang=en")).items, []);
 });

@@ -109,6 +109,7 @@ async function toldThroughHub(pieces: string[], messageId?: string): Promise<str
         method: "POST", redirect: "error", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
         body: JSON.stringify({ key: `${id}-${i}`, text: piece }), signal: AbortSignal.timeout(15_000),
       });
+      await res.body?.cancel();
       if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     } catch (error) {
       console.error(JSON.stringify({ level: "warn", msg: "alert not taken by the hub", taken: i, error: String(error) }));

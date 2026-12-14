@@ -21,7 +21,7 @@ const RELATED_HEADING = /^related (?:articles|posts|stories|content|reading|cove
  * unwrapped. Feed content can include the same changing recommendations as the publisher's page.
  */
 function dropNonBodyMarkup(html: string): string {
-  if (!/promo|<source\b|<section\b/i.test(html)) return html;
+  if (!/\bclass\s*=|<source\b|<section\b/i.test(html)) return html;
   const $ = cheerio.load(html, null, false);
   $("source").filter((_, el) => !$(el).parent().is("video")).remove();
   $("[class]")

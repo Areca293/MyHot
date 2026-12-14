@@ -635,11 +635,31 @@ function unwrapFigureBoxes(document: Doc) {
   // Innermost first: a box of boxes of figures (columns of figures) is judged once its own boxes are gone.
   for (const box of [...document.querySelectorAll("div")].reverse()) {
     if (unseen(box) || namedBeside(box) || !box.querySelector("figure img, figure picture, figure video")) continue;
-    const rest = box.cloneNode(true) as El;
-    for (const figure of rest.querySelectorAll("figure")) figure.remove();
-    const words = collapsed(rest.textContent);
-    const lines = rest.querySelectorAll("p");
-    const caption = lines.length === 1 && !lines[0]!.querySelector("a") && collapsed(lines[0]!.textContent) === words;
+    let paragraphs = 0;
+    let words = false, outside = false, linked = false;
+    let depth = 0;
+    let node = box.firstChild;
+    while (node) {
+      if (node.nodeType === 3 && node.textContent?.trim()) {
+        words = true;
+        if (!depth) outside = true;
+      } else if (node.nodeType === 1) {
+        const name = (node as El).tagName.toLowerCase();
+        if (name === "p") paragraphs++;
+        if (depth && name === "a") linked = true;
+        if (name !== "figure" && node.firstChild) {
+          if (name === "p") depth++;
+          node = node.firstChild;
+          continue;
+        }
+      }
+      while (!node.nextSibling && node.parentNode !== box) {
+        node = node.parentNode as El;
+        if ((node as El).tagName.toLowerCase() === "p") depth--;
+      }
+      node = node.nextSibling;
+    }
+    const caption = paragraphs === 1 && !linked && !outside;
     if (words && !caption) continue;
     box.replaceWith(...box.childNodes);
   }

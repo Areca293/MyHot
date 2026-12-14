@@ -260,7 +260,8 @@ async function acquireOrigin(origin: string, signal: AbortSignal) {
 export async function guardedFetch(input: string, opts: GuardedFetchOptions = {}): Promise<GuardedResponse> {
   // One budget includes DNS, every redirect and the body. Restarting it at each hop allowed a
   // nominal 20 s image request to occupy the API for minutes.
-  const signal = AbortSignal.timeout(opts.timeoutMs ?? 20_000);
+  const timeout = opts.timeoutMs ?? 20_000;
+  let signal = AbortSignal.timeout(timeout);
   let route = opts.route === "direct-first" ? "direct" : opts.route ?? "egress";
   const configuredHost = hostOf(new URL(input));
   const privateHosts = opts.privateFeedHost && config.privateFeedHosts.includes(configuredHost) ? [configuredHost] : [];
@@ -285,6 +286,9 @@ export async function guardedFetch(input: string, opts: GuardedFetchOptions = {}
       }
       throw error;
     });
+    // A public read queued behind other work gets its network budget at admission.
+    // Paid requests keep their full end-to-end deadline, including the billing lease.
+    if (queued && hop === 0 && !opts.beforeSendError && !opts.afterQueue && method === "GET") signal = AbortSignal.timeout(timeout);
     try {
       url = await check(url.href).catch((error: unknown) => {
         if (hop === 0 && opts.beforeSendError) opts.beforeSendError(error);

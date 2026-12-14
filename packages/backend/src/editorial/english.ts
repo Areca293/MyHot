@@ -11,6 +11,7 @@
 import { forEachConcurrent } from "../lib/http-fetch.ts";
 import { z } from "zod";
 import { ENGLISH } from "@aihot/contracts/english";
+import { refreshReaderReady } from "../publication/reader-copy.ts";
 import { sql, type Db } from "../db.ts";
 import { chatTranslation } from "../providers/llm.ts";
 import { cloudflareTranslationEnabled } from "../providers/cloudflare.ts";
@@ -367,7 +368,10 @@ async function translateBatch(texts: Text[], totals: Totals): Promise<void> {
     if (rejected.length) await failed(tx, rejected, null);
     totals.failed += rejected.length;
     totals.stored += acceptedRows.length;
-    if (acceptedRows.length) await notifyPublicCache("english", tx);
+    if (acceptedRows.length) {
+      await refreshReaderReady(tx, [], acceptedRows.map(row => row.zh));
+      await notifyPublicCache("english", tx);
+    }
     await completeReceipt(tx, res.receiptId);
   });
 }

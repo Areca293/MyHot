@@ -36,7 +36,7 @@ export async function loadLlmsAvailability() {
       SELECT EXISTS (SELECT 1 FROM reports WHERE kind = 'daily') AS "hasDailies",
              EXISTS (SELECT 1 FROM reports WHERE kind = 'weekly') AS "hasWeekly",
              EXISTS (SELECT 1 FROM reports WHERE kind = 'monthly') AS "hasMonthly"`,
-    topicPageCounts(new Date()),
+    topicPageCounts(),
     Promise.all(serverModules().map(async (m) => (await m.llms?.()) ?? {})),
   ]);
   const indexed = new Set(counts.filter((c) => c.indexable).map((c) => c.slug));

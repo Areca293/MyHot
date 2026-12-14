@@ -1,3 +1,4 @@
+import { forEachConcurrent } from "../lib/http-fetch.ts";
 // Database and file backups: a verified custom-format dump plus the uploaded files, sent
 // to the existing object store (Tencent COS through its S3-compatible API, AWS Signature V4) under
 // one retention prefix: monthly/ on the 1st, otherwise weekly/ on Sundays or daily/.
@@ -136,6 +137,7 @@ export async function upload(
     method: "POST", headers: sign("POST", create, EMPTY_SHA, { "content-type": "application/octet-stream" }),
     signal: AbortSignal.timeout(60_000),
   });
+  if (!created.ok) await created.body?.cancel();
   const uploadId = created.ok ? /<UploadId>([^<]+)<\/UploadId>/.exec(await created.text())?.[1] : undefined;
   if (!uploadId) throw new Error(`backup multipart ${key}: could not start (HTTP ${created.status})`);
   const uploadUrl = new URL(url);
@@ -144,7 +146,9 @@ export async function upload(
   try {
     // 2. The parts, one request each.
     const parts: Array<{ number: number; etag: string }> = [];
-    for (let number = 1, offset = 0; offset < size; number++, offset += partSize) {
+    const offsets = Array.from({ length: Math.ceil(size / partSize) }, (_, index) => index * partSize);
+    await forEachConcurrent(offsets, 4, async (offset, index) => {
+      const number = index + 1;
       const length = Math.min(partSize, size - offset);
       const body = await readPart(file, offset, length);
       const target = new URL(url);
@@ -155,10 +159,11 @@ export async function upload(
         method: "PUT", headers: sign("PUT", target, partSha, { "content-length": String(body.length), "content-type": "application/octet-stream" }),
         body: body as never, signal: AbortSignal.timeout(10 * 60_000),
       }));
+      await res.body?.cancel();
       const etag = res.headers.get("etag");
       if (!res.ok || !etag) throw new Error(`backup multipart ${key} part ${number}: HTTP ${res.status}${etag ? "" : " without an ETag"}`);
-      parts.push({ number, etag });
-    }
+      parts[index] = { number, etag };
+    });
     // 3. The store joins the parts only when every ETag is listed back.
     const xml = `<CompleteMultipartUpload>${parts.map((p) => `<Part><PartNumber>${p.number}</PartNumber><ETag>${p.etag}</ETag></Part>`).join("")}</CompleteMultipartUpload>`;
     const headers = sign("POST", uploadUrl, hex(xml), { "content-length": String(Buffer.byteLength(xml)), "content-type": "application/xml" });

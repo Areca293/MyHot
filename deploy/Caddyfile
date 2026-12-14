@@ -8,6 +8,9 @@
 	header ?Referrer-Policy "strict-origin-when-cross-origin"
 	header ?Permissions-Policy "camera=(), microphone=(), geolocation=()"
 	request_header -X-Internal-Api-Secret
+	handle /internal/* {
+		respond 404
+	}
 	handle /api/internal/* {
 		respond 404
 	}

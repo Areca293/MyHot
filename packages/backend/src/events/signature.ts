@@ -220,6 +220,8 @@ const GENERIC_SUBJECT_WORDS = new Set([
   "报道", "普通报道", "帖子", "文章", "快讯", "新闻", "消息", "动态", "评测", "分析", "内容", "媒体", "官方", "作者",
 ]);
 
+const surfaceCache = new WeakMap<IndustryGroupingPack, RegExp[]>();
+const ambiguousCache = new WeakMap<IndustryGroupingPack, Set<string>>();
 const familyReCache = new WeakMap<IndustryGroupingPack, RegExp | null>();
 const researchOrgReCache = new WeakMap<IndustryGroupingPack, ReadonlyArray<readonly [string, RegExp]>>();
 
@@ -296,7 +298,11 @@ function extractProductVersions(
 ): { pvs: Map<string, Set<string>>; standalone: Set<string> } {
   const pvs = new Map<string, Set<string>>();
   const re = productVersionRegex(pack);
-  const ambiguous = new Set(pack.ambiguousBareFamilies ?? []);
+  let ambiguous = ambiguousCache.get(pack);
+  if (!ambiguous) {
+    ambiguous = new Set(pack.ambiguousBareFamilies ?? []);
+    ambiguousCache.set(pack, ambiguous);
+  }
   if (re && text) {
     re.lastIndex = 0;
     for (const m of text.matchAll(re)) {
@@ -431,9 +437,12 @@ export function extractSignature(item: SignatureInput, pack: IndustryGroupingPac
 
   const surfaces = new Set<string>();
   const surfaceText = `${titleNoUrl} ${objStr} ${item.sourceName ?? ""}`;
-  for (const rawRe of pack.hostSurfaces) {
-    const flags = rawRe.flags.includes("g") ? rawRe.flags : `${rawRe.flags}g`;
-    const re = new RegExp(rawRe.source, flags);
+  let patterns = surfaceCache.get(pack);
+  if (!patterns) {
+    patterns = pack.hostSurfaces.map(re => new RegExp(re.source, re.global ? re.flags : re.flags + "g"));
+    surfaceCache.set(pack, patterns);
+  }
+  for (const re of patterns) {
     for (const m of surfaceText.matchAll(re)) {
       const hit = (m[1] ?? m[0] ?? "").toLowerCase().replace(/\s+/g, " ").trim();
       if (hit) surfaces.add(hit);

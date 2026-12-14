@@ -56,8 +56,15 @@ export interface AnalyzeInputArticle {
 }
 
 export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputArticle | null> {
-  const review = Boolean(editorialPolicy().reviewAnalysis);
-  const [row] = await sql<{
+  return (await loadInputs([articleId], Boolean(editorialPolicy().reviewAnalysis)))[0] ?? null;
+}
+
+export function loadPrefilterInputs(ids: string[]) {
+  return loadInputs(ids, false);
+}
+
+async function loadInputs(ids: string[], review: boolean): Promise<AnalyzeInputArticle[]> {
+  const rows = await sql<{
     id: string; revision: number; title: string; url: string; author: string | null; language: string | null; published_at: Date | null; publication_time: string | null; discovered_at: Date;
     body_text: string | null; body_html: string | null; excerpt: string | null; body_status: string; x_post: Record<string, any> | null; x_article: { title?: string; text?: string; html?: string } | null;
     cover: Record<string, any> | null; media: Array<Record<string, any>>; source_name: string; source_kind: string; tier: string; selection_class: string | null; source_tags: string[]; owner_entity_id: string | null;
@@ -69,9 +76,8 @@ export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputA
            (a.raw ? 'twitter') AND NOT s.site_fulltext AS twitter_summary_only, tr.body_text AS translation_zh
     FROM articles a JOIN sources s ON s.id = a.source_id
     LEFT JOIN translations tr ON tr.article_id = a.id AND tr.lang = 'zh' AND tr.revision >= a.revision
-    WHERE a.id = ${articleId}`;
-  if (!row) return null;
-  return {
+    WHERE a.id = ANY(${ids}::text[])`;
+  return rows.map(row => ({
     id: row.id, revision: row.revision, title: row.title, url: row.url, author: row.author, language: row.language, publishedAt: row.published_at, publicationTime: row.publication_time, discoveredAt: row.discovered_at,
     bodyText: row.body_text,
     ...(row.twitter_summary_only ? { twitterSummaryOnly: true } : {}),
@@ -91,7 +97,7 @@ export async function loadAnalyzeInput(articleId: string): Promise<AnalyzeInputA
       fetchesBody: sourceFetchesBody(row.source_kind, row.config, row.site_fulltext), siteFulltext: row.site_fulltext,
     },
     translationZh: row.translation_zh,
-  };
+  }));
 }
 
 const KIND_LABEL: Record<string, string> = {

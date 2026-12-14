@@ -96,8 +96,11 @@ export async function collectFindings(now = Date.now(), open?: AlertState): Prom
 
 async function readFindings(now: number, open?: AlertState, checks = ALL_CHECKS): Promise<FindingWithCoverage[]> {
   const announced = open ?? await alertState();
-  const batches = await Promise.all(checks.map((check) => check(now, announced)));
-  return batches.flat();
+  const batches = await Promise.allSettled(checks.map((check) => check(now, announced)));
+  // A failed check gives no evidence that an existing incident has recovered.
+  const failed = batches.filter(result => result.status === "rejected");
+  if (failed.length) throw new AggregateError(failed.map(result => result.reason), "Alert checks failed");
+  return batches.flatMap(result => result.status === "fulfilled" ? result.value : []);
 }
 
 function withoutCoveredFindings(findings: FindingWithCoverage[]): Finding[] {
@@ -171,17 +174,20 @@ async function sourcesFailing(now: number, open: AlertState): Promise<FindingWit
       WHERE f.source_id = s.id AND f.status IN ('ok', 'failed') AND f.started_at <= ${new Date(now)}
       ORDER BY started_at DESC LIMIT 1) r
     WHERE s.enabled`;
-  const [r] = await sql<{ fetched: number; failing: number; answered: string[] | null }[]>`
+  const [r] = await sql<{ fetched: number; failing: number; answered: string[] | null; errors: { error: string; n: number; first: string }[] }[]>`
+    WITH recent AS MATERIALIZED (${latest}), grouped AS (
+      SELECT left(coalesce(error, ''), 120) AS error, count(*)::int AS n, min(started_at) AS first
+      FROM recent WHERE status = 'failed' GROUP BY 1
+    )
     SELECT count(*)::int AS fetched, count(*) FILTER (WHERE status = 'failed')::int AS failing,
-      array_agg(id) FILTER (WHERE status = 'failed' AND error ~ ${PROVIDER_ANSWER}) AS answered FROM (${latest}) l`;
+      array_agg(id) FILTER (WHERE status = 'failed' AND error ~ ${PROVIDER_ANSWER}) AS answered,
+      (SELECT jsonb_agg(grouped ORDER BY n DESC, error) FROM grouped) AS errors FROM recent`;
   const many = (n: number) => n >= FAILING_SOURCES && n >= r!.fetched * FAILING_SHARE;
   if (!r || !many(r.failing)) return [];
   const answered = r.answered ?? [];
   const otherFailures = r.failing - answered.length;
   const providerOutage = many(answered.length) || (answered.length >= FAILING_SOURCES && otherFailures < FAILING_SOURCES);
-  const errors = await sql<{ error: string; n: number; first: Date }[]>`
-    SELECT left(coalesce(error, ''), 120) AS error, count(*)::int AS n, min(started_at) AS first FROM (${latest}) l
-    WHERE status = 'failed' GROUP BY 1 ORDER BY 2 DESC`;
+  const errors = r.errors.map(row => ({ ...row, first: new Date(row.first) }));
   const detail = `失败信源占 ${Math.round((r.failing / r.fetched) * 100)}%（门槛 ${FAILING_SHARE * 100}% 且至少 ${FAILING_SOURCES} 个），其中服务商回了错误的 ${answered.length} 个；常见错误：${errors.slice(0, 3).map((e) => `${e.error || "（无）"} ×${e.n}`).join("；")}`;
   const since = new Date(Math.min(...errors.map((e) => e.first.getTime())));
   if (many(otherFailures) || !providerOutage) return [{
@@ -644,6 +650,7 @@ async function settleDailies(open: AlertState, found: Set<string>, now: number):
       continue;
     }
     await sendAlert(`${date} 的日报没能补出，停止提醒`, [`读者看不到 ${date} 的日报；缺期从 ${beijingStamp(new Date(open[key]!.since))} 起，已超出七天的检查范围`]);
+    await sql`UPDATE settings SET value = value - ${key}::text, updated_at = now() WHERE key = 'alerts.state'`;
     sent.push(`${key}:expired`);
     delete open[key];
   }
@@ -669,8 +676,13 @@ export async function checkAlerts(now = Date.now()) {
       state[key] = entry;
     }
     if (await sendAlert(notice.title, notice.lines, notice.id) === "pending") return;
-    if (notice.recovery) delete state[key];
-    else state[key] = { ...entry, sentAt: new Date(now).toISOString(), privateNotice: undefined };
+    if (notice.recovery) {
+      await sql`UPDATE settings SET value = value - ${key}::text, updated_at = now() WHERE key = 'alerts.state'`;
+      delete state[key];
+    } else {
+      state[key] = { ...entry, sentAt: new Date(now).toISOString(), privateNotice: undefined };
+      await saveAlertEntry(key, state[key]!);
+    }
     sent.push(notice.recovery ? `${key}:recovered` : key);
   }
   for (const [key, entry] of Object.entries(state)) {
@@ -700,6 +712,8 @@ export async function checkAlerts(now = Date.now()) {
           const msg = formatReturn(f, earlier + 1);
           await sendAlert(msg.title, msg.lines);
           returns[f.key] = new Date(now).toISOString();
+          await sql`INSERT INTO settings (key, value, updated_by) VALUES ('alerts.returns', ${sql.json(returns)}, 'alerts')
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`;
           sent.push(`${f.key}:repeated`);
         }
         state[f.key] = { title: f.title, since: open?.since ?? (f.since ?? new Date(now)).toISOString(), handedAt };
@@ -733,6 +747,7 @@ export async function checkAlerts(now = Date.now()) {
     }
     await sendAlert(msg.title, msg.lines);
     state[f.key] = { ...entry, sentAt: new Date(now).toISOString(), level: f.level };
+    await saveAlertEntry(f.key, state[f.key]!);
     sent.push(f.key);
   }
   for (const f of all) {
@@ -770,6 +785,7 @@ export async function checkAlerts(now = Date.now()) {
         AND EXISTS(SELECT 1 FROM audit_log a WHERE a.action='delivery.drop' AND a.subject='delivery:' || d.id AND a.created_at>=d.updated_at)` : [];
     if (dropped?.n) await sendAlert(`已结束跟进：${open.title}`, [`${dropped.n} 条旧通知已决定不再补发，未确认送达`]);
     else await sendAlert(msg.title, msg.lines);
+    await sql`UPDATE settings SET value = value - ${key}::text, updated_at = now() WHERE key = 'alerts.state'`;
     sent.push(`${key}:${dropped?.n ? "closed" : "recovered"}`);
     delete state[key];
   }

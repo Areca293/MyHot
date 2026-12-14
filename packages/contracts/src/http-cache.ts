@@ -229,6 +229,7 @@ const ITEM_DETAIL = /^\/items\/(?!availability$)[^/]+$/;
 const HOME_PARAMS = new Set(["channel", "category", "tag", "q"]);
 const POOL_PARAMS = new Set([...HOME_PARAMS, "tab", "page"]);
 const TIMELINE_PARAMS = new Set(["channel", "category", "tag", "limit", "cursor"]);
+const AGENT_PARAMS = new Set(["tab"]);
 const PAGE_PARAM = new Set(["page"]);
 const TRACKING_PARAM = /^(?:utm_.*|fbclid|gclid|spm|from|ref|_routes)$/i;
 
@@ -276,7 +277,13 @@ export function pageCacheKey(path: string, search: string): string {
   }
   if (/^\/(?:hot|about|changelog|privacy|terms|more|starred|feedback|(?:items|story)\/.+|(?:daily|weekly|monthly|topics|stories|leaderboard|free-tokens)(?:\/.*)?)$/.test(route)) return path;
   const allow = route === "/" || route === "/_" ? HOME_PARAMS : route === "/all" ? POOL_PARAMS : undefined;
-  return sortedKey(path, new URLSearchParams(search), allow, true);
+  const params = new URLSearchParams(search);
+  if (route === "/agent") return sortedKey(path, params, AGENT_PARAMS);
+  if (route === "/all") {
+    if (params.get("page") === "1") params.delete("page");
+    if (params.get("tab") === "time") params.delete("tab");
+  }
+  return sortedKey(path, params, allow, true);
 }
 
 export function isSnapshotPage(path: string): boolean {

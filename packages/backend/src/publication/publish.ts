@@ -21,7 +21,7 @@ import {
   bodyModeOf, channelOf, displayTags, isAwaitingReview, isIndexable, isOriginalSuppressed, isPoolEligible, isSelectable, isIndependentSelectedSource, mayRedistribute, publicSourceName, type SourceFacts,
 } from "./rules.ts";
 import { ENGLISH } from "@aihot/contracts/english";
-import type { ReaderCopy } from "./reader-copy.ts";
+import { refreshReaderReady, type ReaderCopy } from "./reader-copy.ts";
 import { foldableSelectionCondition, latestCompositeCondition, ownFactEvidenceCondition } from "./scope.ts";
 import { matchTopicSlugs } from "./topics.ts";
 
@@ -507,6 +507,13 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
         EXCLUDED.selected_ready_at, EXCLUDED.visible_after, EXCLUDED.body_mode, EXCLUDED.suppress_original, EXCLUDED.stripped_images, EXCLUDED.syndicate,
         EXCLUDED.indexable, EXCLUDED.story_id, EXCLUDED.fact_id, EXCLUDED.search_text,
         EXCLUDED.sort_at, EXCLUDED.reader_copy)`;
+
+  if (changed) {
+    const sourceChanged = previous && (previous.suppress_original !== suppressOriginal ||
+      (previous.visibility === "withdrawn") !== (visibility === "withdrawn"));
+    const dependencies = sourceChanged ? await tx<{ zh: string }[]>`SELECT zh FROM english_copy WHERE original_of = ${articleId}` : [];
+    await refreshReaderReady(tx, [articleId], dependencies.map(row => row.zh));
+  }
 
   // The pool search row follows eligibility; its body part only covers full text the site may show.
   if (eligible) {

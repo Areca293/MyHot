@@ -45,7 +45,7 @@ async function read(q: GroupReportsQuery, now: Date): Promise<GroupReportsRespon
     SELECT DISTINCT p.article_id AS id, ${q.lang === "zh" ? sql`coalesce(p.reader_copy->'zh'->>'title', p.title)` : sql`p.title`} AS title, p.timeline_at, p.url, s.id AS source_id, s.name AS source_name
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
     JOIN sources s ON s.id = p.source_id
-    WHERE f.public_id IN ${sql([q.factPublicId, ...(q.also ?? [])])} AND ${evidenceCondition()} AND ${listedCondition(now)} AND ${readerReady(q.lang)}
+    WHERE f.public_id = ANY(${[q.factPublicId, ...(q.also ?? [])]}::text[]) AND ${evidenceCondition()} AND ${listedCondition(now)} AND ${readerReady(q.lang)}
       ${channelCondition(q.channel)} ${categoryCondition(q.category)} ${tagCondition(q.tag)}
     ORDER BY p.timeline_at DESC, p.article_id ASC
     LIMIT ${MAX_REPORTS}`;

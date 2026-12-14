@@ -154,8 +154,8 @@ export default function AgentPage() {
     let timedOut = false;
     let unmounted = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 3000);
-    fetch("/api/health", { signal: controller.signal })
-      .then((res) => { if (!unmounted) setHealthy(res.ok); })
+    fetch("/api/readyz", { signal: controller.signal })
+      .then(async (res) => { if (!unmounted) setHealthy(res.ok); await res.body?.cancel(); })
       .catch(() => { if (!unmounted && (timedOut || !controller.signal.aborted)) setHealthy(false); })
       .finally(() => clearTimeout(timer));
     return () => {

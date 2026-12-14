@@ -60,7 +60,7 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
     hasWork: (r) => Number(asRecord(r).enqueued ?? 0) > 0 || Number(asRecord(r).published ?? 0) > 0,
   },
   // Full-body translation is optional and separate from editorial copy and original capture.
-  { name: "content.translate", cron: "*/5 * * * *", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => (asRecord(r).done?.length ?? 0) > 0 || Number(asRecord(r).quotes ?? 0) > 0, when: () => POLICY.translateArticleBodies, run: async () => ENGLISH && await freshAnalysisPending() ? { skipped: true } : translatePending() },
+  { name: "content.translate", cron: "1-59/5 * * * *", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => (asRecord(r).done?.length ?? 0) > 0 || Number(asRecord(r).quotes ?? 0) > 0, when: () => POLICY.translateArticleBodies, run: async () => ENGLISH && await freshAnalysisPending() ? { skipped: true } : translatePending() },
   // Current Chinese copy first, then old missing English and historical Chinese copy.
   { name: "content.english", cron: cloudflareTranslationEnabled() ? "* * * * *" : "2-59/5 * * * *", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => ["current", "legacy", "history"].some(key => Number(asRecord(r)[key]?.stored ?? 0) > 0), when: () => ENGLISH !== null, run: async () => {
     const current = await runChineseBatches("current");
@@ -102,16 +102,16 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   // One message with other follow-ups and their actual impact (nothing when there are none).
   { name: "ops.digest", cron: "0 9 * * *", missed: "once", run: () => sendDigest() },
   // Feedback that did not reach the internal Feishu chat when it was sent (off with FEISHU_INTERNAL_ENABLED).
-  { name: "feedback.forward", cron: "*/10 * * * *", run: () => forwardPendingFeedback(), quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => Number(asRecord(r).sent ?? 0) > 0 || Number(asRecord(r).failed ?? 0) > 0 },
+  { name: "feedback.forward", cron: "4-59/10 * * * *", run: () => forwardPendingFeedback(), quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => Number(asRecord(r).sent ?? 0) > 0 || Number(asRecord(r).failed ?? 0) > 0 },
   { name: "ops.backup", cron: "10 4 * * *", missed: "once", run: () => runBackup(), when: backupConfigured },
   { name: "reports.source-health", cron: "0 9 * * 1", missed: "once", run: () => sourceHealthWeekly() },
-  { name: "sources.mp-reconcile", cron: "*/15 * * * *", run: () => scheduleMpReconcile(), when: () => collectionEnabled() && dajialaConfigured() },
-  { name: "sources.schedule", cron: "* * * * *", run: () => scheduleDueSources(), when: collectionEnabled },
-  { name: "sources.twitter", cron: "* * * * *", when: twitterEnabled, run: async () => {
+  { name: "sources.mp-reconcile", cron: "7-59/15 * * * *", run: () => scheduleMpReconcile(), when: () => collectionEnabled() && dajialaConfigured() },
+  { name: "sources.schedule", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !!(asRecord(r).enqueued || asRecord(r).shards), cron: "* * * * *", run: () => scheduleDueSources(), when: collectionEnabled },
+  { name: "sources.twitter", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !asRecord(r).skipped || !!asRecord(r).errors?.length, cron: "* * * * *", when: twitterEnabled, run: async () => {
     const result = await collectTwitter();
     return { ...result, skipped: ["idle", "busy", "unavailable", "target-reached", "pending"].includes(result.status) };
   } },
-  { name: "sources.brightdata-usage", cron: "*/5 * * * *", when: brightDataUsageSyncEnabled, run: syncBrightDataUsage },
+  { name: "sources.brightdata-usage", cron: "3-59/5 * * * *", when: brightDataUsageSyncEnabled, run: syncBrightDataUsage },
   { name: "sources.adapt-intervals", cron: "25 4 * * *", missed: "once", run: adaptIntervals, when: collectionEnabled },
   // X accounts quiet for three days: checked weekly so a renamed one is followed to its new handle (SocialData, paid per lookup).
   { name: "sources.x-renames", cron: "55 4 * * 1", missed: "once", run: () => followXRenames(), when: collectionEnabled },

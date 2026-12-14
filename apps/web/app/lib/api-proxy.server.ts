@@ -1,9 +1,14 @@
 // Passes an api-owned request to the api process and streams the answer back; the web server and the
 // development server both use it. Only end-to-end headers cross: the hop-by-hop ones (RFC 9110 §7.6.1)
 // describe one connection, and the hop to the api is a different, pooled one.
-import { request as httpRequest, type ClientRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
+import { request as httpsRequest, Agent as HttpsAgent } from "node:https";
+import { Agent as HttpAgent, request as httpRequest, type ClientRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { markApiUnhealthy, orderedApiUpstreams, preferredApiBaseUrl } from "./api.server.ts";
 import { logError } from "./errors.server.ts";
+
+const options = { keepAlive: true, maxSockets: 64, maxFreeSockets: 16, timeout: 60_000 };
+const plain = new HttpAgent(options);
+const secure = new HttpsAgent(options);
 
 const HOP_BY_HOP = ["connection", "keep-alive", "proxy-connection", "te", "transfer-encoding", "upgrade"];
 
@@ -27,7 +32,8 @@ export function proxyToApi(req: IncomingMessage, res: ServerResponse, set: Outgo
   function attempt(index: number) {
     const base = upstreams[index]!;
     const url = new URL(base);
-    const outgoing = httpRequest({ hostname: url.hostname, port: url.port, path: req.url, method: req.method, headers }, (up) => {
+    const tls = url.protocol === "https:";
+    const outgoing = (tls ? httpsRequest : httpRequest)({ agent: tls ? secure : plain, hostname: url.hostname, port: url.port, path: req.url, method: req.method, headers }, (up) => {
       res.writeHead(up.statusCode ?? 502, endToEnd(up.headers));
       up.on("error", () => res.destroy());
       up.pipe(res);

@@ -158,7 +158,7 @@ function feedText(title: string, bodyHtml: string | null, summaryText: string | 
   const rawText = bodyHtml ? collapseWhitespace(plainBody ?? stripTags(bodyHtml)) : null;
   const teaser = !!rawText && readsWhole(source) && isTeaser(rawText);
   const notice = closingNotice(title);
-  const html = bodyHtml ? withoutNoticeBlock(bodyHtml, notice) : null;
+  const html = bodyHtml && rawText && /appeared first on/i.test(rawText) ? withoutNoticeBlock(bodyHtml, notice) : bodyHtml;
   // Each text is cleaned once, from what the feed shipped: text read from html that already lost its notice block is
   // not cleaned again, so the story's own last sentence cannot pass for a second notice.
   const bodyText = rawText === null ? null : plainBody === null && html !== bodyHtml ? collapseWhitespace(stripTags(html!)) : withoutNotice(rawText, notice);
@@ -192,6 +192,7 @@ export interface RssRead {
   candidates: Candidate[];
   validator: ListingValidator;
   notModified: boolean;
+  unchangedStatus?: number;
 }
 
 export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}): Promise<RssRead> {
@@ -200,7 +201,7 @@ export async function fetchRss(source: SourceRow, opts: { force?: boolean } = {}
   const plain = { accept: "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8", ...languageHeaders(source.config.acceptLanguage) };
   const { res, validator, notModified } = await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "rss", timeoutMs: 25_000 });
   if (notModified) {
-    return { candidates: [], validator, notModified: true };
+    return { candidates: [], validator, notModified: true, unchangedStatus: res.status };
   }
   requireOk(res);
   let doc: Record<string, any>;

@@ -354,7 +354,8 @@ export async function computeHotRanking(at = new Date()): Promise<{ id: number; 
   }
   // Keep a bounded history of rankings.
   if (Date.now() >= nextPrune) {
-    await sql`DELETE FROM hot_rankings WHERE computed_at < now() - interval '30 days'`;
+    await inBatches(5000, limit => sql`DELETE FROM hot_rankings WHERE ctid IN (
+      SELECT ctid FROM hot_rankings WHERE computed_at < now() - interval '30 days' LIMIT ${limit} FOR UPDATE)`);
     nextPrune = Date.now() + 86_400_000;
   }
   return { id, entries: entries.length, changed };
@@ -415,7 +416,12 @@ export async function heatSeries(storyId: number, now = new Date(), days = 7): P
     WHERE story_id = ${storyId} AND observed_at > ${new Date(since)} AND observed_at <= ${now}`;
   const late = new Set(rows.filter((r) => r.source_since.getTime() > since).map((r) => r.participant_key));
   const times = new Map<string, number[]>();
-  for (const r of rows) if (!late.has(r.participant_key)) times.set(r.participant_key, [...(times.get(r.participant_key) ?? []), r.observed_at.getTime()]);
+  for (const r of rows) {
+    if (late.has(r.participant_key)) continue;
+    const list = times.get(r.participant_key);
+    if (list) list.push(r.observed_at.getTime());
+    else times.set(r.participant_key, [r.observed_at.getTime()]);
+  }
   const series = hours.map((hour) => {
     let heat = 0;
     let participants = 0;

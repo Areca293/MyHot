@@ -7,7 +7,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
-import { ResponseStore, dueForRefresh, type CachedResponse, type PendingResponse } from "@aihot/contracts/response-cache";
+import { ownBytes, ResponseStore, dueForRefresh, type CachedResponse, type PendingResponse } from "@aihot/contracts/response-cache";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import {
@@ -109,6 +109,7 @@ export interface OriginCacheOptions {
 export interface OriginCacheHandle {
   invalidate(scope: string): void;
   setActive(active: boolean): void;
+  metrics(): Record<string, number>;
   stats(): { entries: number; bytes: number; active: boolean };
 }
 
@@ -263,7 +264,7 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
     const encoded = enc ? entry[enc] ?? await store.encode(entry, enc, compress) : null;
     const nowMs = Date.now();
     if (!store.current(entry.refreshUrl, entry) || entry.deadlineSec <= Math.floor(nowMs / 1000)) return false;
-    maybeRefresh(entry.refreshUrl, entry, nowMs);
+    if (!entry.status || entry.status === 200) maybeRefresh(entry.refreshUrl, entry, nowMs);
     servedFromCache.add(req.raw);
     if (actorExit) {
       for (const m of serverModules()) m.on?.exitServed?.(actorExit, req);
@@ -284,10 +285,15 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
       return true;
     }
 
-    const body = encoded ?? entry.raw;
+    let body = encoded ?? entry.raw;
+    if (entry.status && entry.status !== 200 && entry.headers.some(([k, v]) => k === "content-type" && String(v).startsWith("application/problem+json"))) {
+      // Problem responses carry the current request ID, including on a hit.
+      reply.header("X-Request-Id", req.id);
+      body = Buffer.from(JSON.stringify({ ...JSON.parse(entry.raw.toString()), requestId: req.id }));
+    }
     if (encoded) reply.header("Content-Encoding", enc!);
     reply.header("Content-Length", body.length);
-    reply.code(200).send(req.method === "HEAD" ? undefined : body);
+    reply.code(entry.status ?? 200).send(req.method === "HEAD" ? undefined : body);
     return true;
   }
 
@@ -346,8 +352,10 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
       const xAccel = headerString(reply.getHeader("x-accel-expires"));
       const existingEnc = headerString(reply.getHeader("content-encoding"));
       const hasCookie = reply.getHeader("set-cookie") !== undefined;
-      const raw = status === 200 && !existingEnc ? payloadToBuffer(payload) : null;
-      const lifetime = status === 200 && !hasCookie && !existingEnc ? parseCacheLifetime(cc, xAccel, nowMs) : null;
+      const negative = (status === 404 || status === 410) && !!cc && /\bpublic\b/i.test(cc)
+        && /^application\/problem\+json/.test(headerString(reply.getHeader("content-type")) ?? "");
+      const raw = (status === 200 || negative) && !existingEnc ? payloadToBuffer(payload) : null;
+      const lifetime = raw && !hasCookie ? parseCacheLifetime(cc, xAccel, nowMs) : null;
 
       const wasInvalidated = () =>
         (state.pending !== undefined && !store.valid(state.pending))
@@ -357,7 +365,7 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
       const invalidatedNow = wasInvalidated();
       if (!raw || !lifetime || raw.length > MAX_ENTRY_BYTES || invalidatedNow) {
         settleMiss(state, null);
-        if (invalidatedNow && status === 200 && !hasCookie) {
+        if (invalidatedNow && (status === 200 || negative) && !hasCookie) {
           reply.header("Cache-Control", "private, no-store").header("X-Accel-Expires", "0");
           return payload;
         }
@@ -373,7 +381,7 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
       }
 
       const contentType = headerString(reply.getHeader("content-type")) ?? "application/octet-stream";
-      const compressible = COMPRESSIBLE_TYPE.test(contentType);
+      const compressible = !negative && COMPRESSIBLE_TYPE.test(contentType);
       const storedHeaders: Array<[string, string | string[]]> = [];
       for (const [k, v] of Object.entries(reply.getHeaders())) {
         if (v === undefined || HOP_BY_HOP_OR_MANAGED.has(k.toLowerCase())) continue;
@@ -381,16 +389,16 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
       }
 
       const entry: CacheEntry = {
-        pathname: state.pathname,
+        pathname: state.pathname, status,
         headers: storedHeaders,
         refreshUrl: state.key,
         hits: 0,
-        deadlineSec: lifetime.expiresAtMs / 1000,
+        deadlineSec: Math.min(lifetime.expiresAtMs / 1000, negative ? Math.floor(nowMs / 1000) + 60 : Infinity),
         origSharedSec: lifetime.origSMaxAge ?? lifetime.origMaxAge!,
         etag,
         lifetime,
         compressible,
-        raw,
+        raw: ownBytes(raw),
         br: null,
         gzip: null,
         sizeBytes: raw.length + 512,
@@ -444,6 +452,25 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
       settleMiss(state, null);
       throw error;
     }
+  });
+
+  // Compress public responses outside the origin store without buffering streams, private pages or SSE.
+  app.addHook("onSend", async (req, reply, payload) => {
+    if (req.method !== "GET" || reply.statusCode !== 200 || reply.hasHeader("content-encoding")
+      || servedFromCache.has(req.raw) || isServedByL0(req) || reply.hasHeader("set-cookie")
+      || !COMPRESSIBLE_TYPE.test(String(reply.getHeader("content-type"))) || String(reply.getHeader("content-type")).startsWith("text/event-stream")
+      || !/\bpublic\b/i.test(String(reply.getHeader("cache-control"))) || /no-transform/i.test(String(reply.getHeader("cache-control")))) return payload;
+    const raw = payloadToBuffer(payload);
+    if (!raw || raw.length < 1024) return payload;
+    const vary = String(reply.getHeader("vary") ?? "");
+    if (!/accept-encoding|\*/i.test(vary)) reply.header("Vary", vary ? vary + ", Accept-Encoding" : "Accept-Encoding");
+    const enc = selectContentEncoding(req.headers["accept-encoding"]);
+    if (!enc) return payload;
+    const encoded = enc === "gzip" ? await compressGzip(raw, { level: 5 })
+      : await compressBr(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
+    if (encoded.length >= raw.length) return payload;
+    reply.header("Content-Encoding", enc).header("Content-Length", encoded.length);
+    return encoded;
   });
 
   app.addHook("onError", async (req) => {
@@ -518,6 +545,7 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
   return {
     invalidate,
     setActive,
+    metrics: () => ({ ...store.metrics(), prefresh: prefreshing.size }),
     stats: () => ({ entries: store.size, bytes: store.bytes, active: cacheActive }),
   };
 }

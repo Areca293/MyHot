@@ -439,7 +439,7 @@ export interface TopicCount {
 
 /** For discovery: every topic's pages and their current content identity. */
 export async function topicPageCounts(now?: Date, revisions = false): Promise<TopicCount[]> {
-  const index = await topicIndex(now);
+  const index = await topicIndex(now ?? (isCacheNotifyConnected() ? undefined : new Date()));
   const brands = revisions ? await companyBrands() : null;
   return TOPICS.map((t) => {
     const seats = index.bySlug.get(t.slug)!;
@@ -480,9 +480,10 @@ registerLocalCacheInvalidator(scope => {
 /** Every listed report of the topic, selected or not (收录). */
 function poolTotal(t: Topic, now?: Date, lang?: Locale): Promise<number> {
   const read = async (at: Date) => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM publications p WHERE ${listedCondition(at)} AND ${inTopic(t)} AND ${readerReady(lang)}`)[0]?.n ?? 0;
-  if (now || lang) return read(now ?? new Date());
-  let count = poolCounts.get(t.slug);
-  if (!count) poolCounts.set(t.slug, (count = cached(() => read(new Date()), { freshMs: 60_000, maxStaleMs: 180_000, listenHealthy: isCacheNotifyConnected })));
+  if (now || !isCacheNotifyConnected()) return read(now ?? new Date());
+  const key = `${t.slug}:${lang ?? "canonical"}`;
+  let count = poolCounts.get(key);
+  if (!count) poolCounts.set(key, (count = cached(() => read(new Date()), { freshMs: 60_000, maxStaleMs: 180_000, listenHealthy: isCacheNotifyConnected })));
   return count.get();
 }
 
@@ -537,8 +538,13 @@ export async function loadTopicPage(slug: string, page: number, now?: Date, lang
 export async function topicLastPage(slug: string, now?: Date, lang?: Locale): Promise<number | null> {
   if (!findTopic(slug)) return null;
   const index = await topicIndex(now);
-  if (lang) return (await loadTopicPage(slug, 1, now, lang))?.pageCount ?? 1;
-  return Math.max(1, Math.ceil(index.rows.get(slug)!.length / TOPIC_PAGE_SIZE));
+  const rows = index.rows.get(slug)!;
+  if (!lang || !rows.length) return Math.max(1, Math.ceil(rows.length / TOPIC_PAGE_SIZE));
+  const ids = index.bySlug.get(slug)!.map(seat => seat.id);
+  const ready = new Set((await sql<{ id: string }[]>`SELECT p.article_id AS id FROM publications p
+    WHERE p.article_id = ANY(${ids}::text[]) AND ${readerReady(lang)}`).map(row => row.id));
+  const count = rows.filter(row => row.members.some(member => ready.has(member.id))).length;
+  return Math.max(1, Math.ceil(count / TOPIC_PAGE_SIZE));
 }
 
 const STORY_TOPICS = 6;

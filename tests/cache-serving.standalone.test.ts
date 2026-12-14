@@ -109,6 +109,29 @@ test("cache keys preserve data selectors and distinguish strict query errors", (
   assert.equal(pageCacheKey("/agent", "?utm_source=y&ref=a&spm=b&_routes=root&from=x&fbclid=c&gclid=d&tab=api"), "/agent?tab=api");
 });
 
+test("public negative hits keep status and request identity, and a publication invalidates them", async t => {
+  const app = Fastify();
+  const cache = attachOriginCache(app, { listenDb: false });
+  t.after(() => app.close());
+  let reads = 0;
+  let published = false;
+  const url = "/api/site/items/missing";
+  app.get(url, async (req, reply) => {
+    reads++;
+    reply.header("Cache-Control", "public, max-age=60");
+    return published ? reply.send("published")
+      : reply.code(404).type("application/problem+json").send({ requestId: req.id, status: 404 });
+  });
+  const first = await app.inject(url);
+  const next = await app.inject(url);
+  assert.equal(next.statusCode, 404);
+  assert.notEqual(first.json().requestId, next.json().requestId);
+  assert.equal(reads, 1);
+  published = true;
+  cache.invalidate("lists");
+  assert.equal((await app.inject(url)).body, "published");
+});
+
 test("query permutations share a handler while duplicate, unknown and cursor parameters reach it", async (t) => {
   const app = Fastify();
   const cache = attachOriginCache(app, { listenDb: false });

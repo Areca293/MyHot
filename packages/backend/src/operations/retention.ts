@@ -1,3 +1,4 @@
+import { forEachConcurrent } from "../lib/http-fetch.ts";
 // Daily housekeeping: expired leases, old run history, events the hub took, feedback screenshots left behind,
 // derived caches, aged-out recall vectors, expired hot_signal raw payloads, and raw provider payloads on
 // settled receipts past their review window (keeping every receipt row, logical key, request summary, usage
@@ -64,32 +65,30 @@ export async function pruneDerivedCache(
   const groups = new Map<string, Group>();
   const walk = async (d: string): Promise<void> => {
     const entries = await readdir(d, { withFileTypes: true }).catch(() => []);
-    for (const e of entries) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) {
-        await walk(p);
-        continue;
-      }
+    for (const entry of entries) if (entry.isDirectory()) await walk(path.join(d, entry.name));
+    await forEachConcurrent(entries.filter(entry => entry.isFile()), 24, async entry => {
+      const p = path.join(d, entry.name);
       const info = await stat(p).catch(() => null);
-      if (!info) continue;
+      if (!info) return;
       const stem = p.replace(/\.(?:type|etag|prepared)$/, "");
       const g = groups.get(stem) ?? { files: [], bytes: 0, mtimeMs: 0 };
       g.files.push(p);
       g.bytes += info.size;
       if (info.mtimeMs > g.mtimeMs) g.mtimeMs = info.mtimeMs;
       groups.set(stem, g);
-    }
+    });
   };
   for (const dir of dirs) await walk(dir);
 
   let removed = 0;
   const live: Group[] = [];
   let totalBytes = 0;
-  for (const g of groups.values()) {
-    if (opts.now - g.mtimeMs > opts.maxAgeMs) {
-      for (const f of g.files) {
-        if (await unlink(f).then(() => true, () => false)) removed += 1;
-      }
+  const expired: string[] = [];
+  for (const [stem, g] of groups) {
+    const temp = stem.endsWith(".tmp");
+    if (temp && opts.now - g.mtimeMs <= 3600_000) continue;
+    if (temp || opts.now - g.mtimeMs > opts.maxAgeMs) {
+      expired.push(...g.files);
     } else {
       live.push(g);
       totalBytes += g.bytes;
@@ -99,12 +98,13 @@ export async function pruneDerivedCache(
     live.sort((a, b) => a.mtimeMs - b.mtimeMs);
     for (const g of live) {
       if (totalBytes <= opts.maxBytes) break;
-      for (const f of g.files) {
-        if (await unlink(f).then(() => true, () => false)) removed += 1;
-      }
+      expired.push(...g.files);
       totalBytes -= g.bytes;
     }
   }
+  await forEachConcurrent(expired, 24, async file => {
+    if (await unlink(file).then(() => true, () => false)) removed++;
+  });
   return removed;
 }
 
@@ -116,7 +116,14 @@ function pruneExpiredAdminSessions(now: Date): Promise<number> {
 export async function dailyRetention(now = new Date()) {
   // The modules' periods first (their aggregates before their deletions, as the engine's).
   const modules: Record<string, unknown> = {};
-  for (const m of serverModules()) if (m.retention) Object.assign(modules, await m.retention(now));
+  for (const m of serverModules()) {
+    if (!m.retention) continue;
+    try { Object.assign(modules, await m.retention(now)); }
+    catch (error) {
+      console.error(JSON.stringify({ event: "module.retention_failed", module: m.name, error: String(error) }));
+      modules[m.name] = { failed: true };
+    }
+  }
   const leases = await sql`DELETE FROM delivery_leases WHERE expires_at < ${now}`;
   const deletedAdminSessions = await pruneExpiredAdminSessions(now);
   const expiredFeedbackBans = await sql.begin(tx => expireFeedbackBans(tx, now));
@@ -125,6 +132,11 @@ export async function dailyRetention(now = new Date()) {
   const monthMs = 30 * DAY_MS;
   const monthAgo = new Date(+now - monthMs);
   const quarterAgo = new Date(+now - 90 * DAY_MS);
+  const deletedPrefilters = await inBatches(2000, limit => sql`DELETE FROM prefilter_cache WHERE cache_key IN (
+    SELECT c.cache_key FROM prefilter_cache c JOIN receipts r ON r.id = c.receipt_id
+    WHERE c.created_at < ${monthAgo} AND r.status IN ('completed', 'failed')
+      AND (c.label IS NULL OR c.created_at < ${new Date(+now - 60 * DAY_MS)})
+    LIMIT ${limit} FOR UPDATE OF c)`);
   const deletedJobRuns = await inBatches(5000, limit => sql`DELETE FROM job_runs WHERE id IN (
     SELECT id FROM job_runs WHERE status <> 'running' AND started_at < ${monthAgo}
       AND (status <> 'failed' OR started_at < ${quarterAgo}) LIMIT ${limit} FOR UPDATE)`);
@@ -171,7 +183,7 @@ export async function dailyRetention(now = new Date()) {
     deletedAdminSessions,
     expiredFeedbackBans,
     expiredFeedbackState,
-    deletedJobRuns,
+    deletedJobRuns, deletedPrefilters,
     deletedFetchRuns,
     deletedIngestEvents,
     deletedStoryHeat,

@@ -159,7 +159,7 @@ export function ItemGone() {
   const t = useT();
   const error = useAsyncError();
   const revalidator = useRevalidator();
-  const gone = isRouteErrorResponse(error) && error.status === 404;
+  const gone = isRouteErrorResponse(error) && (error.status === 404 || error.status === 410);
   return (
     <div className="mx-auto max-w-sm pb-8">
       <PhoneBar back={{ to: "/", label: t("精选", "Top Picks") }} />

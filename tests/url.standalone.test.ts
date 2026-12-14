@@ -170,6 +170,8 @@ test("only the listing fetch of a listed host reaches a private service, directl
     const answer = answers[host.toLowerCase()];
     return answer ? answer().map(address => ({ address, family: 4 })) : savedLookup(host, options as never);
   });
+  mock.method(dns, "resolve4", async (host: string) => (answers[host]?.() ?? []).map(address => ({ address, ttl: 30 })));
+  mock.method(dns, "resolve6", async () => []);
   syncBuiltinESMExports();
   const savedHosts = config.privateFeedHosts;
   const savedProxy = config.egressProxyUrl;

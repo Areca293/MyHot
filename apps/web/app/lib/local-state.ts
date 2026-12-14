@@ -206,10 +206,26 @@ export function restoreStar(item: StarredItem): boolean {
 }
 
 // read items (LRU, newest first)
+const pendingReads = new Set<string>();
+let readTimer: ReturnType<typeof setTimeout> | undefined;
+function flushReads() {
+  if (!pendingReads.size) return;
+  clearTimeout(readTimer);
+  readTimer = undefined;
+  window.removeEventListener("pagehide", flushReads);
+  // Merge against the latest committed list in case another tab wrote during the debounce.
+  cache.delete(KEYS.read);
+  const ids = getReadIds();
+  pendingReads.clear();
+  writeRaw(KEYS.read, JSON.stringify(ids));
+  invalidate(KEYS.read);
+}
+
 export function getReadIds(): string[] {
   return cached(KEYS.read, () => {
     const parsed = readJson(KEYS.read);
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string" && ARTICLE_ID_PATTERN.test(v)).slice(0, READ_LIMIT) : [];
+    const ids = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string" && ARTICLE_ID_PATTERN.test(v)) : [];
+    return [...Array.from(pendingReads).reverse(), ...ids.filter(id => !pendingReads.has(id))].slice(0, READ_LIMIT);
   });
 }
 
@@ -225,11 +241,13 @@ function getReadSet(): Set<string> {
 
 export function markRead(id: string) {
   if (!ARTICLE_ID_PATTERN.test(id)) return;
-  cache.delete(KEYS.read);
-  const ids = getReadIds();
-  if (ids[0] === id) return;
-  const next = [id, ...ids.filter((v) => v !== id)].slice(0, READ_LIMIT);
-  writeRaw(KEYS.read, JSON.stringify(next));
+  if (typeof window === "undefined" || getReadIds()[0] === id) return;
+  pendingReads.delete(id);
+  pendingReads.add(id);
+  if (!readTimer) {
+    window.addEventListener("pagehide", flushReads);
+    readTimer = setTimeout(flushReads, 100);
+  }
   invalidate(KEYS.read);
 }
 
@@ -450,6 +468,7 @@ function starredUnreadable(): boolean {
 function mergeLocalData(incoming: { starred: unknown[]; read: unknown[]; theme: unknown; font?: unknown }): ImportReport {
   // The reader's own data stays recoverable (export it, or fix it) rather than replaced by the import.
   if (starredUnreadable()) throw new ImportError(L("这台设备上已有的收藏数据无法读取，为避免覆盖，这次没有导入。", "Couldn't read the saved items on this device. Nothing was imported so your data isn't overwritten."));
+  flushReads();
   cache.clear();
   const current = getStarred();
   const have = new Set(current.map((s) => s.id));

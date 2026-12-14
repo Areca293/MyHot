@@ -488,11 +488,12 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
       candidates = read.candidates;
       // The first import keeps only part of the listing: the next run reads all of it once before
       // accepting 304s, for the recent entries the import left out. Persist validators only after store succeeds.
-      if (!firstImport && read.validator) nextCursor[vKey] = read.validator;
+      if (!firstImport && read.validator) nextCursor[vKey] = read.notModified ? read.validator : { ...read.validator, found: candidates.length };
       else delete nextCursor[vKey];
       if (read.notModified) {
         notModified = true;
-        detail = { notModified: true, httpStatus: 304 };
+        detail = { notModified: true, httpStatus: read.unchangedStatus };
+        if (read.unchangedStatus === 200) found = read.validator?.found ?? 0;
       }
     }
     else {
@@ -511,7 +512,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
       else delete nextCursor.xBacklog;
       detail = { pages: x.pages, truncated: x.truncated, backlog: x.backlog.length, backlogPages: x.backlogPages, dropped: x.dropped };
     }
-    found = candidates.length;
+    if (!notModified) found = candidates.length;
     candidates = await listingEntries(source, candidates);
     // Admission of old archive entries and detail recovery both need the same stored identities.
     // A later date correction must still reach material that was already admitted without a date.
@@ -547,7 +548,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
       return false;
     });
     // Kept while the listing offers them; a 304 offers no entries and keeps the last ones.
-    if (found) { nextCursor.detailDatedOut = datedOut; nextCursor.detailRetries = reads.retries; }
+    if (!notModified && found) { nextCursor.detailDatedOut = datedOut; nextCursor.detailRetries = reads.retries; }
     if (!d || !Object.keys(nextCursor.detailDatedOut ?? {}).length) delete nextCursor.detailDatedOut;
     if (!d || !Object.keys(nextCursor.detailRetries ?? {}).length) delete nextCursor.detailRetries;
     const stored = await store(source, candidates, firstImport ? "first-import" : null);
@@ -824,11 +825,16 @@ export function listingIntervalFloor(config: Record<string, unknown>, paidListin
 export async function adaptIntervals(): Promise<{ updated: number }> {
   const rows = await sql<Array<Pick<SourceRow, "id" | "tier" | "participation_mode" | "uses" | "kind" | "config" | "cursor"> & { paid_listing: boolean; per_day: number; dormant_14d: boolean; dormant_30d: boolean }>>`
     SELECT s.id, s.tier, s.participation_mode, s.uses, s.kind, s.config, s.cursor, ${paidListing} AS paid_listing,
-      (SELECT count(*) FROM articles a WHERE a.source_id = s.id AND a.discovered_at > now() - interval '7 days' AND NOT a.backfill) / 7.0 AS per_day
-    FROM sources s WHERE s.enabled AND s.kind IN ('rss', 'web_list', 'json_list', 'x_search')
+      coalesce(output.recent, 0) / 7.0 AS per_day,
+      s.created_at < now() - interval '14 days' AND coalesce(output.fortnight, 0) = 0 AS dormant_14d,
+      s.created_at < now() - interval '30 days' AND output.source_id IS NULL AS dormant_30d
+    FROM sources s LEFT JOIN (
+      SELECT source_id, count(*) FILTER (WHERE discovered_at > now() - interval '7 days') AS recent,
+        count(*) FILTER (WHERE discovered_at > now() - interval '14 days') AS fortnight
+      FROM articles WHERE NOT backfill AND discovered_at > now() - interval '30 days' GROUP BY source_id
+    ) output ON output.source_id = s.id WHERE s.enabled AND s.kind IN ('rss', 'web_list', 'json_list', 'x_search')
       AND NOT (s.kind = 'x_search' AND s.config ? 'twitter') AND s.config->>'adapter' IS DISTINCT FROM ${HACKER_NEWS_ADAPTER}`;
-  let updated = 0;
-  for (const r of rows) {
+  const targets = rows.map(r => {
     const perDay = Number(r.per_day);
     // Free first-party (T1) editorial HTTP feeds/listings are polled every 10 minutes so official announcements
     // surface promptly (conditional HTTP 304 keeps unchanged checks lightweight). Paid/X T1 editorial sources keep
@@ -849,11 +855,13 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
     // X accounts read by shard follow the shard's pace, whatever their own volume.
     const own = shardHandle(r) ? shardMinutes(r) : perDay <= 0.15 ? max : Math.round(Math.min(max, Math.max(min, (24 * 60) / (perDay * 3))));
     // Another use may want the source sooner, never later, and a paid listing still waits its hour.
-    const target = Math.max(listingIntervalFloor(r.config, r.paid_listing), Math.min(own, usePace(r.uses)));
-    const res = await sql`UPDATE sources SET interval_minutes = ${target} WHERE id = ${r.id} AND interval_minutes <> ${target}`;
-    updated += res.count;
-  }
-  return { updated };
+    if (r.dormant_30d) return DORMANT_30D_MINUTES;
+    return Math.max(listingIntervalFloor(r.config, r.paid_listing), Math.min(own, usePace(r.uses)));
+  });
+  const result = await sql`UPDATE sources s SET interval_minutes = v.minutes
+    FROM unnest(${rows.map(r => r.id)}::text[], ${targets}::int[]) AS v(id, minutes)
+    WHERE s.id = v.id AND s.interval_minutes <> v.minutes`;
+  return { updated: result.count };
 }
 
 /**

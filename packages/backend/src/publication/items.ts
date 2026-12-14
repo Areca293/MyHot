@@ -7,7 +7,7 @@ import { POLICY, SITE } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
 import { isChineseText } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, quotedTweetIdSql, withXArticle } from "../content/posts.ts";
-import { collectImageUrls } from "../content/presentation.ts";
+import { firstDisplayableImageUrl } from "../content/presentation.ts";
 import type { Cover } from "../content/cover.ts";
 import type { MediaItem } from "../content/materials.ts";
 import { filterMediaItems, proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
@@ -163,7 +163,7 @@ export function categoryCondition(category: CategoryKey | null | undefined) {
 /** The public API's, RSS's and MCP's filter: every category the site publishes as this one (PUBLIC_CATEGORIES). */
 export function publicCategoryCondition(category: PublicApiCategoryKey | null | undefined) {
   if (!category) return sql``;
-  return sql`AND p.category IN ${sql(CATEGORY_KEYS.filter((k) => toPublicApiCategory(k) === category))}`;
+  return sql`AND p.category = ANY(${CATEGORY_KEYS.filter((k) => toPublicApiCategory(k) === category)}::text[])`;
 }
 
 export function tagCondition(tag: string | null | undefined) {
@@ -333,8 +333,8 @@ function originalCardMedia(row: ItemRow): MediaView[] {
   if (row.visibility !== "public" || row.body_mode !== "full" || row.suppress_original) return [];
   const { cover, media, body_html, x_article_html } = row;
   // Use one lead image. Some article bodies also carry publisher banners and inline placeholders.
-  const url = collectImageUrls({ cover, html: body_html, xArticleHtml: x_article_html }).find(url => !url.startsWith("data:"))
-    ?? collectImageUrls({ media }).find(url => !url.startsWith("data:"));
+  const url = firstDisplayableImageUrl({ cover, html: body_html, xArticleHtml: x_article_html })
+    ?? firstDisplayableImageUrl({ media });
   if (!url) return [];
   const recorded = cover?.url === url ? cover : media?.find(m => m.kind === "image" && m.url === url);
   const view = mediaView({ ...recorded, kind: "image", url }, "thumb", true);

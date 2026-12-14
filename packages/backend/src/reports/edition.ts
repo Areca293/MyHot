@@ -118,6 +118,29 @@ const REPORT_FIELDS = sql`p.article_id AS id, p.title, p.summary, p.url, p.categ
 /** Resolves f.story_id through any merged_into chain to the surviving live story. */
 const LIVE_STORY_JOIN = sql`LEFT JOIN LATERAL (${survivingStory(sql`f.story_id`)}) live_st ON f.story_id IS NOT NULL`;
 
+function periodFilter(start: Date, end: Date) {
+  return sql`
+    -- Attribute each item by the later of arrival and release; either range can use its index.
+    WHERE p.visibility = 'public' AND p.selected AND NOT p.backfill
+      AND (
+        (p.visible_after <= p.timeline_at AND p.timeline_at >= ${start} AND p.timeline_at < ${end})
+        OR (p.visible_after > p.timeline_at AND p.visible_after >= ${start} AND p.visible_after < ${end})
+      )
+      AND p.timeline_at >= ${start}::timestamptz - interval '24 hours'`;
+}
+
+export async function countCandidates(start: Date, end: Date): Promise<number> {
+  return sql.begin("isolation level read committed", async tx => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('report_candidates'))`;
+    const [row] = await tx<{ count: number }[]>`
+      SELECT count(DISTINCT coalesce(f.public_id, 'a:' || p.article_id))::int AS count
+      FROM publications p JOIN sources s ON s.id = p.source_id
+      LEFT JOIN facts f ON f.id = p.fact_id AND ${ownFactEvidenceCondition()}
+      ${periodFilter(start, end)}`;
+    return row!.count;
+  });
+}
+
 /**
  * The selected reports a period [start, end) carries. Each counts once, in the period readers first saw
  * it: by arrival, or by release when that came later (a release after the cutoff belongs to the next
@@ -134,13 +157,7 @@ export async function periodReports(start: Date, end: Date): Promise<ReportRow[]
       FROM publications p JOIN sources s ON s.id = p.source_id
       LEFT JOIN facts f ON f.id = p.fact_id AND ${ownFactEvidenceCondition()}
       ${LIVE_STORY_JOIN}
-      -- Attribute each item by the later of arrival and release; either range can use its index.
-      WHERE p.visibility = 'public' AND p.selected AND NOT p.backfill
-        AND (
-          (p.visible_after <= p.timeline_at AND p.timeline_at >= ${start} AND p.timeline_at < ${end})
-          OR (p.visible_after > p.timeline_at AND p.visible_after >= ${start} AND p.visible_after < ${end})
-        )
-        AND p.timeline_at >= ${start}::timestamptz - interval '24 hours'`;
+      ${periodFilter(start, end)}`;
   });
 }
 
@@ -398,11 +415,11 @@ async function missedFacts(start: Date, end: Date, coveredStories: ReadonlySet<n
 }
 
 /** The window's public reports the editors scored: none means judging did not run there, not a quiet day. */
-async function judgedReports(start: Date, end: Date): Promise<number> {
-  const [row] = await sql<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM publications p
-    WHERE ${listedCondition(end)} AND p.score IS NOT NULL AND NOT p.backfill AND p.timeline_at >= ${start} AND p.timeline_at < ${end}`;
-  return row!.n;
+async function judgedReports(start: Date, end: Date) {
+  const [row] = await sql<{ judged: number; listed: number }[]>`
+    SELECT count(p.score)::int AS judged, count(*)::int AS listed FROM publications p
+    WHERE ${listedCondition(end)} AND NOT p.backfill AND p.timeline_at >= ${start} AND p.timeline_at < ${end}`;
+  return row!;
 }
 
 /**
@@ -422,7 +439,12 @@ interface Fact { key: string; rows: ReportRow[]; selected: boolean; sources: str
  * selected reports and missed facts, minus what the week's issues already carried, one entry per event.
  */
 export async function dailyEdition(date: string, start: Date, end: Date): Promise<{ entries: EditionEntry[]; stats: Record<string, number> }> {
-  const [memory, selected, judged] = await Promise.all([dailyMemory(date), periodReports(start, end), judgedReports(start, end)]);
+  const [selected, { judged, listed }] = await Promise.all([periodReports(start, end), judgedReports(start, end)]);
+  // A delayed release can enter this issue without a report arriving in the window.
+  if (!listed && !selected.length) {
+    return { entries: [], stats: { judgedReports: 0, selectedReports: 0, facts: 0, repeatsSuppressed: 0, fillIns: 0, events: 0 } };
+  }
+  const memory = await dailyMemory(date);
   const coveredStories = new Set<number>([
     ...memory.stories.keys(),
     ...selected.map((r) => r.story_id).filter((id): id is number => id !== null),

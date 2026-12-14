@@ -4,12 +4,11 @@ import {
 import { latestVersion } from "./lib/changelog-version.server";
 import { SITE } from "@aihot/site";
 import { RingMark } from "@aihot/site/brand/Logo.tsx";
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { Route } from "./+types/root";
 import "./app.css";
 import { Sidebar } from "./components/shell/Sidebar";
 import { TabBar } from "./components/shell/TabBar";
-import { PullToRefresh } from "./components/shell/PullToRefresh";
 import { usePageTransition } from "./components/shell/transitions";
 import { useDisclosureMotion } from "./lib/disclosure";
 import { SearchOverlay } from "./features/search/SearchOverlay";
@@ -23,6 +22,8 @@ import { titled } from "./lib/seo";
 import { webModules } from "./site-modules";
 import { Link } from "./lib/link";
 import { feedPath, localeOf, translator, useLocale, useT } from "./lib/i18n";
+
+const PullToRefresh = lazy(() => import("./components/shell/PullToRefresh").then(m => ({ default: m.PullToRefresh })));
 
 export const links: Route.LinksFunction = () => [
   { rel: "icon", href: "/favicon.ico?v=myhot", sizes: "any" },
@@ -111,7 +112,7 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
       </main>
       <TabBar changelogVersion={changelogVersion} />
       {interactive && <SearchOverlay />}
-      {interactive && <PullToRefresh />}
+      {interactive && <Suspense fallback={null}><PullToRefresh /></Suspense>}
       <BackToTop />
       <EnglishHint />
     </div>

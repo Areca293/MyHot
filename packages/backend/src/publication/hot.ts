@@ -41,7 +41,7 @@ async function queryLatestHotRanking(): Promise<HotRanking | null> {
       FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
       WHERE f.story_id = st.id AND ${evidenceCondition()} AND ${listedCondition(now)}
     ) latest ON true
-    WHERE f.story_id IN ${sql(entries.map((entry) => entry.storyId))} AND st.merged_into IS NULL AND p.article_id IN ${sql(entries.map((entry) => entry.representativeItemId ?? ""))}
+    WHERE f.story_id = ANY(${entries.map((entry) => entry.storyId)}::bigint[]) AND st.merged_into IS NULL AND p.article_id = ANY(${entries.map((entry) => entry.representativeItemId ?? "")}::text[])
       AND ${evidenceCondition()} AND ${listedCondition(now)}
     ORDER BY f.story_id, p.article_id, (fa.role = 'primary') DESC, f.id` : [];
   const valid = new Map(current.map((report) => [`${report.story_id}:${report.article_id}`, report]));

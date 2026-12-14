@@ -24,7 +24,7 @@ export interface JobData {
   "events.group": { articleId: string; signalOnly?: boolean; regroup?: boolean };
   "events.group-signal": { articleId: string; signalOnly?: boolean; regroup?: boolean };
   "events.rematch": RematchTask;
-  "events.digest": { storyId: number };
+  "events.digest": { storyId: number; recheck?: boolean };
   "sources.mp": { sourceId: string; reason?: "schedule" | "manual" };
   "sources.fetch": { sourceId: string; force?: boolean };
   "sources.fetch-x": { key: string; sourceIds: string[] };
@@ -215,6 +215,24 @@ export async function ensureQueue(name: string, options: QueueOptions = QUEUE_OP
 
 function queueDb(tx: Db) {
   return { executeSql: async (text: string, values?: unknown[]) => ({ rows: await tx.unsafe(text, (values ?? []) as never[]) }) };
+}
+
+export type BatchJob<Q extends QueueName = QueueName> = {
+  [K in Q]: { name: K; data: JobData[K]; singletonKey: string; priority: number }
+}[Q];
+
+export async function enqueueBatch(jobs: BatchJob[], tx?: Db): Promise<number> {
+  if (!jobs.length) return 0;
+  const boss = await getBoss();
+  let total = 0;
+  for (const [name, group] of Map.groupBy(jobs, job => job.name)) {
+    await ensureQueue(name);
+    if (name === QUEUES.republishSource && tx) await notifyPublicCache("all", tx);
+    const ids = await boss.insert(name, group.map(({ data, singletonKey, priority }) => ({ data, singletonKey, priority })),
+      { returnId: true, ...(tx && { db: queueDb(tx) }) });
+    total += ids?.length ?? 0;
+  }
+  return total;
 }
 
 /** Enqueues a job. With `tx`, the job commits atomically with the caller's business write. */

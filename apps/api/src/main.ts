@@ -1,4 +1,5 @@
 import cluster from "node:cluster";
+import { detectReaderReadyIndex } from "@aihot/backend/publication/reader-copy";
 import { assertProductionSecrets, config } from "@aihot/backend/config";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { closeDb, setDbSessionTimeouts } from "@aihot/backend/db";
@@ -35,6 +36,9 @@ if (process.env.SITE_URL) {
     process.env.SITE_URL = site.origin;
   }
 }
+void detectReaderReadyIndex().catch(error => {
+  console.warn(JSON.stringify({ level: "warn", msg: "reader index check failed", err: logError(error) }));
+});
 const heartbeat = startHeartbeat(`api:${config.apiPort}`);
 const watchdog = !cluster.worker || cluster.worker.id === 1 ? startWorkerWatchdog() : undefined;
 

@@ -75,7 +75,7 @@ function absolute(href: string | undefined, base: string): string | null {
   }
 }
 
-async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {}): Promise<{ text: string; document?: ReturnType<typeof contentDocument>; viaJina: boolean; base: string; validator: ListingValidator | null; notModified: boolean }> {
+async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {}): Promise<{ text: string; document?: ReturnType<typeof contentDocument>; viaJina: boolean; base: string; validator: ListingValidator | null; notModified: boolean; unchangedStatus?: number }> {
   const url = String(source.config.url ?? "");
   if (!url) throw new FetchError("url missing");
   if (url.startsWith(JINA_PREFIX)) {
@@ -97,7 +97,7 @@ async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {
   const { res, validator, notModified } = source.config.adapter === "mimo_home"
     ? { res: await fetchListing(url, { headers: plain, timeoutMs: 25_000 }), validator: null, notModified: false }
     : await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "listing", timeoutMs: 25_000 });
-  if (notModified) return { text: "", viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: true };
+  if (notModified) return { text: "", viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: true, unchangedStatus: res.status };
   requireOk(res);
   const text = res.text();
   const contentType = res.headers.get("content-type") ?? "";
@@ -367,8 +367,8 @@ async function fromMimoHome(html: string, base: string, source: SourceRow): Prom
 }
 
 export async function readWebList(source: SourceRow, opts: { force?: boolean } = {}): Promise<ListingRead> {
-  const { text, document, viaJina, base, validator, notModified } = await fetchListingText(source, opts);
-  if (notModified) return { candidates: [], validator, notModified: true };
+  const { text, document, viaJina, base, validator, notModified, unchangedStatus } = await fetchListingText(source, opts);
+  if (notModified) return { candidates: [], validator, notModified: true, unchangedStatus };
   const mode = source.config.adapter === "mimo_home" ? "mimo_home" : source.config.parseMode ?? (viaJina ? "markdown" : "html");
   let out: Candidate[];
   if (mode === "mimo_home") out = await fromMimoHome(text, base, source);

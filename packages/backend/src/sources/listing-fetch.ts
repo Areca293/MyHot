@@ -45,6 +45,8 @@ export async function fetchListing(input: string, opts: GuardedFetchOptions = {}
 
 export interface ListingValidator {
   configHash: string;
+  bodyHash?: string;
+  found?: number;
   responseUrl: string;
   etag: string | null;
   lastModified: string | null;
@@ -54,6 +56,7 @@ export interface ListingRead {
   candidates: Candidate[];
   validator: ListingValidator | null;
   notModified: boolean;
+  unchangedStatus?: number;
 }
 
 export async function fetchConditionalListing(
@@ -75,12 +78,19 @@ export async function fetchConditionalListing(
   if (res.status === 304 && previous && res.url !== previous.responseUrl) {
     res = await fetchListing(url, { ...fetchOpts, headers: plainHeaders });
   }
+  const bodyHash = res.status === 200 && !res.truncated ? sha256(res.body)
+    : res.status === 304 ? previous?.bodyHash : undefined;
   const validator: ListingValidator = {
+    bodyHash,
     configHash,
     responseUrl: res.url,
     etag: res.headers.get("etag") ?? (res.status === 304 ? previous?.etag ?? null : null),
     lastModified: res.headers.get("last-modified") ?? (res.status === 304 ? previous?.lastModified ?? null : null),
   };
-  const notModified = Boolean(res.status === 304 && previous && (previous.etag || previous.lastModified) && res.url === previous.responseUrl);
+  const notModified = Boolean(previous && res.url === previous.responseUrl && (
+    res.status === 304 && (previous.etag || previous.lastModified)
+    || res.status === 200 && bodyHash && previous.bodyHash === bodyHash
+  ));
+  if (notModified) validator.found = previous?.found;
   return { res, validator, notModified };
 }

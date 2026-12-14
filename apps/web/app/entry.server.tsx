@@ -46,14 +46,18 @@ export const instrumentations: ServerInstrumentation[] = [{
 
 export { handleError };
 export const streamTimeout = 5_000;
+const missingArticle = new Map<string, string>();
 
 export default function handleRequest(request: Request, responseStatusCode: number, responseHeaders: Headers, routerContext: EntryContext): Response | Promise<Response> {
   const article = /^\/(en\/)?items\/[^/]+(?:\/original)?\/?$/.exec(new URL(request.url).pathname);
   if (responseStatusCode === 404 && article) {
     const en = Boolean(article[1]);
-    const t = translator(en ? "en" : "zh");
-    const title = t("文章不存在", "Article not found");
+    const lang = en ? "en" : "zh";
     responseHeaders.set("Content-Type", "text/html; charset=utf-8");
+    const cached = missingArticle.get(lang);
+    if (cached || request.method === "HEAD") return new Response(request.method === "HEAD" ? null : cached, { status: 404, headers: responseHeaders });
+    const t = translator(lang);
+    const title = t("文章不存在", "Article not found");
     const page = <html lang={en ? "en" : "zh-CN"}>
       <head>
         <meta charSet="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -65,7 +69,9 @@ export default function handleRequest(request: Request, responseStatusCode: numb
         <a href={en ? "/en" : "/"}>{t("首页", "Home")}</a><a href={en ? "/en/all" : "/all"}>{t("全部动态", "All news")}</a>
       </main></body>
     </html>;
-    return new Response(request.method === "HEAD" ? null : "<!doctype html>" + renderToStaticMarkup(page), { status: 404, headers: responseHeaders });
+    const html = "<!doctype html>" + renderToStaticMarkup(page);
+    missingArticle.set(lang, html);
+    return new Response(html, { status: 404, headers: responseHeaders });
   }
   if (request.method.toUpperCase() === "HEAD") return new Response(null, { status: responseStatusCode, headers: responseHeaders });
   return new Promise((resolve, reject) => {

@@ -207,7 +207,7 @@ export async function readJsonList(source: SourceRow, opts: { force?: boolean } 
       timeoutMs: 25_000,
     });
     validator = cond.validator;
-    if (cond.notModified) return { candidates: [], validator, notModified: true };
+    if (cond.notModified) return { candidates: [], validator, notModified: true, unchangedStatus: cond.res.status };
     text = requireOk(cond.res).text();
   } else {
     text = requireOk(await fetchListing(url, {

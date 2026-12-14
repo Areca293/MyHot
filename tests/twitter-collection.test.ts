@@ -121,7 +121,7 @@ test("overdue X sources receive a first check and each account in an empty batch
   await source();
   await sql`UPDATE sources SET last_fetch_at = now() - interval '1 day' WHERE id = 'x-openai'`;
   await sql`INSERT INTO sources (id, name, kind, config, next_fetch_at)
-    VALUES ('x-first-check','First Check','x_search','{"query":"from:example","twitter":{"priority":3}}',now())`;
+    VALUES ('x-first-check','First Check','x_search','{"query":"from:example","twitter":{"priority":3}}',now() - interval '1 minute')`;
   assert.equal((await collectTwitter()).status, "ok");
   assert.deepEqual(queries, [["example", "OpenAI"]]);
   const runs = await sql`SELECT source_id, status, found_count FROM fetch_runs WHERE source_id IN ('x-first-check','x-openai') ORDER BY source_id`;
@@ -147,8 +147,7 @@ test("Weir batches, paginates, applies filtering and queues one article per Twee
   t.after(stubbed.close);
   process.env.WEIR_API_BASE_URL = stubbed.url + "/v1";
   await source();
-  assert.equal((await collectTwitter()).status, "paging");
-  assert.equal((await collectTwitter()).status, "ok");
+  assert.equal((await collectTwitter()).status, "ok", "the next cursor fits the same collection run");
   await due();
   assert.equal((await collectTwitter()).status, "ok");
   assert.equal((calls[1] as { cursor: string }).cursor, "first-cursor");

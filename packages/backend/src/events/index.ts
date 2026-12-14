@@ -135,6 +135,8 @@ interface IndexDbRow {
   vec_i8: Buffer | null;
   legacy_vec: Buffer | null;
   updated_at: Date;
+  publication_updated: Date | null;
+  analysis_id: number | null;
 }
 
 export class ActiveEditorialIndex {
@@ -165,6 +167,7 @@ export class ActiveEditorialIndex {
   private loading: Promise<void> | null = null;
   private readonly dirtyFacts = new Set<number>();
   private readonly dirtyStories = new Set<number>();
+  private syncing: Promise<void> | null = null;
   private reloadingDirty: Promise<void> | null = null;
   private lastSyncWallMs = 0;
   private lastCursor: Date = new Date(0);
@@ -312,16 +315,7 @@ export class ActiveEditorialIndex {
    */
   async ensureLoaded(refNow?: Date, forceSync = false): Promise<void> {
     if (this.loaded) {
-      while (this.reloadingDirty || this.dirtyFacts.size > 0 || this.dirtyStories.size > 0) {
-        if (this.reloadingDirty) {
-          await this.reloadingDirty;
-        } else {
-          this.reloadingDirty = this.reloadDirty().finally(() => {
-            this.reloadingDirty = null;
-          });
-          await this.reloadingDirty;
-        }
-      }
+      await this.drainDirty();
       await this.syncIfStale(forceSync);
       return;
     }
@@ -347,6 +341,7 @@ export class ActiveEditorialIndex {
                  coalesce(p.selected, false) AS selected,
                  CASE WHEN cardinality(e.vector) = 0 THEN e.vec_i8 ELSE NULL END AS vec_i8,
                  CASE WHEN cardinality(e.vector) > 0 OR e.vec_i8 IS NULL THEN array_send(e.vector) ELSE NULL END AS legacy_vec,
+                 p.updated_at AS publication_updated, an.id AS analysis_id,
                  GREATEST(f.updated_at, a.updated_at, coalesce(p.updated_at, a.updated_at)) AS updated_at
           FROM fact_articles fa
           JOIN facts f ON f.id = fa.fact_id
@@ -355,7 +350,7 @@ export class ActiveEditorialIndex {
           JOIN sources s ON s.id = a.source_id
           LEFT JOIN publications p ON p.article_id = a.id
           LEFT JOIN LATERAL (
-            SELECT title_zh, summary_zh, subjects, output FROM analyses x
+            SELECT id, title_zh, summary_zh, subjects, output FROM analyses x
             WHERE x.article_id = a.id ORDER BY input_revision DESC, id DESC LIMIT 1
           ) an ON true
           LEFT JOIN embeddings e ON e.kind = 'article' AND e.ref_id = a.id AND e.model = ${EMBEDDING_MODEL}
@@ -438,6 +433,7 @@ export class ActiveEditorialIndex {
                coalesce(p.selected, false) AS selected,
                CASE WHEN cardinality(e.vector) = 0 THEN e.vec_i8 ELSE NULL END AS vec_i8,
                CASE WHEN cardinality(e.vector) > 0 OR e.vec_i8 IS NULL THEN array_send(e.vector) ELSE NULL END AS legacy_vec,
+               p.updated_at AS publication_updated, an.id AS analysis_id,
                GREATEST(f.updated_at, a.updated_at, coalesce(p.updated_at, a.updated_at)) AS updated_at
         FROM fact_articles fa
         JOIN facts f ON f.id = fa.fact_id
@@ -446,7 +442,7 @@ export class ActiveEditorialIndex {
         JOIN sources s ON s.id = a.source_id
         LEFT JOIN publications p ON p.article_id = a.id
         LEFT JOIN LATERAL (
-          SELECT title_zh, summary_zh, subjects, output FROM analyses x
+          SELECT id, title_zh, summary_zh, subjects, output FROM analyses x
           WHERE x.article_id = a.id ORDER BY input_revision DESC, id DESC LIMIT 1
         ) an ON true
         LEFT JOIN embeddings e ON e.kind = 'article' AND e.ref_id = a.id AND e.model = ${EMBEDDING_MODEL}
@@ -481,7 +477,6 @@ export class ActiveEditorialIndex {
         const fid = Number(row.fact_id);
         reloadedFactIds.add(fid);
         if (fid > this.lastFactId) this.lastFactId = fid;
-        if (row.updated_at > this.lastCursor) this.lastCursor = row.updated_at;
       }
       if (reloadedFactIds.size > 0) {
         const rawCounts = await sql<{ fact_id: number; n: number }[]>`
@@ -555,9 +550,28 @@ export class ActiveEditorialIndex {
    * and uses bounded ID/timestamp lookback windows with deduplication so concurrent or out-of-order commits
    * across processes are never permanently skipped.
    */
+  private async drainDirty() {
+    while (this.reloadingDirty || this.dirtyFacts.size > 0 || this.dirtyStories.size > 0) {
+      if (this.reloadingDirty) {
+        await this.reloadingDirty;
+      } else {
+        this.reloadingDirty = this.reloadDirty().finally(() => {
+          this.reloadingDirty = null;
+        });
+        await this.reloadingDirty;
+      }
+    }
+  }
+
   async syncIfStale(force = false): Promise<void> {
     if (!this.loaded) return;
+    if (this.syncing) return this.syncing;
     if (!force && Date.now() - this.lastSyncWallMs < SYNC_INTERVAL_MS) return;
+    this.syncing = this.syncDelta(force).finally(() => { this.syncing = null; });
+    return this.syncing;
+  }
+
+  private async syncDelta(force: boolean) {
     this.lastSyncWallMs = Date.now();
     // Capture next cursor strictly BEFORE the delta queries run so concurrent commits after the
     // query snapshot are always covered on the next sync.
@@ -632,8 +646,9 @@ export class ActiveEditorialIndex {
     }
     for (const row of updatedPubs) {
       const ts = row.updated_at.getTime();
-      if (this.seenPubUpdates.get(row.article_id) !== ts) {
-        this.seenPubUpdates.set(row.article_id, ts);
+      const key = `${row.id}:${row.article_id}`;
+      if (this.seenPubUpdates.get(key) !== ts) {
+        this.seenPubUpdates.set(key, ts);
         this.dirtyFacts.add(Number(row.id));
       }
     }
@@ -655,8 +670,13 @@ export class ActiveEditorialIndex {
     }
     if (nextCursor > this.lastCursor) this.lastCursor = nextCursor;
 
-    if (this.dirtyFacts.size > 0 || this.dirtyStories.size > 0) {
-      await this.reloadDirty();
+    await this.drainDirty();
+    const cutoff = nextCursor.getTime() - INDEX_WINDOW_DAYS * 86_400_000;
+    for (const [id, fact] of this.facts) {
+      if (fact.maxMs !== null && fact.maxMs < cutoff) this.removeFactFromMemory(id);
+    }
+    for (const [id, entry] of this.selectedEntries) {
+      if (entry.discoveredAtMs < cutoff) this.removeSelectedEntry(id);
     }
     if (force) {
       await this.syncSelectedDelta();
@@ -667,6 +687,10 @@ export class ActiveEditorialIndex {
   }
 
   private ingestDbRow(row: IndexDbRow, trackMutation = true): void {
+    // A targeted reload has already observed these exact versions. Don't reload them
+    // again when the next overlapping delta includes our own committed changes.
+    if (row.publication_updated) this.seenPubUpdates.set(`${row.fact_id}:${row.article_id}`, row.publication_updated.getTime());
+    if (row.analysis_id) this.seenAnalysisIds.add(Number(row.analysis_id));
     const sig = extractSignature({
       id: row.article_id,
       title: row.title,
@@ -817,6 +841,7 @@ export class ActiveEditorialIndex {
     const fids = this.storyFacts.get(storyId);
     if (!fids || fids.size === 0) {
       this.storyCores.delete(storyId);
+      this.storyFacts.delete(storyId);
       return;
     }
     const list: IndexedFact[] = [];
@@ -837,7 +862,8 @@ export class ActiveEditorialIndex {
   }
 
   /** Multi-channel blocking: explicit artifacts + DF-capped slots + 256d INT8 scan (<= 24 facts). */
-  recallFactCandidates(sig: CanonicalSignature, vec: Int8Vector | null, limit = 24): IndexedFact[] {
+  recallFactCandidates(sig: CanonicalSignature, vec: Int8Vector | null, limit = 24, maxAgeDays = INDEX_WINDOW_DAYS): IndexedFact[] {
+    const cutoff = sig.effMs === null ? -Infinity : sig.effMs - maxAgeDays * 86_400_000;
     const candidateIds = new Set<number>();
     for (const a of sig.artifacts) {
       const ids = this.artifactInv.get(a);
@@ -854,6 +880,7 @@ export class ActiveEditorialIndex {
     if (vec !== null) {
       // Fast pure-integer dot scan across all active facts (< 0.10 ms for 10k facts), with sparse fallback for unhydrated facts.
       for (const fact of this.facts.values()) {
+        if (fact.maxMs !== null && fact.maxMs < cutoff) continue;
         if (fact.centroid === null) {
           let bestSparse = 0;
           for (const rep of fact.repSigs) {
@@ -880,6 +907,7 @@ export class ActiveEditorialIndex {
       }
       const scanPool = candidateIds.size > 0 ? [...candidateIds].map((id) => this.facts.get(id)).filter((f): f is IndexedFact => !!f) : [...this.facts.values()];
       for (const fact of scanPool) {
+        if (fact.maxMs !== null && fact.maxMs < cutoff) continue;
         let best = 0;
         for (const rep of fact.repSigs) {
           const s = bilingualSim(sig, rep, idfPrior);
@@ -966,13 +994,18 @@ export class ActiveEditorialIndex {
     return this.preFilterCache;
   }
 
+  private unindex(index: Map<string, Set<number>>, key: string, id: number) {
+    const ids = index.get(key);
+    if (ids?.delete(id) && !ids.size) index.delete(key);
+  }
+
   private removeFactFromMemory(factId: number): void {
     const fact = this.facts.get(factId);
     if (!fact) return;
     for (const sig of fact.repSigs) {
-      for (const e of sig.entities) this.entityInv.get(e)?.delete(factId);
-      for (const a of sig.artifacts) this.artifactInv.get(a)?.delete(factId);
-      for (const tok of sig.slotTokens) this.slotInv.get(tok)?.delete(factId);
+      for (const e of sig.entities) this.unindex(this.entityInv, e, factId);
+      for (const a of sig.artifacts) this.unindex(this.artifactInv, a, factId);
+      for (const tok of sig.slotTokens) this.unindex(this.slotInv, tok, factId);
     }
     this.facts.delete(factId);
     this.factSources.delete(factId);
@@ -991,9 +1024,9 @@ export class ActiveEditorialIndex {
         const fact = this.facts.get(fid);
         if (fact) {
           for (const sig of fact.repSigs) {
-            for (const e of sig.entities) this.entityInv.get(e)?.delete(fid);
-            for (const a of sig.artifacts) this.artifactInv.get(a)?.delete(fid);
-            for (const tok of sig.slotTokens) this.slotInv.get(tok)?.delete(fid);
+            for (const e of sig.entities) this.unindex(this.entityInv, e, fid);
+            for (const a of sig.artifacts) this.unindex(this.artifactInv, a, fid);
+            for (const tok of sig.slotTokens) this.unindex(this.slotInv, tok, fid);
           }
         }
         this.facts.delete(fid);

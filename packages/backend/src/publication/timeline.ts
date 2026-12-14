@@ -61,7 +61,7 @@ async function groupPool(q: TimelineQuery, now: Date, factIds: number[]) {
   return sql<{ fact_id: number; article_id: string; source_id: string; timeline_at: Date }[]>`
     SELECT DISTINCT f.id AS fact_id, p.article_id, p.source_id, p.timeline_at
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
-    WHERE f.id IN ${sql(factIds)}
+    WHERE f.id = ANY(${factIds}::bigint[])
       AND ${evidenceCondition()} AND ${listedCondition(now)} ${filterSql(q)}`;
 }
 
@@ -189,7 +189,7 @@ async function assembleRows(page: Grouped[], q: TimelineQuery, now: Date): Promi
         SELECT p.fact_id, f.public_id AS fact_public_id, st.public_id::text AS story_public_id, p.article_id AS id, p.body_mode, p.score,
           p.timeline_at, p.sort_at, ${REPRESENTATIVE_COLUMNS}
         FROM publications p JOIN sources s ON s.id = p.source_id LEFT JOIN facts f ON f.id = p.fact_id LEFT JOIN stories st ON st.id = f.story_id
-        WHERE p.fact_id IN ${sql(factIds)}
+        WHERE p.fact_id = ANY(${factIds}::bigint[])
           AND ${selectedCondition(now)} AND ${ownFactEvidenceCondition()} AND ${foldableSelectionCondition()} ${filterSql(q)}`
       : Promise.resolve([] as Member[]),
     groupPool(q, now, factIds),
@@ -241,7 +241,7 @@ async function assembleRows(page: Grouped[], q: TimelineQuery, now: Date): Promi
   // Recheck scope when hydrating: a withdrawal may commit after the narrow representative read.
   const shown = planned.flatMap((p) => [p.id, ...p.developments.map((d) => d.id)]);
   const rows = new Map(shown.length ? (await sql<ItemRow[]>`
-    SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN ${sql(shown)}
+    SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${shown}::text[])
       AND ${selectedCondition(now)} ${filterSql(q)}`).map((row) => [row.id, row]) : []);
   const cards: TimelineCard[] = planned.flatMap(({ id, key, anchorAt, group, developments }) => {
     const row = rows.get(id);

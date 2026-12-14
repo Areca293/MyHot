@@ -78,7 +78,7 @@ const compressSvg = promisify(brotliCompress);
 let hotImageLimit = 48 * 1024 * 1024;
 const HOT_IMAGE_MAX_ITEM_BYTES = 192 * 1024;
 const DISK_META_MAX_ENTRIES = 8_192;
-interface HotImageEntry { body: Buffer; type: string; mtimeMs: number; etag: string; urlHash: string }
+interface HotImageEntry { checkedAt?: number; body: Buffer; type: string; mtimeMs: number; etag: string; urlHash: string }
 interface DiskMetaEntry { file: string; relPath: string; size: number; mtimeMs: number; type: string; etag: string; urlHash: string }
 const hotImages = new Map<string, HotImageEntry>();
 const hotKeysByHash = new Map<string, Set<string>>();
@@ -257,6 +257,7 @@ function rememberHotImage(key: string, entry: HotImageEntry): void {
     deleteHotImage(oldest);
   }
   hotImages.set(key, entry);
+  entry.checkedAt = Date.now();
   hotImageBytes += entry.body.length;
   addHashIndex(hotKeysByHash, entry.urlHash, key);
 }
@@ -274,7 +275,7 @@ function attachEtag(
   const etag = cached ?? computeImageEtag(image.type, image.body);
   bufferEtags.set(image.body, etag);
   if (!cached) {
-    void writeFile(`${file}.etag`, `${image.body.length}\t${image.type}\t${etag}`).catch(() => {});
+    void saveEtag(file, `${image.body.length}\t${image.type}\t${etag}`).catch(() => {});
   }
   if (mtimeMs !== null && !image.pendingAnimation && !image.pendingVideo) {
     const urlHash = sha256(url);
@@ -441,6 +442,17 @@ async function isGifVideoPending(url: string, requestedMode: string): Promise<bo
   return !ready && !skipped;
 }
 
+// A RAM response needs no disk descriptor. GIFs can be replaced by the worker at any time.
+async function imageInfo(file: string, url: string, hot?: HotImageEntry) {
+  const age = Date.now() - (hot?.checkedAt ?? 0);
+  if (hot && hot.type !== "image/gif" && !isGifUrl(url) && age >= 0 && age < 15_000) {
+    return { size: hot.body.length, mtimeMs: hot.mtimeMs };
+  }
+  const info = await stat(file, { throwIfNoEntry: false });
+  if (hot && info && info.size === hot.body.length && info.mtimeMs === hot.mtimeMs) hot.checkedAt = Date.now();
+  return info;
+}
+
 async function tryFinalizedDiskHit(
   url: string,
   cacheMode: string,
@@ -453,7 +465,7 @@ async function tryFinalizedDiskHit(
   const metaHit = diskMeta.get(key);
   const hotHit = hotImages.get(key);
   if (metaHit || hotHit) {
-    const info = await stat(file, { throwIfNoEntry: false });
+    const info = await imageInfo(file, url, hotHit);
     if (info) {
       if (metaHit && metaHit.size === info.size && metaHit.mtimeMs === info.mtimeMs) {
         diskMeta.delete(key);
@@ -511,7 +523,7 @@ async function tryFinalizedDiskHit(
   if (meta === "video/mp4") {
     if (!etag) {
       etag = await streamFileEtag(file, meta);
-      void writeFile(`${file}.etag`, `${info.size}\t${meta}\t${etag}`).catch(() => {});
+      void saveEtag(file, `${info.size}\t${meta}\t${etag}`).catch(() => {});
     }
     rememberDiskMeta(key, { file, relPath, size: info.size, mtimeMs: info.mtimeMs, type: meta, etag, urlHash: sha256(url) });
     return { file, relPath, size: info.size, type: meta, etag };
@@ -590,18 +602,28 @@ export async function prepareMediaFile(url: string, mode: string, legacyDiskMode
   };
 }
 
+async function saveEtag(file: string, value: string) {
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, value);
+    await rename(tmp, `${file}.etag`);
+  } finally { await rm(tmp, { force: true }); }
+}
+
 async function saveImage(file: string, image: { body: Buffer; type: string }): Promise<string> {
   const tmp = `${file}.${randomUUID()}.tmp`;
   const etag = computeImageEtag(image.type, image.body);
   bufferEtags.set(image.body, etag);
-  await Promise.all([
-    writeFile(tmp, image.body),
-    writeFile(`${tmp}.type`, image.type),
-    writeFile(`${tmp}.etag`, `${image.body.length}\t${image.type}\t${etag}`),
-  ]);
-  await rename(tmp, file);
-  await rename(`${tmp}.type`, `${file}.type`);
-  await rename(`${tmp}.etag`, `${file}.etag`).catch(() => {});
+  try {
+    await writeFile(tmp, image.body);
+    await writeFile(`${tmp}.type`, image.type);
+    await writeFile(`${tmp}.etag`, `${image.body.length}\t${image.type}\t${etag}`);
+    await rename(tmp, file);
+    await rename(`${tmp}.type`, `${file}.type`);
+    await rename(`${tmp}.etag`, `${file}.etag`);
+  } finally {
+    await Promise.all([tmp, `${tmp}.type`, `${tmp}.etag`].map(name => rm(name, { force: true })));
+  }
   return etag;
 }
 
@@ -649,7 +671,7 @@ async function produce(url: string, mode: string): Promise<PreparedImage> {
   const file = path.join(CACHE_DIR, relPath);
   const hot = hotImages.get(key);
   if (hot) {
-    const info = await stat(file).catch(() => null);
+    const info = await imageInfo(file, url, hot);
     if (info && info.size === hot.body.length && info.mtimeMs === hot.mtimeMs) {
       hotImages.delete(key);
       hotImages.set(key, hot);
@@ -746,7 +768,7 @@ export async function locateGifVideo(url: string): Promise<GifVideoLocation> {
   let etag = parseEtagSidecar(sidecar, info.size, "video/mp4");
   if (!etag) {
     etag = await streamFileEtag(file, "video/mp4");
-    void writeFile(`${file}.etag`, `${info.size}\tvideo/mp4\t${etag}`).catch(() => {});
+    void saveEtag(file, `${info.size}\tvideo/mp4\t${etag}`).catch(() => {});
   }
   rememberDiskMeta(key, { file, relPath, size: info.size, mtimeMs: info.mtimeMs, type: "video/mp4", etag, urlHash: sha256(url) });
   return { status: "ready", file, relPath, size: info.size, etag };
@@ -894,7 +916,20 @@ async function stillRendition(body: Buffer, upstreamType: string, mode: string, 
   return { image, type, ico: Boolean(ico), avatar };
 }
 
-async function encodeImage(body: Buffer, upstreamType: string, mode: string, vectors: boolean): Promise<{ body: Buffer; type: string }> {
+const waitingEncoders: Array<() => void> = [];
+let encoding = 0;
+async function encodeImage(body: Buffer, upstreamType: string, mode: string, vectors: boolean) {
+  if (encoding < 3) encoding++;
+  else await new Promise<void>(resolve => waitingEncoders.push(resolve));
+  try { return await encodeStill(body, upstreamType, mode, vectors); }
+  finally {
+    const next = waitingEncoders.shift();
+    if (next) next();
+    else encoding--;
+  }
+}
+
+async function encodeStill(body: Buffer, upstreamType: string, mode: string, vectors: boolean): Promise<{ body: Buffer; type: string }> {
   const still = await stillRendition(body, upstreamType, mode, vectors);
   if ("kept" in still) return still.kept;
   const { image, type, ico, avatar } = still;

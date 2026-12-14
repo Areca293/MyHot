@@ -17,6 +17,7 @@ import { registerFeeds } from "./routes/feeds.ts";
 import { registerStatic } from "./routes/static.ts";
 import { registerMcp } from "./routes/mcp.ts";
 import { attachL0Snapshots, isInternalL0Warmup, type L0SnapshotsOptions } from "./http/l0-snapshots.ts";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { attachOriginCache, isInternalPrefresh, isLoopbackDirect, type OriginCacheOptions } from "./http/origin-cache.ts";
 import { limitPublicReads, sendProblem } from "./http/respond.ts";
 import { ADMIN } from "@aihot/site";
@@ -140,7 +141,7 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
   let probeUntil = 0;
   app.get("/api/readyz", async (_req, reply) => {
     if (!probe || Date.now() >= probeUntil) {
-      probeUntil = Date.now() + 2_000;
+      probeUntil = Date.now() + 5_000;
       probe = sql`SELECT 1`.then(() => true, () => false);
     }
     const ok = await probe && listening;
@@ -219,7 +220,7 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
       stream.once("close", () => streams.delete(stream));
       stream.write("event: " + (listening ? "ready" : "paused") + "\ndata: \n\n");
     });
-    attachOriginCache(app, {
+    const origin = attachOriginCache(app, {
       ...cacheOpts,
       onSnapshot: scope => {
         cacheOpts.onSnapshot?.(scope);
@@ -236,6 +237,20 @@ export async function buildApp(options: { originCache?: boolean | OriginCacheOpt
         cacheOpts.onActiveChange?.(activeNow, reconnected);
         l0?.setDbAvailable(activeNow, activeNow && (reconnected || waitsForDbListen));
       },
+    });
+    const loop = monitorEventLoopDelay({ resolution: 20 });
+    loop.enable();
+    app.addHook("onClose", async () => { loop.disable(); });
+    let sampling: Promise<number> | undefined;
+    app.get("/api/internal/metrics", async (req, reply) => {
+      reply.header("Cache-Control", "no-store");
+      if (!internal(req)) return reply.code(404).send();
+      const start = performance.now();
+      sampling ??= sql.reserve().then(session => {
+        session.release();
+        return performance.now() - start;
+      }).finally(() => { sampling = undefined; });
+      return { ...origin.metrics(), listening, pg_checkout_ms: await sampling, loop_p95_ms: loop.percentile(95) / 1e6 };
     });
   }
 

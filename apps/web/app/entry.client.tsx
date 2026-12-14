@@ -14,6 +14,6 @@ startTransition(() => {
     <StrictMode>
       <HydratedRouter />
     </StrictMode>,
-    { onCaughtError: onError },
+    { onCaughtError: onError, onUncaughtError: onError },
   );
 });
