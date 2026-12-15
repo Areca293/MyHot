@@ -27,14 +27,14 @@ const InScrollCard = createContext(false);
 
 export function Card({ title, right, children, className = "", pad = true, scrollable = false }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; pad?: boolean; scrollable?: boolean }) {
   return (
-    <section className={`rounded-panel bg-surface ring-1 ring-line ${scrollable ? "flex max-h-120 min-h-0 min-w-0 flex-col" : ""} ${className}`}>
+    <section className={`min-w-0 rounded-panel bg-surface ring-1 ring-line ${scrollable ? "flex max-h-120 min-h-0 flex-col" : ""} ${className}`}>
       {(title || right) && (
-        <div className={`flex items-center justify-between gap-3 border-b border-line px-4 py-3 ${scrollable ? "shrink-0" : ""}`}>
-          <h2 className="text-ui-body-sm font-semibold text-ink">{title}</h2>
-          {right && <div className="flex items-center gap-2 text-ui-caption-lg text-ink-3">{right}</div>}
+        <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3 ${scrollable ? "shrink-0" : ""}`}>
+          <h2 className="min-w-0 text-ui-body-sm font-semibold text-ink [overflow-wrap:anywhere]">{title}</h2>
+          {right && <div className="flex min-w-0 flex-wrap items-center gap-2 text-ui-caption-lg text-ink-3">{right}</div>}
         </div>
       )}
-      <div className={`${pad ? "p-4" : ""} ${scrollable ? "flex min-h-0 flex-1 flex-col" : ""}`}>
+      <div className={`min-w-0 ${pad ? "p-4" : ""} ${scrollable ? "flex min-h-0 flex-1 flex-col" : ""}`}>
         <InScrollCard.Provider value={scrollable}>{children}</InScrollCard.Provider>
       </div>
     </section>
@@ -44,10 +44,10 @@ export function Card({ title, right, children, className = "", pad = true, scrol
 export function Stat({ label, value, hint, tone }: { label: ReactNode; value: ReactNode; hint?: ReactNode; tone?: "ok" | "warn" | "bad" }) {
   const color = tone === "bad" ? "text-hot" : tone === "warn" ? "text-amber" : tone === "ok" ? "text-ok" : "text-ink";
   return (
-    <div className="rounded-panel bg-surface px-4 py-3.5 ring-1 ring-line">
-      <div className="text-ui-caption-lg text-ink-3">{label}</div>
-      <div className={`num mt-1 text-ui-heading-lg-sm font-semibold tracking-tight ${color}`}>{value}</div>
-      {hint && <div className="mt-0.5 text-ui-caption text-ink-4">{hint}</div>}
+    <div className="min-w-0 rounded-panel bg-surface px-4 py-3.5 ring-1 ring-line">
+      <div className="text-ui-caption-lg text-ink-3 [overflow-wrap:anywhere]">{label}</div>
+      <div className={`num mt-1 text-ui-heading-lg-sm font-semibold tracking-tight [overflow-wrap:anywhere] ${color}`}>{value}</div>
+      {hint && <div className="mt-0.5 text-ui-caption text-ink-4 [overflow-wrap:anywhere]">{hint}</div>}
     </div>
   );
 }
@@ -64,7 +64,7 @@ const TONES: Record<Tone, string> = {
 
 export function Badge({ tone = "muted", children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
   return (
-    <span title={title} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-ui-caption-md font-medium ring-1 ${TONES[tone]}`}>
+    <span title={title} className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-ui-caption-md font-medium ring-1 [overflow-wrap:anywhere] ${TONES[tone]}`}>
       {children}
     </span>
   );
@@ -104,13 +104,58 @@ export function DataTable<T>({ rows, columns, rowKey, empty, onRowClick, dense }
   const tr = useAdminT();
   const scrollable = useContext(InScrollCard);
   if (!rows.length) return <Empty>{empty ?? tr("暂无数据", "No data")}</Empty>;
+  // Automatically switch from a horizontal table to stacked vertical cards whenever the card
+  // container is narrower than what the column count needs (in both Chinese and English).
+  const wide = columns.length >= 7;
+  const medium = columns.length >= 5;
+  const cardsClass = wide ? "@5xl:hidden" : medium ? "@4xl:hidden" : "@3xl:hidden";
+  const tableClass = wide ? "hidden @5xl:table" : medium ? "hidden @4xl:table" : "hidden @3xl:table";
+  const pickCol = columns[0]?.key === "pick" ? columns[0] : null;
+  const bodyCols = pickCol ? columns.slice(1) : columns;
   return (
-    <div className={scrollable ? "min-h-0 flex-1 overflow-auto" : "overflow-x-auto"} tabIndex={scrollable ? 0 : undefined}>
-      <table className="w-full min-w-[640px] border-collapse text-left text-ui-label">
+    <div className={`@container min-w-0 ${scrollable ? "min-h-0 flex-1 overflow-y-auto overflow-x-hidden" : ""}`} tabIndex={scrollable ? 0 : undefined}>
+      <div className={`${cardsClass} divide-y divide-line/80`}>
+        {pickCol && (
+          <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-ui-caption text-ink-3">
+            {pickCol.label}
+            <span>{tr("本页全选", "Select all on page")}</span>
+          </div>
+        )}
+        {rows.map((r) => (
+          <div
+            key={rowKey(r)}
+            onClick={onRowClick ? () => onRowClick(r) : undefined}
+            className={`${dense ? "px-3.5 py-2.5" : "px-4 py-3"} ${onRowClick ? "cursor-pointer transition-colors hover:bg-bg-sunk/60" : ""}`}
+          >
+            <div className="flex items-start gap-2.5">
+              {pickCol && <div className="pt-0.5 shrink-0">{pickCol.render(r)}</div>}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                {bodyCols.map((c) => {
+                  const content = c.render(r);
+                  if (content === null || content === undefined || content === false || content === "") return null;
+                  const hasLabel = c.label !== null && c.label !== undefined && c.label !== "";
+                  if (!hasLabel) {
+                    return <div key={c.key} className="pt-1 text-ui-label text-ink-2 [overflow-wrap:anywhere]">{content}</div>;
+                  }
+                  return (
+                    <div key={c.key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-ui-label">
+                      <span className="shrink-0 text-ui-caption text-ink-3">{c.label}</span>
+                      <div className={`min-w-0 flex-1 text-ink-2 [overflow-wrap:anywhere] ${c.align === "right" ? "num text-right" : "text-right"}`}>
+                        <div className="inline-block max-w-full text-left">{content}</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <table className={`${tableClass} w-full table-auto border-collapse text-left text-ui-label`}>
         <thead>
           <tr className="border-b border-line text-ui-caption text-ink-3">
             {columns.map((c) => (
-              <th key={c.key} className={`whitespace-nowrap px-3 py-2 font-medium ${scrollable ? "sticky top-0 z-10 bg-surface" : ""} ${c.align === "right" ? "text-right" : ""} ${c.className ?? ""}`}>
+              <th key={c.key} className={`px-3 py-2 align-bottom font-medium ${scrollable ? "sticky top-0 z-10 bg-surface" : ""} ${c.align === "right" ? "text-right" : ""} ${c.className ?? ""}`}>
                 {c.label}
               </th>
             ))}
@@ -124,7 +169,7 @@ export function DataTable<T>({ rows, columns, rowKey, empty, onRowClick, dense }
               className={`border-b border-line/70 last:border-0 ${onRowClick ? "cursor-pointer transition-colors hover:bg-bg-sunk/60" : ""}`}
             >
               {columns.map((c) => (
-                <td key={c.key} className={`${dense ? "py-1.5" : "py-2.5"} px-3 align-top text-ink-2 ${c.align === "right" ? "num text-right" : ""} ${c.className ?? ""}`}>
+                <td key={c.key} className={`${dense ? "py-1.5" : "py-2.5"} px-3 align-top text-ink-2 [overflow-wrap:anywhere] ${c.align === "right" ? "num text-right" : ""} ${c.className ?? ""}`}>
                   {c.render(r)}
                 </td>
               ))}
@@ -266,7 +311,7 @@ export function Json({ value, collapsed = true, label }: { value: unknown; colla
   return (
     <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="group rounded-control bg-bg-sunk/70 ring-1 ring-line">
       <summary className="cursor-pointer select-none px-3 py-1.5 text-ui-caption text-ink-3 hover:text-ink-2">{label ?? tr("原始数据", "Raw data")}</summary>
-      {open && <pre className="max-h-[420px] overflow-auto px-3 pb-3 font-mono text-ui-caption-md leading-relaxed text-ink-2">{JSON.stringify(value, null, 2)}</pre>}
+      {open && <pre className="max-h-[420px] overflow-y-auto whitespace-pre-wrap break-all px-3 pb-3 font-mono text-ui-caption-md leading-relaxed text-ink-2">{JSON.stringify(value, null, 2)}</pre>}
     </details>
   );
 }
@@ -355,11 +400,11 @@ export function ReasonDialog({
 
 export function KV({ items }: { items: Array<[ReactNode, ReactNode]> }) {
   return (
-    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-ui-label">
+    <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-ui-label sm:grid-cols-[minmax(0,max-content)_minmax(0,1fr)] sm:gap-y-1.5">
       {items.map(([k, v], i) => (
         <div key={i} className="contents">
           <dt className="text-ink-3">{k}</dt>
-          <dd className="min-w-0 break-words text-ink-2">{v ?? <span className="text-ink-4">—</span>}</dd>
+          <dd className="min-w-0 text-ink-2 [overflow-wrap:anywhere]">{v ?? <span className="text-ink-4">—</span>}</dd>
         </div>
       ))}
     </dl>

@@ -25,7 +25,7 @@ export default function Content({ loaderData }: Route.ComponentProps) {
   const navigate = useNavigate();
   return (
     <AdminPage title={tr("内容诊断", "Content diagnostics")} subtitle={tr("按 ID、原文链接或标题找到任何一条内容，看它从信源到公开出口的完整链路；下架、仅摘要、人工修正和重处理都在详情页。", "Find an item by ID, original URL or title and inspect its path from source to publication. Open the item to withdraw, correct or reprocess it.")}>
-      <Form method="get" className="mb-5 flex max-w-2xl gap-2">
+      <Form method="get" className="mb-5 flex flex-col gap-2 sm:max-w-2xl sm:flex-row">
         <Input name="q" defaultValue={sp.get("q") ?? ""} placeholder={tr("内容 ID、URL 或标题关键词", "Item ID, URL or title keyword")} aria-label={tr("搜索内容", "Search content")} autoFocus />
         <Button type="submit" tone="primary">{tr("查找", "Search")}</Button>
       </Form>
@@ -41,13 +41,13 @@ export default function Content({ loaderData }: Route.ComponentProps) {
                 key: "t",
                 label: tr("标题", "Title"),
                 render: (r) => (
-                  <div className="min-w-[320px]">
-                    <Link to={`/admin/content/${r.id}`} className="font-medium text-ink hover:text-accent" onClick={(e) => e.stopPropagation()}>{r.title}</Link>
-                    <div className="font-mono text-ui-caption-md text-ink-4">{r.id}</div>
+                  <div className="min-w-0">
+                    <Link to={`/admin/content/${r.id}`} className="font-medium text-ink hover:text-accent [overflow-wrap:anywhere]" onClick={(e) => e.stopPropagation()}>{r.title}</Link>
+                    <div className="font-mono text-ui-caption-md text-ink-4 [overflow-wrap:anywhere]">{r.id}</div>
                   </div>
                 ),
               },
-              { key: "src", label: tr("信源", "Source"), render: (r) => <span className="whitespace-nowrap">{r.source}</span> },
+              { key: "src", label: tr("信源", "Source"), render: (r) => <span className="[overflow-wrap:anywhere]">{r.source}</span> },
               {
                 key: "st",
                 label: tr("状态", "Status"),

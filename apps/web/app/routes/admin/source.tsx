@@ -155,7 +155,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               {preview.items.map((i) => (
                 <li key={i.url} className="text-ui-label">
                   <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-ink hover:text-accent">{i.title}</a>
-                  <div className="text-ui-caption text-ink-4">{i.publishedAt ? stamp(i.publishedAt, true) : tr("无发布时间", "No publication time")} · {i.url}</div>
+                  <div className="break-all text-ui-caption text-ink-4">{i.publishedAt ? stamp(i.publishedAt, true) : tr("无发布时间", "No publication time")} · {i.url}</div>
                   {i.excerpt && <div className="mt-0.5 line-clamp-2 text-ui-caption-lg text-ink-3">{i.excerpt}</div>}
                 </li>
               ))}
@@ -166,8 +166,8 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
         </Card>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
-        <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0 space-y-5">
           <Card title={tr("设置", "Settings")} right={<span>{tr("版本", "Revision")} {stamp(s.updated_at, true)}</span>}>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={tr("名称", "Name")}>
@@ -260,17 +260,17 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
                   key: "t",
                   label: tr("标题", "Title"),
                   render: (r) => (
-                    <Link to={`/admin/content/${r.id}`} className="line-clamp-2 min-w-[260px] text-ink hover:text-accent">{r.title_zh || r.title}</Link>
+                    <Link to={`/admin/content/${r.id}`} className="line-clamp-2 text-ink hover:text-accent [overflow-wrap:anywhere]">{r.title_zh || r.title}</Link>
                   ),
                 },
-                { key: "s", label: tr("状态", "Status"), render: (r) => <span className="flex gap-1">{r.selected && <Badge tone="accent">{tr("精选", "Top pick")}</Badge>}{r.visibility && r.visibility !== "public" && <Badge tone="warn">{tr(VISIBILITY_LABEL[r.visibility]!)}</Badge>}<Badge>{r.processing_state}</Badge></span> },
+                { key: "s", label: tr("状态", "Status"), render: (r) => <span className="flex flex-wrap gap-1">{r.selected && <Badge tone="accent">{tr("精选", "Top pick")}</Badge>}{r.visibility && r.visibility !== "public" && <Badge tone="warn">{tr(VISIBILITY_LABEL[r.visibility]!)}</Badge>}<Badge>{r.processing_state}</Badge></span> },
                 { key: "d", label: tr("发现", "Discovered"), render: (r) => <Time at={r.discovered_at} /> },
               ]}
             />
           </Card>
         </div>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <Card title={tr("状态", "Status")}>
             <KV
               items={[
@@ -294,7 +294,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
                   key: "st",
                   label: tr("结果", "Result"),
                   render: (r) => (
-                    <span className="inline-flex gap-1">
+                    <span className="inline-flex flex-wrap gap-1">
                       <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>
                         {r.detail?.failureScope === "provider" ? tr("运营商故障", "Operator failure") : r.detail?.failureScope === "budget" ? tr("额度不足", "Out of quota") : r.status}
                       </Badge>

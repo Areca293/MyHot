@@ -46,7 +46,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
   const failing = r.jobs.filter((j) => j.status === "failed");
 
   return (
-    <AdminPage title={tr("运行", "Runs")} subtitle={<>{tr("任务、队列、信源延迟与需要人工核对的回执。每 20 秒自动刷新 · 最近检查", "Jobs, queues, source delays and receipts that need a review. Refreshes every 20 seconds · Last checked")} {stamp(r.checkedAt)}</>}>
+    <AdminPage title={tr("运行", "Runs")} subtitle={<>{tr("任务、队列、信源延迟与需要人工核对的付费回执。每 20 秒自动刷新 · 最近检查", "Jobs, queues, source delays and paid receipts that need review. Refreshes every 20 seconds · Last checked")} {stamp(r.checkedAt)}</>}>
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat
           label="worker"
@@ -131,7 +131,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
             columns={[
               { key: "id", label: tr("回执", "Receipt"), render: (x) => <span className="num">#{x.id}</span> },
               { key: "s", label: tr("状态", "Status"), render: (x) => <Badge tone={x.status === "unknown" ? "bad" : "warn"}>{x.status}</Badge> },
-              { key: "w", label: tr("服务", "Service"), render: (x) => <span className="whitespace-nowrap">{x.service}{x.model ? ` · ${x.model}` : ""}</span> },
+              { key: "w", label: tr("服务", "Service"), render: (x) => <span className="[overflow-wrap:anywhere]">{x.service}{x.model ? ` · ${x.model}` : ""}</span> },
               { key: "p", label: tr("用途", "Purpose"), render: (x) => (x.subject && /^[\w-]{10,}$/.test(x.subject) && x.purpose.includes("analy") ? <Link className="text-accent" to={`/admin/content/${x.subject}`}>{x.purpose}</Link> : x.purpose) },
               { key: "e", label: tr("错误", "Error"), render: (x) => <span className="line-clamp-2 text-ui-caption text-ink-3" title={x.error ?? ""}>{x.error}</span> },
               { key: "a", label: "", render: (x) => (x.status === "unknown" ? <Button size="sm" onClick={() => setReceipt(x)}>{tr("核对", "Reconcile")}</Button> : null) },
@@ -159,7 +159,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         <Card
           title={tr("处理失败（30 天，按错误归类）", "Processing failures by error (30 days)")}
           right={
-            <span className="flex items-center gap-3">
+            <span className="flex flex-wrap items-center gap-2">
               {r.retrying.count > 0 && <span>{tr("等待重试", "Waiting for retry")} {num(r.retrying.count)} {tr("条 · 下一次", " items · Next")} <Time at={r.retrying.next} /></span>}
               {r.errors.length > 0 && <Button size="sm" onClick={() => setRequeue("")}>{tr("全部重新处理", "Reprocess all")}</Button>}
             </span>

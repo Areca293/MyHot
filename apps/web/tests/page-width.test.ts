@@ -8,10 +8,11 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, webkit, expect, type Browser, type Page } from "@playwright/test";
 import type { ReportDetail, ReportKind } from "@aihot/contracts/reports";
-import type { AdminRuns } from "@aihot/contracts/admin";
+import type { AdminAudit, AdminContentSearch, AdminFeedback, AdminModels, AdminProvidersOverview, AdminRuns, AdminSettings, AdminSources, Timestamp } from "@aihot/contracts/admin";
 import { ADMIN } from "@aihot/site";
 import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
+const ts = at as Timestamp;
 const longText = "查看完整说明 https://example.org/announcements/" + "a".repeat(100) + "。";
 const longTitle = "一条很长的标题".repeat(30);
 const keys = { daily: "2026-10-15", weekly: "2026-W42", monthly: "2026-10" };
@@ -26,12 +27,100 @@ const api = fakeApi((url) => {
   const path = url.pathname;
   if (path === "/api/site/zh/items/fit") return article;
   if (path === "/api/admin/me") return { name: "Fixture admin", csrf: "fixture", dev: false };
+  if (path === "/api/admin/nav-counts") return { feedback: 1, sources: 1, runs: 1 };
   if (path === "/api/admin/runs") return {
-    checkedAt: at as AdminRuns["checkedAt"], processes: [], queues: [], failedJobs: [], timeline: [],
-    jobs: [{ job: "reports.compose", started_at: at as AdminRuns["checkedAt"], finished_at: at as AdminRuns["checkedAt"], status: "skipped", error: null, failed_24h: 0, runs_24h: 1 }],
-    grouping: { waiting: 0, needsAttention: 0, items: [] }, lagging: [], receipts: { counts: {}, issues: [] },
-    deliveries: [], errors: [], retrying: { count: 0, next: null }, ingest: [],
+    checkedAt: ts,
+    processes: [{ role: "worker", pid: 1234, host: "worker-primary-host.internal", release: "v1.0.0", startedAt: ts, at: ts, alive: true }],
+    queues: [{ name: "content.analyze", state: "active", n: 4, oldest: ts }],
+    failedJobs: [{ name: "sources.fetch", failed: 2, last: ts, last_output: "HTTP 503 upstream temporarily unavailable while fetching feed" }],
+    timeline: [{ id: 1, job: "reports.compose", started_at: ts, finished_at: ts, status: "ok", error: null }],
+    jobs: [{ job: "reports.compose", started_at: ts, finished_at: ts, status: "skipped", error: null, failed_24h: 0, runs_24h: 1 }],
+    grouping: { waiting: 1, needsAttention: 1, items: [{ articleId: "art-1", title: longTitle, since: ts, failed: false, recovery: "manual", receiptId: 42, error: "Provider rate limit exceeded while grouping" }] },
+    lagging: [{ id: "openai-blog", name: "OpenAI Engineering Blog", kind: "rss", health: "failing", fail_count: 3, last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 30, last_error: "HTTP 502 Bad Gateway from upstream CDN" }],
+    receipts: { counts: { received: 120, unknown: 1 }, issues: [{ id: 99, service: "openrouter", model: "baidu/ernie-5.5-flash-preview:free", purpose: "analyze_article", subject: "art-1", status: "unknown", attempts: 1, error: "socket hang up before response body", created_at: ts, updated_at: ts }] },
+    errors: [{ error: "Provider timeout after 120s", n: 3, last: ts, example: "art-1" }],
+    retrying: { count: 2, next: ts },
+    ingest: [{ client: "external-feed", kind: "batch", status: "ok", error: null, summary: { count: 5 }, created_at: ts }],
   } satisfies AdminRuns;
+  if (path === "/api/admin/sources") return {
+    page: 1, hasMore: false, window: "7d",
+    totals: { total: 10, enabled: 8, failing: 1, degraded: 1 },
+    summary: { sources: 10, fetches: 100, success: 0.95, ingested: 40, selected: 8, stories: 5 },
+    useLabels: { deals: "Deals" },
+    rows: [{
+      id: "openai-official-engineering-blog", name: "OpenAI Official Engineering Blog", kind: "rss", enabled: true, health: "failing", fail_count: 3,
+      last_error: "HTTP 503 Service Temporarily Unavailable", last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 15,
+      tier: "T1", selection_class: null, first_party: true, participation_mode: "editorial", uses: ["deals"],
+      icon_url: null, updated_at: ts,
+      metrics: {
+        fetches: { total: 13, ok: 10, notModified: 2, failed: 1, providerFailed: 0, budget: 0, found: 20, created: 12, detailAttempts: 5, detailFailures: 1, averageMs: 420 },
+        funnel: { ingested: 12, prefilterPassed: 10, prefilterBlocked: 2, pool: 8, selected: 4, skipped: 2, pending: 0 },
+        contribution: { discoveries: 12, duplicateDiscoveries: 1, stories: 3 },
+        rates: { success: 0.9, prefilterPass: 0.83, selected: 0.33, exclusive: 0.67 },
+        qualityScore: 88, qualityTier: "A",
+      },
+    }],
+  } satisfies AdminSources;
+  if (path === "/api/admin/settings") return {
+    contact: { wechatQr: "/contact/qr-wechat.png" },
+    budgets: [
+      { service: "fortytwo", per_minute: 10, per_hour: 250, per_day: 6000, note: "Synced from .env", updated_at: ts, used_minute: 2, used_hour: 45, used_day: 320 },
+      { service: "openrouter", per_minute: 20, per_hour: 1000, per_day: 1000, note: "Synced from .env", updated_at: ts, used_minute: 1, used_hour: 22, used_day: 180 },
+      { service: "twitter-brightdata", per_minute: 30, per_hour: 140, per_day: 140, note: "Synced from .env", updated_at: ts, used_minute: 0, used_hour: 10, used_day: 60 },
+    ],
+  } satisfies AdminSettings;
+  if (path === "/api/admin/models") return {
+    days: 7,
+    fortytwo: {
+      model: "deepseek/deepseek-v4.1-flash-1017:free", blocked: null, billing: null, priceVerifiedAt: at, priceCurrent: true,
+      pendingBilling: 0,
+      used: { rpm: 3, rph: 48, hourlyInput: 120000, hourlyOutput: 24000, dailyInput: 800000, dailyOutput: 150000, reserved: 0, inFlight: 1, minuteReset: ts, hourReset: ts, dayReset: ts },
+      limits: { hard: { rpm: 10, rph: 250, hourlyInput: 500000, hourlyOutput: 100000, dailyInput: 3000000, dailyOutput: 1000000 }, soft: { rpm: 9, rph: 240, hourlyInput: 475000, hourlyOutput: 95000, dailyInput: 2850000, dailyOutput: 950000 } },
+      remaining: { rpm: 7, rph: 202, hourlyInput: 380000, hourlyOutput: 76000, dailyInput: 2200000, dailyOutput: 850000 },
+      concurrency: 4, cooldowns: [], circuitUntil: null, failovers: [],
+    },
+    cloudflare: null,
+    capabilities: [{
+      key: "score", label: "精选评分", env: "SCORE_MODEL", defaultModel: "fortytwo-deepseek-free", vision: false,
+      current: { model: "fortytwo-deepseek-free", source: "default" },
+      fallback: { model: "openrouter-ernie-free", primaryPaused: false, backupPaused: false, nextProbeAt: null },
+      usage: [{
+        purpose: "score_article", service: "fortytwo", model: "deepseek/deepseek-v4.1-flash-1017:free", promptVersion: "sel-2026-12-01.1",
+        calls: 120, ok: 118, failed: 2, unknown: 0, p50: 1400, p95: 4200, tokensIn: 240000, tokensCached: 60000, tokensOut: 32000,
+        fortytwo: { cachedInputTokens: 60000, uncachedInputTokens: 180000, reasoningTokens: 12000, totalTokens: 272000, billedCalls: 0 },
+        actualCost: 0, currency: "USD", estimate: null,
+      }],
+    }],
+    choices: [{ key: "fortytwo-deepseek-free", service: "fortytwo", vision: false }],
+    history: [{ id: 1, at: ts, actor: "admin:owner", subject: "capability:score", reason: "Switch to Fortytwo free route", before: { model: "default", source: "default" }, after: { model: "fortytwo-deepseek-free", source: "admin" } }],
+  } satisfies AdminModels;
+  if (path === "/api/admin/providers") return {
+    days: 7,
+    totals: { calls: 200, tokensFresh: 300000, tokensCached: 100000, tokensOut: 40000, neurons: 1200, credits: 50, spendByCurrency: { USD: { actual: 0, estimate: 0.12 } } },
+    providers: [{
+      id: "fortytwo", configured: true, billingModel: "free_rolling", tier: 1, health: null, official: null, syncCapability: "ledger_only",
+      quotas: [
+        { name: "rpm", used: 3, limit: 10, softCap: 9, resetAt: at, held: 0, source: "ledger_only" },
+        { name: "rph", used: 48, limit: 250, softCap: 240, resetAt: at, held: 0, source: "ledger_only" },
+      ],
+      tariff: [], period: { calls: 120, tokensFresh: 180000, tokensCached: 60000, tokensOut: 32000, neurons: 0, credits: 0, spendByCurrency: {} },
+      runwayHours: null, priceVerifiedAt: at,
+    }],
+    dailySeries: [{ day: "2026-10-04", provider: "fortytwo", calls: 120, tokensFresh: 180000, tokensCached: 60000, tokensOut: 32000, neurons: 0, credits: 0, spendByCurrency: {} }],
+    byPurpose: [{ purpose: "score_article", calls: 120, tokensFresh: 180000, tokensCached: 60000, tokensOut: 32000, neurons: 0, credits: 0, spendByCurrency: { USD: { actual: 0, estimate: 0.12 } } }],
+    recentEvents: [{ at: ts, provider: "fortytwo", model: "deepseek/deepseek-v4.1-flash-1017:free", kind: "rate_limit", detail: "rpm soft quota reached, pacing inline" }],
+  } satisfies AdminProvidersOverview;
+  if (path === "/api/admin/audit") return {
+    page: 1,
+    rows: [{ id: 1, actor: "admin:owner", action: "budget.sync_env", subject: "budget:env", reason: "Synced paid request limits from .env configuration", before: { per_minute: 5 }, after: { per_minute: 10 }, created_at: ts }],
+  } satisfies AdminAudit;
+  if (path === "/api/admin/content") return {
+    rows: [{ id: "art-1", title: longTitle, url: "https://example.org/post-1", source: "OpenAI Official Engineering Blog", discovered_at: ts, processing_state: "analyzed", visibility: "public", selected: true, score: 88 }],
+  } satisfies AdminContentSearch;
+  if (path === "/api/admin/feedback") return {
+    page: 1, counts: { new: 1 }, kinds: { bug: 1 }, ideas: [{ idea: "Mobile layout polish", people: 2 }], bans: [],
+    rows: [{ id: 7, content: longText, email: "reader@example.com", page_url: "https://example.org/very/long/path/" + "x".repeat(60), screenshot: null, source_hash: "abc123456789", status: "new", kind: "bug", idea: null, note: null, created_at: ts, updated_at: ts, banned: false, email_banned: false, from_source: 1 }],
+  } satisfies AdminFeedback;
   if (path === "/api/site/zh/topics") return { groups: [], topics: [] };
   if (path === "/api/site/zh/hot") return { computedAt: at, windowHours: 48, entries: [] };
   if (path === "/api/site/zh/timeline") return { filters: { channel: "all", category: null, tag: null }, cards: [groupCard], nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": Array(1).fill(Date.parse(at)) } };
@@ -188,10 +277,37 @@ test("an article timestamp follows the browser's system timezone across midnight
       if (ADMIN) {
         await context.addCookies([{ name: "aihot_admin", value: "fixture", url: web.origin }]);
         await visit(page, web.origin + "/admin/runs");
-        const row = page.getByRole("row").filter({ hasText: "reports.compose" });
-        await expect(row.getByText("Waiting for input", { exact: true })).toBeVisible();
-        await expect(row.locator("time")).toHaveAttribute("title", timestamp);
+        const entry = page.locator("tr, div").filter({ hasText: "reports.compose" }).filter({ hasText: "Waiting for input" }).filter({ visible: true }).last();
+        await expect(entry).toBeVisible();
+        await expect(entry.locator("time").first()).toHaveAttribute("title", timestamp);
       }
     } finally { await context.close(); }
+  }
+});
+
+test("admin pages never require horizontal scrolling across narrow viewports in Chinese and English", { skip: !ADMIN }, async () => {
+  const adminPages = ["/admin/sources", "/admin/runs", "/admin/models", "/admin/settings", "/admin/audit", "/admin/content?q=test", "/admin/feedback"];
+  const overflowContainers = () => [...document.body.querySelectorAll("*")].flatMap((el) => {
+    const s = getComputedStyle(el);
+    if (el.clientWidth === 0 || (s.overflowX !== "auto" && s.overflowX !== "scroll")) return [];
+    return el.scrollWidth > el.clientWidth + 2 ? [`<${el.tagName.toLowerCase()}> scrolls ${el.scrollWidth}px inside ${el.clientWidth}px`] : [];
+  });
+  for (const locale of ["zh", "en"] as const) {
+    for (const width of [320, 393, 669, 941, 1280]) {
+      const context = await chrome.newContext({ viewport: { width, height: 873 }, isMobile: width < 941, reducedMotion: "reduce" });
+      try {
+        await context.addCookies([
+          { name: "aihot_admin", value: "fixture", url: web.origin },
+          { name: "myhot_admin_locale", value: locale, url: web.origin },
+        ]);
+        const page = await context.newPage();
+        for (const path of adminPages) {
+          await visit(page, web.origin + path);
+          await expect(page.locator("main h1")).toBeVisible();
+          assert.deepEqual(await page.evaluate(pastEdge, width), [], `${path} (${locale}) pastEdge at ${width}px`);
+          assert.deepEqual(await page.evaluate(overflowContainers), [], `${path} (${locale}) horizontal scroll container at ${width}px`);
+        }
+      } finally { await context.close(); }
+    }
   }
 });

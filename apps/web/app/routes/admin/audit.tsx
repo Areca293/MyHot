@@ -18,9 +18,9 @@ export const meta: Route.MetaFunction = () => [{ title: `Audit log · ${SITE.nam
 function subjectLink(subject: string | null) {
   if (!subject) return null;
   const [kind, id] = [subject.slice(0, subject.indexOf(":")), subject.slice(subject.indexOf(":") + 1)];
-  if (kind === "content") return <Link className="text-accent" to={`/admin/content/${id}`}>{subject}</Link>;
-  if (kind === "source") return <Link className="text-accent" to={`/admin/sources/${encodeURIComponent(id)}`}>{subject}</Link>;
-  return <span className="font-mono text-ui-caption">{subject}</span>;
+  if (kind === "content") return <Link className="text-accent [overflow-wrap:anywhere]" to={`/admin/content/${id}`}>{subject}</Link>;
+  if (kind === "source") return <Link className="text-accent [overflow-wrap:anywhere]" to={`/admin/sources/${encodeURIComponent(id)}`}>{subject}</Link>;
+  return <span className="font-mono text-ui-caption [overflow-wrap:anywhere]">{subject}</span>;
 }
 
 export default function Audit({ loaderData }: Route.ComponentProps) {
@@ -29,7 +29,7 @@ export default function Audit({ loaderData }: Route.ComponentProps) {
   const [sp] = useSearchParams();
   return (
     <AdminPage title={tr("审计记录", "Audit log")} subtitle={tr("所有人工操作：谁、何时、改了什么、为什么。", "Who made each change, when, and why.")}>
-      <Form method="get" className="mb-4 flex max-w-xl gap-2">
+      <Form method="get" className="mb-4 flex flex-col gap-2 sm:max-w-xl sm:flex-row">
         <Input name="action" defaultValue={sp.get("action") ?? ""} placeholder={tr("操作前缀，例如 content. 或 source.", "Action prefix, such as content. or source.")} aria-label={tr("按操作筛选", "Filter by action")} />
         <Input name="subject" defaultValue={sp.get("subject") ?? ""} placeholder={tr("对象，例如 source:openai-blog", "Object, such as source:openai-blog")} aria-label={tr("按对象筛选", "Filter by object")} />
       </Form>

@@ -44,7 +44,7 @@ export default function NewSource() {
 
   return (
     <AdminPage title={tr("新建信源", "New source")} subtitle={tr("先判重、先预览：优先 RSS/JSON 等稳定协议；首抓成功且有真实条目才算接入完成。一手身份要有运营主体或官方交叉链接证据。", "Check for duplicates and preview a fetch first. Prefer stable RSS or JSON feeds. Verify the operator or an official cross-link before marking a source first-party.")}>
-      <div className="grid gap-5 xl:grid-cols-[1fr_420px]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_420px]">
         <Card title={tr("信源定义", "Source definition")}>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="ID" hint={tr("小写字母、数字和连字符，创建后不可改", "Lowercase letters, digits and hyphens. Fixed after creation.")}>

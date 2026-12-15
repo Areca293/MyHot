@@ -79,7 +79,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
           <span>·</span>
           <Link className="hover:text-accent" to={`/admin/sources/${encodeURIComponent(a.source_id)}`}>{a.source_name}</Link>
           <span>·</span>
-          <a className="max-w-[420px] truncate hover:text-accent" href={a.url} target="_blank" rel="noreferrer">{a.url}</a>
+          <a className="max-w-full truncate hover:text-accent sm:max-w-[420px]" href={a.url} target="_blank" rel="noreferrer">{a.url}</a>
           {p?.visibility !== "withdrawn" && p && (
             <>
               <span>·</span>
@@ -108,7 +108,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
       </div>
       {a.processing_error && <div className="mb-5 rounded-card bg-hot-soft px-4 py-3 text-ui-label text-hot ring-1 ring-hot/20">{a.processing_error}</div>}
 
-      <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
         <Card title={tr("处理链路", "Processing history")}>
           <ol className="pt-1">
             <Step title={tr("信源", "Source")} meta={`${tr(KIND_LABEL[a.source_kind] ?? a.source_kind)} · ${String(a.tier).replace("_", ".")} · ${tr(MODE_LABEL[a.participation_mode] ?? a.participation_mode)}`}>
@@ -254,7 +254,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
           </ol>
         </Card>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <Card title={tr("原始信息", "Source material")}>
             <KV
               items={[

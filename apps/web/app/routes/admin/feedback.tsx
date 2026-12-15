@@ -39,20 +39,20 @@ function FeedbackCard({ f }: { f: AdminFeedbackRow }) {
         {f.kind && <Badge tone="info">{tr(FEEDBACK_KIND[f.kind] ?? f.kind)}</Badge>}
         {f.idea && <Badge tone="muted" title={tr("归入建议池的这一条", "Example assigned to this suggestion")}>{f.idea}</Badge>}
         <Time at={f.created_at} />
-        {f.email && <a className="text-accent" href={`mailto:${f.email}`}>{f.email}</a>}
-        {f.page_url && <a className="max-w-[320px] truncate hover:text-accent" href={f.page_url} target="_blank" rel="noreferrer">{f.page_url}</a>}
+        {f.email && <a className="break-all text-accent" href={`mailto:${f.email}`}>{f.email}</a>}
+        {f.page_url && <a className="max-w-full break-all hover:text-accent sm:max-w-[320px] sm:truncate" href={f.page_url} target="_blank" rel="noreferrer">{f.page_url}</a>}
         {f.from_source > 1 && <Badge tone="info" title={tr("同一来源（IP 与浏览器家族的不可逆标识）", "Same origin (an irreversible identifier derived from IP and browser family)")}>{tr("同来源", "Same origin")} {f.from_source} {tr("条", "submissions")}</Badge>}
         {f.banned && <Badge tone="bad">{tr("来源已封禁", "Origin blocked")}</Badge>}
         {f.email_banned && <Badge tone="bad">{tr("邮箱已临时封禁", "Email temporarily blocked")}</Badge>}
       </div>
-      <p className="mt-2.5 whitespace-pre-wrap text-ui-body-sm leading-relaxed text-ink">{f.content}</p>
+      <p className="mt-2.5 whitespace-pre-wrap text-ui-body-sm leading-relaxed text-ink [overflow-wrap:anywhere]">{f.content}</p>
       {f.screenshot === "local" && (
-        <a href={`${base}/screenshot`} target="_blank" rel="noreferrer" className="mt-2 inline-block">
-          <img src={`${base}/screenshot`} alt={tr("反馈截图", "Feedback screenshot")} loading="lazy" className="max-h-48 rounded-control ring-1 ring-line" />
+        <a href={`${base}/screenshot`} target="_blank" rel="noreferrer" className="mt-2 inline-block max-w-full">
+          <img src={`${base}/screenshot`} alt={tr("反馈截图", "Feedback screenshot")} loading="lazy" className="max-h-48 max-w-full rounded-control ring-1 ring-line" />
         </a>
       )}
-      {f.screenshot === "gone" && <p className="mt-2 text-ui-caption-lg text-ink-4">{tr("截图已删除。", "The screenshot was removed.")}</p>}
-      <div className="mt-3 grid gap-2 sm:grid-cols-[180px_1fr_auto] sm:items-start">
+      {f.screenshot === "gone" && <p className="mt-2 text-ui-caption-lg text-ink-4">{tr("截图已删除。", "The screenshot has been removed.")}</p>}
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[180px_minmax(0,1fr)_auto] sm:items-start">
         <div className="grid gap-2">
           <Select
             aria-label={tr("处理状态", "Status")}

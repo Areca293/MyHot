@@ -67,7 +67,7 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
       </div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <SourceWindowPicker />
-        <Select aria-label={tr("淘源预设", "Review presets")} className="!w-auto" value={sp.get("preset") ?? ""} onChange={(e) => pick("preset", e.target.value)}>
+        <Select aria-label={tr("淘源预设", "Review presets")} className="w-full max-w-full sm:!w-auto" value={sp.get("preset") ?? ""} onChange={(e) => pick("preset", e.target.value)}>
           <option value="">{tr("全部信源", "All sources")}</option>
           <option value="high-yield">{tr("高产出（S / A）", "High yield (S / A)")}</option>
           <option value="noise">{tr("零精选噪声", "No top picks")}</option>
@@ -82,26 +82,26 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
             {["kind", "health", "mode", "use", "window", "sort", "dir", "preset"].map((k) => sp.get(k) && <input key={k} type="hidden" name={k} value={sp.get(k)!} />)}
             <Input name="q" defaultValue={sp.get("q") ?? ""} placeholder={tr("名称、ID 或地址", "Name, ID or URL")} aria-label={tr("搜索信源", "Search sources")} />
           </Form>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <FilterChips param="health" options={[{ value: "", label: tr("全部", "All") }, { value: "failing", label: tr("失败", "Failing") }, { value: "degraded", label: tr("不稳定", "Unstable") }, { value: "paused", label: tr("暂停", "Paused") }]} />
-            <Select aria-label={tr("类型", "Type")} className="!w-auto" value={sp.get("kind") ?? ""} onChange={(e) => pick("kind", e.target.value)}>
+            <Select aria-label={tr("类型", "Type")} className="w-full max-w-full sm:!w-auto" value={sp.get("kind") ?? ""} onChange={(e) => pick("kind", e.target.value)}>
               <option value="">{tr("全部类型", "All types")}</option>
               {Object.entries(KIND_LABEL).map(([k, v]) => (
                 <option key={k} value={k}>{tr(v)}</option>
               ))}
             </Select>
-            <Select aria-label={tr("参与方式", "Participation")} className="!w-auto" value={sp.get("mode") ?? ""} onChange={(e) => pick("mode", e.target.value)}>
+            <Select aria-label={tr("参与方式", "Participation")} className="w-full max-w-full sm:!w-auto" value={sp.get("mode") ?? ""} onChange={(e) => pick("mode", e.target.value)}>
               <option value="">{tr("全部参与方式", "All participation modes")}</option>
               {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}
             </Select>
-            <Select aria-label={tr("排序指标", "Sort by")} className="!w-auto" value={sp.get("sort") ?? ""} onChange={(e) => pick("sort", e.target.value)}>
+            <Select aria-label={tr("排序指标", "Sort by")} className="w-full max-w-full sm:!w-auto" value={sp.get("sort") ?? ""} onChange={(e) => pick("sort", e.target.value)}>
               <option value="">{tr("按健康度", "Health")}</option><option value="quality">{tr("质量评分", "Quality score")}</option><option value="success">{tr("抓取成功率", "Fetch success")}</option>
               <option value="ingested">{tr("入库", "Ingested")}</option><option value="selected">{tr("精选", "Top picks")}</option><option value="exclusive">{tr("独家首发率", "Exclusive first reports")}</option>
               <option value="stories">{tr("热点数", "Trending stories")}</option>
             </Select>
             {sp.get("sort") && <Button tone="ghost" onClick={() => pick("dir", sp.get("dir") === "asc" ? "desc" : "asc")}>{sp.get("dir") === "asc" ? tr("升序", "Ascending") : tr("降序", "Descending")}</Button>}
             {Object.keys(useLabels).length > 0 && (
-              <Select aria-label={tr("用途", "Purpose")} className="!w-auto" value={sp.get("use") ?? ""} onChange={(e) => pick("use", e.target.value)}>
+              <Select aria-label={tr("用途", "Purpose")} className="w-full max-w-full sm:!w-auto" value={sp.get("use") ?? ""} onChange={(e) => pick("use", e.target.value)}>
                 <option value="">{tr("全部用途", "All purposes")}</option>
                 {Object.entries(useLabels).map(([k, v]) => (
                   <option key={k} value={k}>{tr(v)}</option>
@@ -131,12 +131,12 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
               key: "name",
               label: tr("信源", "Source"),
               render: (r) => (
-                <div className="min-w-[220px]">
+                <div className="min-w-0">
                   <Link to={sourcePath(r.id, window)} className="inline-flex items-center gap-2 font-medium text-ink hover:text-accent" onClick={(e) => e.stopPropagation()}>
-                    {r.icon_url && <img src={r.icon_url} width="24" height="24" alt="" className="size-6 rounded-control" loading="lazy" />}
-                    {r.name}
+                    {r.icon_url && <img src={r.icon_url} width="24" height="24" alt="" className="size-6 shrink-0 rounded-control" loading="lazy" />}
+                    <span className="[overflow-wrap:anywhere]">{r.name}</span>
                   </Link>
-                  <div className="font-mono text-ui-caption-md text-ink-4">{r.id}</div>
+                  <div className="font-mono text-ui-caption-md text-ink-4 [overflow-wrap:anywhere]">{r.id}</div>
                   {r.health === "failing" && r.last_error && <div className="mt-1 line-clamp-1 text-ui-caption text-hot">{r.last_error}</div>}
                 </div>
               ),
@@ -146,7 +146,7 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
               key: "mode",
               label: tr("参与", "Participation"),
               render: (r) => (
-                <div className="flex gap-1">
+                <div className="flex flex-wrap gap-1">
                   <Badge tone={r.participation_mode === "editorial" ? "accent" : "muted"}>{tr(MODE_LABEL[r.participation_mode] ?? r.participation_mode)}</Badge>
                   {r.uses.map((u) => <Badge key={u} tone="info">{useLabels[u] ?? u}</Badge>)}
                   <Badge tone="info">{r.tier.replace("_", ".")}</Badge>
@@ -175,7 +175,7 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
                 : <Badge tone={r.metrics.qualityTier === "S" || r.metrics.qualityTier === "A" ? "ok" : "muted"} title={tr(`评分 ${r.metrics.qualityScore}`, `Score ${r.metrics.qualityScore}`)}>{r.metrics.qualityTier}</Badge>}
               {r.metrics.rates.exclusive !== null && r.metrics.rates.exclusive < .3 && <Badge tone="warn">{tr("高重复", "High duplication")}</Badge>}
             </span> },
-            { key: "actions", label: tr("操作", "Actions"), render: r => <div className="flex gap-1 whitespace-nowrap" onClick={e => e.stopPropagation()}>
+            { key: "actions", label: tr("操作", "Actions"), render: r => <div className="flex flex-wrap gap-1" onClick={e => e.stopPropagation()}>
               <Button tone="ghost" busy={pending === r.id} onClick={() => run("POST", `/api/admin/sources/${encodeURIComponent(r.id)}/fetch`, undefined, { label: r.id, success: tr("已加入采集队列", "Fetch queued") })}>{tr("立即采集", "Fetch now")}</Button>
               <Button tone="ghost" onClick={() => { setPicked(new Set([r.id])); setAction(r.enabled ? "pause" : "enable"); }}>{r.enabled ? tr("暂停", "Pause") : tr("恢复", "Resume")}</Button>
               {r.participation_mode === "editorial" && <Button tone="ghost" onClick={() => { setPicked(new Set([r.id])); setAction("hot_signal"); }}>{tr("切热点", "Use as a trending signal")}</Button>}

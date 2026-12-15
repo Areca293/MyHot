@@ -226,9 +226,9 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                   rows={c.usage}
                   rowKey={(u) => `${u.purpose}|${u.service}|${u.model}|${u.promptVersion}`}
                   columns={[
-                    { key: "m", label: tr("模型", "Model"), render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption">{u.model}{(u.fortytwo || (m.cloudflare && u.translation)) && <small className="block text-ink-3">{u.service}</small>}</span> },
-                    { key: "v", label: tr("提示版本", "Prompt version"), render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption-md text-ink-3">{u.promptVersion ?? "—"}</span> },
-                    { key: "p", label: tr("用途", "Purpose"), render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption-md text-ink-3">{u.purpose}</span> },
+                    { key: "m", label: tr("模型", "Model"), render: (u) => <span className="font-mono text-ui-caption [overflow-wrap:anywhere]">{u.model}{(u.fortytwo || (m.cloudflare && u.translation)) && <small className="block text-ink-3">{u.service}</small>}</span> },
+                    { key: "v", label: tr("提示版本", "Prompt version"), render: (u) => <span className="font-mono text-ui-caption-md text-ink-3 [overflow-wrap:anywhere]">{u.promptVersion ?? "—"}</span> },
+                    { key: "p", label: tr("用途", "Purpose"), render: (u) => <span className="font-mono text-ui-caption-md text-ink-3 [overflow-wrap:anywhere]">{u.purpose}</span> },
                     { key: "c", label: tr("调用", "Calls"), align: "right", render: (u) => num(u.calls) },
                     {
                       key: "ok",
@@ -239,15 +239,15 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                         return <span className={rate < 0.95 ? "text-hot" : ""} title={tr(`失败 ${u.failed} · 结果未知 ${u.unknown}`, `Failed ${u.failed} · Unknown ${u.unknown}`)}>{`${Math.round(rate * 1000) / 10}%`}</span>;
                       },
                     },
-                    { key: "l", label: tr("耗时 p50 / p95", "Latency p50 / p95"), align: "right", render: (u) => <span className="whitespace-nowrap">{`${secs(u.p50)} / ${secs(u.p95)}`}</span> },
-                    { key: "t", label: tr("输入 / 输出 token", "Input / output tokens"), align: "right", render: (u) => <span className="whitespace-nowrap">{`${num(u.tokensIn)} / ${num(u.tokensOut)}`}</span> },
+                    { key: "l", label: tr("耗时 p50 / p95", "Latency p50 / p95"), align: "right", render: (u) => <span>{`${secs(u.p50)} / ${secs(u.p95)}`}</span> },
+                    { key: "t", label: tr("输入 / 输出 token", "Input / output tokens"), align: "right", render: (u) => <span>{`${num(u.tokensIn)} / ${num(u.tokensOut)}`}</span> },
                     ...(c.usage.some(u => u.fortytwo) ? [
                       { key: "ft-cache", label: tr("缓存 / 未缓存输入", "Cached / uncached input"), align: "right" as const, render: (u: Usage) => u.fortytwo ? `${num(u.fortytwo.cachedInputTokens)} / ${num(u.fortytwo.uncachedInputTokens)}` : "—" },
                       { key: "ft-total", label: tr("推理 / 总 token", "Reasoning / total tokens"), align: "right" as const, render: (u: Usage) => u.fortytwo ? `${num(u.fortytwo.reasoningTokens)} / ${num(u.fortytwo.totalTokens)}` : "—" },
                     ] : []),
                     ...(m.cloudflare && c.usage.some(u => u.translation) ? [
-                      { key: "tt", label: tr("推理 / 总 token", "Reasoning / total tokens"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.reasoningTokens)} / {num(u.translation?.totalTokens)}</span> },
-                      { key: "batch", label: tr("译成 / 平均批次 / 切换", "Translated / avg batch / failovers"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.translated)} / {num(u.translation?.averageBatch, 1)} / {num(u.translation?.failovers)}</span> },
+                      { key: "tt", label: tr("推理 / 总 token", "Reasoning / total tokens"), align: "right" as const, render: (u: Usage) => <span>{num(u.translation?.reasoningTokens)} / {num(u.translation?.totalTokens)}</span> },
+                      { key: "batch", label: tr("译成 / 平均批次 / 切换", "Translated / avg batch / failovers"), align: "right" as const, render: (u: Usage) => <span>{num(u.translation?.translated)} / {num(u.translation?.averageBatch, 1)} / {num(u.translation?.failovers)}</span> },
                       { key: "neurons", label: tr("Neurons · 本地估算", "Neurons · local estimate"), align: "right" as const, render: (u: Usage) => num(u.translation?.neurons, 1) },
                     ] : []),
                     {
