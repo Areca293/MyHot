@@ -4,8 +4,8 @@
 |---|---|
 | Version | To be completed |
 | Effective date | To be completed |
-| Operator | To be completed |
-| Contact | To be completed |
+| Operator | Add the legal name of the operator |
+| Contact email | Add the operator’s contact email |
 
 Overview
 

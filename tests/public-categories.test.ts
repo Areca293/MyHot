@@ -46,7 +46,7 @@ test("a public category takes in the categories the site publishes as it, and on
     const want = CATEGORY_KEYS.filter((k) => toPublicApiCategory(k) === key).map(title).sort();
     const v1 = await v1Items({ mode: "selected", window: "24h", by: "timeline", category: key, q: null, limit: 100, cursor: null }, now);
     assert.deepEqual(ours(v1.items.map((i) => i.title)), want, `v1 and MCP, ${key}`);
-    const rss = await itemFeed("selected", key, { now });
+    const rss = await itemFeed("selected", key, { now, lang: "zh" });
     assert.deepEqual(ours([...rss.matchAll(/<title><!\[CDATA\[(.*?)\]\]><\/title>/g)].map((m) => m[1]!)), want, `RSS, ${key}`);
   }
 });

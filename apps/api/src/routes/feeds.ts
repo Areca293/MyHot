@@ -1,6 +1,6 @@
 import { inLanguage } from "@aihot/contracts/i18n";
 // RSS routes. Unknown query parameters are accepted and never change content. On a site with an English edition every
-// feed is also at /en/feed…, in English (publication/feeds.ts).
+// feed is also at /zh/feed… in Chinese (publication/feeds.ts).
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { READER_LANGUAGES } from "@aihot/contracts/english";
 import { REPORT_KINDS } from "@aihot/contracts/reports";

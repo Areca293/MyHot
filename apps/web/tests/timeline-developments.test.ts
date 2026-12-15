@@ -46,12 +46,12 @@ let grown = false;
 
 const api = fakeApi((url, res) => {
   const p = url.pathname;
-  if (p === "/api/site/topics") return { groups: [], topics: [] };
-  if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
-  if (p === "/api/site/timeline") {
+  if (p === "/api/site/zh/topics") return { groups: [], topics: [] };
+  if (p === "/api/site/zh/hot") return { computedAt: at, windowHours: 48, entries: [] };
+  if (p === "/api/site/zh/timeline") {
     return { filters: { channel: "all", category: null, tag: null }, cards: [grown ? grownCard : eventCard, loneCard, plainCard], nextCursor: null, hot: null, dayCounts: { "2026-10-04": 3 } };
   }
-  if (p === "/api/site/groups/f-lead/reports") {
+  if (p === "/api/site/zh/groups/f-lead/reports") {
     const also = url.searchParams.get("also") ?? "";
     reportQueries.push(also);
     return { factId: "f-lead", reports: [
@@ -60,10 +60,10 @@ const api = fakeApi((url, res) => {
     ] };
   }
   // The lead's own page reads its row: the same group and developments, under the event it belongs to.
-  if (p === "/api/site/items/lead-1") {
+  if (p === "/api/site/zh/items/lead-1") {
     return itemDetail({ id: "lead-1", title: "官方发布新模型", story: { publicId: "story-1", title: "新模型发布", indexable: true }, group: eventCard.group, developments });
   }
-  if (p === "/api/site/stories/story-1/followups") {
+  if (p === "/api/site/zh/stories/story-1/followups") {
     const exclude = (url.searchParams.get("exclude") ?? "").split(",").filter(Boolean);
     followupExcludes.push(exclude.join(","));
     const followup = (factId: string, id: string, title: string, timelineAt: string) => ({ factId, representative: { id, title, source: { name: "官方博客" }, timelineAt } });
@@ -71,16 +71,16 @@ const api = fakeApi((url, res) => {
     const items = [followup("f-search", "dev-search-other", "模型接入搜索", "2026-10-04T09:07:00.000Z"), followup("f-older", "older-1", "上周的预告", "2026-09-27T09:00:00.000Z")];
     return { items: items.filter((i) => !exclude.includes(i.factId)), more: false };
   }
-  if (p.startsWith("/api/site/items/")) {
+  if (p.startsWith("/api/site/zh/items/")) {
     const id = p.split("/").at(-1)!;
     return itemDetail({ id, title: `文章 ${id}`, originalTitle: `文章 ${id}` });
   }
   // A topic's rows: the event's day led by a report that arrived after midnight, and a report on its own.
-  if (p === "/api/site/topics/zhipu") {
+  if (p === "/api/site/zh/topics/zhipu") {
     // A page past the end: the api names the last page, as it does for a merged story.
     if (url.searchParams.get("page") === "3") {
       res.statusCode = 307;
-      res.setHeader("Location", "/api/site/topics/zhipu?page=1");
+      res.setHeader("Location", "/api/site/zh/topics/zhipu?page=1");
       return { mergedInto: "1" };
     }
     const late = { ...eventCard.item, timelineAt: "2026-10-04T16:30:00.000Z" };
@@ -109,13 +109,13 @@ after(async () => {
 test("desktop: the developments stay folded behind one toggle beside the other reports, and both open under the card", async () => {
   const page = await chrome.newPage({ viewport: { width: 1280, height: 900 } });
   try {
-    await visit(page, `${origin}/`);
+    await visit(page, `${origin}/zh`);
     const row = page.locator("article", { has: page.getByRole("heading", { name: "官方发布新模型" }) });
     const toggle = row.getByRole("button", { name: "2 条进展" }).filter({ visible: true });
     const sources = row.getByRole("button", { name: "另外 3 家也报道了" }).filter({ visible: true });
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     // Folded, the list takes no room and no focus, but its links are in the page for a crawler to follow.
-    const folded = row.locator("div[inert]", { has: page.locator("a[href='/items/dev-search']") });
+    const folded = row.locator("div[inert]", { has: page.locator("a[href='/zh/items/dev-search']") });
     await expect(folded).toHaveCount(1);
     assert.equal((await folded.boundingBox())!.height, 0, "folded until asked for");
     const [a, b] = [await toggle.boundingBox(), await sources.boundingBox()];
@@ -126,7 +126,7 @@ test("desktop: the developments stay folded behind one toggle beside the other r
     const listed = row.getByRole("link", { name: /^模型/ }).filter({ visible: true });
     await expect(listed).toHaveText(["模型上架第三方平台", "模型接入搜索"]);
     await expect(row.getByText("18:26", { exact: true })).toBeVisible();
-    await expect(listed.first()).toHaveAttribute("href", "/items/dev-listing");
+    await expect(listed.first()).toHaveAttribute("href", "/zh/items/dev-listing");
 
     await sources.click();
     await expect(row.getByRole("link", { name: "媒体跟进报道", exact: true })).toBeVisible();
@@ -160,14 +160,14 @@ test("desktop: the developments stay folded behind one toggle beside the other r
 test("phone: one button opens a sheet with the developments first and the other reports without repeating them", async () => {
   const page = await chrome.newPage({ viewport: { width: 390, height: 844 } });
   try {
-    await visit(page, `${origin}/`);
+    await visit(page, `${origin}/zh`);
     const row = page.locator("article", { has: page.getByRole("heading", { name: "官方发布新模型" }) });
     await row.getByRole("button", { name: "2 条进展 · 另外 3 家也报道了" }).click();
     // The sheet by its title: the page keeps other dialogs of its own in the document.
     const sheet = page.getByRole("dialog", { name: "这件事的进展和其他报道", exact: true });
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("link", { name: /媒体跟进报道/ })).toBeVisible();
-    const titles = await sheet.locator("li a[href^='/items/'] span.line-clamp-2").allTextContents();
+    const titles = await sheet.locator("li a[href^='/zh/items/'] span.line-clamp-2").allTextContents();
     assert.deepEqual(titles, ["模型上架第三方平台", "模型接入搜索", "媒体跟进报道", "又一家的报道"]);
     await sheet.getByRole("button", { name: "关闭" }).click();
     await expect(sheet).toHaveCount(0);
@@ -175,7 +175,7 @@ test("phone: one button opens a sheet with the developments first and the other 
     await page.locator("article", { has: page.getByRole("heading", { name: "只有一条进展的事" }) }).getByRole("button", { name: "1 条进展", exact: true }).click();
     const lone = page.getByRole("dialog", { name: "这件事的进展", exact: true });
     await expect(lone).toBeVisible();
-    assert.deepEqual(await lone.locator("li a[href^='/items/'] span.line-clamp-2").allTextContents(), ["唯一的后续"]);
+    assert.deepEqual(await lone.locator("li a[href^='/zh/items/'] span.line-clamp-2").allTextContents(), ["唯一的后续"]);
     assert.equal(await lone.getByRole("heading", { level: 3 }).count(), 0, "no heading over a list that is not there");
   } finally {
     await page.close();
@@ -188,13 +188,13 @@ test("the page of a row's lead offers the row's developments and other reports, 
   for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
     const page = await chrome.newPage({ viewport });
     try {
-      await visit(page, `${origin}/items/lead-1`);
+      await visit(page, `${origin}/zh/items/lead-1`);
       const phone = viewport.width < 768;
       if (phone) {
         await page.getByRole("button", { name: "2 条进展 · 另外 3 家也报道了" }).click();
         const sheet = page.getByRole("dialog", { name: "这件事的进展和其他报道", exact: true });
         await expect(sheet.getByRole("link", { name: /媒体跟进报道/ })).toBeVisible();
-        assert.deepEqual(await sheet.locator("li a[href^='/items/'] span.line-clamp-2").allTextContents(), ["模型上架第三方平台", "模型接入搜索", "媒体跟进报道", "又一家的报道"]);
+        assert.deepEqual(await sheet.locator("li a[href^='/zh/items/'] span.line-clamp-2").allTextContents(), ["模型上架第三方平台", "模型接入搜索", "媒体跟进报道", "又一家的报道"]);
         await sheet.getByRole("button", { name: "关闭" }).click();
       } else {
         await page.getByRole("button", { name: "2 条进展" }).filter({ visible: true }).click();
@@ -218,7 +218,7 @@ test("the page of a row's lead offers the row's developments and other reports, 
 test("a topic page shows an event's day as home does: one row, under the day it began", async () => {
   const page = await chrome.newPage({ viewport: { width: 1280, height: 900 } });
   try {
-    await visit(page, `${origin}/topics/zhipu`);
+    await visit(page, `${origin}/zh/topics/zhipu`);
     const day = page.locator("section[aria-label='2026-10-04']");
     const row = day.locator("article", { has: page.getByRole("heading", { name: "官方发布新模型" }) });
     await expect(row).toHaveCount(1);
@@ -237,8 +237,8 @@ test("a topic page shows an event's day as home does: one row, under the day it 
 test("a topic page past the end leads to the topic's last page, for now", async () => {
   const page = await chrome.newPage({ viewport: { width: 1280, height: 900 } });
   try {
-    const res = await page.goto(`${origin}/topics/zhipu/page/3`);
-    assert.equal(new URL(page.url()).pathname, "/topics/zhipu");
+    const res = await page.goto(`${origin}/zh/topics/zhipu/page/3`);
+    assert.equal(new URL(page.url()).pathname, "/zh/topics/zhipu");
     assert.equal(res?.status(), 200);
     assert.equal(await res?.request().redirectedFrom()?.response().then((r) => r?.status()), 307, "a page that comes back is not moved for good");
   } finally {

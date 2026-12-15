@@ -10,7 +10,10 @@ import { completeReceipt, failedReceiptId, failureKind, stopsBatchRun } from "..
 import { saveChineseCopy, type EditorialCopy, type ReaderCopy } from "../publication/reader-copy.ts";
 import { modelRoute } from "./models.ts";
 import { promptText, promptVersion } from "./prompts.ts";
-import { shieldModelSizes, translationAnswers, translationNumbers, translationText } from "./translation-cache.ts";
+import { shieldModelSizes, translateSegments, translationAnswers, translationNumbers, translationText } from "./translation-cache.ts";
+import { notifyPublicCache } from "../lib/cache-notify.ts";
+import { saveLocalizedFactTitle, saveLocalizedStory } from "../events/copy.ts";
+import { saveLocalizedPeriod } from "../reports/correct.ts";
 
 const SYSTEM = promptText("translate-copy-zh");
 const VERSION = promptVersion("translate-copy-zh");
@@ -44,6 +47,68 @@ export async function freshAnalysisPending(): Promise<boolean> {
         AND (a.processing_retry_at IS NULL OR a.processing_retry_at <= now() + interval '1 minute')
     ) AS pending`;
   return row!.pending;
+}
+
+/** Localize the generated event and briefing copy in one segment batch. */
+export async function translateChineseEditorial() {
+  if (!ENGLISH || !modelCallsEnabled() || shutdownSignal.signal.aborted || await freshAnalysisPending()) return { stored: 0 };
+  type Story = { id: number; title: string; digest: string | null; summary: string | null };
+  type Fact = { id: number; title: string };
+  type Issue = { id: number; revision: number; overview: string | null; sections: { key: string; summary: string | null }[] };
+  const [stories, facts, reports] = await Promise.all([
+    sql<Story[]>`SELECT id, title, digest, summary FROM stories
+      WHERE merged_into IS NULL AND (zh_copy IS NULL OR zh_copy->'source' IS DISTINCT FROM
+        jsonb_build_object('title', title, 'digest', digest, 'summary', summary))
+        AND (coalesce(digest, title) !~ '[一-鿿]' OR coalesce(summary, '') ~ '[A-Za-z]{4}')
+      ORDER BY updated_at DESC LIMIT 3`,
+    sql<Fact[]>`SELECT id, title FROM facts WHERE title_zh IS NULL AND title ~ '[A-Za-z]{3}' AND title !~ '[一-鿿]'
+      ORDER BY updated_at DESC LIMIT 5`,
+    sql<Issue[]>`SELECT id, revision, content->>'overview' AS overview, coalesce(content->'themes','[]'::jsonb) AS sections
+      FROM reports WHERE kind IN ('weekly','monthly') AND content->>'editorialLocale' = 'en' AND zh_copy IS NULL
+      ORDER BY generated_at DESC LIMIT 1`,
+  ]);
+  const texts = new Set<string>();
+  const include = (text: string | null) => {
+    if (text?.trim() && !needsEnglish(text)) texts.add(text);
+  };
+  for (const story of stories) for (const field of ["title", "digest", "summary"] as const) include(story[field]);
+  for (const fact of facts) include(fact.title);
+  for (const report of reports) {
+    include(report.overview);
+    for (const section of report.sections) include(section.summary);
+  }
+  if (!texts.size) return { stored: 0 };
+  const parts = [...texts].slice(0, 20);
+  const result = await translateSegments({
+    model: (await modelRoute("translateCopy")).model, purpose: "translate_copy_zh",
+    subject: `editorial-copy:${sha256(JSON.stringify(parts))}`, sourceLanguage: "en", targetLanguage: "zh-CN", parts,
+    valid: () => true,
+  });
+  const translated = new Map(parts.map((part, i) => [part, result.translated[i] ?? null]));
+  const localize = (value: string | null) => value && !needsEnglish(value) ? translated.get(value) ?? null : value;
+  const missing = (text: string | null) => !!text && !needsEnglish(text) && !localize(text);
+  let stored = 0;
+  await sql.begin(async tx => {
+    for (const story of stories) {
+      const { id, ...source } = story;
+      if (Object.values(source).some(missing)) continue;
+      const copy = { source, title: localize(source.title), digest: localize(source.digest), summary: localize(source.summary) };
+      stored += await saveLocalizedStory(tx, id, copy);
+    }
+    for (const { id, title } of facts) {
+      const local = localize(title);
+      if (!local) continue;
+      stored += await saveLocalizedFactTitle(tx, id, title, local);
+    }
+    for (const { id, revision, overview, sections } of reports) {
+      if (missing(overview) || sections.some(section => missing(section.summary))) continue;
+      const copy = { overview: localize(overview), sections: Object.fromEntries(sections.map(s => [s.key, localize(s.summary)])) };
+      stored += await saveLocalizedPeriod(tx, id, revision, copy);
+    }
+    if (stored) await notifyPublicCache("chinese", tx);
+    for (const receipt of new Set(result.receiptIds)) await completeReceipt(tx, receipt);
+  });
+  return { stored };
 }
 
 export async function translateChineseCopy(period: "current" | "history" = "current") {

@@ -78,25 +78,25 @@ test("manual score corrections, including no score, survive every public project
   const id = await article();
   await sql`UPDATE articles SET grouping_status = 'complete' WHERE id = ${id}`;
   await publishArticle(id, released());
-  assert.equal(JSON.parse((await get(`/api/site/items/${id}`)).body).score, 90);
+  assert.equal(JSON.parse((await get(`/api/site/zh/items/${id}`)).body).score, 90);
   for (const score of [-1, 101, "0", Number.NaN]) {
     await assert.rejects(overrideFields(id, { fields: { score }, reason: "invalid score", version: 0 }, "test"));
   }
   await overrideFields(id, { fields: { score: null, selected: false }, reason: "unsupported launch revoked", version: 0 }, "test");
   await publishArticle(id);
-  const detail = JSON.parse((await get(`/api/site/items/${id}`)).body);
+  const detail = JSON.parse((await get(`/api/site/zh/items/${id}`)).body);
   assert.equal(detail.score, null);
   assert.equal(detail.selected, false);
-  const items = JSON.parse((await get(`/api/v1/items?mode=all&q=${encodeURIComponent(detail.title)}&limit=10`)).body).items;
+  const items = JSON.parse((await get(`/api/v1/items?mode=all&q=${encodeURIComponent(detail.title)}&limit=10&lang=zh`)).body).items;
   assert.equal(items.find((i: { id: string }) => i.id === id)?.score, null);
-  assert.equal((await loadItemShare(id))?.score, null);
-  assert.ok(!(await get("/feed.xml")).body.includes(id), "revoked selection leaves RSS");
+  assert.equal((await loadItemShare(id, "zh"))?.score, null);
+  assert.ok(!(await get("/zh/feed.xml")).body.includes(id), "revoked selection leaves RSS");
   assert.equal(Number((await sql`SELECT score FROM analyses WHERE article_id = ${id}`)[0]!.score), 90, "the paid result stays intact");
   await assert.rejects(overrideFields(id, { fields: { score: 99 }, reason: "stale correction", version: 0 }, "test"));
   await overrideFields(id, { fields: { score: 0 }, reason: "verified zero score", version: 1 }, "test");
-  assert.equal(JSON.parse((await get(`/api/site/items/${id}`)).body).score, 0);
+  assert.equal(JSON.parse((await get(`/api/site/zh/items/${id}`)).body).score, 0);
   await overrideFields(id, { fields: {}, clear: ["score"], reason: "restore saved scoring", version: 2 }, "test");
-  assert.equal(JSON.parse((await get(`/api/site/items/${id}`)).body).score, 90);
+  assert.equal(JSON.parse((await get(`/api/site/zh/items/${id}`)).body).score, 90);
 });
 
 // Export failures to guard before changing conversion: flattened table relationships, invented
@@ -107,9 +107,9 @@ test("Markdown preserves a table's headings, caption, links, alignment and multi
   await sql`UPDATE articles SET language = 'en', body_html = ${table} WHERE id = ${id}`;
   await sql`INSERT INTO translations (article_id, revision, body_html, body_text, origin) VALUES (${id}, 1, ${table.replace('Benchmark results', '基准结果').replace('Model', '模型').replace('Score', '分数')}, '基准结果', 'source')`;
   await publishArticle(id, released());
-  const raw = await app.inject({ method: "GET", url: `/items/${id}/markdown` });
+  const raw = await app.inject({ method: "GET", url: `/zh/items/${id}/markdown` });
   assert.equal(raw.statusCode, 200);
-  assert.equal(raw.headers.link, `<${config.siteUrl}/items/${id}>; rel="canonical"`);
+  assert.equal(raw.headers.link, `<${config.siteUrl}/zh/items/${id}>; rel="canonical"`);
   const $ = cheerio.load(marked.parse(raw.body, { async: false, gfm: true }));
   assert.equal($('table').length, 2, 'both original and translated tables survive export');
   assert.deepEqual($('table th').toArray().map((node) => $(node).text()), ['模型', '分数', 'Model', 'Score']);
@@ -125,7 +125,7 @@ test("Markdown retains tables that cannot be represented without changing their 
   const html = '<table><tr><td>Region</td><td>Value</td></tr><tr><td>CN</td><td>1</td></tr></table><table><tr><th colspan="2">Merged</th></tr><tr><td rowspan="2">A</td><td>2</td></tr><tr><td>3</td></tr></table><table><tr><th>Example</th></tr><tr><td><pre><code class="language-python">print(1)\nprint(2)</code></pre></td></tr></table>';
   await sql`UPDATE articles SET language = 'zh', body_html = ${html} WHERE id = ${id}`;
   await publishArticle(id, released());
-  const $ = cheerio.load(marked.parse((await get(`/items/${id}/markdown`)).body, { async: false, gfm: true }));
+  const $ = cheerio.load(marked.parse((await get(`/zh/items/${id}/markdown`)).body, { async: false, gfm: true }));
   assert.equal($('table').length, 3);
   assert.equal($('table').first().find('th').length, 0, 'a data row must not become an invented heading');
   assert.equal($('th[colspan="2"]').text(), 'Merged');
@@ -138,7 +138,7 @@ test("Markdown retains numeric superscripts, subscripts and fenced code while re
   const html = '<p>Compute 10<sup>24</sup> FLOP; H<sub>2</sub>O.</p><pre><code class="language-python">print(2 ** 3)\n</code></pre>';
   await sql`UPDATE articles SET language = 'zh', body_html = ${html} WHERE id = ${id}`;
   await publishArticle(id, released());
-  const response = await get(`/items/${id}/markdown`);
+  const response = await get(`/zh/items/${id}/markdown`);
   const $ = cheerio.load(marked.parse(response.body, { async: false, gfm: true }));
   assert.equal($('sup').text(), '24');
   assert.equal($('sub').text(), '2');
@@ -146,7 +146,7 @@ test("Markdown retains numeric superscripts, subscripts and fenced code while re
   assert.equal($('pre code').text(), 'print(2 ** 3)\n');
   await sql`UPDATE sources SET site_fulltext = false WHERE id = ${SOURCE}`;
   await publishArticle(id, released());
-  const limited = await get(`/items/${id}/markdown`);
+  const limited = await get(`/zh/items/${id}/markdown`);
   assert.equal(limited.status, 200);
   assert.ok(limited.body.includes('SUMMARY-'));
   assert.ok(!limited.body.includes('FLOP') && !limited.body.includes('print(2'));
@@ -158,8 +158,8 @@ test("site reading sends one language while exports retain both, including after
   await sql`UPDATE articles SET language = 'en', body_html = '<h2>Original heading</h2><p>Original full body</p>' WHERE id = ${id}`;
   await sql`INSERT INTO translations (article_id, revision, body_html, body_text, origin) VALUES (${id}, 1, '<h2>译文标题</h2><p>中文完整正文</p>', '中文完整正文', 'source')`;
   await publishArticle(id, released());
-  const normal = JSON.parse((await get(`/api/site/items/${id}`)).body);
-  const original = JSON.parse((await get(`/api/site/items/${id}/original`)).body);
+  const normal = JSON.parse((await get(`/api/site/zh/items/${id}`)).body);
+  const original = JSON.parse((await get(`/api/site/zh/items/${id}/original`)).body);
   assert.equal(normal.bodyLanguage, 'zh');
   assert.equal(normal.hasTranslation, true);
   assert.equal(normal.body.original, null);
@@ -169,28 +169,28 @@ test("site reading sends one language while exports retain both, including after
   assert.equal(original.body.zh, null);
   assert.ok(original.body.original.includes('Original full body'));
   assert.equal(original.outline[0].text, 'Original heading');
-  const md = (await get(`/items/${id}/markdown`)).body;
+  const md = (await get(`/zh/items/${id}/markdown`)).body;
   assert.ok(md.includes('Original full body') && md.includes('中文完整正文'));
   await setVisibility(id, { visibility: 'withdrawn', reason: 'test', version: 0 }, 'test');
-  const goneOrig = await get(`/api/site/items/${id}/original`);
+  const goneOrig = await get(`/api/site/zh/items/${id}/original`);
   assert.equal(goneOrig.status, 410);
   assert.equal(JSON.parse(goneOrig.body).error, 'gone');
   assert.equal(JSON.parse(goneOrig.body).code, 'withdrawn');
-  const goneItem = await get(`/api/site/items/${id}`);
+  const goneItem = await get(`/api/site/zh/items/${id}`);
   assert.equal(goneItem.status, 410);
   assert.equal(JSON.parse(goneItem.body).error, 'gone');
   assert.equal(JSON.parse(goneItem.body).code, 'withdrawn');
-  assert.equal((await get(`/api/site/items/nonexistent-${T}`)).status, 404, 'missing item stays 404');
+  assert.equal((await get(`/api/site/zh/items/nonexistent-${T}`)).status, 404, 'missing item stays 404');
 });
 
 test("revoking a source's licence takes its articles off every exit", async () => {
   const id = await article();
   await publishArticle(id, released());
   const story = await storyFor(id);
-  assert.equal((await get(`/api/site/items/${id}`)).status, 200);
-  assert.equal((await get(`/api/site/stories/${story}`)).status, 200);
-  assert.ok((await get("/feed/full.xml")).body.includes(`FULLTEXT-${T}`), "full feed carries the body before");
-  assert.ok((await get("/api/v1/items?mode=selected")).body.includes(id), "v1 lists the item before");
+  assert.equal((await get(`/api/site/zh/items/${id}`)).status, 200);
+  assert.equal((await get(`/api/site/zh/stories/${story}`)).status, 200);
+  assert.ok((await get("/zh/feed/full.xml")).body.includes(`FULLTEXT-${T}`), "full feed carries the body before");
+  assert.ok((await get("/api/v1/items?mode=selected&lang=zh")).body.includes(id), "v1 lists the item before");
 
   const [source] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM sources WHERE id = ${SOURCE}`;
   const patch = { participation_mode: "isolated", site_fulltext: false, syndicate_fulltext: false };
@@ -200,14 +200,14 @@ test("revoking a source's licence takes its articles off every exit", async () =
 
   const result = await republishSource(SOURCE); // what the queued job runs
   assert.ok(result.reduced >= 1);
-  const isolatedRes = await get(`/api/site/items/${id}`);
+  const isolatedRes = await get(`/api/site/zh/items/${id}`);
   assert.equal(isolatedRes.status, 410);
   assert.equal(JSON.parse(isolatedRes.body).code, "withdrawn");
-  assert.equal((await get(`/items/${id}/markdown`)).status, 404);
-  assert.equal((await get(`/api/site/stories/${story}`)).status, 404, "the story drops an isolated source's last report");
-  assert.equal((await get(`/api/v1/stories/${story}`)).status, 404);
-  assert.ok(!(await get("/feed/full.xml")).body.includes(`FULLTEXT-${T}`), "full feed drops the body");
-  assert.ok(!(await get("/api/v1/items?mode=selected")).body.includes(id), "v1 drops the item");
+  assert.equal((await get(`/zh/items/${id}/markdown`)).status, 404);
+  assert.equal((await get(`/api/site/zh/stories/${story}`)).status, 404, "the story drops an isolated source's last report");
+  assert.equal((await get(`/api/v1/stories/${story}?lang=zh`)).status, 404);
+  assert.ok(!(await get("/zh/feed/full.xml")).body.includes(`FULLTEXT-${T}`), "full feed drops the body");
+  assert.ok(!(await get("/api/v1/items?mode=selected&lang=zh")).body.includes(id), "v1 drops the item");
 
   await sql`UPDATE sources SET participation_mode = 'editorial', site_fulltext = true, syndicate_fulltext = true WHERE id = ${SOURCE}`;
 });
@@ -218,7 +218,7 @@ test("revoking only redistribution keeps the website body and removes it from fu
   const id = await article();
   await sql`UPDATE articles SET grouping_status = 'complete' WHERE id = ${id}`;
   await publishArticle(id, released());
-  const feedItem = async () => (await get("/feed/full.xml")).body.split("<item>").find((item) => item.includes(`<guid isPermaLink="false">${id}</guid>`));
+  const feedItem = async () => (await get("/zh/feed/full.xml")).body.split("<item>").find((item) => item.includes(`<guid isPermaLink="false">${id}</guid>`));
   assert.ok((await feedItem())?.includes(`FULLTEXT-${T}`));
 
   const [source] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM sources WHERE id = ${SOURCE}`;
@@ -229,7 +229,7 @@ test("revoking only redistribution keeps the website body and removes it from fu
     assert.ok(item, "the article remains in RSS");
     assert.ok(!item.includes(`FULLTEXT-${T}`), "RSS no longer carries the body");
     assert.ok(!item.includes("<content:encoded>"));
-    const detail = await get(`/api/site/items/${id}`);
+    const detail = await get(`/api/site/zh/items/${id}`);
     assert.equal(detail.status, 200);
     assert.ok(detail.body.includes(`FULLTEXT-${T}`), "the website retains its separate full-text permission");
   } finally {
@@ -247,16 +247,16 @@ test("a withdrawn item leaves every report exit", async () => {
   await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
             VALUES ('daily', ${REPORT_KEY}, now() - interval '1 day', now(), ${sql.json(content as never)}, now())
             ON CONFLICT (kind, key) DO UPDATE SET content = EXCLUDED.content`;
-  assert.ok((await get(`/api/v1/dailies/${REPORT_KEY}`)).body.includes(`QUOTED-${T}`), "the report quotes the item before");
+  assert.ok((await get(`/api/v1/dailies/${REPORT_KEY}?lang=zh`)).body.includes(`QUOTED-${T}`), "the report quotes the item before");
 
   await setVisibility(id, { visibility: "withdrawn", reason: "test", version: 0 }, "test");
-  const reports = [`/api/v1/dailies/${REPORT_KEY}`, `/api/site/reports/daily/${REPORT_KEY}`, `/api/v1/agent/daily/${REPORT_KEY}`, "/api/v1/agent/daily"];
+  const reports = [`/api/v1/dailies/${REPORT_KEY}?lang=zh`, `/api/site/zh/reports/daily/${REPORT_KEY}`, `/api/v1/agent/daily/${REPORT_KEY}?lang=zh`, "/api/v1/agent/daily?lang=zh"];
   for (const url of reports) {
     const res = await get(url);
     assert.equal(res.status, 200, url);
     assert.ok(!res.body.includes(`QUOTED-${T}`) && !res.body.includes(`original-${T}`), `${url} still quotes the withdrawn item`);
   }
-  const list = await get("/api/v1/dailies");
+  const list = await get("/api/v1/dailies?lang=zh");
   assert.ok(list.body.includes(REPORT_KEY), "/api/v1/dailies lists the report");
   assert.ok(!list.body.includes(`LEAD-${T}`), "/api/v1/dailies headlines the withdrawn title");
 });
@@ -268,7 +268,7 @@ test("story changes refresh share images and a withdrawal takes down only the st
   const other = await article();
   await publishArticle(other, released());
   const unrelated = await storyFor(other);
-  const imageUrl = `/og/stories/${stories[0]}.png`;
+  const imageUrl = `/og/zh/stories/${stories[0]}.png`;
   const image = await app.inject({ method: "GET", url: imageUrl });
   assert.equal(image.statusCode, 200);
   assert.equal(image.headers["content-type"], "image/png");
@@ -283,8 +283,8 @@ test("story changes refresh share images and a withdrawal takes down only the st
   assert.notEqual(corrected.headers.etag, image.headers.etag, "the earlier image validator cannot retain a corrected title");
   assert.notDeepEqual(corrected.rawPayload, image.rawPayload);
   for (const [index, story] of stories.entries()) {
-    for (const prefix of ["/api/site/stories/", "/api/v1/stories/", "/api/v1/agent/stories/"]) {
-      const response = await get(`${prefix}${story}`);
+    for (const prefix of ["/api/site/zh/stories/", "/api/v1/stories/", "/api/v1/agent/stories/"]) {
+      const response = await get(`${prefix}${story}${prefix.startsWith("/api/v1/") ? "?lang=zh" : ""}`);
       assert.equal(response.status, index === 0 ? 200 : 404, "mention-only links do not make a factual public event");
       if (index === 0) assert.ok(response.body.includes(id));
     }
@@ -293,11 +293,11 @@ test("story changes refresh share images and a withdrawal takes down only the st
   await setVisibility(id, { visibility: "withdrawn", reason: "test", version: 0 }, "test");
   assert.equal((await get(imageUrl, { "if-none-match": String(corrected.headers.etag) })).status, 404, "the old image validator cannot bypass withdrawal");
   for (const story of stories) {
-    assert.equal((await get(`/api/site/stories/${story}`)).status, 404);
-    assert.equal((await get(`/api/v1/stories/${story}`)).status, 404);
-    assert.equal((await get(`/api/v1/agent/stories/${story}?limit=3`)).status, 404);
+    assert.equal((await get(`/api/site/zh/stories/${story}`)).status, 404);
+    assert.equal((await get(`/api/v1/stories/${story}?lang=zh`)).status, 404);
+    assert.equal((await get(`/api/v1/agent/stories/${story}?limit=3&lang=zh`)).status, 404);
   }
-  assert.equal((await get(`/api/site/stories/${unrelated}`)).status, 200);
+  assert.equal((await get(`/api/site/zh/stories/${unrelated}`)).status, 200);
 });
 
 test("a withdrawn item leaves the hot board and the hot APIs at once, not at the next ranking", async () => {
@@ -319,13 +319,13 @@ test("a withdrawn item leaves the hot board and the hot APIs at once, not at the
   const rep = (await latestHotRanking())!.entries.find((e) => e.storyId === story!.id)?.representativeItemId;
   assert.ok(rep, "the story is on the board with a representative item");
   // The machine exits name the item; the hot board names the event it stands for.
-  const exits = ["/api/v1/hot-topics", "/api/v1/agent/hot?limit=3"];
+  const exits = ["/api/v1/hot-topics?lang=zh", "/api/v1/agent/hot?limit=3&lang=zh"];
   for (const url of exits) assert.ok((await get(url)).body.includes(rep!), `${url} shows the item before`);
-  assert.ok((await get("/api/site/hot")).body.includes(publicId), "/api/site/hot shows the event before");
+  assert.ok((await get("/api/site/zh/hot")).body.includes(publicId), "/api/site/hot shows the event before");
 
   await setVisibility(rep!, { visibility: "withdrawn", reason: "test", version: 0 }, "test");
   for (const url of exits) assert.ok(!(await get(url)).body.includes(rep!), `${url} still shows the withdrawn item`);
-  assert.ok(!(await get("/api/site/hot")).body.includes(publicId), "/api/site/hot still shows the event of the withdrawn item");
+  assert.ok(!(await get("/api/site/zh/hot")).body.includes(publicId), "/api/site/hot still shows the event of the withdrawn item");
 });
 
 test("item pages follow one rule: unsummarised editorial items keep one, hot_signal items have none", async () => {
@@ -342,19 +342,19 @@ test("item pages follow one rule: unsummarised editorial items keep one, hot_sig
             VALUES (${signal}, 1, 'replay', 'pass', 'industry', ${`信号-${T}`}, ${`SIGNAL-SUMMARY-${T}`}, 80, false)`;
   await publishArticle(signal);
 
-  const page = await get(`/api/site/items/${plain}`);
+  const page = await get(`/api/site/zh/items/${plain}`);
   assert.equal(page.status, 200, "an unsummarised editorial item keeps its page");
   const detail = JSON.parse(page.body) as { summary: string | null; indexable: boolean; markdownAvailable: boolean };
   assert.deepEqual([detail.summary, detail.indexable, detail.markdownAvailable], [null, false, true], "noindex, with its body for export");
-  assert.equal((await get(`/items/${plain}/markdown`)).status, 200);
-  assert.equal((await get(`/api/site/items/${signal}`)).status, 404, "hot_signal material has no page");
-  assert.equal((await get(`/items/${signal}/markdown`)).status, 404);
+  assert.equal((await get(`/zh/items/${plain}/markdown`)).status, 200);
+  assert.equal((await get(`/api/site/zh/items/${signal}`)).status, 404, "hot_signal material has no page");
+  assert.equal((await get(`/zh/items/${signal}/markdown`)).status, 404);
 
   const publicId = randomUUID();
   const [story] = await sql<{ id: number }[]>`INSERT INTO stories (public_id, title, first_report_at, latest_at) VALUES (${publicId}, ${`事件-${T}`}, now(), now()) RETURNING id`;
   const [fact] = await sql<{ id: number }[]>`INSERT INTO facts (public_id, story_id, title) VALUES (${`f-${T}`}, ${story!.id}, ${`事实-${T}`}) RETURNING id`;
   await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${plain}, 'report'), (${fact!.id}, ${signal}, 'report')`;
-  const storyPage = await get(`/api/site/stories/${publicId}`);
+  const storyPage = await get(`/api/site/zh/stories/${publicId}`);
   assert.equal(storyPage.status, 200, "a story whose only page is unsummarised still has a page");
   assert.ok(storyPage.body.includes(plain), "it lists the unsummarised editorial report");
   assert.ok(!storyPage.body.includes(signal) && !storyPage.body.includes(`SIGNAL-SUMMARY-${T}`), "and not the hot_signal one");
@@ -422,8 +422,8 @@ test("v1 story matches the website's content and fallback ordering", async () =>
   await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${second}, 'report')`;
   await sql`UPDATE publications SET published_at = now() - interval '1 hour' WHERE article_id = ${first}`;
   await sql`UPDATE stories SET first_report_at = NULL, latest_at = NULL WHERE id = ${story!.id}`;
-  const site = JSON.parse((await get(`/api/site/stories/${publicId}`)).body);
-  const v1 = JSON.parse((await get(`/api/v1/stories/${publicId}`)).body).story;
+  const site = JSON.parse((await get(`/api/site/zh/stories/${publicId}`)).body);
+  const v1 = JSON.parse((await get(`/api/v1/stories/${publicId}?lang=zh`)).body).story;
   assert.deepEqual({ publicId: v1.publicId, title: v1.title, sourceCount: v1.sourceCount, reportCount: v1.reportCount,
     firstReportAt: v1.firstReportAt, latestAt: v1.latestAt, digest: v1.digest, digestUpdatedAt: v1.digestUpdatedAt },
   { publicId: site.publicId, title: site.title, sourceCount: site.sourceCount, reportCount: site.reportCount,
@@ -431,7 +431,7 @@ test("v1 story matches the website's content and fallback ordering", async () =>
   assert.equal(v1.latest, site.latest);
   assert.equal(site.latestReport.id, second);
   assert.deepEqual(v1.reports.map(({ links: { original: _, ...links }, ...r }: any) => ({ ...r, links })), site.timeline.slice(0, 50).map((r: any) => ({ id: r.id, title: r.title, summary: r.summary,
-    source: { id: r.source.id, name: r.source.name, firstParty: r.source.firstParty }, publishedAt: r.publishedAt, links: { aihot: `${config.siteUrl}/items/${r.id}` } })));
+    source: { id: r.source.id, name: r.source.name, firstParty: r.source.firstParty }, publishedAt: r.publishedAt, links: { aihot: `${config.siteUrl}/zh/items/${r.id}` } })));
 });
 
 // An event's public id is kept by search engines and installed clients: once merged, it must lead to the
@@ -445,16 +445,16 @@ test("a merged event's old public id answers 308 to the surviving event", async 
     SELECT ${old}, 'Historical merged story', id FROM stories WHERE public_id = ${current} RETURNING id`;
   const merged = randomUUID();
   await sql`INSERT INTO story_aliases (public_id, story_id) VALUES (${merged}, ${intermediate!.id})`;
-  const res = await app.inject({ method: "GET", url: `/api/v1/stories/${merged}` });
+  const res = await app.inject({ method: "GET", url: `/api/v1/stories/${merged}?lang=zh` });
   assert.equal(res.statusCode, 308, "a merged public id is a permanent redirect, not a 404");
-  assert.equal(res.headers.location, `/api/v1/stories/${current}`, "relative Location to the surviving event");
-  const og = await app.inject({ method: "GET", url: `/og/stories/${merged}.png` });
+  assert.equal(res.headers.location, `/api/v1/stories/${current}?lang=zh`, "relative Location to the surviving event");
+  const og = await app.inject({ method: "GET", url: `/og/zh/stories/${merged}.png` });
   assert.equal(og.statusCode, 308, "a merged story OG image redirects to the surviving story");
-  assert.equal(og.headers.location, `/og/stories/${current}.png`);
-  const answer = await get(`/api/v1/agent/stories/${current}`);
+  assert.equal(og.headers.location, `/og/zh/stories/${current}.png`);
+  const answer = await get(`/api/v1/agent/stories/${current}?lang=zh`);
   assert.equal(answer.status, 200);
   for (const oldId of [merged, old]) {
-    const followed = await get(`/api/v1/agent/stories/${oldId}`);
+    const followed = await get(`/api/v1/agent/stories/${oldId}?lang=zh`);
     assert.equal(followed.status, 200);
     assert.equal(followed.body, answer.body, "the Agent address reads the surviving story directly");
   }
@@ -469,10 +469,10 @@ test('event neighbors disappear when their last readable evidence is withdrawn',
   const neighbor = await storyFor(neighborId);
   await sql`INSERT INTO story_links (story_id, other_id, relation)
     SELECT s.id, n.id, 'related' FROM stories s, stories n WHERE s.public_id = ${current} AND n.public_id = ${neighbor}`;
-  const exits = [`/api/site/stories/${current}`, `/api/v1/stories/${current}`, `/api/v1/agent/stories/${current}`];
+  const exits = [`/api/site/zh/stories/${current}`, `/api/v1/stories/${current}?lang=zh`, `/api/v1/agent/stories/${current}?lang=zh`];
   for (const url of exits) assert.ok((await get(url)).body.includes(neighbor), 'public neighbor is linked');
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${neighborId}`;
-  assert.equal((await get(`/api/v1/stories/${neighbor}`)).status, 404);
+  assert.equal((await get(`/api/v1/stories/${neighbor}?lang=zh`)).status, 404);
   for (const url of exits) assert.ok(!(await get(url)).body.includes(neighbor), `${url} must not advertise an unreadable neighbor`);
 });
 
@@ -506,7 +506,7 @@ test("a cached share-image validator never outlives the selected verdict or a wi
   const id = await article();
   await publishArticle(id, released());
   const paths: Array<[string, string]> = [];
-  for (const path of [`/og/items/${id}.png`, `/og/posters/${id}.png`]) paths.push([path, String((await app.inject({ method: "GET", url: path })).headers.etag)]);
+  for (const path of [`/og/zh/items/${id}.png`, `/og/posters/${id}.png`]) paths.push([path, String((await app.inject({ method: "GET", url: path })).headers.etag)]);
   await sql`UPDATE publications SET visibility = 'summary-only' WHERE article_id = ${id}`;
   assert.equal((await get(paths[0]![0], { "if-none-match": paths[0]![1] })).status, 200, "summary-only images remove the former selected verdict");
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${id}`;
@@ -519,12 +519,12 @@ test("summary-only detail and sharing keep neutral metadata without a selected v
   const id = await article();
   await storyFor(id);
   await publishArticle(id, released());
-  const before = JSON.parse((await get(`/api/site/items/${id}`)).body);
+  const before = JSON.parse((await get(`/api/site/zh/items/${id}`)).body);
   assert.equal(before.selected, true);
   assert.ok(before.story);
   await setVisibility(id, { visibility: "summary-only", reason: "neutral summary", version: 0 }, "test");
   for (const suffix of ["", "/original"]) {
-    const item = JSON.parse((await get(`/api/site/items/${id}${suffix}`)).body);
+    const item = JSON.parse((await get(`/api/site/zh/items/${id}${suffix}`)).body);
     assert.equal(item.title, before.title);
     assert.equal(item.summary, before.summary);
     assert.equal(item.links.original, before.links.original);
@@ -534,7 +534,7 @@ test("summary-only detail and sharing keep neutral metadata without a selected v
     assert.deepEqual(item.topics, []);
     assert.equal(item.markdownAvailable, false);
   }
-  const share = (await loadItemShare(id))!;
+  const share = (await loadItemShare(id, "zh"))!;
   assert.equal(share.selected, false);
   assert.equal(share.score, null);
   assert.equal(share.category, null);
@@ -607,7 +607,7 @@ test("a correction between snapshot pages arrives through changes after the fixe
   const first = JSON.parse((await get('/api/v1/selected/snapshot?fields=minimal&limit=1')).body);
   assert.ok(first.nextPage);
   const id = ids.find((id) => !first.items.some((item: { id: string }) => item.id === id))!;
-  const oldTitle = JSON.parse((await get(`/api/site/items/${id}`)).body).title;
+  const oldTitle = JSON.parse((await get(`/api/site/zh/items/${id}`)).body).title;
   const title = '翻页期间刚刚核实的更正标题';
   await overrideFields(id, { fields: { title }, reason: 'correct during snapshot', version: 0 }, 'test');
 
@@ -648,10 +648,10 @@ test("browsing 全部动态 on every exit leaves out items below the floor, whic
   const ours = (ids: string[]) => ids.filter((i) => i.startsWith(`${T}-floor-`)).sort();
   const now = new Date();
 
-  const pool = JSON.parse((await get(`/api/site/pool?tag=${T}-floor`)).body);
+  const pool = JSON.parse((await get(`/api/site/zh/pool?tag=${T}-floor`)).body);
   assert.deepEqual(ours(pool.items.map((i: { id: string }) => i.id)), shown, "网页列表请通过 loadPool 使用 browsedCondition");
   assert.equal(pool.total, shown.length, "web page count");
-  const v1 = JSON.parse((await get("/api/v1/items?mode=all&limit=50")).body);
+  const v1 = JSON.parse((await get("/api/v1/items?mode=all&limit=50&lang=zh")).body);
   assert.deepEqual(ours(v1.items.map((i: { id: string }) => i.id)), shown, "公开接口请通过 v1Items 使用 browsedCondition");
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   const client = new Client({ name: "publication-test", version: "1.0.0" });
@@ -661,10 +661,10 @@ test("browsing 全部动态 on every exit leaves out items below the floor, whic
     assert.equal(result.isError, undefined);
     assert.deepEqual(ours((result.structuredContent as { items: { id: string }[] }).items.map(i => i.id)), shown, "MCP 最新动态请读取 v1Items");
   } finally { await client.close(); }
-  const agent = await get("/api/v1/agent/latest?mode=all&limit=30");
+  const agent = await get("/api/v1/agent/latest?mode=all&limit=30&lang=zh");
   assert.equal(agent.status, 200);
   assert.ok(shown.every(item => agent.body.includes(item)) && !agent.body.includes(id("low")), "Agent 最新动态请读取 v1Items");
-  const rss = (await get("/feed/all.xml")).body;
+  const rss = (await get("/zh/feed/all.xml")).body;
   assert.ok(rss.includes(id("edge")) && rss.includes(id("unscored")) && !rss.includes(id("low")), "全部动态 RSS 请使用 browsedCondition");
 
   const found = await loadPool({ channel: "all", category: null, tag: `${T}-floor`, q: id("low"), now });
@@ -718,27 +718,27 @@ test("suppressOriginal keeps compliant Chinese copy selected while withholding r
     version: 0,
   }, "test");
 
-  const detailZh = JSON.parse((await get(`/api/site/items/${webId}`)).body);
+  const detailZh = JSON.parse((await get(`/api/site/zh/items/${webId}`)).body);
   assert.equal(detailZh.title, cleanTitle);
   assert.equal(detailZh.summary, cleanSummary);
   assert.equal(detailZh.originalTitle, null, "originalTitle withheld on detail");
   assert.equal(detailZh.body, null, "stored translation withheld when suppressOriginal is set");
 
-  const detailOrig = JSON.parse((await get(`/api/site/items/${webId}?view=original`)).body);
+  const detailOrig = JSON.parse((await get(`/api/site/zh/items/${webId}?view=original`)).body);
   assert.equal(detailOrig.originalTitle, null);
   assert.equal(detailOrig.body, null, "raw original body withheld on original view");
 
-  const md = await get(`/items/${webId}/markdown`);
+  const md = await get(`/zh/items/${webId}/markdown`);
   assert.equal(md.status, 200);
   assert.ok(md.body.includes(cleanTitle) && md.body.includes(cleanSummary));
   assert.ok(!md.body.includes(rawToken) && !md.body.includes(`RAWBODY-${T}`), "markdown omits original title and body");
 
-  assert.ok((await get("/feed.xml")).body.includes(cleanTitle), "remains in summary RSS");
-  const fullRss = (await get("/feed/full.xml")).body;
+  assert.ok((await get("/zh/feed.xml")).body.includes(cleanTitle), "remains in summary RSS");
+  const fullRss = (await get("/zh/feed/full.xml")).body;
   assert.ok(fullRss.includes(cleanTitle), "remains in full RSS item list with compliant summary");
   assert.ok(!fullRss.includes(`RAWBODY-${T}`), "withholds body content:encoded from full RSS");
 
-  const v1 = JSON.parse((await get(`/api/v1/items?mode=selected&q=${encodeURIComponent(cleanTitle)}&limit=10`)).body);
+  const v1 = JSON.parse((await get(`/api/v1/items?mode=selected&q=${encodeURIComponent(cleanTitle)}&limit=10&lang=zh`)).body);
   const v1Item = v1.items.find((i: { id: string }) => i.id === webId);
   assert.ok(v1Item, "searchable by compliant Chinese title");
   assert.equal(v1Item.originalTitle, null);
@@ -800,7 +800,7 @@ test("suppressOriginal keeps compliant Chinese copy selected while withholding r
   await sql`UPDATE articles SET grouping_status = 'complete' WHERE id = ${xId}`;
   await publishArticle(xId, released());
 
-  const xDetail = JSON.parse((await get(`/api/site/items/${xId}`)).body);
+  const xDetail = JSON.parse((await get(`/api/site/zh/items/${xId}`)).body);
   assert.equal(xDetail.title, `X合规标题-${T}`);
   assert.equal(xDetail.x, null, "X post text, media, and quoted post withheld");
   assert.equal(xDetail.body, null, "X post body withheld");
@@ -826,7 +826,7 @@ test("an analysis marked withdrawn publishes directly as withdrawn unless an adm
             VALUES (${articleId}, 1, 'model', 'block', '', '', null, false, ${sql.json({ withdrawn: true })})`;
   await publishArticle(articleId, released());
 
-  const withdrawnDetail = await get(`/api/site/items/${articleId}`);
+  const withdrawnDetail = await get(`/api/site/zh/items/${articleId}`);
   assert.equal(withdrawnDetail.status, 410, "detail returns 410 when analysis sets withdrawn");
   assert.equal(JSON.parse(withdrawnDetail.body).error, "gone");
   assert.equal(JSON.parse(withdrawnDetail.body).code, "withdrawn");
@@ -834,7 +834,7 @@ test("an analysis marked withdrawn publishes directly as withdrawn unless an adm
   assert.equal(pub!.visibility, "withdrawn");
 });
 
-test("item detail inlines story followups matching /api/site/stories/:publicId/followups", async () => {
+test("item detail inlines story followups matching /api/site/zh/stories/:publicId/followups", async () => {
   const id1 = await article();
   const id2 = await article();
   const publicId = await storyFor(id1);
@@ -843,12 +843,12 @@ test("item detail inlines story followups matching /api/site/stories/:publicId/f
   await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact2!.id}, ${id2}, 'primary')`;
   await publishArticle(id1, released());
   await publishArticle(id2, released());
-  const detail = JSON.parse((await get(`/api/site/items/${id1}`)).body);
+  const detail = JSON.parse((await get(`/api/site/zh/items/${id1}`)).body);
   assert.ok(detail.story && detail.story.publicId === publicId);
   assert.ok(detail.followups && Array.isArray(detail.followups.items));
   const exclude = detail.developments?.length && detail.group ? [detail.group.factId, ...(detail.group.alsoFactIds ?? [])] : [];
   const q = exclude.length ? `?exclude=${exclude.join(",")}` : "";
-  const endpoint = JSON.parse((await get(`/api/site/stories/${publicId}/followups${q}`)).body);
+  const endpoint = JSON.parse((await get(`/api/site/zh/stories/${publicId}/followups${q}`)).body);
   assert.deepEqual(detail.followups, endpoint);
 });
 

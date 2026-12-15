@@ -2,6 +2,9 @@ import { providerTransport, responseText } from "./transport.ts";
 import { refreshPrice } from "./price-refresh.ts";
 import { sql, type Db } from "../db.ts";
 import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
+import type { ProviderBalance } from "@aihot/contracts/admin";
+import { credential } from "../config.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
   enabledOpenRouterBackups, isZero, money, openRouterBlockReason, openRouterConfigured, openRouterKey, openRouterPrice,
@@ -56,7 +59,8 @@ export async function inOpenRouterDispatchOrder<T>(send: () => Promise<T>): Prom
   try { return await withSlot(send); }
   catch (error) {
     if (!isOpenRouterMinuteBudget(error) || error.retryAfterSeconds > 8) throw error;
-    await sleep(error.retryAfterSeconds * 1000, undefined, { signal: shutdownSignal.signal });
+    // The local timer and PostgreSQL's microsecond quota clock can land on opposite sides of the reset.
+    await sleep(error.retryAfterSeconds * 1000 + 10, undefined, { signal: shutdownSignal.signal });
     return withSlot(send);
   }
 }
@@ -94,6 +98,28 @@ async function metadata(path: string, key?: string): Promise<unknown> {
     throw new Error(`OpenRouter metadata HTTP ${response.status}`);
   }
   return parseOpenRouterJson(await responseText(response));
+}
+
+const keyBalance = z.object({ data: z.object({
+  limit: z.number().nullable(), limit_remaining: z.number().nullable(), usage: z.number().nonnegative(),
+  limit_reset: z.enum(["daily", "weekly", "monthly"]).nullish(),
+}) });
+const accountBalance = z.object({ data: z.object({ total_credits: z.number().nonnegative(), total_usage: z.number().nonnegative() }) });
+
+export async function openRouterBalance(): Promise<Omit<ProviderBalance, "checkedAt" | "syncedAt">> {
+  const key = openRouterKey();
+  const management = credential("models", "OPENROUTER_MANAGEMENT_KEY");
+  const [keyResult, accountResult] = await Promise.all([
+    key ? metadata("/key", key).catch(() => null) : null,
+    management ? metadata("/credits", management).catch(() => null) : null,
+  ]);
+  const info = keyBalance.safeParse(keyResult).data?.data;
+  const account = accountBalance.safeParse(accountResult).data?.data;
+  return {
+    status: account ? "official" : info ? "partial" : "unavailable",
+    ...(info && { keyLimit: { limit: info.limit, remaining: info.limit_remaining, used: info.usage, cycle: info.limit_reset ?? null } }),
+    ...(account && { balances: [{ currency: "USD", remaining: account.total_credits - account.total_usage, limit: account.total_credits }] }),
+  };
 }
 
 async function priceCache(db: Db, route: OpenRouterRoute): Promise<Price | null> {
@@ -377,18 +403,18 @@ export async function resetOpenRouterBilling(attemptId: number): Promise<void> {
   });
 }
 
-export async function openRouterStatus(fetchKey = false) {
+export async function openRouterStatus(fetchKey = false, db: Db = sql) {
   const [price, billing, [costs], cooldowns, backupPrices, recentRateLimits] = await Promise.all([
-    priceCache(sql, OPENROUTER_ROUTES[0]), billingState(sql),
-    sql`
+    priceCache(db, OPENROUTER_ROUTES[0]), billingState(db),
+    db`
       SELECT count(*)::int AS attempts,
         count(*) FILTER (WHERE usage#>>'{openrouter,status}' IN ('pending', 'unverified') OR usage->'openrouter' IS NULL)::int AS unverified,
         sum((usage#>>'{openrouter,actualCost}')::numeric) FILTER (WHERE started_at >= date_trunc('day', clock_timestamp(), 'UTC'))::text AS "verifiedCostTodayUsd",
         sum((usage#>>'{openrouter,actualCost}')::numeric)::text AS "verifiedCostTotalUsd"
       FROM receipt_attempts WHERE service = 'openrouter' AND origin = 'live'`,
-    openRouterThrottleStatus(sql),
-    Promise.all(enabledOpenRouterBackups().map(async route => [route.id, await priceCache(sql, route)] as const)),
-    sql`SELECT model, started_at AS "requestedAt", usage->'openrouterRateLimit' AS detail
+    openRouterThrottleStatus(db),
+    Promise.all(enabledOpenRouterBackups().map(async route => [route.id, await priceCache(db, route)] as const)),
+    db`SELECT model, started_at AS "requestedAt", usage->'openrouterRateLimit' AS detail
       FROM receipt_attempts WHERE service = 'openrouter' AND started_at > now() - interval '24 hours'
         AND usage ? 'openrouterRateLimit' ORDER BY started_at DESC LIMIT 10`,
   ]);

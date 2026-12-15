@@ -52,7 +52,7 @@
 
 - **我不是专业的开发者。** 我是设计师出身，半年前还看不太懂代码。这套代码是我和 AI 一起重写的，比以前干净了很多，但一定还有写得不好的地方。发现问题欢迎提 Issue，我不一定能很快回复，先说声抱歉。
 - **这是 AIHOT 的引擎。** 它和 AIHOT 线上跑的是同一份引擎代码，同步时直接从线上导出，不是精心打磨的通用框架。以后 AIHOT 的更新，我会尽量同步过来，但没法保证每一次都同步。模型榜、Codex 重置监控、主题页的大事记这些只对 AI 行业有意义的功能，可安装的 Agent Skill 文件，以及 AIHOT 自己的运营工具，只留在 AIHOT 上；开源版给 Agent 的入口是 MCP 和站点上的 `/agent` 页面。
-- **里面没有 AIHOT 的信源名单和运营数据。** 仓库带了 18 个公开的海外 AI 资讯源做示范，够你跑起来看效果；真正的信源，要换成你自己行业的。
+- **里面没有 AIHOT 的信源名单和运营数据。** 仓库带了 58 个核心公开 AI 资讯源（`industry/sources.json`，29 个 RSS + 29 个网页列表）以及 302 个扩展信源（`industry/additional-sources.json`）做示范，首次启动会自动导入，够你跑起来看效果；真正的信源，要换成你自己行业的。
 - **请不要用 AIHOT 的名字和 Logo。** 换上你自己的名字，它就是你的站。
 
 ## 它是怎么工作的
@@ -71,7 +71,7 @@
   <img src="docs/assets/cluster-light.png" alt="五个来源的报道聚成一个事件，事件进入当前热点榜" width="100%">
 </picture>
 
-同一件事，官网发一篇、媒体转十篇、X 上吵一天，读者只需要看到一次。AIHOT 把它们聚成一个**事件**：先用标题摘要的向量（没配向量服务时比文字重合度）在最近两周里找候选，再让模型判断是同一件事、后续进展，还是两件事；拿不准的合并，写入前再让模型复核一遍（复核可以单独换一家模型，设 `GROUP_REVIEW_MODEL`）。
+同一件事，官网发一篇、媒体转十篇、X 上吵一天，读者只需要看到一次。AIHOT 把它们聚成一个**事件**：先用标题摘要的向量（没配向量服务时比文字重合度）在最近两周里找候选，再让模型判断是同一件事、后续进展，还是两件事（归组模型可通过 `GROUP_MODEL` 单独指定）。
 
 **热度**按事件算，不按文章算：48 小时内，每个独立来源只算一次，24 小时减半。重复抓取不会多算，一家媒体发十篇也只算一次，所以排在前面的，是真正有很多人在说的事。
 
@@ -86,7 +86,7 @@
 
 | | |
 |---|---|
-| **六种信源** | RSS、网页列表、JSON 接口、X 账号、由外部采集工具推送的微信公众号，以及你自己脚本推送进来的其他内容。信源分三级（官方一手、官方账号与准官方、媒体与个人），各级入选门槛不同。定时抓取的信源按产出自动调整频率 |
+| **六种信源** | RSS、网页列表、JSON 接口、X 账号、微信公众号（配置极致了 `DAJIALA_KEY` 后由 Worker 定时采集），以及你自己脚本推送进来的其他内容（`external`）。信源分三级（官方一手、官方账号与准官方、媒体与个人），各级入选门槛不同。定时抓取的信源按产出自动调整频率 |
 | **精选** | 预筛，先按信源分级的门槛评分，距入选线不超过 12 分时独立复评；同一条新闻只占一条，换个说法的重复不进。提示词和门槛全部公开，全部可以改；用你自己标注的样本在 SelectBench 里校准 |
 | **写作** | 中文标题、答案先行的摘要、推荐理由，外文全文翻译；分类、标签和新闻事实单独抽取；防止模型把原文没提到的公司写进标题 |
 | **聚簇** | 不同来源报道的同一件事聚成一个事件，后续进展挂在同一个事件下，事件页有综述；进展和报道时间线可一起切换“最新在前”或“最早在前”；人工改过的归属不会被覆盖 |
@@ -121,9 +121,11 @@ node scripts/init-env.ts --llm-key <你的模型 API Key>
 docker compose up -d --build
 ```
 
-打开 <http://localhost:3000>。一两分钟后开始有内容，第一次导入的资料大约半小时处理完。信源和日常运营通过 `industry/sources.json` 及 `packages/backend/src/admin/` 下的后端运维函数脚本管理。
+打开 <http://localhost:3000>。一两分钟后开始有内容，第一次导入的资料大约半小时处理完。后台在 `/admin`（用 `init-env` 打印或 `.env` 里的 `ADMIN_PASSWORD` 登录），也可以通过 `industry/sources.json` 与 `packages/backend/src/admin/` 下的后端函数批量管理。
 
-MyHot 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试 Fortytwo 的免费 DeepSeek 与 OpenRouter 免费模型池，然后使用 Gemini 或仅供翻译的 Cloudflare，最后由 Groq 接续。启用 Fortytwo 前按接入指南核对账户、允许发送的公开文本和控制台费用。 [Fortytwo 配置与核账](docs/fortytwo.md)
+MyHOT 的英文主站在 `/`，中文版在 `/zh`。可在桌面或手机的「更多 → 语言」切换。旧 `/en` 链接永久重定向到对应的英文地址。RSS 和 `llms.txt` 同样使用 `/zh` 区分中文版。公开阅读 API 和 MCP 默认英文，传 `lang=zh` 获取中文。管理后台默认英文，可用「EN｜中文」切换。
+
+MyHOT 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试 Fortytwo 的免费 DeepSeek 与 OpenRouter 免费模型池，然后使用 Gemini 或仅供翻译的 Cloudflare，最后由 Groq 接续。启用 Fortytwo 前按接入指南核对账户、允许发送的公开文本和控制台费用。 [Fortytwo 配置与核账](docs/fortytwo.md) · [OpenRouter 免费路线](docs/openrouter.md)
 
 可选的 [Twitter/X 双 Provider 采集](docs/twitter-sources.md) 默认关闭。启用前，在 Weir 确认工作区只有当月免费额度。在 Bright Data 确认免费 Scraper 权限和账单保护。无付款方式的账户可配置一把具备双权限的 Key，由 Worker 检查账单条件并预留免费额度。两家账户余额都在采集前查询，密钥只填写在后端的 `.env`。 [Weir 套餐](https://weirapp.io/pricing) · [Bright Data 免费计划](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
 
@@ -147,7 +149,7 @@ MyHot 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试
 |---|---|
 | `site/site.ts` | 站名、行业词、出刊时间、首页文案、关于页、条目与日报周报月报上的说法、公开接口的分类 |
 | `industry/taxonomy.ts`、`industry/topics.json` | 分类、标签、主题 |
-| `industry/sources.json` | 首次启动时导入的信源 |
+| `industry/sources.json`、`industry/additional-sources.json` | 首次启动时导入的核心与扩展示范信源（另可选配 `industry/twitter-sources.json`） |
 | `industry/prompts/` | 精选标准和写作要求。**你的行业 KnowHow，就写在这里** |
 | `industry/selection.ts` | 入选门槛 |
 | `site/models.ts` | 每一步默认用哪个模型（不改也行：都用 `.env` 里配的那一个） |
@@ -166,9 +168,13 @@ MyHot 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试
 | [事件归组与关系评测](docs/grouping.md) | 事件关系怎么判断，怎么用自己标注的成对样本评测 |
 | [综述评测](docs/story-digest-evaluation.md) | 改事件综述提示词前，怎么在同一批事件上并排比较 |
 | [部署](docs/deploy.md) | Docker、域名和 HTTPS、中国大陆、更新、备份、花多少钱，不用 Docker 时在 Linux、macOS（Windows 用 WSL2）上怎么跑 |
+| [三档免费模型路由](docs/ai-routing.md) | Fortytwo、OpenRouter、Gemini、Cloudflare、Groq 的免费档路由与配额保护 |
 | [Fortytwo 免费路线](docs/fortytwo.md) | DeepSeek 接入、官方价格核验、额度、账单与容量 |
+| [OpenRouter 免费路线](docs/openrouter.md) | ERNIE 等免费模型接入、并发槽位、零价核验与熔断 |
 | [Cloudflare 免费翻译](docs/cloudflare-translation.md) | GPT-OSS-20B 翻译接入、账户核对、Neurons 保护和容量估算 |
-| [架构](docs/architecture.md) | 三个进程、几条不变的规则、目录、模块、数据库迁移、对外出口、测试 |
+| [Twitter/X 双 Provider 采集](docs/twitter-sources.md) | Weir 与 Bright Data 的免费额度采集配置与限流保护 |
+| [系统性能优化记录](docs/system-optimization.md) | 缓存事件、L0 快照、媒体拆分与性能基准 |
+| [架构](docs/architecture.md) | 进程架构、几条不变的规则、目录、模块、数据库迁移、对外出口、测试 |
 
 技术栈：Node.js 24 · TypeScript · React Router（服务端渲染）· Fastify · PostgreSQL · pg-boss · Tailwind CSS · Docker Compose。
 

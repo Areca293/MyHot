@@ -11,8 +11,8 @@ const app = await buildApp();
 after(async () => { await app.close(); await closeDb(); });
 
 for (const url of [
-  '/api/site/timeline?tag=AI%00',
-  '/api/site/pool?q=AI%00',
+  '/api/site/zh/timeline?tag=AI%00',
+  '/api/site/zh/pool?q=AI%00',
   '/api/v1/items?q=AI%00',
   '/api/v1/agent/search?q=AI%00',
 ]) test(`invalid NUL input is a request error: ${url}`, async () => {
@@ -45,7 +45,7 @@ test('MCP rejects NUL searches as invalid input', async () => {
 
 test('ordinary Unicode and literal escape text remain searchable', async () => {
   for (const query of ['AI模型', 'AI\\u0000', 'AI%00']) {
-    for (const path of ['/api/site/pool', '/api/v1/items', '/api/v1/agent/search']) {
+    for (const path of ['/api/site/zh/pool', '/api/v1/items', '/api/v1/agent/search']) {
       const response = await app.inject(`${path}?q=${encodeURIComponent(query)}`);
       assert.equal(response.statusCode, 200, `${path}: ${response.body}`);
     }
@@ -55,7 +55,7 @@ test('ordinary Unicode and literal escape text remain searchable', async () => {
 });
 
 test('NUL in actor/image query strings never turns RSS, MCP or image proxy into a 503', async () => {
-  const feed = await app.inject('/feed.xml?aihot_actor=bot%00');
+  const feed = await app.inject('/zh/feed.xml?aihot_actor=bot%00');
   assert.equal(feed.statusCode, 200, feed.body);
   assert.ok(feed.body.includes('<rss') || feed.body.includes('<feed'), 'RSS must return XML');
   const mcp = await app.inject({

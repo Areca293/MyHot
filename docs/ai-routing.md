@@ -1,4 +1,4 @@
-# MyHot 三档免费模型路由
+# MyHOT 三档免费模型路由
 
 ## 路由顺序
 
@@ -48,7 +48,7 @@ docker compose exec -T worker node scripts/ai-usage.ts
 | 能力 | Tier 2 的 Gemini 首选 | Tier 3 的 Groq 角色 |
 | --- | --- | --- |
 | 单条及批量预筛、双语短文案翻译 | `gemini-flash-lite-small`，可切 3.5 Flash-Lite | `groq-routine` |
-| 评分、结构抽取、标题摘要、改词、归组与复核、事件综述、全文或引用帖翻译 | `gemini-flash-lite`，可切 3.1 Flash-Lite | `groq-routine` |
+| 评分、结构抽取、标题摘要、改词、归组、事件综述、全文或引用帖翻译 | `gemini-flash-lite`，可切 3.1 Flash-Lite | `groq-routine` |
 | 周报和月报总述与栏目导读 | `gemini-flash`，可切两种 Flash-Lite | `groq-advanced` |
 | 日报、采集、只读页面 | 既有规则和读取流程 | — |
 
@@ -104,4 +104,4 @@ Groq 的单篇预筛通过提示词传入 JSON Schema，并在本地校验完整
 ### 3.8 Flash 调度核对（都柏林时间）
 
 - 12 月 3 日 21:41:43 开始的十分钟，`receipt_attempts` 记录 15 次发出，全部属于 `story_digest`，其中 8 次是重试。该段的 12 次失败返回 503，3 次超时留下未知结果。此后还有 1 次 503。回执统计应用发出的尝试数，供应商侧实际扣额由 AI Studio 计量。
-- 调整后，常规事件综述和归组复核归到 3.5 档，3.8 只处理周报、月报的总述与栏目导读。一次日常成刊通常只需要一条主请求，翻译按稿件和刊期的已有文案另行排到轻量档。
+- 调整后，常规事件综述归到 3.5 档，3.8 只处理周报、月报的总述与栏目导读。一次日常成刊通常只需要一条主请求，翻译按稿件和刊期的已有文案另行排到轻量档。

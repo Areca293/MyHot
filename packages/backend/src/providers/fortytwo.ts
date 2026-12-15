@@ -8,7 +8,7 @@ import { shutdownSignal } from "../lib/shutdown.ts";
 import { modelQuotaClock, ModelCapacityError } from "./model-quota.ts";
 import { managedUsage } from "./managed-transport.ts";
 import { isZero, money, parseOpenRouterJson, record } from "./openrouter-policy.ts";
-import { FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason } from "./fortytwo-policy.ts";
+import { FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason, fortytwoEnabled, fortytwoKey } from "./fortytwo-policy.ts";
 import { annotateReceiptAttempt, BudgetExceededError, ModelUnavailableError, ProviderRejectedError, rejectionDetail } from "./receipts.ts";
 
 const lock = "budget:fortytwo";
@@ -352,23 +352,27 @@ export async function reconcileFortytwo(account: string, entries: Array<{ id: nu
   if (conflicts.length) throw new Error(`Account Logs row conflicts with Fortytwo attempts: ${conflicts.join(", ")}`);
 }
 
-export async function fortytwoOverview() {
+export async function fortytwoOverview(db: Db = sql) {
   const account = fortytwoAccount();
-  if (!account) return null;
-  const { now, exact } = await modelQuotaClock(sql);
+  if (!account) {
+    if (!fortytwoEnabled() && !fortytwoKey()) return null;
+    return { model: FORTYTWO_MODEL, blocked: fortytwoBlockReason(), billing: null, priceVerifiedAt: null, priceCurrent: false,
+      pendingBilling: 0, used: { ...quota(() => 0), minuteReset: null, reserved: 0, inFlight: 0 }, limits: null,
+      remaining: null, concurrency: 0, cooldowns: [] };
+  }
+  const { now, exact } = await modelQuotaClock(db);
   const [used, price, cooldown, pending] = await Promise.all([
-    usageWindow(sql, account, exact), get<Price>(sql, setting(account, "pricing")),
-    cooldowns(sql, account, now.getTime()),
-    sql<{ count: number }[]>`SELECT count(*)::int AS count FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live'
+    usageWindow(db, account, exact), get<Price>(db, setting(account, "pricing")),
+    cooldowns(db, account, now.getTime()),
+    db<{ count: number }[]>`SELECT count(*)::int AS count FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live'
       AND usage->>'fortytwo_account' = ${account} AND cost IS NULL AND usage->>'fortytwo_state' IN ('policy_zero','unverified','transport_loss','dispatched')`,
   ]);
   let caps;
   let blocked = fortytwoBlockReason();
   try { caps = limits(); } catch { blocked ??= "invalid quota configuration"; }
-  const { minuteReset: _minuteReset, ...usedSummary } = used;
   return { model: FORTYTWO_MODEL, blocked, billing: null, priceVerifiedAt: price ? new Date(price.verifiedAt).toISOString() : null,
     priceCurrent: Boolean(price && now.getTime() >= price.verifiedAt && now.getTime() - price.verifiedAt < PRICE_TTL),
-    pendingBilling: pending[0]!.count, used: usedSummary, limits: caps ?? null,
+    pendingBilling: pending[0]!.count, used, limits: caps ?? null,
     remaining: caps ? quota(metric => Math.max(0, caps.hard[metric] - used[metric])) : null,
     concurrency: cooldown.cap, cooldowns: cooldown.active.map(({ value }) => ({ reason: value.reason, until: new Date(value.until).toISOString() })),
   };

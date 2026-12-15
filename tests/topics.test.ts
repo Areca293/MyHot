@@ -76,7 +76,7 @@ test("a company topic takes the articles about it, not the ones that only mentio
 
   // The article page names the topics it belongs to.
   const topicsOf = async (id: string) => {
-    const res = await app.inject({ method: "GET", url: `/api/site/items/${id}` });
+    const res = await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` });
     return (JSON.parse(res.body) as { topics: Array<{ slug: string }> }).topics.map((t) => t.slug);
   };
   assert.deepEqual(await topicsOf(about), ["anthropic", "model-releases"]);
@@ -88,7 +88,7 @@ test("a company topic takes the articles about it, not the ones that only mentio
 test("an article page says which of its tags are a topic's own", async () => {
   // A direction's or a form's tags, and the tag cards show for a company (its subject tag is never shown).
   const id = await report({ at: hoursAgo(3), title: `Anthropic 开源智能体框架 ${T}`, subjects: ["anthropic", "openai"], tags: ["Agent", "开源/仓库", "Anthropic", "OpenAI", "框架"] });
-  const res = await app.inject({ method: "GET", url: `/api/site/items/${id}` });
+  const res = await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` });
   const body = JSON.parse(res.body) as { tags: string[]; tagTopics: Record<string, string>; topics: Array<{ slug: string }> };
   assert.deepEqual(body.tags, ["模型发布", "Agent", "开源/仓库", "Anthropic", "OpenAI", "框架"]);
   assert.deepEqual(body.tagTopics, { "模型发布": "model-releases", Agent: "agent", "开源/仓库": "open-source", Anthropic: "anthropic", OpenAI: "openai" });
@@ -99,7 +99,7 @@ test("an article page says which of its tags are a topic's own", async () => {
 test("renaming a company topic keeps its old full name usable for search", async () => {
   const id = await report({at: hoursAgo(2), title: `Kimi 新模型上线 ${T}`, subjects: ['kimi'], selected: false});
   for (const query of ['Kimi / 月之暗面', '月之暗面 / Kimi']) {
-    const res = await app.inject({method: 'GET', url: `/api/site/pool?q=${encodeURIComponent(query)}`});
+    const res = await app.inject({method: 'GET', url: `/api/site/zh/pool?q=${encodeURIComponent(query)}`});
     assert.equal(res.statusCode, 200);
     assert.ok(ids(JSON.parse(res.body).items).includes(id), 'full company names must still find subject-tagged reports');
   }
@@ -138,7 +138,7 @@ test("every topic has a page; unknown topics have none, and a page past the end 
     assert.deepEqual(JSON.parse(past.body), { mergedInto: "1" });
     assert.equal((await app.inject({ method: "GET", url: `${base}/topics/not-a-topic?page=2` })).statusCode, 404);
   }
-  const index = await app.inject({ method: "GET", url: "/api/site/topics" });
+  const index = await app.inject({ method: "GET", url: "/api/site/zh/topics" });
   const body = JSON.parse(index.body) as { groups: Array<{ key: string }>; topics: Array<{ slug: string }> };
   assert.deepEqual(body.groups.map((g) => g.key), ["company", "field", "genre"]);
   assert.deepEqual(body.topics.map((t) => t.slug).sort(), TOPICS.map((t) => t.slug).sort(), "the index lists every topic");

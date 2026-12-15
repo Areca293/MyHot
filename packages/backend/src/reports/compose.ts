@@ -4,6 +4,7 @@
 // dailies and a model only writes its overview and introductions, from the brief in the industry pack
 // (industry/prompts/report-period*.md).
 import { z } from "zod";
+import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { EDITION_TIMES, REPORTS, SITE } from "@aihot/site";
 import { PLAIN_TERMS, RELEASE } from "@aihot/industry/taxonomy";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
@@ -18,9 +19,12 @@ import { chatJson } from "../providers/llm.ts";
 import { BudgetExceededError, completeReceipt } from "../providers/receipts.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { emit } from "../modules.ts";
+import { inEnglish } from "../publication/english.ts";
 import { arrangeDaily, countCandidates, dailyEdition, dailyPicks, periodEntries, sectionKeyOf, SECTIONS, type Candidate, type EditionEntry } from "./edition.ts";
 
-export const REPORT_VERSION = promptVersion("report-period", "report-period-sections", "report-period-no-sections");
+export const REPORT_VERSION = ENGLISH
+  ? promptVersion("report-period-en", "report-period-sections-en", "report-period-no-sections-en")
+  : promptVersion("report-period", "report-period-sections", "report-period-no-sections");
 
 /**
  * The masthead's figures, counted in events: sources over every report its entries cite; releases
@@ -68,7 +72,7 @@ async function saveReport(kind: ReportKind, key: string, start: Date, end: Date,
       if (existing) {
         await tx`INSERT INTO report_revisions (report_id, revision, content, generated_at, reason)
                  VALUES (${existing.id}, ${existing.revision}, ${tx.json(existing.content as never)}, ${existing.generated_at}, ${reason}) ON CONFLICT DO NOTHING`;
-        await tx`UPDATE reports SET content = ${tx.json(content as never)}, window_start = ${start}, window_end = ${end}, generated_at = now(),
+        await tx`UPDATE reports SET content = ${tx.json(content as never)}, zh_copy = NULL, window_start = ${start}, window_end = ${end}, generated_at = now(),
                    revision = revision + 1, updated_at = now() WHERE id = ${existing.id}`;
         written = true;
       } else written = await insert();
@@ -137,7 +141,9 @@ const PERIOD_EVENTS = { weekly: 20, monthly: 30 } as const;
 const INTRO_EVENTS = 3;
 /** The longest overview and introduction an issue prints; the brief asks for less, writers overshoot. */
 const OVERVIEW_CHARS = { weekly: 240, monthly: 340 } as const;
+const OVERVIEW_CHARS_EN = { weekly: 650, monthly: 950 } as const;
 const INTRO_CHARS = 90;
+const INTRO_CHARS_EN = 280;
 /** The brief's values for each kind: its name, its span and how long its overview should be. */
 const BRIEF = {
   weekly: { kindName: "周报", span: "一周", sentences: "三句话", chars: "160" },
@@ -154,7 +160,19 @@ export const PeriodSchema = z.object({
  * the overview and the introductions of the sections large enough for one, and decides nothing about
  * what the issue carries.
  */
-export function periodPrompt(kind: "weekly" | "monthly", startDate: string, endDateInclusive: string, groups: Array<{ label: string; items: Candidate[] }>) {
+export function periodPrompt(kind: "weekly" | "monthly", startDate: string, endDateInclusive: string, groups: Array<{ label: string; items: Candidate[]; key?: string }>, english = false) {
+  if (english) {
+    const introduced = groups.filter(g => g.items.length >= INTRO_EVENTS).map(g => g.key ?? g.label);
+    const feeds = groups.map(g => [`[${g.key ?? g.label}]`, ...g.items.map(e => `- ${e.title} | ${e.summary.slice(0, 320)}`)].join("\n"));
+    return {
+      system: promptText("report-period-en", {
+        kindName: kind, sentences: kind === "weekly" ? "three sentences" : "three or four sentences", chars: String(OVERVIEW_CHARS_EN[kind]),
+        sections: introduced.length ? promptText("report-period-sections-en", { columns: introduced.join(", ") }) : promptText("report-period-no-sections-en"),
+        sectionsExample: introduced.length ? `{"${introduced[0]}": "..."}` : "{}",
+      }),
+      user: `Period ${startDate} to ${endDateInclusive}\n${feeds.join("\n")}`,
+    };
+  }
   const list = groups.map((g) => [`【${g.label}】`, ...g.items.map((e) => `- ${e.title}｜${e.summary.slice(0, 140)}`)].join("\n")).join("\n");
   const introduced = groups.filter((g) => g.items.length >= INTRO_EVENTS).map((g) => g.label);
   return {
@@ -170,6 +188,10 @@ export function periodPrompt(kind: "weekly" | "monthly", startDate: string, endD
 const COMPANY_NAMES = Object.values(ENTITIES).map((e) => entityNames(e).map((n) => n.toLowerCase()));
 /** Words a writer may use that name nothing in particular: the pack's plain terms and the site's name. */
 const PLAIN = new Set([...PLAIN_TERMS, SITE.name.toLowerCase()]);
+const SENTENCES = new Intl.Segmenter("en", { granularity: "sentence" });
+const ENGLISH_STARTERS = new Set(
+  "a an after again also among as at alongside although another across before both by during developers development even first for from however in instead meanwhile models more most new next now on once one other over releases researchers several since some still teams than that the their there these they this those through to together under users what when where while with without".split(" "),
+);
 
 /**
  * Whether written text names only what the listed items name: every capitalised or numbered Latin token
@@ -181,17 +203,26 @@ export function grounded(text: string, corpus: string): boolean {
   const known = corpus.toLowerCase();
   const companies = COMPANY_NAMES.filter((names) => names.some((n) => known.includes(n)));
   const named = (word: string) => PLAIN.has(word) || known.includes(word) || companies.some((names) => names.includes(word));
-  const words = (text.match(/[A-Za-z][A-Za-z0-9.+-]*/g) ?? []).map((w) => w.replace(/[.+-]+$/, "")).filter((w) => /[A-Z0-9]/.test(w));
+  const words = [...SENTENCES.segment(text)].flatMap(({ segment }) =>
+    [...segment.matchAll(/[A-Za-z][A-Za-z0-9.+-]*/g)].flatMap((match, index) => {
+      const word = match[0].replace(/[.+-]+$/, "");
+      // The first ordinary English word is capitalised by grammar. Keep names, acronyms and identifiers.
+      if (!/[A-Z0-9]/.test(word) || (index === 0 && /^[A-Z][a-z]+$/.test(word)
+        && ENGLISH_STARTERS.has(word.toLowerCase()) && !COMPANY_NAMES.some(names => names.includes(word.toLowerCase())))) return [];
+      return [word.toLowerCase()];
+    }),
+  );
   const figures = (text.match(/\d+(?:\.\d+)?%?/g) ?? []).filter((f) => f.length >= 3 || /[.%]/.test(f));
+  const knownFigures = new Set(known.match(/\d+(?:\.\d+)?%?/g) ?? []);
   const lower = text.toLowerCase();
   const mentioned = COMPANY_NAMES.filter((names) => names.some((n) => /\p{Script=Han}/u.test(n) && lower.includes(n)));
-  return words.every((w) => named(w.toLowerCase())) && figures.every((f) => known.includes(f)) && mentioned.every((names) => companies.includes(names));
+  return words.every(named) && figures.every(f => knownFigures.has(f)) && mentioned.every(names => companies.includes(names));
 }
 
 /** The leading whole sentences of a text that fit in `max` characters; null when not even the first does. */
 export function fitted(text: string, max: number): string | null {
   let out = "";
-  for (const sentence of text.trim().match(/[^。！？]+(?:[。！？]+[」”’）]*|$)/g) ?? []) {
+  for (const { segment: sentence } of SENTENCES.segment(text.trim())) {
     if ([...out + sentence].length > max) break;
     out += sentence;
   }
@@ -230,14 +261,19 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
   const groups = SECTIONS
     .map((s) => ({ key: s.key, label: s.label, items: top.filter((e) => sectionKeyOf(e.category) === s.key) }))
     .filter((g) => g.items.length > 0);
-  const corpus = [`${startDate} ${endDateInclusive}`, ...top.map((e) => `${e.title} ${e.summary}`)].join("\n");
+  const english = ENGLISH !== null;
+  const writingGroups = english ? await inEnglish(groups, (rows, copy) => rows.map(g => ({
+    ...g, items: g.items.map(e => ({ ...e, title: copy.one("headline", e.title, e.itemId ?? undefined) || e.title,
+      summary: copy.one("text", e.summary, e.itemId ?? undefined) || e.summary })),
+  }))) : groups;
+  const corpus = [`${startDate} ${endDateInclusive}`, ...writingGroups.flatMap(g => g.items.map(e => `${e.title} ${e.summary}`))].join("\n");
   const model = await modelFor("report");
   let written: z.infer<typeof PeriodSchema> = { overview: "", sections: {} };
   let receiptId: number | null = null;
   try {
     const res = await chatJson({
       model, purpose: `report_${kind}`, subject: `report:${kind}:${key}`, promptVersion: REPORT_VERSION,
-      ...periodPrompt(kind, startDate, endDateInclusive, groups), schema: PeriodSchema, temperature: 0.3, maxTokens: 2500,
+      ...periodPrompt(kind, startDate, endDateInclusive, writingGroups, english), schema: PeriodSchema, temperature: 0.3, maxTokens: 2500,
     });
     written = res.data;
     receiptId = res.receiptId;
@@ -250,8 +286,9 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     return fit && grounded(fit, corpus) ? fit : null;
   };
   // Without a usable one the read layer says what the issue carries, naming only what is still public.
-  const overview = usable(written.overview, OVERVIEW_CHARS[kind]);
-  const intro = (g: { label: string; items: Candidate[] }) => g.items.length >= INTRO_EVENTS ? usable(written.sections[g.label], INTRO_CHARS) : null;
+  const overview = usable(written.overview, english ? OVERVIEW_CHARS_EN[kind] : OVERVIEW_CHARS[kind]);
+  const intro = (g: typeof groups[number]) => g.items.length >= INTRO_EVENTS
+    ? usable(written.sections[english ? g.key : g.label] ?? written.sections[g.label], english ? INTRO_CHARS_EN : INTRO_CHARS) : null;
   const [lead] = top as [Candidate, ...Candidate[]];
   const content = {
     kind,
@@ -263,6 +300,7 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     leadItemId: lead.itemId,
     highlights: top.slice(1, 4).map((e) => e.itemId),
     overview,
+    ...(english && overview && !needsEnglish(overview) ? { editorialLocale: "en" } : {}),
     themes: groups.map((g) => ({ key: g.key, heading: g.label, summary: intro(g), storyRefs: g.items.map(({ category: _c, factKey: _f, ...e }) => e) })),
     storyOrder: top.map((e) => e.itemId),
     metrics: { totalStories: top.length, selectedCount, reportsCovered: issues },

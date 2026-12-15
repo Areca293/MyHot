@@ -34,7 +34,7 @@ test('inherited object names are nonexistent share cards', async () => {
 });
 
 test('ordinary share cards keep their PNG and conditional cache responses', async () => {
-  for (const url of ['/og/pages/topics.png', ...(ENGLISH ? ['/og/en/pages/topics.png'] : [])]) {
+  for (const url of ['/og/pages/topics.png', ...(ENGLISH ? ['/og/pages/topics.png'] : [])]) {
     const response = await app.inject(url);
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.headers['content-type'], 'image/png');

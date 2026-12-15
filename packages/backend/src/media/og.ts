@@ -1,6 +1,6 @@
 // 1200×630 share images. satori lays out text with Noto Sans SC (assets/og-fonts) and emits glyphs
 // as paths, so rasterising with sharp needs no system fonts. Output is cached on disk by content.
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -10,12 +10,11 @@ import { config, REPO_ROOT } from "../config.ts";
 import { needsEnglish } from "@aihot/contracts/english";
 import { SITE } from "@aihot/site";
 
-export const OG_TEMPLATE_VERSION = "og-2026-12-10.1";
 /**
  * How English cards and posters are set (englishText here and in poster.ts): changed with them, so English images
  * already drawn and cached are drawn again. Only English keys carry it; Chinese ones stay as they were.
  */
-export const ENGLISH_LAYOUT_VERSION = "en-2026-11-25.1";
+export const ENGLISH_LAYOUT_VERSION = "en-2026-12-14.2";
 const WIDTH = 1200;
 const HEIGHT = 630;
 const CACHE_DIR = path.join(config.dataDir, "ogcache");
@@ -76,24 +75,23 @@ function aspect(svg: string): number {
   return width > 0 && height > 0 ? width / height : 1;
 }
 
-const wordmarks = new Map<string, Promise<{ src: string; aspect: number } | null>>();
-
-/**
- * A wordmark of the site (site/brand/<file>, e.g. wordmark-dark.svg for the dark cards) as an
- * image of the given height; null when the pack has none, and the card sets the name in type instead.
- */
-export async function brandMark(file: string, height: number): Promise<Node | null> {
-  let mark = wordmarks.get(file);
-  if (!mark) {
-    mark = readFile(path.join(REPO_ROOT, "site/brand", file), "utf8").then(
-      (svg) => ({ src: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`, aspect: aspect(svg) }),
-      () => null,
-    );
-    wordmarks.set(file, mark);
+/** Read the SVG once so rendered artwork and its cache validator describe the same bytes. */
+export function loadBrandMark(file: string, height: number) {
+  try {
+    const bytes = readFileSync(path.join(REPO_ROOT, "site/brand", file));
+    const src = `data:image/svg+xml;base64,${bytes.toString("base64")}`;
+    return {
+      version: createHash("sha256").update(bytes).digest("hex").slice(0, 12),
+      node: h("img", { height }, undefined, { src, height, width: Math.round(height * aspect(bytes.toString("utf8"))) }),
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return { version: "none", node: null };
   }
-  const found = await mark;
-  return found && h("img", { height }, undefined, { src: found.src, height, width: Math.round(height * found.aspect) });
 }
+
+const OG_MARK = loadBrandMark("wordmark-dark.svg", 40);
+export const OG_TEMPLATE_VERSION = `og-2026-12-14.1-${OG_MARK.version}`;
 
 /** The site name as a wordmark: bold, with the accent dot the cards use. */
 export function nameMark(size: number, color: string, dot: string): Node {
@@ -110,9 +108,8 @@ export function clamp(text: string, max: number) {
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : chars.join("");
 }
 
-// English on the cards. Noto Sans SC gives Latin letters their own widths (ASCII_WIDTHS); its curly quotes and en dash
-// are as wide as a Chinese character, and it lacks most accented letters, so English is set with straight quotes, a
-// hyphen and plain letters. Lines break between words, so English is fitted line by line.
+// English cards use proportional Latin widths. Noto Sans supplies the Latin glyphs
+// missing from the primary CJK subset, including accented letters.
 
 /** Noto Sans SC's advance widths of printable ASCII (U+0020–U+007E), in thousandths of an em; tests check them against assets/og-fonts. */
 export const ASCII_WIDTHS: Record<400 | 700, number[]> = {
@@ -124,7 +121,7 @@ export const ASCII_WIDTHS: Record<400 | 700, number[]> = {
 export function ems(text: string, weight: 400 | 700 = 700): number {
   let width = 0;
   for (const ch of text) {
-    const code = ch.codePointAt(0)!;
+    const code = ch.normalize("NFD").codePointAt(0)!;
     width += code >= 0x20 && code <= 0x7e ? ASCII_WIDTHS[weight][code - 0x20]! / 1000 : 1;
   }
   return width;
@@ -132,7 +129,7 @@ export function ems(text: string, weight: 400 | 700 = 700): number {
 
 /** English as the cards' font sets it well. */
 export const plainEnglish = (text: string) =>
-  text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/–/g, "-").replace(/\s+/g, " ").trim();
+  text.normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/–/g, "-").replace(/\s+/g, " ").trim();
 
 /** A word, or a piece of one wider than a line (a hash, an address: `broken`), which the cards break there (wordBreak: break-word). */
 interface Token { text: string; gap: string; broken: boolean }
@@ -248,7 +245,7 @@ async function tree(card: OgCard): Promise<Node> {
     },
     [
       h("div", { display: "flex", alignItems: "center", justifyContent: "space-between" }, [
-        (await brandMark("wordmark-dark.svg", 40)) ?? nameMark(34, "#e6eded", "#2ce2e8"),
+        OG_MARK.node ?? nameMark(34, "#e6eded", "#2ce2e8"),
         h("div", { display: "flex", fontSize: 24, color: "#82939a" }, SITE_HOST),
       ]),
       h("div", { display: "flex", marginTop: 56, alignItems: "center" }, [

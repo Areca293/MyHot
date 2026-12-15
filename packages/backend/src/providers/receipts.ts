@@ -546,7 +546,7 @@ export function awaitingRelease(receipt: ReturnType<typeof sql> = sql`receipts`)
 export async function releaseUnknownReceipt(db: Db, id: number, error: string, opts: { autoReleased?: boolean } = {}): Promise<{ subject: string | null; purpose: string } | null> {
   const [released] = await db<{ subject: string | null; purpose: string }[]>`
     UPDATE receipts SET status = 'failed', error = ${error}, updated_at = now()
-    WHERE id = ${id} AND status = 'unknown' AND (
+    WHERE id = ${id} AND status = 'unknown' AND request->>'fallbackReceiptId' IS NULL AND (
       service <> 'openrouter' OR EXISTS (
         SELECT 1 FROM receipt_attempts a WHERE a.receipt_id = receipts.id AND a.attempt = receipts.attempts
           AND (a.usage->>'openrouterReviewedAt' IS NOT NULL OR a.usage#>>'{openrouter,status}' IN ('free', 'rejected'))

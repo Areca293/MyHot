@@ -54,13 +54,13 @@ async function dailyOutlets(key: string) {
     v1: (await v1Daily(key))!.report,
     index: (await v1Dailies(50)).items.find((r) => r.date === key)!,
     feed: (await feedIssues('daily', 30)).find((r) => r.key === key)!,
-    agent: (await app.inject({ method: 'GET', url: `/api/v1/agent/daily/${key}` })).body,
+    agent: (await app.inject({ method: 'GET', url: `/api/v1/agent/daily/${key}?lang=zh` })).body,
   };
 }
 
 /** The daily an article's page says carries it. */
 async function dailyOf(itemId: string) {
-  const res = await app.inject({ method: 'GET', url: `/api/site/items/${itemId}` });
+  const res = await app.inject({ method: 'GET', url: `/api/site/zh/items/${itemId}` });
   assert.equal(res.statusCode, 200);
   return (JSON.parse(res.body) as SiteItemDetail).daily;
 }
@@ -78,7 +78,7 @@ test('withdrawing a named lead preserves the replacement headline and its own fr
     assert.deepEqual(lead, { title: replacement.title, leadParagraph: replacement.summary }, name);
   }
   assert.ok(outlets.agent.includes(replacement.summary));
-  assert.ok((await reportFeed('daily')).includes(replacement.summary));
+  assert.ok((await reportFeed('daily', "zh")).includes(replacement.summary));
 });
 
 test('a historical written daily lead follows withdrawal of the citation it describes', async (t) => {
@@ -112,7 +112,7 @@ test('daily, weekly and monthly citations share the public list release boundary
       assert.ok(!JSON.stringify(detail).includes(pending.title), 'v1 omits unreleased citations and replaces the headline');
       const feed = (await feedIssues(kind, 30)).find((r) => r.key === key)!;
       assert.ok(!JSON.stringify(feed).includes(pending.title), 'RSS omits unreleased citations and replaces the headline');
-      const agent = await app.inject({ method: 'GET', url: `/api/v1/agent/${kind}/${key}` });
+      const agent = await app.inject({ method: 'GET', url: `/api/v1/agent/${kind}/${key}?lang=zh` });
       assert.equal(agent.statusCode, 200);
       assert.ok(!agent.body.includes(pending.title), 'Agent follows the same scope');
     });
@@ -168,7 +168,7 @@ for (const kind of ['weekly', 'monthly'] as const) {
       assert.equal(v1.sections[0]!.summary, null);
       assert.equal(site.sections[1]!.summary, 'Intact introduction');
       assert.equal(v1.sections[1]!.summary, 'Intact introduction');
-      const agent = await app.inject({ method: 'GET', url: `/api/v1/agent/${kind}/${key}` });
+      const agent = await app.inject({ method: 'GET', url: `/api/v1/agent/${kind}/${key}?lang=zh` });
       assert.ok(!agent.body.includes(removed.title), 'Agent never repeats unavailable evidence through its prose');
     });
   }
@@ -320,12 +320,12 @@ test('publicSourceNameSql and quotedTweetIdSql match JS, report routes validate 
   }
 
   for (const bad of [
-    '/api/site/reports/daily/2026-02-31',
-    '/api/site/reports/daily/2026-W39',
-    '/api/site/reports/monthly/2026-13',
-    '/api/site/reports/daily/months/2026-13',
-    '/api/site/reports/monthly/0001-12',
-    '/api/site/reports/monthly/9999-12',
+    '/api/site/zh/reports/daily/2026-02-31',
+    '/api/site/zh/reports/daily/2026-W39',
+    '/api/site/zh/reports/monthly/2026-13',
+    '/api/site/zh/reports/daily/months/2026-13',
+    '/api/site/zh/reports/monthly/0001-12',
+    '/api/site/zh/reports/monthly/9999-12',
     '/api/v1/reports/monthly/0001-12',
     '/api/v1/reports/monthly/9999-12',
     '/og/reports/monthly/9999-12.png',
@@ -339,7 +339,7 @@ test('publicSourceNameSql and quotedTweetIdSql match JS, report routes validate 
   const openapi304 = await app.inject({ method: 'GET', url: '/openapi-v1.json', headers: { 'if-none-match': String(openapi.headers.etag) } });
   assert.equal(openapi304.statusCode, 304);
 
-  const pool = await app.inject({ method: 'GET', url: '/api/site/pool?page=1.5' });
+  const pool = await app.inject({ method: 'GET', url: '/api/site/zh/pool?page=1.5' });
   assert.equal(pool.statusCode, 200, pool.body);
   assert.equal(pool.json().page, 1);
 

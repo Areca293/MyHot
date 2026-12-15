@@ -171,12 +171,13 @@ export function estimateModelInput(wire: string): number {
   return Math.ceil(Buffer.byteLength(wire) / 2) + 32;
 }
 
-export async function modelQuotaOverview(at?: Date) {
-  const { now, exact } = at ? { now: at, exact: at.toISOString() } : await modelQuotaClock(sql);
-  return Promise.all(Object.entries(MANAGED_MODELS).filter(([, model]) => model.service !== "fortytwo").map(async ([role, model]) => {
+export async function modelQuotaOverview(at?: Date, db: Db = sql, providers?: readonly ManagedModel["service"][]) {
+  const { now, exact } = at ? { now: at, exact: at.toISOString() } : await modelQuotaClock(db);
+  return Promise.all(Object.entries(MANAGED_MODELS)
+    .filter(([, model]) => providers ? providers.includes(model.service) : model.service !== "fortytwo").map(async ([role, model]) => {
     const [[used, shared], cooldown] = await Promise.all([
-      windowUsage(sql, model, exact),
-      sql<{ key: string; value: { until: number; reason: string } }[]>`SELECT key, value FROM settings
+      windowUsage(db, model, exact),
+      db<{ key: string; value: { until: number; reason: string } }[]>`SELECT key, value FROM settings
         WHERE key IN (${coolKey(model)}, ${coolKey(model, true)}) AND (value->>'until')::bigint > ${now.getTime()}
           AND (${model.service !== "openrouter"} OR value->>'reason' = 'provider configuration')`,
     ]);

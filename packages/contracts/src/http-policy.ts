@@ -3,11 +3,12 @@
 // read this module.
 import { ABOUT, POLICY, SITE } from "@aihot/site";
 import { MODULES } from "@aihot/site/modules";
-import { englishPages, hasEnglish, localizePath, READER_PAGES } from "./reader-pages.ts";
+import { hasRegisteredPage, localizePath, registeredPages, READER_PAGES } from "./reader-pages.ts";
 import { inLanguage, localeOf, pagePath } from "./i18n.ts";
 import { ENGLISH } from "./english.ts";
 
-const authCookies = new Set(["aihot_admin", "aihot_session", ...MODULES.flatMap(m => m.authCookies ?? [])]);
+export const ADMIN_SESSION_COOKIES = ["myhot_admin", "aihot_admin"] as const;
+const authCookies = new Set([...ADMIN_SESSION_COOKIES, "aihot_session", ...MODULES.flatMap(m => m.authCookies ?? [])]);
 
 export function hasCredentials(headers: { cookie?: string; authorization?: string }): boolean {
   return headers.authorization !== undefined || !!headers.cookie?.split(";").some(pair => {
@@ -21,10 +22,8 @@ export function robotsForReaders(text: string): string {
   if (!ENGLISH) return text;
   return text.replace(/^(Allow|Disallow):[ \t]*(\/[^\s#]*)/gim, (line, directive: string, rule: string) => {
     if (rule === "/") return line;
-    const english = localizePath(rule, "en");
-    if (english === rule) return line;
-    if (rule.startsWith("/?")) return `${line}\n${directive}: ${english}\n${directive}: /en${rule}`;
-    return `${line}\n${directive}: ${english}`;
+    const chinese = rule.startsWith("/?") ? `/zh${rule}` : localizePath(rule, "zh");
+    return chinese === rule ? line : `${line}\n${directive}: ${chinese}`;
   });
 }
 
@@ -105,26 +104,20 @@ export interface RedirectRule {
 
 /** Redirects. Locations are always relative, so they stay right behind any proxy. */
 const ENGINE_REDIRECTS: RedirectRule[] = [
-  ...(ENGLISH ? [
-    {
-      match: "regex" as const,
-      path: "^/[Ee][Nn]/[Ii][Tt][Ee][Mm][Ss]/([^/]+)/[Oo][Rr][Ii][Gg][Ii][Nn][Aa][Ll]/*$",
-      status: 301 as const,
-      location: "/en/items/$1",
-      keepQuery: true,
-      why: "English edition has no separate original view",
-    },
-    {
-      match: "regex" as const,
-      path: "^/[Ee][Nn]/[Ii][Tt][Ee][Mm][Ss]/([^/]+)/[Oo][Rr][Ii][Gg][Ii][Nn][Aa][Ll]\\.data$",
-      status: 301 as const,
-      location: "/en/items/$1.data",
-      keepQuery: true,
-      why: "English edition has no separate original view (data route)",
-    },
-  ] : []),
-  // MyHot's previous Chinese homepage. Keep bookmarks and their reader filters working.
-  { match: "exact", path: "/zh", status: 301, location: "/", keepQuery: true },
+  { match: "exact", path: "/en.data", status: 301, location: "/_.data", keepQuery: true, headers: { "Cache-Control": "public, max-age=86400" } },
+  { match: "regex", path: "^/[Ee][Nn](?:/+(?![/\\\\])([^\\\\]*))?/*$", status: 301, location: "/$1", keepQuery: true,
+    headers: { "Cache-Control": "public, max-age=86400" } },
+  { match: "regex", path: "^/og/en/+(?![/\\\\])([^\\\\]+)$", status: 301, location: "/og/$1", keepQuery: true,
+    headers: { "Cache-Control": "public, max-age=86400" } },
+  { match: "regex", path: "^/sitemaps/en-([a-z0-9-]+\\.xml)$", status: 301, location: "/sitemaps/$1", keepQuery: true,
+    headers: { "Cache-Control": "public, max-age=86400" } },
+  {
+    match: "regex",
+    path: "^/[Ii][Tt][Ee][Mm][Ss]/([^/]+)/[Oo][Rr][Ii][Gg][Ii][Nn][Aa][Ll](\\.data)?/*$",
+    status: 301,
+    location: "/items/$1$2?body=original",
+    keepQuery: true,
+  },
   {
     match: "regex",
     readerPage: true,
@@ -167,11 +160,11 @@ function normalizedPublicPath(pathname: string): string {
 export function resolveRedirect(pathname: string, search: string): RedirectDecision | null {
   let normalized: string | undefined;
   for (const rule of tables().redirects) {
-    const english = ENGLISH && rule.readerPage && localeOf(pathname) === "en";
-    const path = english ? pagePath(pathname) : pathname;
+    const chinese = rule.readerPage && localeOf(pathname) === "zh";
+    const path = chinese ? pagePath(pathname) : pathname;
     let location: string | null = null;
     if (rule.match === "canonical") {
-      if (path === rule.path || (english ? normalizedPublicPath(path) : (normalized ??= normalizedPublicPath(path))) !== rule.path) continue;
+      if (path === rule.path || (chinese ? normalizedPublicPath(path) : (normalized ??= normalizedPublicPath(path))) !== rule.path) continue;
       location = rule.path;
     } else if (rule.match === "exact") {
       if (path !== rule.path) continue;
@@ -187,15 +180,15 @@ export function resolveRedirect(pathname: string, search: string): RedirectDecis
       if (!m) continue;
       location = rule.location ? rule.location.replace(/\$(\d)/g, (_s, i: string) => m[Number(i)] ?? "") : null;
     }
-    if (english && location) {
-      if (!hasEnglish(location)) continue;
-      location = inLanguage(location, "en");
+    if (chinese && location) {
+      if (!hasRegisteredPage(location)) continue;
+      location = inLanguage(location, "zh");
     }
-    if (location && rule.keepQuery && search) location += search;
+    if (location && rule.keepQuery && search) location += location.includes("?") ? `&${search.slice(1)}` : search;
     if (location && rule.fragment) location += `#${rule.fragment}`;
     // A redirect that preserves arbitrary query strings in Location must never enter shared caches,
     // because edge cache keys that drop query parameters would replay a queryless 301 and lose them.
-    const headers = location && rule.keepQuery
+    const headers = location && rule.keepQuery && (search || !rule.headers?.["Cache-Control"])
       ? { ...rule.headers, "Cache-Control": "private, no-store" }
       : (rule.headers ?? {});
     return { status: rule.status, location, headers };
@@ -338,12 +331,11 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ENGINE_API_PATHS: RegExp[] = [
   /^\/api\//,
   /^\/feed(\.xml|\/.*)?$/,
-  // The English edition's feeds (publication/feeds.ts), on a site that has one.
-  ...(ENGLISH ? [/^\/en\/feed(\.xml|\/.*)?$/] : []),
+  /^\/(?:zh|en)\/feed(\.xml|\/.*)?$/,
   /^\/(rss|rss\.xml|atom\.xml)$/,
   /^\/openapi-v1\.json$/,
   /^\/(llms\.txt|robots\.txt|sitemap\.xml|manifest\.webmanifest)$/,
-  ...(ENGLISH ? [/^\/en\/llms\.txt$/] : []),
+  /^\/(?:zh|en)\/llms\.txt$/,
   /^\/sitemaps\//,
   /^\/\.well-known\//,
   new RegExp(`^\\/(${STANDARD_ROOT_ICONS.map(literal).join("|")})$`),
@@ -351,7 +343,7 @@ const ENGINE_API_PATHS: RegExp[] = [
   /^\/(og|contact)\//,
   ...(CONTACT_ALIASES.length ? [new RegExp(`^\\/(${CONTACT_ALIASES.map((a) => literal(a.file)).join("|")})$`)] : []),
   /^\/[0-9a-f]{32}\.txt$/,
-  /^\/items\/[^/]+\/markdown$/,
+  /^\/(?:(?:zh|en)\/)?items\/[^/]+\/markdown$/,
 ];
 
 type CompiledRedirect = RedirectRule & { pattern?: RegExp };
@@ -363,7 +355,7 @@ function compilePublicRoutes(): string[][] {
     ...MODULES.flatMap((m) => (m.pages ?? []).flatMap((p) => ("layout" in p ? p.pages : [p]))
       .filter((p) => !p.gray && !p.admin)
       .map((p) => p.path)),
-    ...(ENGLISH ? englishPages().map((p) => (p === "/" ? "en" : `en${p}`)) : []),
+    ...registeredPages().map((p) => (p === "/" ? "zh" : `zh${p}`)),
   ];
   const patterns: string[][] = [];
   for (const route of raw) {

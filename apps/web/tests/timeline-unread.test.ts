@@ -41,7 +41,7 @@ const datedCards = {
 };
 
 const api = fakeApi((url, res) => {
-  const p = url.pathname.replace("/api/site/en/", "/api/site/");
+  const p = url.pathname.replace("/api/site/zh/", "/api/site/");
   if (p === "/api/site/topics") return { groups: [], topics: [] };
   if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
   if (p === "/api/site/timeline") {
@@ -114,7 +114,7 @@ test("an all-read page keeps paging, then hides the read cards and shows the unr
   const context = await readerWith(["c1", "c2"]);
   const page = await context.newPage();
   try {
-    await visit(page, `${origin}/`);
+    await visit(page, `${origin}/zh`);
     await expect(page.getByRole("link", { name: "第一页文章甲", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     // Both loaded cards are read: the list pages on by itself and lands on the unread report.
@@ -131,7 +131,7 @@ test("a page that fails to load offers a retry that keeps the filter", async () 
   const page = await context.newPage();
   failNextPage = true;
   try {
-    await visit(page, `${origin}/`);
+    await visit(page, `${origin}/zh`);
     await expect(page.getByRole("link", { name: "第一页文章甲", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     const retry = page.getByRole("button", { name: "加载失败，重试" });
@@ -150,7 +150,7 @@ test("returning to the list keeps the filter and finds the unread report again",
   const context = await readerWith(["c1", "c2"]);
   const page = await context.newPage();
   try {
-    await visit(page, `${origin}/`);
+    await visit(page, `${origin}/zh`);
     await expect(page.getByRole("link", { name: "第一页文章甲", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     const opened = page.getByRole("link", { name: "第二页文章甲", exact: true });
@@ -171,7 +171,7 @@ test("a group stays while any selected report in it is unread, and goes once all
   const context = await readerWith(["rep-1", "rep-3", "member-4"]);
   const page = await context.newPage();
   try {
-    await visit(page, `${origin}/?tag=group`);
+    await visit(page, `${origin}/zh?tag=group`);
     await expect(page.getByRole("link", { name: "代表文章", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     await expect(page.getByRole("link", { name: "代表文章", exact: true })).toBeVisible();
@@ -196,7 +196,7 @@ for (const phone of [false, true]) test(`a kept group is not greyed and its ${ph
     return getComputedStyle(node).color === expected;
   }, { text: name, tone });
   try {
-    await visit(page, `${origin}/?tag=group`);
+    await visit(page, `${origin}/zh?tag=group`);
     const filter = page.getByRole("button", { name: "只看未读" });
     await filter.click();
     await expect(filter).toHaveAttribute("aria-pressed", "true");
@@ -216,7 +216,7 @@ test("with everything read and no more pages, the filter says so instead of look
   const context = await readerWith(["c1"]);
   const page = await context.newPage();
   try {
-    await visit(page, `${origin}/?tag=read`);
+    await visit(page, `${origin}/zh?tag=read`);
     await expect(page.getByRole("link", { name: "第一页文章甲", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "只看未读" }).click();
     await expect(page.getByText("没有未读的精选内容", { exact: true })).toBeVisible();
@@ -229,7 +229,7 @@ test("all-read pages stop at the automatic bound and can continue manually witho
   const context = await readerWith(["boundary-1", "boundary-2", "boundary-3", "boundary-4"]);
   const page = await context.newPage();
   try {
-    await visit(page, `${origin}/?tag=boundary`);
+    await visit(page, `${origin}/zh?tag=boundary`);
     const raw = await page.evaluate(() => localStorage.getItem("aihot-read-items"));
     await page.getByRole("button", { name: "只看未读" }).click();
     const more = page.getByRole("button", { name: "加载更多", exact: true });
@@ -253,7 +253,7 @@ for (const zone of ["Europe/Dublin", "Asia/Shanghai"]) {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.clock.setFixedTime(new Date("2027-01-01T00:05:00Z"));
-    await page.goto(`${origin}${dublin ? "/en" : "/"}?tag=year`);
+    await page.goto(`${origin}${dublin ? "/" : "/zh"}?tag=year`);
     const labels = dublin ? [
       ["2027-01-01", "Today", "Friday · 1 item", ["00:01"]],
       ["2026-12-31", "Yesterday", "Thursday · 2 items", ["20:59", "15:42"]],
@@ -289,7 +289,7 @@ for (const zone of ["Europe/Dublin", "Asia/Shanghai"]) {
     t.after(() => context.close());
     const page = await context.newPage();
     await page.clock.setFixedTime(new Date("2026-03-30T02:05:00Z"));
-    await page.goto(`${origin}${dublin ? "/en" : "/"}?tag=dst`);
+    await page.goto(`${origin}${dublin ? "/" : "/zh"}?tag=dst`);
     const spring = page.getByRole("region", { name: "2026-03-29", exact: true });
     const autumn = page.getByRole("region", { name: "2025-10-26", exact: true });
     await expect(spring.getByRole("button", { name: dublin ? "Yesterday" : "昨天", exact: true })).toBeVisible();
@@ -304,7 +304,7 @@ for (const zone of ["Europe/Dublin", "Asia/Shanghai"]) {
 test("the feed omits the X choice on desktop and phone while existing links still open", async (t) => {
   const page = await chrome.newPage();
   t.after(() => page.close());
-  for (const [home, filterLabel, officialLabel] of [["/", "筛选", "一手"], ["/en", "Filter", "Official"]]) {
+  for (const [home, filterLabel, officialLabel] of [["/zh", "筛选", "一手"], ["/", "Filter", "Official"]]) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(origin + home);
     await expect(page.getByRole("link", { name: officialLabel, exact: true })).toBeVisible();
@@ -318,7 +318,7 @@ test("the feed omits the X choice on desktop and phone while existing links stil
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${origin}/?channel=x`);
+  await page.goto(`${origin}/zh?channel=x`);
   await expect(page.getByText("来自 X 的发布", { exact: true })).toBeVisible();
   await expect(page.getByText("@Example · X", { exact: true })).toBeVisible();
   await expect(page.getByText("第一页文章甲", { exact: true })).toHaveCount(0);

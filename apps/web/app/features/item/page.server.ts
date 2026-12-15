@@ -23,7 +23,8 @@ const HISTORICAL_ARTICLE_SHARED_SECONDS = 86_400;
 export async function loadItemPage(request: Request, id: string, edition: "default" | "original") {
   const locale = localeOf(pagePathname(request));
   const wantsTranslation = edition === "default" && new URL(request.url).searchParams.get("body") === "zh";
-  const suffix = locale !== "zh" || wantsTranslation ? "" : edition === "original" ? "/original" : "?body=original";
+  const suffix = locale === "en" ? (new URL(request.url).searchParams.get("body") === "original" ? "?body=original" : "")
+    : wantsTranslation ? "" : edition === "original" ? "/original" : "?body=original";
   const path = apiIn(`/items/${encodeURIComponent(id)}${suffix}`, locale);
   const upstream = new Headers();
   const rawItem = await loadOr404<SiteItemDetail | ItemEditionPending>(path, { signal: request.signal, responseHeaders: upstream });
@@ -32,9 +33,9 @@ export async function loadItemPage(request: Request, id: string, edition: "defau
   const followups = inlinedFollowups !== undefined ? inlinedFollowups : await loadFollowups(detail, locale, request.signal);
   let item: SiteItemDetail = detail;
   if (!new URL(request.url).pathname.endsWith(".data") && detail.body) {
-    const activeHtml = detail.bodyLanguage === "zh" ? (detail.body.zh ?? detail.body.original) : (detail.body.original ?? detail.body.zh);
+    const activeHtml = detail.body[detail.bodyLanguage] ?? detail.body.original ?? detail.body.zh;
     if (activeHtml) {
-      item = { ...detail, body: { ...detail.body, zh: null, original: null } };
+      item = { ...detail, body: { ...detail.body, ...(detail.body.en === undefined ? {} : { en: null }), zh: null, original: null } };
       attachServerBody(item, activeHtml);
     }
   }

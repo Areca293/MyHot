@@ -4,9 +4,10 @@ import { createHash } from "node:crypto";
 import { renderSVG } from "uqr";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { SITE } from "@aihot/site";
-import { brandMark, clamp, ENGLISH_LAYOUT_VERSION, ensurePngFile, FALLBACK_FONTS, fitLines, h, nameMark, plainEnglish, renderPng, SITE_HOST, wrapLines, type Node } from "./og.ts";
+import { clamp, ENGLISH_LAYOUT_VERSION, ensurePngFile, FALLBACK_FONTS, fitLines, h, loadBrandMark, nameMark, plainEnglish, renderPng, SITE_HOST, wrapLines, type Node } from "./og.ts";
 
-export const POSTER_TEMPLATE_VERSION = "poster-2026-12-10.1";
+const POSTER_MARK = loadBrandMark("wordmark.svg", 50);
+export const POSTER_TEMPLATE_VERSION = `poster-2026-12-14.1-${POSTER_MARK.version}`;
 const WIDTH = 1080;
 const HEIGHT = 1440;
 
@@ -18,8 +19,8 @@ export interface Poster {
   source: string;
   date: string;
   score: number | null;
-  /** Set only on an English poster (its QR code opens the English page), which is set as English (englishText). */
-  lang?: "en";
+  /** Edition of the QR destination and poster labels. */
+  lang?: "en" | "zh";
 }
 
 const INK = "#0e191b";
@@ -40,8 +41,9 @@ export interface PosterText {
 
 /** What a poster shows: as og.ts cardText, an English poster is set as English once its title and summary are. */
 export function posterText(p: Poster): PosterText {
-  const words = WORDS[p.lang ?? "zh"];
-  const text = p.lang === "en" && !needsEnglish(p.title) && !needsEnglish(p.summary) ? englishText(p) : chineseText(p, words);
+  const lang = p.lang ?? "en";
+  const words = WORDS[lang];
+  const text = lang === "en" && !needsEnglish(p.title) && !needsEnglish(p.summary) ? englishText(p) : chineseText(p, words);
   return {
     ...text, score: p.score !== null ? words.score(Math.round(p.score)) : null, scan: words.scan, read: words.read,
     footer: `${SITE.name} · ${words.tagline}`, date: p.date, host: SITE_HOST,
@@ -104,7 +106,7 @@ async function tree(p: Poster): Promise<Node> {
     },
     [
       h("div", { display: "flex", alignItems: "center", justifyContent: "space-between" }, [
-        (await brandMark("wordmark.svg", 50)) ?? nameMark(44, INK, ACCENT),
+        POSTER_MARK.node ?? nameMark(44, INK, ACCENT),
         h("div", { display: "flex", fontSize: 26, color: "#66757a" }, date),
       ]),
       h("div", { display: "flex", alignItems: "center", marginTop: 96 }, [
@@ -137,7 +139,7 @@ async function tree(p: Poster): Promise<Node> {
 
 export function posterEtag(p: Poster): string {
   const hash = createHash("sha256").update(POSTER_TEMPLATE_VERSION).update(FALLBACK_FONTS.join());
-  if (p.lang === "en") hash.update(ENGLISH_LAYOUT_VERSION);
+  if ((p.lang ?? "en") === "en") hash.update(ENGLISH_LAYOUT_VERSION);
   return hash.update(JSON.stringify(p)).digest("hex").slice(0, 24);
 }
 

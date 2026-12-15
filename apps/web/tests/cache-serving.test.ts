@@ -223,6 +223,57 @@ test("stream errors after proxy headers destroy the client response and never se
   assert.equal(res.statusCode, 200);
 });
 
+test("proxyToApi strips internal accel, skip, and secret headers as well as undefined overrides", async (t) => {
+  let forwarded: Record<string, unknown> | undefined;
+  const upstream = Object.assign(new PassThrough(), { setTimeout: () => {} });
+  const body = Object.assign(new PassThrough(), { statusCode: 200, headers: {} });
+  const mock = t.mock.method(http, "request", (opts: { headers?: Record<string, unknown> }, opened: (response: typeof body) => void) => {
+    forwarded = opts.headers;
+    queueMicrotask(() => { opened(body); body.end("ok"); });
+    return upstream;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const req = Object.assign(new PassThrough(), {
+    url: "/api/v1/items",
+    method: "GET",
+    headers: {
+      "x-internal-api-secret": "spoof",
+      "x-aihot-accel": "1",
+      "x-aihot-l0-accel": "1",
+      "x-aihot-l0-skip": "1",
+      "x-aihot-internal-prefresh": "1",
+      "x-aihot-internal-l0": "1",
+      "x-forwarded-proto": "https",
+      "x-forwarded-host": "evil.invalid",
+      accept: "application/json",
+    },
+    complete: true,
+  });
+  const res = new http.ServerResponse(req as unknown as http.IncomingMessage);
+  proxyToApi(req as unknown as http.IncomingMessage, res, {
+    "x-forwarded-for": "127.0.0.1",
+    "x-forwarded-proto": undefined,
+    "x-forwarded-host": undefined,
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(forwarded);
+  for (const name of [
+    "x-internal-api-secret",
+    "x-aihot-accel",
+    "x-aihot-l0-accel",
+    "x-aihot-l0-skip",
+    "x-aihot-internal-prefresh",
+    "x-aihot-internal-l0",
+    "x-forwarded-proto",
+    "x-forwarded-host",
+  ]) {
+    assert.equal(forwarded[name], undefined, `${name} must be stripped`);
+  }
+  assert.equal(forwarded["x-forwarded-for"], "127.0.0.1");
+  assert.equal(forwarded.accept, "application/json");
+});
+
 test("SSR bot reads group by reader, path and final status and post one counted batch", async (t) => {
   const sent: Array<{ url: string; method: string; items: unknown[] }> = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {

@@ -45,14 +45,14 @@ test("the worker warms the API's current public PNG without an HTTP server", asy
   const png = await readFile(file);
   const metadata = await sharp(png).metadata();
   assert.deepEqual([metadata.format, metadata.width, metadata.height], ["png", 1200, 630]);
-  const response = await app.inject(`/og/items/${articleId}.png`);
+  const response = await app.inject(`/og/zh/items/${articleId}.png`);
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.rawPayload, png);
   assert.equal(response.headers["cache-control"], "public, max-age=300, s-maxage=3600, must-revalidate");
 
   // Historical items (>24h) get 7-day shared CDN caching while keeping private max-age <= 300s.
   await sql`UPDATE publications SET timeline_at = now() - interval '3 days' WHERE article_id = ${articleId}`;
-  const historical = await app.inject(`/og/items/${articleId}.png`);
+  const historical = await app.inject(`/og/zh/items/${articleId}.png`);
   assert.equal(historical.statusCode, 200);
   assert.equal(historical.headers["cache-control"], "public, max-age=300, s-maxage=604800, must-revalidate");
 
@@ -75,28 +75,28 @@ test("the worker warms the API's current public PNG without an HTTP server", asy
     INSERT INTO facts (public_id, story_id, title) VALUES (${`fact-${storyPublicId}`}, ${story!.id}, '初始报道') RETURNING id`;
   await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${fact!.id}, ${articleId}, 'primary')`;
   await sql`UPDATE publications SET published_at = now() - interval '30 hours', timeline_at = now() - interval '30 hours' WHERE article_id = ${articleId}`;
-  const story30h = await app.inject(`/og/stories/${storyPublicId}.png`);
+  const story30h = await app.inject(`/og/zh/stories/${storyPublicId}.png`);
   assert.equal(story30h.statusCode, 200);
   assert.equal(story30h.headers["cache-control"], "public, max-age=300, s-maxage=3600, must-revalidate", "30h unranked story still within 48h hot window must not cache 7d");
   await sql`UPDATE publications SET published_at = now() - interval '50 hours', timeline_at = now() - interval '50 hours' WHERE article_id = ${articleId}`;
   // Public report is 50h old, while stories.latest_at is still 30h old (e.g. a recent signal or summary-only report): must stay 1h.
-  const storySignal30h = await app.inject(`/og/stories/${storyPublicId}.png`);
+  const storySignal30h = await app.inject(`/og/zh/stories/${storyPublicId}.png`);
   assert.equal(storySignal30h.statusCode, 200);
   assert.equal(storySignal30h.headers["cache-control"], "public, max-age=300, s-maxage=3600, must-revalidate", "recent story signal (<48h) keeps 1h s-maxage even if latest public report is >48h old");
   await sql`UPDATE stories SET latest_at = now() - interval '50 hours' WHERE id = ${story!.id}`;
-  const story50h = await app.inject(`/og/stories/${storyPublicId}.png`);
+  const story50h = await app.inject(`/og/zh/stories/${storyPublicId}.png`);
   assert.equal(story50h.statusCode, 200);
   assert.equal(story50h.headers["cache-control"], "public, max-age=300, s-maxage=604800, must-revalidate", "settled >48h unranked story gets 7d shared cache");
 
   await sql`UPDATE publications SET title = '修正后的分享图标题' WHERE article_id = ${articleId}`;
   assert.equal(await warmShareImage(articleId), true);
-  const corrected = await app.inject(`/og/items/${articleId}.png`);
+  const corrected = await app.inject(`/og/zh/items/${articleId}.png`);
   assert.equal(corrected.statusCode, 200);
   assert.notEqual(corrected.headers.etag, response.headers.etag);
   assert.notDeepEqual(corrected.rawPayload, png);
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${articleId}`;
   assert.equal(await warmShareImage(articleId), false);
-  assert.equal((await app.inject(`/og/items/${articleId}.png`)).statusCode, 404);
+  assert.equal((await app.inject(`/og/zh/items/${articleId}.png`)).statusCode, 404);
   assert.equal(await warmShareImage("missing-share-fixture"), false);
 
   await sql`UPDATE publications SET visibility = 'public' WHERE article_id = ${articleId}`;

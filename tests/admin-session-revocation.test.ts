@@ -4,12 +4,15 @@ import { randomBytes } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import Fastify from "fastify";
 import { ADMIN } from "@aihot/site";
+import { loadContact } from "@aihot/backend/site/contact";
 import { previewPrincipal } from "@aihot/backend/admin/preview";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { sha256 } from "@aihot/backend/lib/ids";
-import { endSession, passwordLogin, SESSION_COOKIE, sessionPrincipal } from "@aihot/backend/admin/auth";
+import { endSession, passwordLogin, SESSION_COOKIE, LEGACY_SESSION_COOKIE, sessionPrincipal } from "@aihot/backend/admin/auth";
+import { hasCredentials } from "@aihot/contracts/http-policy";
 import { adminHandler, registerAdminAuth } from "../apps/api/src/routes/admin-auth.ts";
+import { registerAdmin } from "../apps/api/src/routes/admin.ts";
 
 const T = tag();
 const PASSWORD_A = `test-password-a-${T}`;
@@ -22,6 +25,7 @@ const oldEnv = new Map(envKeys.map((key) => [key, process.env[key]]));
 // Production trusts its proxy, so req.protocol reads X-Forwarded-Proto.
 const app = Fastify({ logger: false, trustProxy: true });
 registerAdminAuth(app);
+registerAdmin(app);
 app.get("/session-me", adminHandler(async (_req, _reply, admin) => admin));
 let writes = 0;
 app.post("/api/admin/session-test", adminHandler(async () => ({ writes: ++writes })));
@@ -102,6 +106,79 @@ test("unchanged sessions preserve CSRF, and neither the password nor the token i
   assert.ok(rows.length > 0 && !JSON.stringify(rows).includes(PASSWORD_A) && !JSON.stringify(rows).includes(token));
 });
 
+test("legacy and current admin cookies keep their sessions private and both are revoked on sign-out", async () => {
+  const old = await password();
+  const current = await password();
+  const legacyCookie = `${LEGACY_SESSION_COOKIE}=${old}`;
+  const currentCookie = cookie(current);
+  assert.equal((await sessionPrincipal(legacyCookie))?.csrf, (await principal(old)).csrf);
+  assert.equal((await sessionPrincipal(`${legacyCookie}; ${currentCookie}`))?.csrf, (await principal(current)).csrf);
+  for (const header of [legacyCookie, currentCookie]) assert.equal(hasCredentials({ cookie: header }), true);
+  await endSession(`${legacyCookie}; ${currentCookie}`);
+  assert.equal(await sessionPrincipal(legacyCookie), null);
+  assert.equal(await sessionPrincipal(currentCookie), null);
+});
+
+test("admins can hide a contact QR code without clearing the other slot", { skip: !ADMIN }, async () => {
+  const token = await password();
+  const headers = { cookie: cookie(token), "x-csrf-token": (await principal(token)).csrf };
+  const path = "/api/admin/settings/contact-qr";
+  const update = (payload: object) => app.inject({ method: "POST", url: path, headers, payload });
+  await sql`INSERT INTO settings (key, value) VALUES ('contact_qr', '{"wechatQr":"/contact/wechat.png","feishuQr":"/contact/feishu.png"}')
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+  try {
+    assert.equal((await update({ slot: "wechatQr" })).json().code, "invalid_request");
+    const result = await update({ slot: "wechatQr", image: null });
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(result.json(), { wechatQr: null, feishuQr: "/contact/feishu.png" });
+    const contact = await loadContact();
+    assert.equal(contact.wechatQr, null);
+    assert.equal(contact.feishuQr, "/contact/feishu.png");
+    const [audit] = await sql`SELECT before, after FROM audit_log WHERE action = 'settings.contact_qr' ORDER BY id DESC LIMIT 1`;
+    assert.deepEqual(audit?.before, { wechatQr: "/contact/wechat.png" });
+    assert.deepEqual(audit?.after, { wechatQr: null });
+  } finally {
+    await sql`DELETE FROM settings WHERE key = 'contact_qr'`;
+  }
+});
+
+test("admin recovery validates input and only releases eligible receipts", async () => {
+  const token = await password();
+  const headers = { cookie: cookie(token), "x-csrf-token": (await principal(token)).csrf };
+  const post = (url: string, payload: object) => app.inject({ method: "POST", url, headers, payload });
+  const attempt = async (label: string, service: string, fallback?: number) => {
+    const [row] = await sql<{ id: number }[]>`
+      INSERT INTO receipts (logical_key, service, purpose, status, request)
+      VALUES (${`review-${T}-${label}`}, ${service}, 'test', 'unknown',
+        ${sql.json(fallback ? { fallbackReceiptId: fallback } : {})})
+      RETURNING id`;
+    return row!.id;
+  };
+  const checked = await attempt("allowed", "llm");
+  const openrouter = await attempt("unreviewed", "openrouter");
+  const superseded = await attempt("fallback", "llm", checked);
+  const release = (id: number | string, payload: object = { billed: null }) => post(`/api/admin/receipts/${id}/release`, payload);
+
+  assert.equal((await release("1e2")).statusCode, 400);
+  assert.equal((await release(checked, { billed: "false" })).statusCode, 400);
+  assert.equal((await release(checked, { billed: false, note: "x".repeat(501) })).statusCode, 400);
+  assert.equal((await release(Number.MAX_SAFE_INTEGER)).statusCode, 404);
+  for (const [id, code] of [[openrouter, "openrouter_review_required"], [superseded, "superseded_by_fallback"]] as const) {
+    const blocked = await release(id);
+    assert.equal(blocked.statusCode, 409);
+    assert.equal(blocked.json().code, code);
+    assert.deepEqual((await sql`SELECT status FROM receipts WHERE id = ${id}`)[0], { status: "unknown" });
+  }
+  assert.equal((await release(checked)).statusCode, 200);
+  assert.deepEqual((await sql`SELECT reason FROM audit_log WHERE action = 'receipt.release' AND subject = ${`receipt:${checked}`}`)[0], { reason: null });
+  assert.equal((await post("/api/admin/processing/requeue", { group: 2 })).statusCode, 400);
+  assert.equal((await post("/api/admin/processing/requeue", {})).statusCode, 200);
+  assert.deepEqual((await sql`SELECT reason FROM audit_log WHERE action = 'processing.requeue'`)[0], { reason: null });
+  for (const url of ["/api/admin/stories/merge", "/api/admin/feedback-bans", "/api/admin/feedback/0/erase", "/api/admin/deliveries/-1/resolve"]) {
+    assert.equal((await post(url, {})).statusCode, 400, url);
+  }
+});
+
 for (const next of [SECRET_B, ""]) test(`session-secret ${next ? "rotation" : "removal"} revokes password sessions`, async () => {
   const token = await password();
   process.env.SESSION_SECRET = next;
@@ -165,4 +242,22 @@ test("the session cookie is Secure only when the request itself is HTTPS, whatev
   assert.match(await sessionCookie("/api/auth/password", { "x-forwarded-proto": "https" }), /;\s*Secure\b/);
   assert.doesNotMatch(await sessionCookie("/api/auth/logout", {}), /;\s*Secure\b/);
   assert.match(await sessionCookie("/api/auth/logout", { "x-forwarded-proto": "https" }), /;\s*Secure\b/);
+});
+
+test("one client hammering wrong passwords does not exhaust the global login quota for other clients", { skip: !ADMIN }, async () => {
+  const login = (pwd: string, ip: string) => realFetch(`${base}/api/auth/password`, {
+    method: "POST",
+    redirect: "manual",
+    body: `password=${encodeURIComponent(pwd)}`,
+    headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": ip },
+  });
+  for (let i = 0; i < 60; i++) {
+    const res = await login("wrong-password-attempt", "198.51.100.10");
+    assert.equal(res.status, 303);
+  }
+  const blocked = await login(PASSWORD_A, "198.51.100.10");
+  assert.match(blocked.headers.get("location") ?? "", /error=too-many/);
+  const otherClient = await login(PASSWORD_A, "198.51.100.20");
+  assert.equal(otherClient.status, 303);
+  assert.doesNotMatch(otherClient.headers.get("location") ?? "", /error=/);
 });

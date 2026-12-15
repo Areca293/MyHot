@@ -89,15 +89,15 @@ function safe<A>(tool: string, run: (args: A) => Promise<ReturnType<typeof ok> |
 
 const category = z.enum(PUBLIC_API_CATEGORY_KEYS).optional().describe(`Optional category: ${PUBLIC_API_CATEGORY_KEYS.join(", ")}.`);
 
-const LANG = z.enum(["zh", "en"]).default("zh").describe("Answer language. en lists articles ready in English and links to the English pages. zh (default) lists articles ready in Chinese.");
+const LANG = z.enum(["en", "zh"]).default("en").describe("Answer language. English by default. Use zh for the Chinese edition.");
 /**
  * A tool's input, with lang on a site with an English edition. Elsewhere its arguments have none (typed as if they
- * had, read as zh).
+ * had, read as en).
  */
 function input<S extends z.ZodRawShape>(shape: S) {
   return z.strictObject((ENGLISH ? { ...shape, lang: LANG } : shape) as S & { lang: typeof LANG });
 }
-const langOf = (args: { lang?: string }): Locale => (ENGLISH && args.lang === "en" ? "en" : "zh");
+const langOf = (args: { lang?: string }): Locale => (args.lang === "zh" ? "zh" : "en");
 
 /** Both forms use the same translation snapshot. */
 function both<T>(body: T, overlay: (by: english.V1Reader) => english.Overlay<NoInfer<T>>, lang: Locale) {

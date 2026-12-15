@@ -1,6 +1,6 @@
 import { assembleKeptRows, homeRows, type Grouped } from "./timeline.ts";
 import type { Locale } from "@aihot/contracts/i18n";
-import { inChineseRows, readerReady } from "./reader-copy.ts";
+import { chineseVersions, inChineseRows, readerReady } from "./reader-copy.ts";
 // Topics: stable slugs in three groups (companies, directions, content forms), defined by the industry
 // pack (industry/topics.json) and read from there when the process starts. Which reports a topic takes
 // follows the same tag and title rule: a direction or a form takes its tags; a company takes the reports
@@ -421,10 +421,20 @@ function summarize(t: Topic, index: TopicIndex, brands: Map<string, Brand>, live
   };
 }
 
-export async function listTopicSummaries(): Promise<TopicsResponse> {
+export async function listTopicSummaries(lang?: Locale): Promise<TopicsResponse> {
   const [index, brands] = await Promise.all([topicIndex(), companyBrands()]);
   const live = await currentSeats(TOPICS.flatMap((t) => index.bySlug.get(t.slug)!.slice(0, LATEST_CANDIDATES).map((s) => s.id)), new Date(), TOPICS, index);
-  return { groups: TOPIC_GROUPS, topics: TOPICS.map((t) => summarize(t, index, brands, live)) };
+  const topics = TOPICS.map(t => summarize(t, index, brands, live));
+  if (lang === "zh") {
+    const versions = await chineseVersions(topics.flatMap(t => t.latest ? [t.latest.id] : []));
+    for (const topic of topics) {
+      if (!topic.latest?.id) continue;
+      const current = versions.get(topic.latest.id);
+      if (current) topic.latest = current.copy && current.original.title === topic.latest.title
+        ? { ...topic.latest, title: current.copy.title } : null;
+    }
+  }
+  return { groups: TOPIC_GROUPS, topics };
 }
 
 export interface TopicCount {

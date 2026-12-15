@@ -221,7 +221,7 @@ export default function StoryPage() {
         label: t("AI 综述", "AI summary"),
         text: story.digest,
         note: story.digestUpdatedAt
-          ? t(`AI 根据报道生成 · ${clock.relativeTime(story.digestUpdatedAt)}更新`, `Written by AI from the coverage · updated ${clock.relativeTime(story.digestUpdatedAt, undefined, "en")}`)
+          ? t(`AI 根据报道生成 · ${clock.relativeTime(story.digestUpdatedAt, undefined, "zh")}更新`, `Written by AI from the coverage · updated ${clock.relativeTime(story.digestUpdatedAt, undefined, "en")}`)
           : t("AI 根据报道生成", "Written by AI from the coverage"),
       }
     : story.summary
@@ -272,7 +272,7 @@ export default function StoryPage() {
               {t(
                 <>
                   <b className="num font-semibold text-ink">
-                    <time dateTime={story.firstReportAt}>{clock.dateLabel(story.firstReportAt)}</time>
+                    <time dateTime={story.firstReportAt}>{clock.dateLabel(story.firstReportAt, "zh")}</time>
                   </b>
                   首报
                 </>,
@@ -288,7 +288,7 @@ export default function StoryPage() {
           {story.latestAt && (
             <span className="inline-flex items-center gap-1.5" suppressHydrationWarning>
               <IconClock size={15} className="text-ink-4" />
-              {t(<>{clock.relativeTime(story.latestAt)}更新</>, <>Updated {clock.relativeTime(story.latestAt, undefined, "en")}</>)}
+              {t(<>{clock.relativeTime(story.latestAt, undefined, "zh")}更新</>, <>Updated {clock.relativeTime(story.latestAt, undefined, "en")}</>)}
             </span>
           )}
         </div>

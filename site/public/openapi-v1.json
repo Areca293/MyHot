@@ -103,6 +103,9 @@
               "type": "string"
             },
             "description": "Opaque, query-bound keyset cursor for the rolling window. It carries no issue time and does not expire on a timer, but the window keeps moving: once the cursor's own anchor has dropped out of the requested 24h or 7d window it is rejected with invalid_cursor, so restart the query from the first page instead of persisting a cursor across days. Older rows may also naturally leave the window between requests. Use selected snapshot + changes for an exact mirror."
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -404,6 +407,9 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ]
       }
@@ -428,6 +434,9 @@
               "type": "string",
               "maxLength": 128
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -617,6 +626,9 @@
               "maximum": 180,
               "default": 30
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -936,6 +948,9 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ]
       }
@@ -960,6 +975,9 @@
               "type": "string",
               "format": "date"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -1146,6 +1164,9 @@
               "maximum": 60,
               "default": 12
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -1465,6 +1486,9 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ]
       }
@@ -1490,6 +1514,9 @@
               "pattern": "^\\d{4}-W\\d{2}$"
             },
             "description": "ISO week label, e.g. 2026-W39."
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -1676,6 +1703,9 @@
               "maximum": 60,
               "default": 12
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -1995,6 +2025,9 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ]
       }
@@ -2020,6 +2053,9 @@
               "pattern": "^\\d{4}-\\d{2}$"
             },
             "description": "Calendar month, e.g. 2026-09."
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -2597,6 +2633,9 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -2679,6 +2718,9 @@
               "maximum": 30,
               "default": 10
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -2759,6 +2801,9 @@
               "maximum": 30,
               "default": 10
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -2807,6 +2852,9 @@
               "maximum": 10,
               "default": 10
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -2864,6 +2912,9 @@
               "maximum": 50,
               "default": 20
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -2904,6 +2955,9 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -2954,6 +3008,9 @@
               "type": "string",
               "format": "date"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -2994,6 +3051,9 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -3046,6 +3106,9 @@
               "pattern": "^\\d{4}-W\\d{2}$"
             },
             "description": "ISO week label, e.g. 2026-W39."
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -3086,6 +3149,9 @@
           },
           {
             "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -3138,6 +3204,9 @@
               "pattern": "^\\d{4}-\\d{2}$"
             },
             "description": "Calendar month, e.g. 2026-09."
+          },
+          {
+            "$ref": "#/components/parameters/Lang"
           }
         ],
         "responses": {
@@ -3189,6 +3258,20 @@
         "description": "Previously received ETag for this exact URL. A match returns 304 without a response body.",
         "schema": {
           "type": "string"
+        }
+      },
+      "Lang": {
+        "name": "lang",
+        "in": "query",
+        "required": false,
+        "description": "Edition language: en (English, default) or zh (Chinese). Returns titles, summaries and site links in that language.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "en",
+            "zh"
+          ],
+          "default": "en"
         }
       }
     },
@@ -3702,6 +3785,7 @@
         "required": [
           "rank",
           "id",
+          "storyPublicId",
           "title",
           "source",
           "links",
@@ -3719,6 +3803,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "storyPublicId": {
+            "type": "string",
+            "description": "Stable story identifier to pass to /api/v1/stories/{publicId}."
           },
           "title": {
             "type": "string"
@@ -3752,7 +3840,7 @@
               "story": {
                 "type": "string",
                 "format": "uri",
-                "description": "Optional human-facing HTML URL. Extract its final publicId path segment and call /api/v1/stories/{publicId} for JSON; never request this URL as an API. Do not construct story ids when absent."
+                "description": "Optional human-facing HTML URL for the story page. Use storyPublicId with /api/v1/stories/{publicId} for JSON; never request this URL as an API."
               }
             }
           },
@@ -3830,10 +3918,14 @@
           "source": {
             "type": "object",
             "required": [
+              "id",
               "name",
               "firstParty"
             ],
             "properties": {
+              "id": {
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -4112,7 +4204,8 @@
           "links",
           "lead",
           "sections",
-          "flashes"
+          "flashes",
+          "highlights"
         ],
         "properties": {
           "date": {
@@ -4185,12 +4278,19 @@
                   "items": {
                     "type": "object",
                     "required": [
+                      "id",
                       "title",
                       "summary",
                       "source",
                       "links"
                     ],
                     "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "title": {
                         "type": "string"
                       },
@@ -4203,6 +4303,9 @@
                           "name"
                         ],
                         "properties": {
+                          "id": {
+                            "type": "string"
+                          },
                           "name": {
                             "type": "string"
                           }
@@ -4225,12 +4328,19 @@
             "items": {
               "type": "object",
               "required": [
+                "id",
                 "title",
                 "source",
                 "links",
                 "publishedAt"
               ],
               "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "title": {
                   "type": "string"
                 },
@@ -4240,6 +4350,9 @@
                     "name"
                   ],
                   "properties": {
+                    "id": {
+                      "type": "string"
+                    },
                     "name": {
                       "type": "string"
                     }
@@ -4252,6 +4365,54 @@
                   "type": "string",
                   "format": "date-time",
                   "description": "When the original was published; if the original carries no reliable publication date, when it was collected instead."
+                },
+                "attribution": {
+                  "$ref": "#/components/schemas/Attribution"
+                }
+              }
+            }
+          },
+          "highlights": {
+            "type": "array",
+            "description": "Highlighted items of the issue, excluding the lead and withdrawn items.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "summary",
+                "source",
+                "links"
+              ],
+              "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "required": [
+                    "name"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "links": {
+                  "$ref": "#/components/schemas/DailyContentLinks"
                 },
                 "attribution": {
                   "$ref": "#/components/schemas/Attribution"
@@ -4726,6 +4887,7 @@
                   "items": {
                     "type": "object",
                     "required": [
+                      "id",
                       "title",
                       "summary",
                       "source",
@@ -4733,6 +4895,12 @@
                       "publishedAt"
                     ],
                     "properties": {
+                      "id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "title": {
                         "type": "string"
                       },
@@ -4745,6 +4913,9 @@
                           "name"
                         ],
                         "properties": {
+                          "id": {
+                            "type": "string"
+                          },
                           "name": {
                             "type": "string"
                           }

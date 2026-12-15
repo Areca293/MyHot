@@ -122,7 +122,15 @@ function headerString(val: unknown): string | undefined {
 }
 
 function canL0AccelRedirect(req: FastifyRequest): boolean {
-  return req.headers["x-aihot-l0-accel"] === "1" && LOOPBACK.has(req.socket.remoteAddress ?? "");
+  return process.env.L0_ACCEL_REDIRECT === "1"
+    && req.headers["x-aihot-l0-accel"] === "1"
+    && LOOPBACK.has(req.socket.remoteAddress ?? "");
+}
+
+function canL0Skip(req: FastifyRequest): boolean {
+  if (req.headers["x-aihot-l0-skip"] !== "1" || !LOOPBACK.has(req.socket.remoteAddress ?? "")) return false;
+  return process.env.L0_ACCEL_REDIRECT === "1"
+    || (!("x-forwarded-for" in req.headers) && !("x-real-ip" in req.headers));
 }
 
 function acceptConflicts(kind: L0SnapshotRoute["kind"], acceptHeader: string | string[] | undefined): boolean {
@@ -572,7 +580,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
 
   function eligibleRoute(req: FastifyRequest): L0SnapshotRoute | null {
     if (isInternalL0Warmup(req)) return null;
-    if (req.headers["x-aihot-l0-skip"] === "1" && LOOPBACK.has(req.socket.remoteAddress ?? "")) return null;
+    if (canL0Skip(req)) return null;
     if (req.method !== "GET" && req.method !== "HEAD") return null;
     if (hasCredentials(req.headers)) return null;
     if (/aihot-skill\//i.test(headerString(req.headers["user-agent"]) ?? "")) return null;

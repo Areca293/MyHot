@@ -1,13 +1,15 @@
+import { useAdminT } from "../../features/admin/locale";
 import { SITE } from "@aihot/site";
 import { useState } from "react";
 import type { Route } from "./+types/source";
 import { REPLACEABLE_SOURCE_KINDS, type AdminSource, type AdminSourceDetail, type AdminSourcePreview, type AdminSourceUpdate } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { useAdminTime, duration, num } from "../../features/admin/format";
+import { useAdminTime, duration, useAdminFormats } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, SELECTION_CLASS_LABEL, TIER_LABEL, VISIBILITY_LABEL } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, Card, DataTable, Dot, Empty, Field, healthTone, Input, Json, KV, ReasonDialog, Select, Stat, Textarea, Time } from "../../features/admin/ui";
 import { Link } from "../../lib/link";
+import { SourceQualityDetail } from "../../features/admin/source-quality";
 
 
 /** X runs: pages read, and older stretches still to read (backlog) or given up (dropped). */
@@ -15,10 +17,11 @@ import { Link } from "../../lib/link";
 
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  return adminGet<AdminSourceDetail>(request, `/api/admin/sources/${encodeURIComponent(params.id)}`);
+  const window = new URL(request.url).searchParams.get("window") || "7d";
+  return adminGet<AdminSourceDetail>(request, `/api/admin/sources/${encodeURIComponent(params.id)}?window=${encodeURIComponent(window)}`);
 }
 
-export const meta: Route.MetaFunction = ({ loaderData }) => [{ title: `${loaderData?.source.name ?? "信源"} · ${SITE.name} 后台` }];
+export const meta: Route.MetaFunction = ({ loaderData }) => [{ title: `${loaderData?.source.name ?? "Source"} · ${SITE.name} Admin` }];
 
 type Draft = Pick<AdminSource, "name" | "kind" | "interval_minutes" | "tier" | "selection_class" | "participation_mode" | "uses" | "signal_group_id" | "owner_entity_id" | "site_fulltext" | "syndicate_fulltext"> & { tags: string; config: string };
 
@@ -41,6 +44,8 @@ function draftOf(s: AdminSource): Draft {
 }
 
 export default function SourceDetail({ loaderData }: Route.ComponentProps) {
+  const { num } = useAdminFormats();
+  const tr = useAdminT();
   const stamp = useAdminTime();
   const { source: s, runs, items, stats, history, useLabels } = loaderData;
   const { run, pending } = useAdminAction();
@@ -62,7 +67,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
       config = JSON.parse(draft.config);
       setConfigError(null);
     } catch (e) {
-      setConfigError(`配置不是合法 JSON：${(e as Error).message}`);
+      setConfigError(tr(`配置不是合法 JSON：${(e as Error).message}`, `Invalid JSON configuration: ${(e as Error).message}`));
       return null;
     }
     const next: Record<string, unknown> = {
@@ -95,8 +100,8 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
       title={
         <span className="flex flex-wrap items-center gap-2">
           {s.name}
-          <Badge>{KIND_LABEL[s.kind] ?? s.kind}</Badge>
-          <Badge tone={s.participation_mode === "editorial" ? "accent" : "muted"}>{MODE_LABEL[s.participation_mode]}</Badge>
+          <Badge>{tr(KIND_LABEL[s.kind] ?? s.kind)}</Badge>
+          <Badge tone={s.participation_mode === "editorial" ? "accent" : "muted"}>{tr(MODE_LABEL[s.participation_mode]!)}</Badge>
           {s.uses.map((u) => <Badge key={u} tone="info">{useLabels[u] ?? u}</Badge>)}
         </span>
       }
@@ -114,76 +119,77 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               if (r) setPreview(r);
             }}
           >
-            预览当前配置
+            {tr("预览当前配置", "Preview current configuration")}
           </Button>
-          <Button busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: "已加入采集队列" })}>
-            立即采集
+          <Button busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: tr("已加入采集队列", "Fetch queued") })}>
+            {tr("立即采集", "Fetch now")}
           </Button>
           <Button tone={s.enabled ? "danger" : "primary"} onClick={() => setDialog("toggle")}>
-            {s.enabled ? "暂停" : "恢复"}
+            {s.enabled ? tr("暂停", "Pause") : tr("恢复", "Resume")}
           </Button>
         </>
       }
     >
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat
-          label="健康"
+          label={tr("健康", "Health")}
           value={
             <span className="inline-flex items-center gap-2 text-ui-heading-sm">
               <Dot tone={s.enabled ? healthTone(s.health) : "muted"} />
-              {s.enabled ? HEALTH_LABEL[s.health] ?? s.health : "已暂停"}
+              {s.enabled ? tr(HEALTH_LABEL[s.health] ?? s.health) : tr("已暂停", "Paused")}
             </span>
           }
-          hint={s.fail_count ? `连续失败 ${s.fail_count} 次` : `上次成功 ${s.last_ok_at ? stamp(s.last_ok_at) : "—"}`}
+          hint={s.fail_count ? tr(`连续失败 ${s.fail_count} 次`, `${s.fail_count} consecutive failures`) : tr(`上次成功 ${s.last_ok_at ? stamp(s.last_ok_at) : "—"}`, `Last success ${s.last_ok_at ? stamp(s.last_ok_at) : "—"}`)}
         />
-        <Stat label="累计条目" value={num(stats.total)} />
-        <Stat label="近 7 天" value={num(stats.last7d)} />
-        <Stat label="入选精选" value={num(stats.selected)} />
+        <Stat label={tr("累计条目", "Total items")} value={num(stats.total)} />
+        <Stat label={tr("近 7 天", "Last 7 days")} value={num(stats.last7d)} />
+        <Stat label={tr("入选精选", "Top picks")} value={num(stats.selected)} />
       </div>
       {s.last_error && s.health !== "ok" && <div className="mb-5 rounded-card bg-hot-soft px-4 py-3 text-ui-label text-hot ring-1 ring-hot/20">{s.last_error}</div>}
+      <SourceQualityDetail metrics={loaderData.metrics} trend={loaderData.dailyTrend} />
 
       {preview && (
-        <Card className="mb-5" title={`预览：${preview.count} 条（${preview.ms}ms，未入库）`} right={<button onClick={() => setPreview(null)}>收起</button>}>
+        <Card className="mb-5" title={tr(`预览：${preview.count} 条（${preview.ms}ms，未入库）`, `Preview: ${preview.count} items (${preview.ms}ms, unsaved)`)} right={<button onClick={() => setPreview(null)}>{tr("收起", "Close")}</button>}>
           {preview.items.length ? (
             <ul className="space-y-2.5">
               {preview.items.map((i) => (
                 <li key={i.url} className="text-ui-label">
                   <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-ink hover:text-accent">{i.title}</a>
-                  <div className="text-ui-caption text-ink-4">{i.publishedAt ? stamp(i.publishedAt, true) : "无发布时间"} · {i.url}</div>
+                  <div className="text-ui-caption text-ink-4">{i.publishedAt ? stamp(i.publishedAt, true) : tr("无发布时间", "No publication time")} · {i.url}</div>
                   {i.excerpt && <div className="mt-0.5 line-clamp-2 text-ui-caption-lg text-ink-3">{i.excerpt}</div>}
                 </li>
               ))}
             </ul>
           ) : (
-            <Empty>没有抓到条目。检查地址、选择器或登录要求。</Empty>
+            <Empty>{tr("没有抓到条目。检查地址、选择器或登录要求。", "No items. Check the URL, selectors or sign-in requirements.")}</Empty>
           )}
         </Card>
       )}
 
       <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
         <div className="space-y-5">
-          <Card title="设置" right={<span>版本 {stamp(s.updated_at, true)}</span>}>
+          <Card title={tr("设置", "Settings")} right={<span>{tr("版本", "Revision")} {stamp(s.updated_at, true)}</span>}>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="名称">
+              <Field label={tr("名称", "Name")}>
                 <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </Field>
               {(REPLACEABLE_SOURCE_KINDS as readonly string[]).includes(s.kind) && (
-                <Field label="采集方式" hint="调整后保留信源与历史内容；请填写对应的完整配置并预览">
+                <Field label={tr("采集方式", "Fetch method")} hint={tr("调整后保留信源与历史内容；请填写对应的完整配置并预览", "Changing this keeps the source and its history. Enter and preview a full configuration for the new method.")}>
                   <Select value={draft.kind} onChange={(e) => { setDraft({ ...draft, kind: e.target.value }); setPreview(null); }}>
-                    {REPLACEABLE_SOURCE_KINDS.map(kind => <option key={kind} value={kind}>{KIND_LABEL[kind]}</option>)}
+                    {REPLACEABLE_SOURCE_KINDS.map(kind => <option key={kind} value={kind}>{tr(KIND_LABEL[kind]!)}</option>)}
                   </Select>
                 </Field>
               )}
-              <Field label="采集间隔（分钟）">
+              <Field label={tr("采集间隔（分钟）", "Fetch interval in minutes")}>
                 <Input type="number" min={1} max={1440} value={draft.interval_minutes} onChange={(e) => setDraft({ ...draft, interval_minutes: Number(e.target.value) })} />
               </Field>
-              <Field label="参与方式" hint="氛围只作热点讨论证据，不单独成为内容">
+              <Field label={tr("参与方式", "Participation")} hint={tr("氛围只作热点讨论证据，不单独成为内容", "Context sources contribute evidence to trending stories without publishing separate articles.")}>
                 <Select value={draft.participation_mode} onChange={(e) => setDraft({ ...draft, participation_mode: e.target.value })}>
-                  {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}
                 </Select>
               </Field>
               {Object.keys(useLabels).length > 0 && (
-                <Field label="其他用途">
+                <Field label={tr("其他用途", "Other purpose")}>
                   <div className="flex flex-wrap gap-x-4 gap-y-2 pt-1.5 text-ui-label text-ink-2">
                     {Object.entries(useLabels).map(([u, label]) => (
                       <label key={u} className="inline-flex items-center gap-2">
@@ -199,30 +205,30 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
                   </div>
                 </Field>
               )}
-              <Field label="等级" hint="仅 T1 为一手信源">
+              <Field label={tr("等级", "Tier")} hint={tr("仅 T1 为一手信源", "Only T1 counts as first-party")}>
                 <Select value={draft.tier} onChange={(e) => setDraft({ ...draft, tier: e.target.value })}>
-                  {Object.entries(TIER_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  {Object.entries(TIER_LABEL).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}
                 </Select>
               </Field>
-              <Field label="类别" hint="抬高精选门槛，一手身份不变">
+              <Field label={tr("类别", "Class")} hint={tr("抬高精选门槛，一手身份不变", "Raises the selection threshold without changing first-party status")}>
                 <Select value={draft.selection_class ?? ""} onChange={(e) => setDraft({ ...draft, selection_class: e.target.value || null })}>
-                  <option value="">无（按等级）</option>
-                  {Object.entries(SELECTION_CLASS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  <option value="">{tr("无（按等级）", "None (use tier)")}</option>
+                  {Object.entries(SELECTION_CLASS_LABEL).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}
                 </Select>
               </Field>
-              <Field label="讨论分组 ID" hint="同一机构的多个账号共用，热度只算一次">
+              <Field label={tr("讨论分组 ID", "Discussion group ID")} hint={tr("同一机构的多个账号共用，热度只算一次", "Accounts sharing an organization count as one participant")}>
                 <Input value={draft.signal_group_id ?? ""} onChange={(e) => setDraft({ ...draft, signal_group_id: e.target.value })} />
               </Field>
-              <Field label="运营主体 ID">
+              <Field label={tr("运营主体 ID", "Operator ID")}>
                 <Input value={draft.owner_entity_id ?? ""} onChange={(e) => setDraft({ ...draft, owner_entity_id: e.target.value })} />
               </Field>
-              <Field label="标签（逗号分隔）">
+              <Field label={tr("标签（逗号分隔）", "Tags (comma-separated)")}>
                 <Input value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} />
               </Field>
               <div className="flex flex-col justify-end gap-2 text-ui-label text-ink-2">
                 {([
-                  ["site_fulltext", "站内可展示全文"],
-                  ["syndicate_fulltext", "对外接口可带全文"],
+                  ["site_fulltext", tr("站内可展示全文", "Allow full text on site")],
+                  ["syndicate_fulltext", tr("对外接口可带全文", "Allow full-text syndication")],
                 ] as const).map(([k, label]) => (
                   <label key={k} className="inline-flex items-center gap-2">
                     <input type="checkbox" className="size-4 accent-[var(--accent)]" checked={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.checked })} />
@@ -232,75 +238,81 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               </div>
             </div>
             <div className="mt-4">
-              <Field label="采集配置（JSON）">
+              <Field label={tr("采集配置（JSON）", "Fetch configuration (JSON)")}>
                 <Textarea className="font-mono !text-ui-caption" rows={Math.min(18, draft.config.split("\n").length + 1)} value={draft.config} onChange={(e) => setDraft({ ...draft, config: e.target.value })} spellCheck={false} />
               </Field>
               {configError && <div className="mt-1 text-ui-caption-lg text-hot">{configError}</div>}
             </div>
             <div className="mt-4 flex items-center justify-end gap-2">
-              {changes > 0 && <span className="text-ui-caption-lg text-ink-3">{changes} 项改动未保存</span>}
-              <Button tone="ghost" disabled={!changes} onClick={() => setDraft(draftOf(s))}>还原</Button>
-              <Button tone="primary" disabled={!changes} onClick={() => patch() && setDialog("save")}>保存</Button>
+              {changes > 0 && <span className="text-ui-caption-lg text-ink-3">{changes} {tr("项改动未保存", " unsaved changes")}</span>}
+              <Button tone="ghost" disabled={!changes} onClick={() => setDraft(draftOf(s))}>{tr("还原", "Revert")}</Button>
+              <Button tone="primary" disabled={!changes} onClick={() => patch() && setDialog("save")}>{tr("保存", "Save")}</Button>
             </div>
           </Card>
 
-          <Card title="最近条目" pad={false}>
+          <Card title={tr("最近条目", "Latest items")} pad={false}>
             <DataTable
               rows={items}
               rowKey={(r) => r.id}
-              empty="还没有采集到内容"
+              empty={tr("还没有采集到内容", "No items collected yet")}
               columns={[
                 {
                   key: "t",
-                  label: "标题",
+                  label: tr("标题", "Title"),
                   render: (r) => (
                     <Link to={`/admin/content/${r.id}`} className="line-clamp-2 min-w-[260px] text-ink hover:text-accent">{r.title_zh || r.title}</Link>
                   ),
                 },
-                { key: "s", label: "状态", render: (r) => <span className="flex gap-1">{r.selected && <Badge tone="accent">精选</Badge>}{r.visibility && r.visibility !== "public" && <Badge tone="warn">{VISIBILITY_LABEL[r.visibility]}</Badge>}<Badge>{r.processing_state}</Badge></span> },
-                { key: "d", label: "发现", render: (r) => <Time at={r.discovered_at} /> },
+                { key: "s", label: tr("状态", "Status"), render: (r) => <span className="flex gap-1">{r.selected && <Badge tone="accent">{tr("精选", "Top pick")}</Badge>}{r.visibility && r.visibility !== "public" && <Badge tone="warn">{tr(VISIBILITY_LABEL[r.visibility]!)}</Badge>}<Badge>{r.processing_state}</Badge></span> },
+                { key: "d", label: tr("发现", "Discovered"), render: (r) => <Time at={r.discovered_at} /> },
               ]}
             />
           </Card>
         </div>
 
         <div className="space-y-5">
-          <Card title="状态">
+          <Card title={tr("状态", "Status")}>
             <KV
               items={[
-                ["上次抓取", s.last_fetch_at ? stamp(s.last_fetch_at, true) : null],
-                ["上次成功", s.last_ok_at ? stamp(s.last_ok_at, true) : null],
-                ["下次抓取", s.next_fetch_at ? stamp(s.next_fetch_at, true) : null],
-                ["创建", stamp(s.created_at, true)],
+                [tr("上次抓取", "Last fetch"), s.last_fetch_at ? stamp(s.last_fetch_at, true) : null],
+                [tr("上次成功", "Last successful fetch"), s.last_ok_at ? stamp(s.last_ok_at, true) : null],
+                [tr("下次抓取", "Next fetch"), s.next_fetch_at ? stamp(s.next_fetch_at, true) : null],
+                [tr("创建", "Created"), stamp(s.created_at, true)],
               ]}
             />
-            {s.cursor && <div className="mt-3"><Json value={s.cursor} label="游标" /></div>}
+            {s.cursor && <div className="mt-3"><Json value={s.cursor} label={tr("游标", "Cursor")} /></div>}
           </Card>
-          <Card title="采集记录" pad={false}>
+          <Card title={tr("采集记录", "Fetch history")} pad={false}>
             <DataTable
               dense
               rows={runs}
               rowKey={(r) => r.id}
-              empty="还没有采集记录"
+              empty={tr("还没有采集记录", "No fetches yet")}
               columns={[
-                { key: "at", label: "时间", render: (r) => <span className="num whitespace-nowrap">{stamp(r.started_at)}</span> },
+                { key: "at", label: tr("时间", "Time"), render: (r) => <span className="num whitespace-nowrap">{stamp(r.started_at)}</span> },
                 {
                   key: "st",
-                  label: "结果",
+                  label: tr("结果", "Result"),
                   render: (r) => (
                     <span className="inline-flex gap-1">
-                      <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>{r.status}</Badge>
-                      {!!r.detail?.dropped && <Badge tone="bad" title="有一段更早的帖子没能读完，其中的内容可能漏采">可能漏采</Badge>}
-                      {!r.detail?.dropped && !!r.detail?.backlog && <Badge tone="warn" title="帖子多于一轮能读的页数，余下的在后面几轮接着读">续读 {r.detail.backlog} 段</Badge>}
+                      <Badge tone={r.status === "ok" ? "ok" : r.status === "failed" ? "bad" : "muted"} title={r.error ?? undefined}>
+                        {r.detail?.failureScope === "provider" ? tr("运营商故障", "Operator failure") : r.detail?.failureScope === "budget" ? tr("额度不足", "Out of quota") : r.status}
+                      </Badge>
+                      {!!(Number(r.detail?.notModified ?? false) + (r.detail?.skipped304 ?? 0)) &&
+                        <Badge>+{Number(r.detail?.notModified ?? false) + (r.detail?.skipped304 ?? 0)} 304</Badge>}
+                      {!!r.detail?.detailFailures && <Badge tone="warn">{tr("详情失败", "Details failed")} {r.detail.detailFailures}</Badge>}
+                      {r.detail?.twitterProvider && <Badge>{r.detail.twitterProvider === "weir" ? "Weir" : "Bright Data"}</Badge>}
+                      {!!r.detail?.dropped && <Badge tone="bad" title={tr("有一段更早的帖子没能读完，其中的内容可能漏采", "An older range of posts could not be fully read. Some posts may be missing.")}>{tr("可能漏采", "Possible gaps")}</Badge>}
+                      {!r.detail?.dropped && !!r.detail?.backlog && <Badge tone="warn" title={tr("帖子多于一轮能读的页数，余下的在后面几轮接着读", "More pages remain. Later fetches will continue from this point.")}>{tr("续读", "Continuing")} {r.detail.backlog} {tr("段", " ranges")}</Badge>}
                     </span>
                   ),
                 },
-                { key: "n", label: "发现/新增", align: "right", render: (r) => `${r.found_count ?? "—"}/${r.new_count ?? "—"}` },
-                { key: "ms", label: "耗时", align: "right", render: (r) => duration(r.started_at, r.finished_at) },
+                { key: "n", label: tr("发现/新增", "Found / added"), align: "right", render: (r) => `${r.found_count ?? "—"}/${r.new_count ?? "—"}` },
+                { key: "ms", label: tr("耗时", "Duration"), align: "right", render: (r) => r.detail?.notModified || r.detail?.unmeasured ? "—" : duration(r.started_at, r.finished_at) },
               ]}
             />
           </Card>
-          <Card title="修改记录">
+          <Card title={tr("修改记录", "Change history")}>
             {history.length ? (
               <ul className="space-y-3 text-ui-caption-lg">
                 {history.map((h, i) => (
@@ -311,7 +323,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
                 ))}
               </ul>
             ) : (
-              <Empty>没有人工修改</Empty>
+              <Empty>{tr("没有人工修改", "No manual changes")}</Empty>
             )}
           </Card>
         </div>
@@ -319,28 +331,30 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
 
       <ReasonDialog
         open={dialog === "save"}
-        title="保存信源设置"
-        description={`${draft.kind !== s.kind ? `采集方式由 ${KIND_LABEL[s.kind]} 调整为 ${KIND_LABEL[draft.kind]}，保留历史内容。` : ""}将修改：${Object.keys(patchPreview(draft, s)).join("、") || "无"}`}
+        reasonMode="optional"
+        title={tr("保存信源设置", "Save source settings")}
+        description={tr(`${draft.kind !== s.kind ? tr(`采集方式由 ${tr(KIND_LABEL[s.kind]!)} 调整为 ${tr(KIND_LABEL[draft.kind]!)}，保留历史内容。`, `Fetch method changes from ${tr(KIND_LABEL[s.kind]!)} to ${tr(KIND_LABEL[draft.kind]!)}. History is retained.`) : ""}将修改：${Object.keys(patchPreview(draft, s)).join(tr("、", ", ")) || tr("无", "None")}`, `Changes for ${draft.kind !== s.kind ? tr(`采集方式由 ${tr(KIND_LABEL[s.kind]!)} 调整为 ${tr(KIND_LABEL[draft.kind]!)}，保留历史内容。`, `Fetch method changes from ${tr(KIND_LABEL[s.kind]!)} to ${tr(KIND_LABEL[draft.kind]!)}. History is retained.`) : ""}: ${Object.keys(patchPreview(draft, s)).join(tr("、", ", ")) || tr("无", "None")}`)}
         busy={pending === "save"}
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => {
           const p = patch();
           if (!p) return false;
           const body: AdminSourceUpdate = { patch: p, version: new Date(s.updated_at).toISOString(), reason };
-          const r = await run("PATCH", base, body, { label: "save", success: "已保存" });
+          const r = await run("PATCH", base, body, { label: "save", success: tr("已保存", "Saved") });
           return r !== null;
         }}
       />
       <ReasonDialog
         open={dialog === "toggle"}
-        title={s.enabled ? "暂停这个信源" : "恢复这个信源"}
-        description={s.enabled ? "暂停后不再采集，已有内容和历史保留。" : "恢复后会立即排队采集一次。"}
+        reasonMode="optional"
+        title={s.enabled ? tr("暂停这个信源", "Pause this source") : tr("恢复这个信源", "Resume this source")}
+        description={s.enabled ? tr("暂停后不再采集，已有内容和历史保留。", "Stop collecting from this source. Existing items and history stay available.") : tr("恢复后会立即排队采集一次。", "Queue an immediate fetch after resuming.")}
         danger={s.enabled}
-        confirmLabel={s.enabled ? "暂停" : "恢复"}
+        confirmLabel={s.enabled ? tr("暂停", "Pause") : tr("恢复", "Resume")}
         busy={pending === "toggle"}
         onClose={() => setDialog(null)}
         onSubmit={async (reason) => {
-          const r = await run("PATCH", base, { patch: { enabled: !s.enabled }, version: new Date(s.updated_at).toISOString(), reason }, { label: "toggle", success: s.enabled ? "已暂停" : "已恢复" });
+          const r = await run("PATCH", base, { patch: { enabled: !s.enabled }, version: new Date(s.updated_at).toISOString(), reason }, { label: "toggle", success: s.enabled ? tr("已暂停", "Paused") : tr("已恢复", "Resumed") });
           return r !== null;
         }}
       />

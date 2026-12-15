@@ -143,10 +143,25 @@ const CLOCK_VALUES = /((?:expiresAt|serverNow)\\?"),\d+/g;
 const MANAGED_HEADERS = new Set(["date", "cache-control", "content-type", "content-length", "content-encoding",
   "etag", "vary", "x-accel-expires", "transfer-encoding", "connection", "keep-alive", "set-cookie"]);
 
+const PAGE_SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
+  ["X-Content-Type-Options", "nosniff"],
+  ["X-Frame-Options", "SAMEORIGIN"],
+  ["Referrer-Policy", "strict-origin-when-cross-origin"],
+  ["Permissions-Policy", "camera=(), microphone=(), geolocation=()"],
+  ["Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"],
+];
+
 async function renderPage(request: Request, pathname: string, key: string, publicRead: boolean): Promise<Response | SsrCacheEntry> {
   const response = await render(request);
   const headers = response.headers;
-  if (pathname.endsWith(".data")) headers.set("X-Robots-Tag", "noindex");
+  if (pathname.endsWith(".data")) {
+    headers.set("X-Robots-Tag", "noindex");
+    if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
+  } else {
+    for (const [name, value] of PAGE_SECURITY_HEADERS) {
+      if (!headers.has(name)) headers.set(name, value);
+    }
+  }
   if (pathname.endsWith(".data") && headers.get("Content-Type") === "text/x-script") {
     headers.set("Content-Type", "text/plain; charset=utf-8");
   }
@@ -245,10 +260,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
 
   if (isApiOwned(pathname)) {
     // The visitor's address, decided here: the one the trusted proxy saw (the last X-Forwarded-For
-    // entry), or this connection's own. Both headers carry only that.
+    // entry), or this connection's own. Both headers carry only that. Without a trusted proxy in front,
+    // also strip client-supplied forwarded proto/host so the api never trusts forged values.
     const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",").map((v) => v.trim()).filter(Boolean);
     const client = TRUST_PROXY && forwarded.length ? forwarded[forwarded.length - 1]! : (req.socket.remoteAddress ?? "");
-    return proxyToApi(req, res, { "x-forwarded-for": client, "x-real-ip": client });
+    return proxyToApi(req, res, {
+      "x-forwarded-for": client,
+      "x-real-ip": client,
+      ...(TRUST_PROXY ? {} : { "x-forwarded-proto": undefined, "x-forwarded-host": undefined }),
+    });
   }
 
   if ((req.method === "GET" || req.method === "HEAD") && pathname.includes(".") && serveStatic(pathname, req, res)) return;

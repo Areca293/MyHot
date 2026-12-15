@@ -131,21 +131,22 @@ export function rewriteCacheControl(lifetime: ParsedCacheLifetime, nowMs: number
   return out;
 }
 
-const LIST_AND_STORY_PATH = /^\/(?:en(?:\.data)?$|_\.data$|(?:en\/)?(?:$|all(?:\/|\.data|$)|hot(?:\/|\.data|$)|stories(?:\/|\.data|$)|story\/|topics(?:\/|\.data|$)|feed|sitemap))/;
-const LIST_AND_STORY_API = /^\/api\/(?:v1|site)\/(?:en\/)?(?:items|timeline|pool|hot(?:-topics)?|stories|groups|topics|selected|search[-/]suggestions|stats|agent\/(?:latest|search|hot|stories))(?:\/|$)/;
-const HOT_PATH = /^\/(?:en\/)?hot(?:\/|\.data|$)/;
-const HOT_API = /^\/api\/(?:v1|site)\/(?:en\/)?(?:hot(?:-topics)?|search[-/]suggestions|agent\/hot)(?:\/|$)/;
-const REPORT_PATH = /^\/(?:en\/)?(?:daily|weekly|monthly|feed\/(?:daily|weekly|monthly)|sitemap)(?:\/|\.data|\.xml|$)/;
-const REPORT_API = /^\/api\/(?:v1|site)\/(?:en\/)?(?:dailies|weeklies|monthlies|reports|agent\/(?:daily|weekly|monthly))(?:\/|$)/;
-const STORY_OR_FULL_FEED = /^\/(?:en\/)?(?:stories(?:\/|\.data|$)|story\/|feed\/full|sitemap)|^\/api\/(?:v1|site)\/(?:en\/)?(?:agent\/)?stories(?:\/|$)/;
-const STORIES_ONLY = /^\/(?:en\/)?(?:stories(?:\/|\.data|$)|story\/|sitemap)|^\/api\/(?:v1|site)\/(?:en\/)?(?:agent\/)?stories(?:\/|$)/;
-const TOPIC_PATH = /^\/(?:en\/)?topics(?:\/|\.data|$)|^\/api\/site\/(?:en\/)?topics(?:\/|$)/;
+const LIST_AND_STORY_PATH = /^\/(?:zh(?:\.data)?$|_\.data$|(?:zh\/)?(?:$|all(?:\/|\.data|$)|hot(?:\/|\.data|$)|stories(?:\/|\.data|$)|story\/|topics(?:\/|\.data|$)|feed|sitemap))/;
+const LIST_AND_STORY_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:items|timeline|pool|hot(?:-topics)?|stories|groups|topics|selected|search[-/]suggestions|stats|agent\/(?:latest|search|hot|stories))(?:\/|$)/;
+const HOT_PATH = /^\/(?:zh\/)?hot(?:\/|\.data|$)/;
+const HOT_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:hot(?:-topics)?|search[-/]suggestions|agent\/hot)(?:\/|$)/;
+const REPORT_PATH = /^\/(?:zh\/)?(?:daily|weekly|monthly|feed\/(?:daily|weekly|monthly)|sitemap)(?:\/|\.data|\.xml|$)/;
+const REPORT_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:dailies|weeklies|monthlies|reports|agent\/(?:daily|weekly|monthly))(?:\/|$)/;
+const STORY_OR_FULL_FEED = /^\/(?:zh\/)?(?:stories(?:\/|\.data|$)|story\/|feed\/full|sitemap)|^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:agent\/)?stories(?:\/|$)/;
+const STORIES_ONLY = /^\/(?:zh\/)?(?:stories(?:\/|\.data|$)|story\/|sitemap)|^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:agent\/)?stories(?:\/|$)/;
+const TOPIC_PATH = /^\/(?:zh\/)?topics(?:\/|\.data|$)|^\/api\/site\/(?:(?:zh|en)\/)?topics(?:\/|$)/;
 
 /** Single source of truth for every static public-cache invalidation scope. */
 export const STATIC_CACHE_SCOPES = [
   "all",
   "lists",
   "english",
+  "chinese",
   "story-digest",
   "hot",
   "stories",
@@ -173,12 +174,17 @@ export type PublicCacheScope = StaticCacheScope | PrefixedCacheScope;
  */
 export function shouldEvictPath(pathname: string, scope: string): boolean {
   if (!scope || scope === "all") return true;
-  if (scope === "english") return /^\/(?:api\/site\/)?en(?:\.data|\/|$)/.test(pathname) || new URLSearchParams(pathname.split("?")[1]).get("lang") === "en";
-  if (scope === "media-revocations") return false;
+  const queryLang = new URLSearchParams(pathname.split("?")[1]).get("lang");
   const path = canonicalCachePath(pathname);
+  const chinese = queryLang === "zh" || /^\/(?:api\/site\/|og\/)?zh(?:\.data|\/|$)/.test(path)
+    || path.startsWith("/sitemaps/zh-");
+  if (scope === "chinese") return chinese || path === "/sitemap.xml";
+  if (scope === "english") return !chinese && (queryLang === "en"
+    || /^\/(?:$|_\.data$|(?:api\/(?:site|v1)|og|items|stories|story|topics|all|hot|daily|weekly|monthly|feed|llms|sitemap|sitemaps)(?:\/|\.|$))/.test(path));
+  if (scope === "media-revocations") return false;
   if (scope === "lists" || scope === "story-digest") {
     // Feeds contain article and issue text, never the story title or digest.
-    if (scope === "story-digest" && /^\/(?:en\/)?feed(?:\.xml$|\/)/.test(path)) return false;
+    if (scope === "story-digest" && /^\/(?:zh\/)?feed(?:\.xml$|\/)/.test(path)) return false;
     return LIST_AND_STORY_PATH.test(path) || LIST_AND_STORY_API.test(path);
   }
   if (scope === "hot") {
@@ -207,7 +213,7 @@ export function shouldEvictPath(pathname: string, scope: string): boolean {
     return REPORT_PATH.test(path) || REPORT_API.test(path);
   }
   if (scope.startsWith("reset:")) {
-    if (/^\/(?:en\/)?resets(?:\.data)?$/.test(path)) return true;
+    if (/^\/(?:zh\/)?resets(?:\.data)?$/.test(path)) return true;
     const product = scope.slice("reset:".length);
     if (!product || product === "all") return path.includes("-reset") || path.startsWith("/sitemap");
     return path.includes(`${product}-reset`) || path.startsWith("/sitemap");
@@ -221,7 +227,7 @@ export function shouldEvictPath(pathname: string, scope: string): boolean {
   return true;
 }
 
-const QUERYLESS_FILES = /^\/(?:robots\.txt|manifest\.webmanifest|openapi-v1\.json|openapi\.yaml|(?:en\/)?llms\.txt|sitemap\.xml|favicon\.ico|icon\.png|apple-icon\.png|aihot-logo\.svg|(?:en\/)?free-tokens\.md|\.well-known\/(?:security\.txt|ai-plugin\.json|skills\/index\.json)|(?:en\/)?feed\.xml|(?:en\/)?feed\/.*|(?:en\/)?leaderboard(?:\/.*)?\.md|(?:aihot-skill|sitemaps|contact)\/.*)$/;
+const QUERYLESS_FILES = /^\/(?:robots\.txt|manifest\.webmanifest|openapi-v1\.json|openapi\.yaml|(?:zh\/)?llms\.txt|sitemap\.xml|favicon\.ico|icon\.png|icon-192\.png|apple-icon\.png|logo\.svg|(?:zh\/)?free-tokens\.md|\.well-known\/(?:security\.txt|ai-plugin\.json|skills\/index\.json)|(?:zh\/)?feed\.xml|(?:zh\/)?feed\/.*|(?:zh\/)?leaderboard(?:\/.*)?\.md|(?:aihot-skill|sitemaps|contact)\/.*)$/;
 const SITE_QUERYLESS = /^\/(?:meta|contact|stats|changelog|topics|hot|free-tokens(?:\/ended)?|search\/suggestions|leaderboard(?:\/.+)?|items\/(?!availability$)[^/]+(?:\/original)?|stories\/[^/]+|reports\/.+)$/;
 const FOLLOWUP_PARAMS = new Set(["exclude"]);
 const GROUP_PARAMS = new Set(["also", "channel", "category", "tag"]);
@@ -244,7 +250,7 @@ function sortedKey(path: string, params: URLSearchParams, allow?: Set<string>, d
 
 /** Keep the wire path. Different spellings need not reach the same router endpoint. */
 export function originCacheKey(path: string, search: string): string | null {
-  if (search && /^\/items\/[^/]+\/markdown$/.test(path)) return null; // strictQuery must reject it even on a warm cache.
+  if (search && /^\/(?:zh\/)?items\/[^/]+\/markdown$/.test(path)) return null; // strictQuery must reject it even on a warm cache.
   if (!search || QUERYLESS_FILES.test(path)) return path;
   if (!path.startsWith("/api/v1/") && !path.startsWith("/api/site/")) return path + search;
   const params = new URLSearchParams(search);
@@ -252,8 +258,8 @@ export function originCacheKey(path: string, search: string): string | null {
   if (path.startsWith("/api/site/")) {
     // Let the route handle NULs before dropping any parameters from the cache key.
     for (const [key, value] of params) if (key.includes("\0") || value.includes("\0")) return null;
-    const route = path.replace(/^\/api\/site(?:\/en)?\//, "/");
-    if (path.startsWith("/api/site/items/") && ITEM_DETAIL.test(route)) {
+    const route = path.replace(/^\/api\/site(?:\/(?:zh|en))?\//, "/");
+    if (ITEM_DETAIL.test(route)) {
       const body = params.getAll("body");
       if (body.length > 1) return path + search;
       return body[0] === "original" ? path + "?body=original" : path;
@@ -271,8 +277,11 @@ export function originCacheKey(path: string, search: string): string | null {
 
 export function pageCacheKey(path: string, search: string): string {
   if (!search || QUERYLESS_FILES.test(path)) return path;
-  const route = path.replace(/\.data$/, "").replace(/^\/en(?=\/|$)/, "") || "/";
+  const route = path.replace(/\.data$/, "").replace(/^\/zh(?=\/|$)/, "") || "/";
   if (path.startsWith("/items/") && ITEM_DETAIL.test(route)) {
+    return new URLSearchParams(search).get("body") === "original" ? path + "?body=original" : path;
+  }
+  if (path.startsWith("/zh/items/") && ITEM_DETAIL.test(route)) {
     return new URLSearchParams(search).get("body") === "zh" ? path + "?body=zh" : path;
   }
   if (/^\/(?:hot|about|changelog|privacy|terms|more|starred|feedback|(?:items|story)\/.+|(?:daily|weekly|monthly|topics|stories|leaderboard|free-tokens)(?:\/.*)?)$/.test(route)) return path;
@@ -287,10 +296,10 @@ export function pageCacheKey(path: string, search: string): string {
 }
 
 export function isSnapshotPage(path: string): boolean {
-  return /^\/(?:en(?:\/(?:hot|all|daily))?|hot|all|daily)?$/.test(path);
+  return /^\/(?:zh(?:\/(?:hot|all|daily))?|hot|all|daily)?$/.test(path);
 }
 
-const FAIL_OPEN_READ_PATH = /^\/(?:en\/)?leaderboard(?:\/|\.data|$)/;
+const FAIL_OPEN_READ_PATH = /^\/(?:zh\/)?leaderboard(?:\/|\.data|$)/;
 
 /**
  * Public read-only snapshot pages backed by immutable disk bundles and periodic materialized indexes.
@@ -315,7 +324,7 @@ export interface L0SnapshotRoute {
 
 /** Core engine canonical routes materialized into L0 disk snapshots (module routes append via ServerModule.l0Routes). */
 export function engineL0Routes(hasEnglish: boolean): L0SnapshotRoute[] {
-  const rss = (prefix: "" | "/en", slugPrefix: "" | "en-"): L0SnapshotRoute[] => [
+  const rss = (prefix: "" | "/zh", slugPrefix: "" | "zh-"): L0SnapshotRoute[] => [
     { path: `${prefix}/feed.xml`, file: `xml/${slugPrefix}feed.xml`, kind: "rss" },
     { path: `${prefix}/feed/full.xml`, file: `xml/${slugPrefix}feed-full.xml`, kind: "rss" },
     { path: `${prefix}/feed/all.xml`, file: `xml/${slugPrefix}feed-all.xml`, kind: "rss" },
@@ -336,7 +345,7 @@ export function engineL0Routes(hasEnglish: boolean): L0SnapshotRoute[] {
   ];
   if (hasEnglish) {
     routes.push(
-      ...rss("/en", "en-"),
+      ...rss("/zh", "zh-"),
     );
   }
   return routes;

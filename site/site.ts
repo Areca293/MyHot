@@ -52,7 +52,7 @@ export const SITE = {
   /** 网站开始收录的年份（结构化数据的时间范围，选填）。 */
   since: null as string | null,
   /** 界面语言（HTML lang、og:locale）。 */
-  locale: "zh-CN",
+  locale: "en",
   /** 默认域名，只在没设置 SITE_URL 时使用。 */
   defaultUrl: "http://localhost:3000",
   /** 标准图标（favicon.ico、icon.png、icon-192.png、apple-icon.png、logo.svg）以外也放在网站根目录的图标，site/brand/ 里的文件名（选填）；manifest.webmanifest 或外站引用了它们时用。 */
@@ -70,15 +70,15 @@ export const SITE = {
   /** 对外联系邮箱（选填）：llms.txt 和给 Agent 的使用说明里会写。 */
   contactEmail: null as string | null,
   /** 关于页底部的一行小字（选填）。 */
-  footerNote: "由 AIHOT 开源框架驱动",
+  footerNote: "MyHOT 持续追踪值得关注的 AI 行业动态。",
   /** 中国大陆网站的 ICP 备案号（选填），填了就显示在侧栏底部和“我的”页底部，并链接到工信部备案系统。 */
   icp: null as string | null,
   /** 中国大陆网站的公安备案信息（选填），填了显示在侧栏底部和“我的”页底部。 */
   psb: null as string | null,
   /** 源码的 GitHub 仓库地址（选填），填了就在侧栏底部和“我的”页底部显示“GitHub 开源”。 */
   github: null as string | null,
-  /** 页脚的“由 X 驱动”（选填）：填了就在侧栏底部和“我的”页底部显示，链到它的网址。默认链回上游 AIHOT，不想要就写 null。 */
-  poweredBy: { name: "AIHOT", url: "https://aihot.news" } as { name: string; url: string } | null,
+  /** 页脚的“由 X 驱动”（选填）：填了就在侧栏底部和“我的”页底部显示，链到它的网址。 */
+  poweredBy: null as { name: string; url: string } | null,
   /** 结构化数据里的网站运营者（搜索引擎用）。 */
   organization: {
     name: "MyHOT",
@@ -122,6 +122,8 @@ export const POLICY = {
   xPostIsFullText: true,
   /** Original articles are collected even when automatic full-body translation is disabled. */
   translateArticleBodies: false,
+  /** Translate licensed selected bodies into English for the English edition. */
+  translateEnglishBodies: true,
 } as const;
 
 /** 导航（电脑侧栏、手机底栏、“我的”页）。 */
@@ -366,7 +368,7 @@ export const ENGLISH = {
   topicsTitle: "AI Topics — Companies, Technologies and Trends",
   description: "Follow noteworthy developments in AI through curated stories, coverage from multiple sources and daily briefings.",
   tagline: "AI developments worth following",
-  footerNote: "Powered by the open-source AIHOT framework",
+  footerNote: "MyHOT tracks noteworthy developments in AI.",
   keywords: ["AI news", "AI industry", "AI daily briefing", "artificial intelligence"],
   feedback: {
     lead: "Tell us about a bug, a feature you would like, or anything we can improve.",
@@ -375,9 +377,9 @@ export const ENGLISH = {
   },
   reasonLabel: "Why it matters",
   editionWhen: {
-    daily: `Daily at ${EDITION_TIMES.daily} (UTC+8)`,
-    weekly: `Mondays at ${EDITION_TIMES.weekly} (UTC+8)`,
-    monthly: `On the first of each month at ${EDITION_TIMES.monthly} (UTC+8)`,
+    daily: "Daily at 00:00 UTC",
+    weekly: "Mondays at 02:00 UTC",
+    monthly: "On the first of each month at 02:30 UTC",
   },
   seoTitles: {
     hot: "Trending AI Stories",

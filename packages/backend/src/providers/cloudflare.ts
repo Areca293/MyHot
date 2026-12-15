@@ -261,8 +261,8 @@ export async function countTranslationCacheHits(count: number) {
     ON CONFLICT (key) DO UPDATE SET value = to_jsonb(settings.value::int + ${count}::int), updated_at = now()`;
 }
 
-export async function translationCacheHits(since: Date) {
-  const [row] = await sql<{ hits: number }[]>`SELECT coalesce(sum(value::int), 0)::float8 AS hits FROM settings
+export async function translationCacheHits(since: Date, db: Db = sql) {
+  const [row] = await db<{ hits: number }[]>`SELECT coalesce(sum(value::int), 0)::float8 AS hits FROM settings
     WHERE key LIKE 'model.translation.cache_hits.%'
       AND key >= 'model.translation.cache_hits.' || (${since}::timestamptz AT TIME ZONE 'UTC')::date::text`;
   return row!.hits;
@@ -326,24 +326,24 @@ export async function cloudflareResponse(config: Config, attempt: number, respon
   throw new CloudflareHttpError(status);
 }
 
-export async function cloudflareOverview(at?: Date) {
+export async function cloudflareOverview(at?: Date, db: Db = sql) {
   if (!cloudflareTranslationEnabled() && !validAccount(accountId())) return null;
-  const now = at ?? (await modelQuotaClock(sql)).now;
+  const now = at ?? (await modelQuotaClock(db)).now;
   const blocked = configurationBlock();
   const account = accountId();
   const caps = limits();
-  const used = validAccount(account) ? await dailyUsage(sql, account, now) : null;
-  const pause = validAccount(account) ? await providerState(sql, cooldownKey(account)) : undefined;
-  const [health] = validAccount(account) ? await sql<{ value: ModelCircuit }[]>`
+  const used = validAccount(account) ? await dailyUsage(db, account, now) : null;
+  const pause = validAccount(account) ? await providerState(db, cooldownKey(account)) : undefined;
+  const [health] = validAccount(account) ? await db<{ value: ModelCircuit }[]>`
     SELECT value FROM settings WHERE key = ${`model.circuit.cloudflare:${account}`}` : [];
   const circuitUntil = activeCircuitUntil(health?.value, now.getTime());
   const consumed = (used?.used ?? 0) / MICRO;
-  const [activity] = validAccount(account) ? await sql<{ checked: boolean; rollingMicro: number }[]>`
+  const [activity] = validAccount(account) ? await db<{ checked: boolean; rollingMicro: number }[]>`
     SELECT coalesce(bool_or(started_at >= ${used!.start} AND usage ? 'cloudflare_billing_checked'), false) AS checked,
       coalesce(sum(coalesce((usage->>'cloudflare_settled_micro')::bigint, (usage->>'cloudflare_reserved_micro')::bigint)), 0)::float8 AS "rollingMicro"
     FROM receipt_attempts WHERE service = 'cloudflare' AND origin = 'live'
       AND started_at > ${new Date(now.getTime() - DAY_MS)} AND started_at <= ${now} AND usage->>'cloudflare_account' = ${account}` : [];
-  const [rateLimit] = validAccount(account) ? await sql<{
+  const [rateLimit] = validAccount(account) ? await db<{
     at: Date; detail: { status: number; codes: number[]; reason?: string; retryAfterSeconds: number | null } | null;
   }[]>`
     SELECT started_at AS at, usage->'cloudflare_rate_limit' AS detail FROM receipt_attempts

@@ -66,7 +66,7 @@ test("empty and link-only posts preserve originals without calling either writer
     assert.equal(p!.eligible, true, `${name}: original content stays in the public pool`);
     assert.equal(p!.summary, text!.trim() ? text : null);
     assert.equal(p!.body_mode, "full", "a source's full-text permission includes confirmed post media");
-    const detail = (await app.inject({ method: "GET", url: `/api/site/items/${id}` })).json();
+    const detail = (await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` })).json();
     assert.equal(detail.summary, text!.trim() ? text : null);
     assert.equal(detail.hasTranslation, false);
     assert.equal(detail.x.media.length, 1);
@@ -102,16 +102,16 @@ test("rebuilding an image-only post replaces historical model replies across pub
   const before = provider.hits();
   await publishArticle(id, released());
   assert.equal(provider.hits(), before, "a projection rebuild buys no model response");
-  const detail = (await app.inject({ method: "GET", url: `/api/site/items/${id}` })).json();
+  const detail = (await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` })).json();
   assert.equal(detail.title, url);
   assert.equal(detail.summary, null);
   assert.equal(detail.body, null);
   assert.equal(detail.hasTranslation, false);
   assert.equal(detail.x.media.length, 1);
   assert.equal(detail.links.original, url);
-  const feed = (await app.inject({ method: "GET", url: "/api/site/pool" })).json();
+  const feed = (await app.inject({ method: "GET", url: "/api/site/zh/pool" })).json();
   assert.ok(JSON.stringify(feed).includes(id), "image-only post stays in the website feed");
-  for (const path of ["/api/v1/items?mode=all&window=7d&limit=100", `/items/${id}/markdown`, "/feed/full.xml"]) {
+  for (const path of ["/api/v1/items?mode=all&window=7d&limit=100&lang=zh", `/zh/items/${id}/markdown`, "/zh/feed/full.xml"]) {
     const res = await app.inject({ method: "GET", url: path });
     assert.equal(res.statusCode, 200, path);
     assert.ok(res.body.includes(url), `${path}: original address survives`);
@@ -120,7 +120,7 @@ test("rebuilding an image-only post replaces historical model replies across pub
       assert.ok(res.body.includes("screenshot.png"), "the image survives export");
       assert.match(res.body, /!\[\]\(https?:\/\//, "the downloaded image link works outside the website");
     }
-    if (path === "/feed/full.xml") {
+    if (path === "/zh/feed/full.xml") {
       assert.ok(res.body.includes("content:encoded") && res.body.includes("screenshot.png"), "the licensed image survives full RSS");
     }
   }
@@ -155,11 +155,11 @@ test("a saved X Article reaches public readers and full-text exports without buy
     VALUES(${id},1,'旧的帖子介绍译文','<p>旧的帖子介绍译文</p>',true,'model')`;
   const before = provider.hits();
   for (const suffix of ["", "/original"]) {
-    const detail = (await app.inject({ method: "GET", url: `/api/site/items/${id}${suffix}` })).json();
+    const detail = (await app.inject({ method: "GET", url: `/api/site/zh/items/${id}${suffix}` })).json();
     assert.ok(detail.body?.original?.includes(text), "a translated introduction cannot replace the saved long article");
     assert.equal(detail.hasTranslation, false, "the introduction is not a complete article translation");
   }
-  for (const path of [`/items/${id}/markdown`, "/feed/full.xml"]) {
+  for (const path of [`/zh/items/${id}/markdown`, "/zh/feed/full.xml"]) {
     const res = await app.inject({ method: "GET", url: path });
     assert.equal(res.statusCode, 200, path);
     assert.ok(res.body.includes(text), path);
@@ -176,7 +176,7 @@ test("a saved X Article with its layout reads as an article in every exit", asyn
   await sql`INSERT INTO analyses(article_id,input_revision,origin,relevance,title_zh,summary_zh,score,selected)
     VALUES(${id},1,'model','pass','排好版的长文','排好版的长文摘要',${SELECTING_SCORE},true)`;
   await publishArticle(id, released());
-  const detail = (await app.inject({ method: "GET", url: `/api/site/items/${id}` })).json();
+  const detail = (await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` })).json();
   const body: string = detail.body.original ?? detail.body.zh;
   assert.equal(detail.x.article, true, "the page reads like an article, under its headline");
   assert.match(body, /<h2 id="sec-1">First part<\/h2>/);
@@ -184,11 +184,11 @@ test("a saved X Article with its layout reads as an article in every exit", asyn
   assert.match(body, /<img [^>]*src="[^"]*cover\.jpg/, "the cover comes along");
   assert.ok(!body.includes("x.com/i/article") && !body.includes("【X 长文】"), "neither the link the article stands for nor our mark");
   assert.deepEqual(detail.outline.map((o: { text: string }) => o.text), ["First part"]);
-  const markdown = (await app.inject({ method: "GET", url: `/items/${id}/markdown` })).body;
+  const markdown = (await app.inject({ method: "GET", url: `/zh/items/${id}/markdown` })).body;
   assert.match(markdown, /\n## First part\n/);
   assert.match(markdown, /\*\*LAID\\_OUT\\_EVIDENCE\*\*/);
   assert.ok(!markdown.includes("【X 长文】"));
-  assert.ok((await app.inject({ method: "GET", url: "/feed/full.xml" })).body.includes("<h2>First part</h2><p><strong>LAID_OUT_EVIDENCE</strong>"));
+  assert.ok((await app.inject({ method: "GET", url: "/zh/feed/full.xml" })).body.includes("<h2>First part</h2><p><strong>LAID_OUT_EVIDENCE</strong>"));
 });
 
 
@@ -201,9 +201,9 @@ test("a quoted post reads on its item page as the post itself does, and as the f
   await publishArticle(id, released());
   const html = textToHtml(quoted.text);
   assert.match(html, /<p>Code: <a href="https:\/\/github\.com\/browser-use\/jev-ultrafast-reference-implementation" [^>]*>github\.com\/browser-use\/jev-ul…<\/a><\/p><ul>/);
-  const detail = (await app.inject({ method: "GET", url: `/api/site/items/${id}` })).json();
+  const detail = (await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` })).json();
   assert.deepEqual(detail.x.quoted, { authorName: "Quoted", handle: "quoted", url: quoted.url, html, translationHtml: null });
-  assert.ok((await app.inject({ method: "GET", url: "/feed/full.xml" })).body.includes(html));
+  assert.ok((await app.inject({ method: "GET", url: "/zh/feed/full.xml" })).body.includes(html));
 });
 
 test("saved long articles remain private when only the X post itself may be shown", async () => {
@@ -217,14 +217,14 @@ test("saved long articles remain private when only the X post itself may be show
     VALUES(${id},1,'model','pass','受限长文标题','许可内的简短摘要',${SELECTING_SCORE},true)`;
   await publishArticle(id, released());
   const before = provider.hits();
-  for (const path of [`/api/site/items/${id}`, `/api/site/items/${id}/original`, `/items/${id}/markdown`, "/feed/full.xml"]) {
+  for (const path of [`/api/site/zh/items/${id}`, `/api/site/zh/items/${id}/original`, `/zh/items/${id}/markdown`, "/zh/feed/full.xml"]) {
     const res = await app.inject({ method: "GET", url: path });
     assert.equal(res.statusCode, 200, path);
     assert.ok(!res.body.includes(text), `${path}: a saved article is not a grant of full-text permission`);
   }
   // A site that counts an X post as full text (POLICY.xPostIsFullText) shows none of it here, its link included.
   if (!POLICY.xPostIsFullText) {
-    const detail = (await app.inject({ method: "GET", url: `/api/site/items/${id}/original` })).json();
+    const detail = (await app.inject({ method: "GET", url: `/api/site/zh/items/${id}/original` })).json();
     assert.ok(detail.body?.original?.includes("https://x.com/i/article/987655"), "the original post keeps its link");
   }
   assert.equal(provider.hits(), before);

@@ -5,6 +5,19 @@ import { editorialPolicy } from "../modules.ts";
 import { channelOf, isAwaitingReview, isOriginalSuppressed } from "../publication/rules.ts";
 import { activeEditorialIndex } from "./index.ts";
 
+type StorySourceCopy = { title: string; digest: string | null; summary: string | null };
+
+export async function saveLocalizedStory(tx: Db, id: number, copy: { source: StorySourceCopy; title: string | null; digest: string | null; summary: string | null }) {
+  const { source } = copy;
+  return (await tx`UPDATE stories SET zh_copy = ${tx.json(copy)}
+    WHERE id = ${id} AND merged_into IS NULL AND title = ${source.title} AND digest IS NOT DISTINCT FROM ${source.digest}
+      AND summary IS NOT DISTINCT FROM ${source.summary} AND zh_copy IS DISTINCT FROM ${tx.json(copy)}`).count;
+}
+
+export async function saveLocalizedFactTitle(tx: Db, id: number, title: string, localized: string) {
+  return (await tx`UPDATE facts SET title_zh = ${localized} WHERE id = ${id} AND title = ${title} AND title_zh IS NULL`).count;
+}
+
 /**
  * Reconciles stored fact/story titles, conditions and raw evidence quotes after an article's
  * analysis, suppression state, visibility or manual override changes.
@@ -99,6 +112,7 @@ export async function syncArticleEventCopyTx(tx: Db, articleId: string): Promise
       await tx`
         UPDATE facts
         SET title = ${cleaned.title},
+            title_zh = CASE WHEN title = ${cleaned.title} THEN title_zh ELSE NULL END,
             conditions = ${cleaned.conditions},
             subject = ${cleaned.subject},
             action = ${cleaned.action},

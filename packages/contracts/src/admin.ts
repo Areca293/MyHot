@@ -115,13 +115,42 @@ export interface AdminSourceRow {
   last_error: string | null;
   first_party: boolean;
   next_fetch_at: Timestamp | null;
-  items_7d: number;
-  selected_30d: number;
+  updated_at: Timestamp;
+  icon_url: string | null;
+  metrics: AdminSourceMetrics;
+}
+
+export const SOURCE_WINDOWS = ["7d", "30d", "90d", "all"] as const;
+export type SourceWindow = typeof SOURCE_WINDOWS[number];
+
+export interface AdminSourceMetrics {
+  fetches: {
+    total: number; ok: number; failed: number; providerFailed: number; budget: number; notModified: number;
+    found: number; created: number; detailAttempts: number; detailFailures: number; averageMs: number | null;
+  };
+  funnel: { ingested: number; prefilterPassed: number; prefilterBlocked: number; skipped: number; pending: number; pool: number; selected: number };
+  rates: { success: number | null; prefilterPass: number | null; selected: number | null; exclusive: number | null };
+  contribution: { discoveries: number; duplicateDiscoveries: number; stories: number };
+  qualityScore: number;
+  qualityTier: "S" | "A" | "B" | "C" | "D" | "new";
+}
+
+export interface AdminSourceTrend {
+  day: string;
+  ok: number;
+  failed: number;
+  providerFailed: number;
+  ingested: number;
+  prefilterPassed: number;
+  selected: number;
 }
 
 export interface AdminSources {
   page: number;
+  window: SourceWindow;
+  hasMore: boolean;
   rows: AdminSourceRow[];
+  summary: { sources: number; fetches: number; success: number | null; ingested: number; selected: number; stories: number };
   totals: { total: number; enabled: number; failing: number; degraded: number };
   /** The uses the installed modules declare, by name: what the admin calls each. */
   useLabels: Record<string, string>;
@@ -158,9 +187,13 @@ export interface AdminSource {
 
 export interface AdminSourceDetail {
   source: AdminSource;
+  window: SourceWindow;
+  metrics: AdminSourceMetrics;
+  dailyTrend: AdminSourceTrend[];
   runs: Array<{
     id: number; started_at: Timestamp; finished_at: Timestamp | null; status: string; found_count: number | null; new_count: number | null; error: string | null;
-    detail: { pages?: number; backlog?: number; dropped?: number } | null;
+    detail: { pages?: number; backlog?: number; dropped?: number; skippedOk?: number; skipped304?: number;
+      notModified?: boolean; unmeasured?: boolean; detailAttempts?: number; detailFailures?: number; twitterProvider?: string; failureScope?: string } | null;
   }>;
   items: Array<{ id: string; title: string; url: string; discovered_at: Timestamp; published_at: Timestamp | null; processing_state: string; selected: boolean | null; visibility: string | null; title_zh: string | null }>;
   stats: { total: number; last7d: number; selected: number };
@@ -430,6 +463,7 @@ export interface AdminModelUsage {
   p50: number | null;
   p95: number | null;
   tokensIn: number;
+  tokensCached: number;
   tokensOut: number;
   translation?: { reasoningTokens: number | null; totalTokens: number | null; translated: number; averageBatch: number | null; failovers: number; neurons: number | null };
   fortytwo?: { cachedInputTokens: number | null; uncachedInputTokens: number | null; reasoningTokens: number | null; totalTokens: number | null; billedCalls: number };
@@ -438,11 +472,85 @@ export interface AdminModelUsage {
   estimate: { amount: number; currency: string } | null;
 }
 
+export const OPERATOR_IDS = ["fortytwo", "openrouter", "gemini", "cloudflare", "groq", "llm", "weir", "brightdata"] as const;
+export type OperatorId = typeof OPERATOR_IDS[number];
+export type ProviderCurrency = "USD" | "CNY";
+
+export interface OfficialQuota {
+  limit: number;
+  remaining: number;
+  resetAt: string | null;
+}
+
+export interface ProviderBalance {
+  checkedAt: string;
+  syncedAt: string | null;
+  nearLimitSince?: string;
+  status: "official" | "partial" | "delayed" | "ledger_only" | "unavailable";
+  keyLimit?: { limit: number | null; remaining: number | null; used: number; cycle: string | null };
+  balances?: { currency: ProviderCurrency; remaining: number; granted?: number; toppedUp?: number; limit?: number }[];
+  neurons?: { day: string; used: number };
+  rpd?: OfficialQuota;
+  tpm?: OfficialQuota;
+  monthly?: OfficialQuota;
+  available?: boolean;
+}
+
+export interface AdminProviderPrice {
+  model: string;
+  currency: ProviderCurrency;
+  input: number | null;
+  cached: number | null;
+  output: number | null;
+}
+
+export interface AdminProviderQuota {
+  name: string;
+  used: number;
+  held: number;
+  limit: number;
+  softCap: number | null;
+  resetAt: string | null;
+  source: "ledger_only" | "official";
+}
+
+export interface AdminProviderUsage {
+  calls: number;
+  tokensFresh: number;
+  tokensCached: number;
+  tokensOut: number;
+  neurons: number;
+  credits: number;
+  spendByCurrency: Partial<Record<ProviderCurrency, { actual: number; estimate: number }>>;
+}
+
+export interface AdminProvidersOverview {
+  days: number;
+  totals: AdminProviderUsage;
+  providers: {
+    id: OperatorId;
+    configured: boolean;
+    billingModel: "free_rolling" | "free_rpd" | "free_neurons" | "free_credits" | "free_records" | "token";
+    tier: number | null;
+    health: string | null;
+    syncCapability: "official" | "passive" | "ledger_only";
+    official: ProviderBalance | null;
+    quotas: AdminProviderQuota[];
+    tariff: AdminProviderPrice[];
+    period: AdminProviderUsage;
+    runwayHours: number | null;
+    priceVerifiedAt: string | null;
+  }[];
+  dailySeries: (AdminProviderUsage & { day: string; provider: OperatorId })[];
+  byPurpose: (AdminProviderUsage & { purpose: string })[];
+  recentEvents: { at: Timestamp; provider: OperatorId; model: string | null; kind: string; detail: string }[];
+}
+
 export interface AdminModels {
   days: number;
   fortytwo: {
     model: string; blocked: string | null; billing: string | null; priceVerifiedAt: string | null; priceCurrent: boolean;
-    pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
+    pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number; minuteReset: Timestamp | null }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
     remaining: FortytwoQuota | null; concurrency: number; cooldowns: Array<{ reason: string; until: string }>; circuitUntil: string | null;
     failovers: Array<{ purpose: string; provider: string; model: string; reason: string; calls: number }>;
   } | null;

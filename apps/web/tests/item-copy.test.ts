@@ -8,14 +8,14 @@ import { fakeApi, itemDetail, startWebServer, visit, type WebServer } from "./we
 
 const markdown = "# 复制检查\n\n固定正文";
 
-const path = "/items/article-actions";
+const path = "/zh/items/article-actions";
 const originalXUrl = "https://x.com/Example/status/1234567891234567890";
 let web: WebServer;
 let chrome: Browser;
 before(async () => {
   web = await startWebServer(fakeApi((url, res) => {
-    const en = url.pathname.startsWith("/api/site/en/");
-    const route = url.pathname.replace("/api/site/en/", "/api/site/");
+    const en = !url.pathname.startsWith("/api/site/zh/");
+    const route = url.pathname.replace("/api/site/zh/", "/api/site/");
     if (route === "/api/site/items/x-release") return itemDetail({
       id: "x-release", title: "X 的发布", channel: "x", readingMode: "summary-only", body: null,
       links: { original: originalXUrl }, xSource: { handle: "Example", likes: 0, reposts: 23 },
@@ -155,7 +155,7 @@ test("in WeChat, 复制 Markdown copies the article without the async clipboard"
 test("the same article and issue render their editorial copy in both reader languages", async (t) => {
   const page = await chrome.newPage({ viewport: { width: 1400, height: 900 } });
   t.after(() => page.close());
-  for (const [prefix, labels] of [["", ["AI 导读", "独立基准证实了这一改进。", "当天的头条是一项编程发布。"]], ["/en", ["AI brief", "An independent benchmark confirms the gain.", "The day opened with a coding release."]]] as const) {
+  for (const [prefix, labels] of [["/zh", ["AI 导读", "独立基准证实了这一改进。", "当天的头条是一项编程发布。"]], ["", ["AI brief", "An independent benchmark confirms the gain.", "The day opened with a coding release."]]] as const) {
     await page.goto(`${web.origin}${prefix}/items/bilingual-brief`);
     await expect(page.getByText(labels[0], { exact: true })).toBeVisible();
     await expect(page.getByText(labels[1], { exact: true }).filter({ visible: true })).toBeVisible();
@@ -168,7 +168,7 @@ test("the same article and issue render their editorial copy in both reader lang
 test("summary-only X posts show their handle, original link and only metrics actually returned", async (t) => {
   const page = await chrome.newPage({ viewport: { width: 390, height: 844 } });
   t.after(() => page.close());
-  await visit(page, web.origin + "/items/x-release");
+  await visit(page, web.origin + "/zh/items/x-release");
   await expect(page.getByText("· @Example · X", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(page.getByText("0 赞", { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(page.getByText("23 转发", { exact: true }).filter({ visible: true })).toBeVisible();
@@ -182,11 +182,11 @@ test("an English permalink with unfinished copy offers the available Chinese edi
   for (const viewport of [{ width: 1366, height: 900 }, { width: 390, height: 844 }]) {
     const page = await chrome.newPage({ viewport });
     t.after(() => page.close());
-    await visit(page, web.origin + "/en/items/waiting-english");
+    await visit(page, web.origin + "/items/waiting-english");
     await expect(page.getByRole("heading", { name: "English edition pending" })).toBeVisible();
     await expect(page.getByText("此文章已发布中文版")).toHaveCount(0);
     await page.getByRole("link", { name: "Read the Chinese edition", exact: true }).click();
-    await expect(page).toHaveURL(web.origin + "/items/waiting-english");
+    await expect(page).toHaveURL(web.origin + "/zh/items/waiting-english");
     await expect(page.getByRole("heading", { name: "此文章已发布中文版" })).toBeVisible();
   }
 });
@@ -195,9 +195,9 @@ test("an English permalink with unfinished copy offers the available Chinese edi
 test("the article opens on the publisher's words, picture and video in either reader language", async (t) => {
   const page = await chrome.newPage({ viewport: { width: 390, height: 844 } });
   t.after(() => page.close());
-  for (const prefix of ["", "/en"]) {
-    await visit(page, `${web.origin}${prefix}/items/publisher-original`);
-    await expect(page.getByText(prefix ? "Full text · Original" : "正文 · 原文", { exact: true })).toBeVisible();
+  for (const prefix of ["/zh", ""]) {
+    await visit(page, `${web.origin}${prefix}/items/publisher-original${prefix ? "" : "?body=original"}`);
+    await expect(page.getByText(prefix ? "正文 · 原文" : "Full text · Original", { exact: true })).toBeVisible();
     await expect(page.getByText("发布者书写的原文正文。")).toBeVisible();
     await expect(page.getByAltText("原文图示", { exact: true })).toBeVisible();
     const video = page.locator("video");
@@ -207,8 +207,8 @@ test("the article opens on the publisher's words, picture and video in either re
     await expect(page.getByRole("link", { name: "外部演示" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=COJAZQM1aeQ");
     await expect(page.getByText("以前保存的译文。")).toHaveCount(0);
   }
-  await visit(page, web.origin + "/items/publisher-original?body=zh");
+  await visit(page, web.origin + "/zh/items/publisher-original?body=zh");
   await expect(page.getByText("以前保存的译文。")).toBeVisible();
-  await visit(page, web.origin + "/items/publisher-original/original");
+  await visit(page, web.origin + "/zh/items/publisher-original/original");
   await expect(page.getByText("发布者书写的原文正文。")).toBeVisible();
 });

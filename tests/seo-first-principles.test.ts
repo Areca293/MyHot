@@ -228,50 +228,50 @@ test("Gate 2: EN sitemaps exclude partial translations and ZH-origin stubs, and 
   const indexRes = await app.inject("/sitemap.xml");
   assert.equal(indexRes.statusCode, 200);
   const indexLocs = extractLocs(indexRes.body);
-  assert.ok(indexLocs.some((loc) => loc.endsWith("/sitemaps/en-news.xml")), "sitemap.xml must advertise en-news.xml");
+  assert.ok(indexLocs.some((loc) => loc.endsWith("/sitemaps/news.xml")), "sitemap.xml must advertise en-news.xml");
 
-  const enNewsRes = await app.inject("/sitemaps/en-news.xml");
+  const enNewsRes = await app.inject("/sitemaps/news.xml");
   assert.equal(enNewsRes.statusCode, 200);
   assert.match(enNewsRes.body, /<news:language>en<\/news:language>/);
   const enNewsTitles = [...enNewsRes.body.matchAll(/<news:title>([^<]+)<\/news:title>/g)].map((m) => m[1]!);
-  assert.ok(enNewsTitles.length > 0, "en-news.xml must list recent fully translated items");
+  assert.ok(enNewsTitles.length > 0, "news.xml must list recent fully translated items");
   for (const title of enNewsTitles) {
-    assert.equal(needsEnglish(title), false, `en-news.xml must never contain untranslated CJK text: "${title}"`);
+    assert.equal(needsEnglish(title), false, `news.xml must never contain untranslated CJK text: "${title}"`);
   }
-  assert.ok(enNewsRes.body.includes(`/en/items/${IDS.enFull}`), "EN-complete item belongs in en-news.xml");
-  assert.ok(!enNewsRes.body.includes(`/en/items/${IDS.enPartial}`), "partially translated item must stay out of en-news.xml");
-  assert.ok(!enNewsRes.body.includes(`/en/items/${IDS.zhOrigin}`), "ZH-origin body-stripped stub must stay out of en-news.xml");
+  assert.ok(enNewsRes.body.includes(`/items/${IDS.enFull}`), "EN-complete item belongs in en-news.xml");
+  assert.ok(!enNewsRes.body.includes(`/items/${IDS.enPartial}`), "partially translated item must stay out of en-news.xml");
+  assert.ok(!enNewsRes.body.includes(`/items/${IDS.zhOrigin}`), "ZH-origin body-stripped stub must stay out of en-news.xml");
 
-  // Monthly en-items-* shards and en-stories / en-reports match atomic readiness.
-  const enItemShards = indexLocs.filter((loc) => /\/sitemaps\/en-items-\d{4}-\d{2}\.xml$/.test(loc));
-  assert.ok(enItemShards.length >= 1, "at least one en-items-YYYY-MM.xml shard must exist");
+  // Monthly items-* shards and en-stories / en-reports match atomic readiness.
+  const enItemShards = indexLocs.filter((loc) => /\/sitemaps\/items-\d{4}-\d{2}\.xml$/.test(loc));
+  assert.ok(enItemShards.length >= 1, "at least one items-YYYY-MM.xml shard must exist");
   let allEnItemsXml = "";
   for (const shard of enItemShards) {
     const res = await app.inject(new URL(shard).pathname);
     assert.equal(res.statusCode, 200, shard);
     allEnItemsXml += res.body;
   }
-  assert.ok(allEnItemsXml.includes(`/en/items/${IDS.enFull}`), "EN-complete item appears in en-items shard");
-  assert.ok(!allEnItemsXml.includes(`/en/items/${IDS.enPartial}`), "partial EN item excluded from en-items shard");
-  assert.ok(!allEnItemsXml.includes(`/en/items/${IDS.zhOrigin}`), "ZH-origin stub excluded from en-items shard");
-  assert.ok(!allEnItemsXml.includes(`/en/items/${IDS.withdrawn}`), "withdrawn item excluded from en-items shard");
+  assert.ok(allEnItemsXml.includes(`/items/${IDS.enFull}`), "EN-complete item appears in en-items shard");
+  assert.ok(!allEnItemsXml.includes(`/items/${IDS.enPartial}`), "partial EN item excluded from en-items shard");
+  assert.ok(!allEnItemsXml.includes(`/items/${IDS.zhOrigin}`), "ZH-origin stub excluded from en-items shard");
+  assert.ok(!allEnItemsXml.includes(`/items/${IDS.withdrawn}`), "withdrawn item excluded from en-items shard");
 
-  const enStoriesRes = await app.inject("/sitemaps/en-stories.xml");
+  const enStoriesRes = await app.inject("/sitemaps/stories.xml");
   assert.equal(enStoriesRes.statusCode, 200);
-  assert.ok(enStoriesRes.body.includes(`/en/story/${STORY_FULL_ID}`), "EN-complete story appears in en-stories.xml");
-  assert.ok(!enStoriesRes.body.includes(`/en/story/${STORY_PARTIAL_ID}`), "partial EN story excluded from en-stories.xml");
+  assert.ok(enStoriesRes.body.includes(`/story/${STORY_FULL_ID}`), "EN-complete story appears in stories.xml");
+  assert.ok(!enStoriesRes.body.includes(`/story/${STORY_PARTIAL_ID}`), "partial EN story excluded from stories.xml");
 
-  const enReportsRes = await app.inject("/sitemaps/en-reports.xml");
+  const enReportsRes = await app.inject("/sitemaps/reports.xml");
   assert.equal(enReportsRes.statusCode, 200);
-  assert.ok(enReportsRes.body.includes(`/en/daily/${DAILY_FULL_KEY}`), "EN-complete report appears in en-reports.xml");
-  assert.ok(!enReportsRes.body.includes(`/en/daily/${DAILY_PARTIAL_KEY}`), "partial EN report excluded from en-reports.xml");
+  assert.ok(enReportsRes.body.includes(`/daily/${DAILY_FULL_KEY}`), "EN-complete report appears in reports.xml");
+  assert.ok(!enReportsRes.body.includes(`/daily/${DAILY_PARTIAL_KEY}`), "partial EN report excluded from reports.xml");
 
   // API flags agree atomically with the EN sitemaps.
-  const zhPartialApi = (await app.inject(`/api/site/items/${IDS.enPartial}`)).json() as { enIndexable?: boolean };
+  const zhPartialApi = (await app.inject(`/api/site/zh/items/${IDS.enPartial}`)).json() as { enIndexable?: boolean };
   assert.equal(zhPartialApi.enIndexable, false);
-  const zhOriginApi = (await app.inject(`/api/site/items/${IDS.zhOrigin}`)).json() as { enIndexable?: boolean };
+  const zhOriginApi = (await app.inject(`/api/site/zh/items/${IDS.zhOrigin}`)).json() as { enIndexable?: boolean };
   assert.equal(zhOriginApi.enIndexable, false);
-  const enOriginApi = (await app.inject(`/api/site/en/items/${IDS.zhOrigin}`)).json() as { thinEnglish?: boolean; enIndexable?: boolean };
+  const enOriginApi = (await app.inject(`/api/site/items/${IDS.zhOrigin}`)).json() as { thinEnglish?: boolean; enIndexable?: boolean };
   assert.equal(enOriginApi.thinEnglish, true);
   assert.equal(enOriginApi.enIndexable, false);
 });
@@ -288,11 +288,11 @@ test("Gate 3: every sitemap shard is valid, <50k URLs, monthly-sharded, deduplic
   const monthItemShards = shardLocs.filter((loc) => /\/sitemaps\/items-\d{4}-\d{2}\.xml$/.test(loc));
   assert.ok(monthItemShards.length >= 2, `items must be sharded by Beijing month (found ${monthItemShards.join(", ")})`);
 
-  // Backward-compatible /sitemaps/items.xml still answers 200 without duplicating index entries.
-  const compatItems = await app.inject("/sitemaps/items.xml");
+  // Backward-compatible /sitemaps/zh-items.xml still answers 200 without duplicating index entries.
+  const compatItems = await app.inject("/sitemaps/zh-items.xml");
   assert.equal(compatItems.statusCode, 200);
-  assert.ok(compatItems.body.includes(`/items/${IDS.enFull}`));
-  assert.ok(compatItems.body.includes(`/items/${IDS.pastMonth}`));
+  assert.ok(compatItems.body.includes(`/zh/items/${IDS.enFull}`));
+  assert.ok(compatItems.body.includes(`/zh/items/${IDS.pastMonth}`));
 
   const seenNonNews = new Set<string>();
   for (const loc of shardLocs) {
@@ -305,7 +305,7 @@ test("Gate 3: every sitemap shard is valid, <50k URLs, monthly-sharded, deduplic
     assert.ok(!/<(?:changefreq|priority)>/.test(res.body), `${pathname} must omit deprecated changefreq/priority`);
     const urls = extractLocs(res.body);
     assert.ok(urls.length < 50_000, `${pathname} must have <50,000 URLs`);
-    const isNews = pathname.endsWith("/news.xml") || pathname.endsWith("/en-news.xml");
+    const isNews = pathname.endsWith("/news.xml") || pathname.endsWith("/zh-news.xml");
     if (!isNews) {
       for (const u of urls) {
         assert.equal(seenNonNews.has(u), false, `duplicate URL across non-news shards: ${u} in ${pathname}`);
@@ -316,21 +316,21 @@ test("Gate 3: every sitemap shard is valid, <50k URLs, monthly-sharded, deduplic
 
   // Cited report and dated shards carry accurate <lastmod>, propagated to sitemap.xml.
   // Policy pages (/terms, /privacy) omit deploy-volatile file mtimes.
-  const reportsXml = (await app.inject("/sitemaps/reports.xml")).body;
+  const reportsXml = (await app.inject("/sitemaps/zh-reports.xml")).body;
   const fullReportUrlBlock = new RegExp(`<url>\\s*<loc>[^<]*/daily/${DAILY_FULL_KEY}</loc>\\s*<lastmod>([^<]+)</lastmod>`).exec(reportsXml);
   assert.ok(fullReportUrlBlock, "cited report in reports.xml must carry accurate <lastmod>");
   assert.ok(indexRes.body.includes("<lastmod>"), "sitemap.xml index must propagate <lastmod> from child shards");
-  const pagesXml = (await app.inject("/sitemaps/pages.xml")).body;
-  assert.match(pagesXml, /<url>\s*<loc>[^<]*\/<\/loc>\s*<lastmod>[^<]+<\/lastmod>/, "pages.xml homepage must carry <lastmod>");
+  const pagesXml = (await app.inject("/sitemaps/zh-pages.xml")).body;
+  assert.match(pagesXml, /<url>\s*<loc>[^<]*\/zh<\/loc>\s*<lastmod>[^<]+<\/lastmod>/, "zh-pages.xml homepage must carry <lastmod>");
   assert.doesNotMatch(pagesXml, /<loc>[^<]*\/(?:terms|privacy)<\/loc>\s*<lastmod>/, "policy pages must omit deploy-volatile <lastmod>");
 });
 
 // Gate 6b: Confirmed withdrawn 410 vs missing 404, and hot-topics heat-ban across HTTP v1, agent & MCP.
 test("Gate 6b: withdrawn items return 410 Gone and hot-topics never leaks internal heat via v1, agent or MCP", async () => {
   const gonePaths = [
-    `/api/site/items/${IDS.withdrawn}`,
-    `/api/site/items/${IDS.withdrawn}/original`,
-    ...(ENGLISH ? [`/api/site/en/items/${IDS.withdrawn}`] : []),
+    `/api/site/zh/items/${IDS.withdrawn}`,
+    `/api/site/zh/items/${IDS.withdrawn}/original`,
+    ...(ENGLISH ? [`/api/site/items/${IDS.withdrawn}`] : []),
   ];
   for (const p of gonePaths) {
     const res = await app.inject(p);
@@ -338,11 +338,11 @@ test("Gate 6b: withdrawn items return 410 Gone and hot-topics never leaks intern
     assert.equal(res.json().code, "withdrawn", p);
     assert.match(String(res.headers["cache-control"] ?? ""), /public.*s-maxage=3600/, p);
   }
-  const missingRes = await app.inject("/api/site/items/nonexistent-id-000000");
+  const missingRes = await app.inject("/api/site/zh/items/nonexistent-id-000000");
   assert.equal(missingRes.statusCode, 404);
 
   // HTTP /api/v1/hot-topics (ZH & EN)
-  for (const url of ["/api/v1/hot-topics", ...(ENGLISH ? ["/api/v1/hot-topics?lang=en"] : [])]) {
+  for (const url of ["/api/v1/hot-topics?lang=zh", ...(ENGLISH ? ["/api/v1/hot-topics?lang=en"] : [])]) {
     const res = await app.inject(url);
     assert.equal(res.statusCode, 200, url);
     assert.ok(!res.body.includes(String(SECRET_HEAT)), `${url} must never leak heat numeric value`);
@@ -352,7 +352,7 @@ test("Gate 6b: withdrawn items return 410 Gone and hot-topics never leaks intern
   }
 
   // HTTP /api/v1/agent/hot (ZH & EN): data section (before agent guidance) must never leak heat scores.
-  for (const url of ["/api/v1/agent/hot", ...(ENGLISH ? ["/api/v1/agent/hot?lang=en"] : [])]) {
+  for (const url of ["/api/v1/agent/hot?lang=zh", ...(ENGLISH ? ["/api/v1/agent/hot?lang=en"] : [])]) {
     const res = await app.inject(url);
     assert.equal(res.statusCode, 200, url);
     assert.ok(!res.body.includes(String(SECRET_HEAT)), `${url} must never leak heat numeric value`);
@@ -784,12 +784,12 @@ test("Gate 6d: a source downgraded to hot_signal revokes its shown images once, 
 test("Gate 3b: closed-month EN rebuild, late-selected news, report highlight/lastmod parity, and ZH waiting-EN cap", { skip: !ENGLISH }, async (t) => {
   // 1. ZH waiting-EN item caps API s-maxage=60 AND emits absolute X-Accel-Expires so SSR cachedPage inherits <= 60s;
   // ZH-origin items omit short X-Accel-Expires and keep normal long TTL.
-  const zhPartialRes = await app.inject(`/api/site/items/${IDS.enPartial}`);
+  const zhPartialRes = await app.inject(`/api/site/zh/items/${IDS.enPartial}`);
   assert.match(String(zhPartialRes.headers["cache-control"] ?? ""), /s-maxage=60\b/, "waiting-EN ZH item must cap s-maxage=60");
   assert.match(String(zhPartialRes.headers["x-accel-expires"] ?? ""), /^@\d+$/, "waiting-EN ZH item must emit absolute X-Accel-Expires for SSR cachedPage");
   const zhPartialDeadline = Number(String(zhPartialRes.headers["x-accel-expires"]).slice(1));
   assert.ok(zhPartialDeadline <= Math.floor(Date.now() / 1000) + 61, "waiting-EN X-Accel-Expires must stay within 60s");
-  const zhOriginRes = await app.inject(`/api/site/items/${IDS.zhOrigin}`);
+  const zhOriginRes = await app.inject(`/api/site/zh/items/${IDS.zhOrigin}`);
   assert.match(String(zhOriginRes.headers["cache-control"] ?? ""), /s-maxage=(?:300|3600)\b/, "ZH-origin item keeps full cache TTL");
   assert.equal(zhOriginRes.headers["x-accel-expires"], undefined, "ZH-origin item must not cap SSR TTL via X-Accel-Expires");
 
@@ -838,21 +838,21 @@ test("Gate 3b: closed-month EN rebuild, late-selected news, report highlight/las
   try {
     // First build caches the closed month with closedTitle/closedSummary still missing from english_copy.
     const first = await loadSitemap();
-    assert.ok(first.files["news.xml"]!.includes(`/items/${lateSelId}`), "late-selected past-month item must appear in news.xml");
-    assert.ok(first.files["en-news.xml"]!.includes(`/en/items/${lateSelId}`), "late-selected past-month item must appear in en-news.xml");
-    assert.ok(first.files["en-reports.xml"]!.includes(`/en/daily/${hlKey}`), "daily report with withdrawn highlight #1 must check highlight #2 and its current summary");
+    assert.ok(first.files["zh-news.xml"]!.includes(`/items/${lateSelId}`), "late-selected past-month item must appear in news.xml");
+    assert.ok(first.files["news.xml"]!.includes(`/items/${lateSelId}`), "late-selected past-month item must appear in en-news.xml");
+    assert.ok(first.files["reports.xml"]!.includes(`/daily/${hlKey}`), "daily report with withdrawn highlight #1 must check highlight #2 and its current summary");
 
-    const enShardName = Object.keys(first.files).find((k) => /^en-items-\d{4}-\d{2}\.xml$/.test(k) && first.files[k]!.includes(`/en/items/${IDS.pastMonth}`));
+    const enShardName = Object.keys(first.files).find((k) => /^items-\d{4}-\d{2}\.xml$/.test(k) && first.files[k]!.includes(`/items/${IDS.pastMonth}`));
     assert.ok(enShardName, "past-month EN shard must exist");
-    assert.ok(!first.files[enShardName]!.includes(`/en/items/${closedId}`), "untranslated closed-month item stays excluded initially");
+    assert.ok(!first.files[enShardName]!.includes(`/items/${closedId}`), "untranslated closed-month item stays excluded initially");
 
     // Routine current-day article:<id> invalidation must not wipe closed-month cache (still rebuilds on new english_copy).
     dispatchLocalCacheInvalidation("article:unrelated-recent-item");
 
     // Withdraw a cited item in hlKey and downgrade a selected item to summary-only -> report, / and /all <lastmod> all advance.
-    const beforeMod = new RegExp(`<loc>[^<]*/daily/${hlKey}</loc>\\s*<lastmod>([^<]+)</lastmod>`).exec(first.files["reports.xml"]!)?.[1];
-    const beforeHomeMod = /<loc>[^<]*\/<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/.exec(first.files["pages.xml"]!)?.[1];
-    const beforeAllMod = /<loc>[^<]*\/all<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/.exec(first.files["pages.xml"]!)?.[1];
+    const beforeMod = new RegExp(`<loc>[^<]*/daily/${hlKey}</loc>\\s*<lastmod>([^<]+)</lastmod>`).exec(first.files["zh-reports.xml"]!)?.[1];
+    const beforeHomeMod = /<loc>[^<]*\/zh<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/.exec(first.files["zh-pages.xml"]!)?.[1];
+    const beforeAllMod = /<loc>[^<]*\/all<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/.exec(first.files["zh-pages.xml"]!)?.[1];
     assert.ok(beforeMod && beforeHomeMod && beforeAllMod);
     await addEnCopy(closedTitle, "Closed Month Newly Translated Article");
     await addEnCopy(closedSummary, "Closed month newly translated summary.");
@@ -862,10 +862,10 @@ test("Gate 3b: closed-month EN rebuild, late-selected news, report highlight/las
     t.mock.timers.tick(6 * 60_000);
 
     const second = await loadSitemap();
-    assert.ok(second.files[enShardName]!.includes(`/en/items/${closedId}`), "closed-month EN shard must pick up new english_copy without waiting 24h");
-    const afterMod = new RegExp(`<loc>[^<]*/daily/${hlKey}</loc>\\s*<lastmod>([^<]+)</lastmod>`).exec(second.files["reports.xml"]!)?.[1];
-    const afterHomeMod = /<loc>[^<]*\/<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/.exec(second.files["pages.xml"]!)?.[1];
-    const afterAllMod = /<loc>[^<]*\/all<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/.exec(second.files["pages.xml"]!)?.[1];
+    assert.ok(second.files[enShardName]!.includes(`/items/${closedId}`), "closed-month EN shard must pick up new english_copy without waiting 24h");
+    const afterMod = new RegExp(`<loc>[^<]*/daily/${hlKey}</loc>\\s*<lastmod>([^<]+)</lastmod>`).exec(second.files["zh-reports.xml"]!)?.[1];
+    const afterHomeMod = /<loc>[^<]*\/zh<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/.exec(second.files["zh-pages.xml"]!)?.[1];
+    const afterAllMod = /<loc>[^<]*\/all<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/.exec(second.files["zh-pages.xml"]!)?.[1];
     assert.ok(afterMod && Date.parse(afterMod) > Date.parse(beforeMod), `withdrawing cited item must advance report <lastmod> (${beforeMod} -> ${afterMod})`);
     assert.ok(afterHomeMod && Date.parse(afterHomeMod) >= summaryDownMs, `summary-only removal must advance / <lastmod> (${beforeHomeMod} -> ${afterHomeMod})`);
     assert.ok(afterAllMod && Date.parse(afterAllMod) >= summaryDownMs, `summary-only removal must advance /all <lastmod> (${beforeAllMod} -> ${afterAllMod})`);
@@ -874,7 +874,7 @@ test("Gate 3b: closed-month EN rebuild, late-selected news, report highlight/las
   }
 });
 
-test("Gate 5b: real /api/site/topics/:slug sets 1-hour edge cache on page 1 (<=5m browser) and 5-minute edge cache on page 2+", async () => {
+test("Gate 5b: real /api/site/zh/topics/:slug sets 1-hour edge cache on page 1 (<=5m browser) and 5-minute edge cache on page 2+", async () => {
   const topic = TOPICS.find((t) => t.pattern === null && t.tags.length > 0) ?? TOPICS[0]!;
   const tagName = topic.tags[0]!;
   // Ensure the topic has at least 21 selected items across distinct timestamps so both page 1 and page 2 return 200.
@@ -890,11 +890,11 @@ test("Gate 5b: real /api/site/topics/:slug sets 1-hour edge cache on page 1 (<=5
   }
   dispatchLocalCacheInvalidation("all");
 
-  const p1 = await app.inject({ method: "GET", url: `/api/site/topics/${encodeURIComponent(topic.slug)}?page=1` });
+  const p1 = await app.inject({ method: "GET", url: `/api/site/zh/topics/${encodeURIComponent(topic.slug)}?page=1` });
   assert.equal(p1.statusCode, 200, "real topic API page 1 must return 200");
   assert.equal(p1.headers["cache-control"], "public, max-age=300, s-maxage=3600");
 
-  const p2 = await app.inject({ method: "GET", url: `/api/site/topics/${encodeURIComponent(topic.slug)}?page=2` });
+  const p2 = await app.inject({ method: "GET", url: `/api/site/zh/topics/${encodeURIComponent(topic.slug)}?page=2` });
   assert.equal(p2.statusCode, 200, "real topic API page 2 must return 200");
   assert.equal(p2.headers["cache-control"], "public, max-age=60, s-maxage=300");
 });

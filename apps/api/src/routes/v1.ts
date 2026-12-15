@@ -21,18 +21,18 @@ type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 const op = (queryKeys: readonly string[], cacheControl: string) => ({ queryKeys, cacheControl });
 
 /**
- * What readers read takes lang on a site with an English edition: lang=en answers in English (publication/english.ts
+ * What readers read takes lang on a site with an English edition: English is the default (publication/english.ts
  * v1InEnglish). The selected-items sync does not: its fingerprints would change as translations land.
  */
 export const LANG: readonly string[] = ENGLISH ? ["lang"] : [];
 
 /**
- * A reader operation's query and the language it answers in (zh unless lang=en), checked together before anything is
+ * A reader operation's query and the language it answers in (en unless lang=zh), checked together before anything is
  * read: a wrong lang is a 400 even when the read would have failed or been busy.
  */
 export function readerQuery(req: FastifyRequest, keys: readonly string[]): { q: Record<string, string>; lang: Locale } {
   const q = strictQuery(req, keys);
-  return { q, lang: enumParam(q.lang, "lang", ["zh", "en"] as const, "zh") };
+  return { q, lang: enumParam(q.lang, "lang", ["en", "zh"] as const, "en") };
 }
 
 export const V1_OPERATIONS = {
@@ -73,11 +73,11 @@ type SendOptions = Parameters<typeof sendJsonWithEtag>[3];
 /** A v1 answer in the asked language: as it is, or in English (texts and links). */
 export async function readItemsInLanguage<T extends { items: import("@aihot/backend/publication/items").V1ItemPayload[] }>(body: T, by: english.V1Reader, lang: Locale): Promise<T> {
   if (lang === "en") return english.v1InEnglish(body, english.v1Items(by));
-  return { ...body, items: await inChineseItems(body.items) };
+  return english.editionLinks({ ...body, items: await inChineseItems(body.items) }, lang);
 }
 
 export async function inLanguage<T>(body: T, overlay: english.Overlay<T>, lang: Locale): Promise<T> {
-  return lang === "en" ? english.v1InEnglish(body, overlay) : body;
+  return lang === "en" ? english.v1InEnglish(body, overlay) : english.editionLinks(body, lang);
 }
 
 /** Every v1 JSON answer: with a weak ETag, 304 when it matches, and a module's reminder for the person behind the request on top. */
@@ -143,7 +143,7 @@ export function registerV1(app: FastifyInstance) {
     if (publicId.length > 128) throw new QueryError("publicId must be a short opaque id.");
     const found = await resolveStory(publicId);
     if (found.kind === "merged") {
-      return reply.code(308).header("Location", `/api/v1/stories/${found.target}${lang === "en" ? "?lang=en" : ""}`).header("Cache-Control", V1_OPERATIONS.storyByPublicId.cacheControl).send();
+      return reply.code(308).header("Location", `/api/v1/stories/${found.target}${lang === "zh" ? "?lang=zh" : ""}`).header("Cache-Control", V1_OPERATIONS.storyByPublicId.cacheControl).send();
     }
     const body = found.kind === "found" ? await v1Story(found.storyId, lang) : null;
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: `No public story exists for ${publicId}.`, cacheControl: "public, max-age=60" });

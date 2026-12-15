@@ -1,4 +1,5 @@
 import { adminReads } from "./parallel.ts";
+import { z } from "zod";
 // Runs view: task timeline, queue backlog, source lag, error classes, process
 // heartbeats, and the receipts and deliveries whose outcome needs an operator (resolved in
 // operations/recover.ts and notify/deliver.ts).
@@ -83,7 +84,7 @@ export async function runsOverview(): Promise<Runs> {
     // Articles waiting to retry after a passing provider problem (they are not failed).
     () => sql<{ n: number; next: Date | null }[]>`
       SELECT count(*)::int AS n, min(processing_retry_at) AS next FROM articles WHERE processing_state = 'new' AND processing_attempts > 0`,
-    () => twitterStatus(),
+    () => twitterStatus(sql),
   ]);
   const now = Date.now();
   return {
@@ -110,9 +111,12 @@ export async function runsOverview(): Promise<Runs> {
 }
 
 /** Failed articles (one failure group, or all of the last 30 days) back into processing. */
-export async function requeueFailedArticles(input: { group: string | null; reason: string }, actor: string) {
-  if (!input.reason?.trim()) throw new Error("reason is required");
-  const result = await requeueFailed(input.group);
-  await audit(actor, "processing.requeue", input.group ? `failure:${input.group.slice(0, 80)}` : "failure:all", input.reason, null, result);
+export async function requeueFailedArticles(input: { group?: string | null; reason?: string | null }, actor: string) {
+  const { group, reason } = z.object({
+    group: z.string().nullish(),
+    reason: z.string().trim().max(500).nullish(),
+  }).parse(input);
+  const result = await requeueFailed(group ?? null);
+  await audit(actor, "processing.requeue", group ? `failure:${group.slice(0, 80)}` : "failure:all", reason || null, null, result);
   return result;
 }

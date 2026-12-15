@@ -5,14 +5,14 @@ import type { EnglishEdition } from "./site-config.ts";
 import type { Locale } from "./i18n.ts";
 
 export const ENGLISH: EnglishEdition | null = SITE_ENGLISH;
-export const READER_LANGUAGES: readonly Locale[] = ENGLISH ? ["zh", "en"] : ["zh"];
+export const READER_LANGUAGES: readonly Locale[] = ["en", "zh"];
 
 /** Shared cache lifetime while a public page or image waits for its English copy. */
 export const WAITING_ENGLISH_SECONDS = 60;
 
 /** Reader data is registered and requested under the same language prefix. */
 export function readingApi(path: `/${string}` | "", lang: Locale): string {
-  return (lang === "en" ? "/api/site/en" : "/api/site") + path;
+  return (lang === "zh" ? "/api/site/zh" : "/api/site") + path;
 }
 
 /**

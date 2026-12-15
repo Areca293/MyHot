@@ -7,9 +7,8 @@
 import { beijingDate } from "@aihot/contracts/time";
 import { config } from "../config.ts";
 import { readPushState, savePushState } from "./discovery-push-state.ts";
-import { siteUrl } from "../publication/links.ts";
 import { loadDiscoveryEntries } from "../publication/sitemap.ts";
-import { localeOf } from "@aihot/contracts/i18n";
+import { localeOf, pagePath } from "@aihot/contracts/i18n";
 
 const ENDPOINT = "http://data.zz.baidu.com/urls";
 const MAX_URLS = 2000;
@@ -27,10 +26,10 @@ const RANK: [RegExp, number][] = [
   [/^\/(daily|weekly|monthly)(?:\/|$)/, 0],
   [/^\/(?:leaderboard(?:\/|$)|free-tokens$|[a-z0-9-]+-reset(?:\/|$))/, 1],
   [/^\/topics(?:\/[^/]+)?$/, 2],
-  [/^\/story\//, 3],
+  [/^\/(?:story|stories)\//, 3],
   [/^\/items\//, 4],
 ];
-const rank = (loc: string) => RANK.find(([pattern]) => pattern.test(loc))?.[1] ?? 5;
+const rank = (loc: string) => RANK.find(([pattern]) => pattern.test(pagePath(loc)))?.[1] ?? 5;
 const time = (e: Entry) => e.newsAt?.getTime() ?? e.lastmod?.getTime() ?? 0;
 
 export async function submitBaiduPush(now = new Date()) {
@@ -63,7 +62,7 @@ export async function submitBaiduPush(now = new Date()) {
     const res = await fetch(`${ENDPOINT}?site=${config.siteUrl}&token=${encodeURIComponent(token)}`, {
       method: "POST",
       headers: { "content-type": "text/plain" },
-      body: batch.map((e) => siteUrl(e.loc)).join("\n"),
+      body: batch.map(e => `${config.siteUrl}${e.loc}`).join("\n"),
       signal: AbortSignal.timeout(30_000),
     });
     const reply = await res.json().catch(() => null) as { remain?: number; message?: string } | null;

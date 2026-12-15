@@ -66,13 +66,13 @@ test("one fact holds one selected seat on v1, RSS and the sync ledger", async ()
   const official = await report(OFFICIAL, fact!.id);
 
   // This test's reports only.
-  const items = (await get(`/api/v1/items?mode=selected&window=24h&limit=100&q=${T}`)).json.items as Array<{ id: string }>;
+  const items = (await get(`/api/v1/items?mode=selected&window=24h&limit=100&q=${T}&lang=zh`)).json.items as Array<{ id: string }>;
   const ours = items.map((i) => i.id).filter((id) => [first, second, official].includes(id));
   assert.deepEqual(ours, [official], "only the first-party representative");
-  const all = (await get(`/api/v1/items?mode=all&window=24h&limit=100&q=${T}`)).json.items as Array<{ id: string; selected: boolean }>;
+  const all = (await get(`/api/v1/items?mode=all&window=24h&limit=100&q=${T}&lang=zh`)).json.items as Array<{ id: string; selected: boolean }>;
   assert.deepEqual(all.filter((i) => [first, second].includes(i.id)).map((i) => i.selected), [false, false], "the others are public but not in the seat");
 
-  const rss = (await get("/feed.xml")).body;
+  const rss = (await get("/zh/feed.xml")).body;
   assert.ok(rss.includes(official) && !rss.includes(first) && !rss.includes(second));
 
   const snap = (await get("/api/v1/selected/snapshot?fields=minimal&limit=1000")).body;
@@ -87,17 +87,17 @@ test("one fact holds one selected seat on v1, RSS and the sync ledger", async ()
   assert.ok(!net.has(second) || net.get(second) === "remove");
   // 全部动态 and the item page list every report; the ones that yield the seat say which report stands
   // for the fact, and the recommendation reason goes with the seat.
-  const pool = (await get(`/api/site/pool?q=${T}`)).json.items as Array<{ id: string; reason: string | null; sameEvent?: { id: string } | null }>;
+  const pool = (await get(`/api/site/zh/pool?q=${T}`)).json.items as Array<{ id: string; reason: string | null; sameEvent?: { id: string } | null }>;
   assert.equal(pool.find((i) => i.id === first)?.sameEvent?.id, official);
   assert.equal(pool.find((i) => i.id === first)?.reason, null);
   assert.equal(pool.find((i) => i.id === official)?.sameEvent ?? null, null);
-  const detail = (await get(`/api/site/items/${first}`)).json as { reason: string | null; sameEvent?: { id: string } | null };
+  const detail = (await get(`/api/site/zh/items/${first}`)).json as { reason: string | null; sameEvent?: { id: string } | null };
   assert.equal(detail.sameEvent?.id, official);
   assert.equal(detail.reason, null);
-  assert.ok(!(await get(`/items/${first}/markdown`)).body.includes(ITEM_COPY.reasonLabel));
-  assert.ok((await get(`/items/${official}/markdown`)).body.includes(ITEM_COPY.reasonLabel));
+  assert.ok(!(await get(`/zh/items/${first}/markdown`)).body.includes(ITEM_COPY.reasonLabel));
+  assert.ok((await get(`/zh/items/${official}/markdown`)).body.includes(ITEM_COPY.reasonLabel));
   // The website still folds every report of the fact into the reading group.
-  const home = (await get(`/api/site/timeline?limit=40&tag=${encodeURIComponent(`t-${T}`)}`)).json.cards as Array<{ item: { id: string }; group: { reportCount: number } | null }>;
+  const home = (await get(`/api/site/zh/timeline?limit=40&tag=${encodeURIComponent(`t-${T}`)}`)).json.cards as Array<{ item: { id: string }; group: { reportCount: number } | null }>;
   const card = home.find((c) => c.item.id === official);
   assert.equal(card?.group?.reportCount, 3);
 
@@ -117,11 +117,11 @@ test("one fact holds one selected seat on v1, RSS and the sync ledger", async ()
   assert.equal(launch.anchorAt, before.cards[0]!.anchorAt);
   assert.equal(after.cards.flatMap(c => [c.item, ...(c.developments ?? [])]).find(x => x.id === evaluated)!.source.name, 'Media');
   assert.equal(launch.group!.reportCount, 3, 'the evaluation is named as a development, not counted among the other reports');
-  const selected = (await get(`/api/v1/items?mode=selected&window=24h&limit=100&q=${T}`)).json.items as Array<{ id: string }>;
+  const selected = (await get(`/api/v1/items?mode=selected&window=24h&limit=100&q=${T}&lang=zh`)).json.items as Array<{ id: string }>;
   assert.deepEqual(selected.map(i => i.id), [evaluated, official]);
-  const feed = (await get('/feed.xml')).body;
+  const feed = (await get('/zh/feed.xml')).body;
   assert.ok(feed.includes(evaluated) && feed.includes(official) && !feed.includes(first));
-  const agent = (await get('/api/v1/agent/latest?limit=30')).body;
+  const agent = (await get('/api/v1/agent/latest?limit=30&lang=zh')).body;
   assert.ok(agent.includes(evaluated) && agent.includes(official) && !agent.includes(first));
 
 });

@@ -490,7 +490,7 @@ test("translation candidates exclude declared Chinese in SQL and apply the share
   const scan = source("packages/backend/src/editorial/translate.ts").split("export async function translatePending")[1]!.split("const done:")[0]!;
   assert.match(scan, /split_part\(replace\(lower\(coalesce\(a\.language, ''\)\), '_', '-'\), '-', 1\) <> 'zh'/);
   assert.doesNotMatch(scan.split("`")[1]!, /regexp_count|\bLIMIT\b/i);
-  assert.match(scan, /filter\(row => !isChineseText\(row\.text \?\? "", row\.language\)\)\.slice/);
+  assert.match(scan, /filter\(row => needsBodyTranslation\(row\.text \?\? "", row\.language, target\)\)\.slice/);
 });
 
 test("the English change check only probes indexed columns on large tables", () => {

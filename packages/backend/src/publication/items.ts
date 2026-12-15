@@ -5,7 +5,7 @@ import { STORY_INDEX_MIN_SOURCES, type FeedItemSummary, type ItemSummary, type M
 import { itemUrl } from "./links.ts";
 import { POLICY, SITE } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
-import { isChineseText } from "../lib/text.ts";
+import { isChineseText, isNonEnglishBody } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, quotedTweetIdSql, withXArticle } from "../content/posts.ts";
 import { firstDisplayableImageUrl } from "../content/presentation.ts";
 import type { Cover } from "../content/cover.ts";
@@ -192,9 +192,10 @@ function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "th
 export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<ItemRow, "quoted_zh" | "author_avatar_url" | "x_article" | "stripped_images">>, compact = false, responsive = compact): XPostView | null {
   const x = withXArticle(row.x_post, row.x_article ?? null);
   if (!x) return null;
+  const rawQuotedUrl = x.quoted && typeof x.quoted === "object" ? String(x.quoted.url ?? "").trim() : "";
   const quoted = x.quoted && typeof x.quoted === "object"
     ? {
-      authorName: String(x.quoted.authorName ?? ""), handle: String(x.quoted.handle ?? ""), text: String(x.quoted.text ?? ""), url: String(x.quoted.url ?? ""),
+      authorName: String(x.quoted.authorName ?? ""), handle: String(x.quoted.handle ?? ""), text: String(x.quoted.text ?? ""), url: /^https?:\/\//i.test(rawQuotedUrl) ? rawQuotedUrl : "",
       translation: !isEmptyOrLinkOnly(String(x.quoted.text ?? "")) && row.quoted_zh && row.quoted_zh.trim() !== String(x.quoted.text ?? "").trim() ? row.quoted_zh : null,
     }
     : null;
@@ -348,39 +349,20 @@ export function isChineseBody(a: { language?: string | null; body_text?: string 
   return isChineseText(a.body_text ?? "", a.language);
 }
 
-/**
- * Whether an article's shown body is written in Chinese and therefore stripped on the English
- * item page (matching detail.ts + english.ts `bodyLanguage === "zh"`).
- */
-export function isChineseOriginItem(row: {
+/** Whether the full original needs translation before it can appear in the English edition. */
+export function hasNonEnglishOriginal(row: {
   channel: string;
   body_mode: string;
   suppress_original?: boolean;
   language?: string | null;
   body_text?: string | null;
-  body_html?: string | null;
-  has_body_html?: boolean;
   x_post?: Record<string, any> | null;
-  x_article?: { text?: string; html?: string | null } | null;
-  x_article_html?: string | null;
-  has_x_article_html?: boolean;
-  zh_text?: string | null;
+  x_article?: { text?: string } | null;
 }): boolean {
-  if (showsPost(row)) {
-    const hasXArticleHtml = row.has_x_article_html ?? (!!row.x_article_html || !!row.x_article?.html);
-    if (hasXArticleHtml) {
-      return isChineseText(row.x_article?.text ?? "", row.language);
-    }
-    const text = String(row.x_post?.text ?? row.body_text ?? "");
-    const written = row.x_article?.text ?? text;
-    const hasTranslation = !row.x_article?.text && !isEmptyOrLinkOnly(text) && !!row.zh_text && row.zh_text.trim() !== text.trim();
-    return !hasTranslation && !!written.trim() && isChineseText(written, row.language);
-  }
-  const hasBodyHtml = row.has_body_html ?? !!row.body_html;
-  if (row.body_mode === "full" && hasBodyHtml) {
-    return isChineseBody(row);
-  }
-  return false;
+  const x = showsPost(row);
+  if (!x && row.body_mode !== "full") return false;
+  const text = x ? row.x_article?.text || String(row.x_post?.text ?? row.body_text ?? "") : row.body_text ?? "";
+  return !!text.trim() && isNonEnglishBody(text, row.language);
 }
 
 /** The complete Chinese translation an export (Markdown, full RSS) carries; a page also shows a partial one. */

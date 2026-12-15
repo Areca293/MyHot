@@ -261,7 +261,7 @@ test("English cards measure Latin type by the font's own widths", async () => {
 });
 
 test("English cards break between words and cut with an ellipsis, in marks the font sets well", () => {
-  assert.equal(plainEnglish("Anthropic’s “Claude” – Pokémon  "), `Anthropic's "Claude" - Pokemon`);
+  assert.equal(plainEnglish("Anthropic’s “Claude” – Pokémon  "), `Anthropic's "Claude" - Pokémon`);
   const room = ems("one two three");
   const cut = fitLines("one two three four five six seven eight nine ten", room, 2);
   assert.equal(cut, "one two three four five six…");
@@ -286,7 +286,7 @@ test("an English card or poster whose words are still Chinese is cut as Chinese,
   assert.deepEqual([[...card.title].length, [...card.subtitle!].length, card.titleSize], [64, 26, 50]);
   const english = cardText({ kicker: "Model Releases", title: "word ".repeat(40), subtitle: "word ".repeat(80), meta: "Source", lang: "en" });
   assert.ok(english.title.endsWith("…") && english.subtitle!.endsWith("…"), "English is cut between words");
-  const poster = posterText({ url: "https://example.test/en/items/a", kicker: "Research", title, summary, source: "来源名", date: "November 24, 2026", score: 88, lang: "en" });
+  const poster = posterText({ url: "https://example.test/items/a", kicker: "Research", title, summary, source: "来源名", date: "November 24, 2026", score: 88, lang: "en" });
   assert.deepEqual([[...poster.title].length, [...poster.summary!].length, poster.source], [72, 120, "Source: 来源名"]);
 });
 
@@ -296,14 +296,14 @@ test("everything an English poster says is English; a Chinese one says what it a
   const english = posterText({ ...base, lang: "en" });
   assert.ok(english.english && english.scan === "Scan to read" && english.score === "Top Pick · AI score 88" && english.footer.startsWith(`${SITE.name} · `));
   assert.doesNotMatch(JSON.stringify(english), /[\u3400-\u9fff]/, "no Chinese anywhere on it");
-  const chinese = posterText({ ...base, kicker: "研究", title: "小模型追平大模型", summary: "它用自己写的证明训练。" });
+  const chinese = posterText({ ...base, lang: "zh", kicker: "研究", title: "小模型追平大模型", summary: "它用自己写的证明训练。" });
   assert.deepEqual([chinese.english, chinese.scan, chinese.score, chinese.footer], [false, "长按识别二维码", "精选 · 88 分", `${SITE.name} · ${SITE.tagline}`]);
 });
 
 test("without added fonts, share images and posters keep their cache keys", { skip: FALLBACK_FONTS.length > 0 }, () => {
   const card = { kicker: SITE.name, title: "缓存键不变", subtitle: null };
   assert.equal(ogEtag(card), createHash("sha256").update(OG_TEMPLATE_VERSION).update(JSON.stringify(card)).digest("hex").slice(0, 24));
-  const poster = { url: "https://example.test/a", kicker: "精选", title: "缓存键不变", summary: null, source: "来源", date: "2026-11-01", score: null };
+  const poster = { url: "https://example.test/a", kicker: "精选", title: "缓存键不变", summary: null, source: "来源", date: "2026-11-01", score: null, lang: "zh" as const };
   assert.equal(posterEtag(poster), createHash("sha256").update(POSTER_TEMPLATE_VERSION).update(JSON.stringify(poster)).digest("hex").slice(0, 24));
   // English images carry how English is set, so a change to it draws them again; the Chinese keys above stay.
   const english = { ...card, lang: "en" as const };

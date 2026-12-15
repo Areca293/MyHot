@@ -13,7 +13,7 @@ export function limitPublicReads(app: FastifyInstance) {
   const clients = new Map<string, { tokens: number; at: number }>();
   app.addHook("onRequest", async (req, reply) => {
     const path = req.routeOptions.url ?? "";
-    if (!/^\/(?:api\/(?:v1\/|mcp$|site\/items\/availability$)|og\/)/.test(path)) return;
+    if (!/^\/(?:api\/(?:v1\/|mcp$|site\/(?:(?:zh|en)\/)?items\/availability$)|og\/)/.test(path)) return;
     const now = performance.now();
     const bucket = clients.get(req.ip) ?? { tokens: 120, at: now };
     bucket.tokens = Math.min(120, bucket.tokens + (now - bucket.at) / 50);

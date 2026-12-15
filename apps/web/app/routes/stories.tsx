@@ -109,7 +109,7 @@ function StoryArchiveCard({ entry }: { entry: StoryArchiveEntry }) {
           <>
             <span aria-hidden="true" className="text-line-strong">·</span>
             <time dateTime={entry.latestAt} className="num whitespace-nowrap">
-              {t(<>{monthDayTime(entry.latestAt)} 更新</>, <>Updated {monthDayTime(entry.latestAt, "en")} GMT+8</>)}
+              {t(<>{monthDayTime(entry.latestAt, "zh")} 更新</>, <>Updated {monthDayTime(entry.latestAt, "en")} GMT+8</>)}
             </time>
           </>
         )}
@@ -191,7 +191,7 @@ export default function StoriesArchivePage() {
           {latestAt && (
             <span>
               {t(
-                <><time dateTime={latestAt} className="num">{monthDayTime(latestAt)}</time> 更新</>,
+                <><time dateTime={latestAt} className="num">{monthDayTime(latestAt, "zh")}</time> 更新</>,
                 <>Updated <time dateTime={latestAt} className="num">{monthDayTime(latestAt, "en")}</time> GMT+8</>,
               )}
             </span>

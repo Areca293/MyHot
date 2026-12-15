@@ -146,7 +146,10 @@ function hasWordBoundedSubstring(haystack: Buffer, { bytes, asciiAlnum }: TermCh
     const pos = haystack.indexOf(bytes, from);
     if (pos < 0) return false;
     // A preceding non-ASCII character ends in a non-ASCII UTF-8 byte.
-    if (pos === 0 || !isAsciiAlnumCode(haystack[pos - 1]!)) return true;
+    const end = pos + bytes.length;
+    const left = pos === 0 || !isAsciiAlnumCode(haystack[pos - 1]!);
+    const right = bytes.length > 3 || end === haystack.length || !isAsciiAlnumCode(haystack[end]!);
+    if (left && right) return true;
     from = pos + 1;
   }
   return false;
@@ -265,7 +268,7 @@ let dirtySeq = 0, corpusDirty = true, lastSyncedAtMs = 0, syncedWhileListening =
 let syncing: Promise<DiskCorpus> | null = null;
 
 registerLocalCacheInvalidator((scope) => {
-  if (matchesCacheScope(scope, ["lists", "reports"])) { dirtySeq++; corpusDirty = true; }
+  if (matchesCacheScope(scope, ["lists", "reports", "chinese", "english"])) { dirtySeq++; corpusDirty = true; }
 });
 
 function acquireHandle(h: DiskCorpus): DiskCorpus { h.refCount++; return h; }

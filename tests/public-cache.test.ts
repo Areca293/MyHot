@@ -44,13 +44,13 @@ test('mutable content never authorizes a reader to reuse stale data beyond the w
   const paths = ['/api/v1/agent','/openapi-v1.json','/api/v1/items','/api/v1/dailies','/api/v1/dailies/2099-10-04',
     '/api/v1/weeklies/2099-W40','/api/v1/monthlies/2099-10','/api/v1/selected/snapshot',
     '/api/v1/agent/daily/2099-10-04','/api/v1/agent/weekly/2099-W40',
-    '/feed.xml','/feed/full.xml','/feed/all.xml','/feed/daily.xml','/feed/weekly.xml','/feed/monthly.xml',
-    `/items/${id}/markdown`, `/og/items/${id}.png`, `/og/posters/${id}.png`,
+    '/zh/feed.xml','/zh/feed/full.xml','/zh/feed/all.xml','/zh/feed/daily.xml','/zh/feed/weekly.xml','/zh/feed/monthly.xml',
+    `/zh/items/${id}/markdown`, `/og/items/${id}.png`, `/og/posters/${id}.png`,
     '/og/reports/daily/2099-10-04.png','/og/reports/weekly/2099-W40.png','/og/reports/monthly/2099-10.png',
     // The English edition's twins: the same content in English.
     ...(ENGLISH ? ['/api/v1/items?lang=en','/api/v1/dailies/2099-10-04?lang=en','/api/v1/agent/daily/2099-10-04?lang=en',
-      '/en/feed.xml','/en/feed/full.xml','/en/feed/daily.xml', `/og/en/items/${id}.png`, `/og/en/posters/${id}.png`,
-      '/og/en/reports/daily/2099-10-04.png','/og/en/reports/weekly/2099-W40.png','/og/en/reports/monthly/2099-10.png'] : [])];
+      '/feed.xml','/feed/full.xml','/feed/daily.xml', `/og/items/${id}.png`, `/og/posters/${id}.png`,
+      '/og/reports/daily/2099-10-04.png','/og/reports/weekly/2099-W40.png','/og/reports/monthly/2099-10.png'] : [])];
   const failures:string[]=[];
   for (const url of paths) {
     const response=await app.inject({method:'GET',url});

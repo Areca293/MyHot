@@ -206,8 +206,8 @@ let web: WebServer;
 
 const api = fakeApi((url, res) => {
   hits.push(`${url.pathname}${url.search}`);
-  const locale: "zh" | "en" = url.pathname.startsWith("/api/site/en/") ? "en" : "zh";
-  const path = url.pathname.replace(/^\/api\/site\/en\//, "/api/site/");
+  const locale: "zh" | "en" = url.pathname.startsWith("/api/site/zh/") ? "zh" : "en";
+  const path = url.pathname.replace(/^\/api\/site\/zh\//, "/api/site/");
   if (path === "/api/site/timeline") {
     const it = feedItem({ id: "en-ready", title: locale === "en" ? "OpenAI releases new reasoning model" : "模型发布最新进展" });
     return { filters: { channel: "all", category: null, tag: null }, cards: [{ key: it.id, anchorAt: FIXTURE_AT, item: it, group: null }], nextCursor: null, hot: null, dayCounts: { "2026-10-04": 1 } };
@@ -291,17 +291,17 @@ function structured($: cheerio.CheerioAPI): Array<Record<string, unknown>> {
 // Gate 1: SSR hreflang bidirectional reciprocity & atomic EN indexability.
 test("Gate 1: ZH<->EN hreflang is strictly reciprocal and never points to noindex, googleNoindex, untranslated, or thin EN", { skip: !ENGLISH }, async () => {
   const pairs: Array<{ zh: string; en: string; expectHreflang: boolean; expectEnNoindex: boolean }> = [
-    { zh: "/", en: "/en", expectHreflang: true, expectEnNoindex: false },
-    { zh: "/items/en-ready", en: "/en/items/en-ready", expectHreflang: true, expectEnNoindex: false },
-    { zh: "/items/en-untranslated", en: "/en/items/en-untranslated", expectHreflang: false, expectEnNoindex: true },
-    { zh: "/items/en-thin", en: "/en/items/en-thin", expectHreflang: false, expectEnNoindex: true },
-    { zh: "/items/google-noindex", en: "/en/items/google-noindex", expectHreflang: false, expectEnNoindex: true },
-    { zh: "/items/unlisted", en: "/en/items/unlisted", expectHreflang: false, expectEnNoindex: true },
-    { zh: "/story/story-ready", en: "/en/story/story-ready", expectHreflang: true, expectEnNoindex: false },
-    { zh: "/story/story-en-wait", en: "/en/story/story-en-wait", expectHreflang: false, expectEnNoindex: true },
-    { zh: "/story/story-single", en: "/en/story/story-single", expectHreflang: false, expectEnNoindex: true },
-    { zh: "/daily/2026-10-04", en: "/en/daily/2026-10-04", expectHreflang: true, expectEnNoindex: false },
-    { zh: "/daily/2026-10-03", en: "/en/daily/2026-10-03", expectHreflang: false, expectEnNoindex: true },
+    { zh: "/zh", en: "/", expectHreflang: true, expectEnNoindex: false },
+    { zh: "/zh/items/en-ready", en: "/items/en-ready", expectHreflang: true, expectEnNoindex: false },
+    { zh: "/zh/items/en-untranslated", en: "/items/en-untranslated", expectHreflang: false, expectEnNoindex: true },
+    { zh: "/zh/items/en-thin", en: "/items/en-thin", expectHreflang: false, expectEnNoindex: true },
+    { zh: "/zh/items/google-noindex", en: "/items/google-noindex", expectHreflang: false, expectEnNoindex: true },
+    { zh: "/zh/items/unlisted", en: "/items/unlisted", expectHreflang: false, expectEnNoindex: true },
+    { zh: "/zh/story/story-ready", en: "/story/story-ready", expectHreflang: true, expectEnNoindex: false },
+    { zh: "/zh/story/story-en-wait", en: "/story/story-en-wait", expectHreflang: false, expectEnNoindex: true },
+    { zh: "/zh/story/story-single", en: "/story/story-single", expectHreflang: false, expectEnNoindex: true },
+    { zh: "/zh/daily/2026-10-04", en: "/daily/2026-10-04", expectHreflang: true, expectEnNoindex: false },
+    { zh: "/zh/daily/2026-10-03", en: "/daily/2026-10-03", expectHreflang: false, expectEnNoindex: true },
   ];
   for (const pair of pairs) {
     const [zhRes, enRes] = await Promise.all([fetch(`${web.origin}${pair.zh}`), fetch(`${web.origin}${pair.en}`)]);
@@ -314,7 +314,7 @@ test("Gate 1: ZH<->EN hreflang is strictly reciprocal and never points to noinde
     if (pair.expectHreflang) {
       assert.equal(isNoindex($zh), false, `${pair.zh} must be indexable when emitting hreflang`);
       assert.equal(isNoindex($en), false, `${pair.en} must be indexable when targeted by hreflang`);
-      const expected = { [SITE.locale]: `${web.origin}${pair.zh}`, en: `${web.origin}${pair.en}`, "x-default": `${web.origin}${pair.zh}` };
+      const expected = { "zh-Hans": `${web.origin}${pair.zh}`, en: `${web.origin}${pair.en}`, "x-default": `${web.origin}${pair.en}` };
       assert.deepEqual(zhAlts, expected, `${pair.zh} hreflang set`);
       assert.deepEqual(enAlts, expected, `${pair.en} reciprocal hreflang set`);
     } else {
@@ -322,7 +322,7 @@ test("Gate 1: ZH<->EN hreflang is strictly reciprocal and never points to noinde
       assert.deepEqual(enAlts, {}, `${pair.en} must suppress hreflang`);
     }
     // Temporary translation waits on EN must not lock noindex in long shared caches.
-    if (pair.en === "/en/items/en-untranslated" || pair.en === "/en/story/story-en-wait" || pair.en === "/en/daily/2026-10-03") {
+    if (pair.en === "/items/en-untranslated" || pair.en === "/story/story-en-wait" || pair.en === "/daily/2026-10-03") {
       const sMaxAge = Number(enRes.headers.get("cache-control")?.match(/s-maxage=(\d+)/)?.[1] ?? Infinity);
       assert.ok(sMaxAge <= 60, `${pair.en} waiting EN page should cap s-maxage <= 60 (got ${sMaxAge})`);
     }
@@ -332,21 +332,21 @@ test("Gate 1: ZH<->EN hreflang is strictly reciprocal and never points to noinde
 // Gate 4: JSON-LD, H1 hygiene & non-duplicate sibling metadata.
 test("Gate 4: JSON-LD, H1 hygiene and metadata uniqueness hold across home, daily, story and EN topic pages", async () => {
   const [latestRes, datedRes, summaryStoryRes, homeRes] = await Promise.all([
-    fetch(`${web.origin}/daily`),
-    fetch(`${web.origin}/daily/2026-10-04`),
-    fetch(`${web.origin}/story/story-summary-only`),
-    fetch(`${web.origin}/`),
+    fetch(`${web.origin}/zh/daily`),
+    fetch(`${web.origin}/zh/daily/2026-10-04`),
+    fetch(`${web.origin}/zh/story/story-summary-only`),
+    fetch(`${web.origin}/zh`),
   ]);
   const [$latest, $dated, $story, $home] = await Promise.all([latestRes, datedRes, summaryStoryRes, homeRes].map(async (r) => cheerio.load(await r.text())));
 
-  // /daily is a CollectionPage pointing to /daily/:date; only /daily/:date emits NewsArticle.
+  // /zh/daily is a CollectionPage pointing to /zh/daily/:date; only /zh/daily/:date emits NewsArticle.
   const latestLd = structured($latest);
   const datedLd = structured($dated);
-  assert.equal(latestLd.find((n) => n["@type"] === "NewsArticle"), undefined, "/daily hub must not duplicate dated NewsArticle");
+  assert.equal(latestLd.find((n) => n["@type"] === "NewsArticle"), undefined, "/zh/daily hub must not duplicate dated NewsArticle");
   const hub = latestLd.find((n) => n["@type"] === "CollectionPage") as Record<string, any> | undefined;
-  assert.ok(hub, "/daily hub must emit CollectionPage JSON-LD");
-  assert.equal(hub.mainEntity?.url, `${web.origin}/daily/2026-10-04`, "/daily CollectionPage points to dated canonical");
-  assert.ok(datedLd.some((n) => n["@type"] === "NewsArticle"), "/daily/:date must emit NewsArticle");
+  assert.ok(hub, "/zh/daily hub must emit CollectionPage JSON-LD");
+  assert.equal(hub.mainEntity?.url, `${web.origin}/zh/daily/2026-10-04`, "/zh/daily CollectionPage points to dated canonical");
+  assert.ok(datedLd.some((n) => n["@type"] === "NewsArticle"), "/zh/daily/:date must emit NewsArticle");
 
   // Story emits NewsArticle when summary exists even without a digest.
   assert.ok(structured($story).some((n) => n["@type"] === "NewsArticle"), "indexable story with summary must emit NewsArticle");
@@ -358,15 +358,15 @@ test("Gate 4: JSON-LD, H1 hygiene and metadata uniqueness hold across home, dail
 
   if (ENGLISH) {
     const [enDailyRes, enTopicRes, enHomeRes] = await Promise.all([
-      fetch(`${web.origin}/en/daily`),
-      fetch(`${web.origin}/en/topics/openai`),
-      fetch(`${web.origin}/en`),
+      fetch(`${web.origin}/daily`),
+      fetch(`${web.origin}/topics/openai`),
+      fetch(`${web.origin}/`),
     ]);
     const [$enDaily, $enTopic, $enHome] = await Promise.all([enDailyRes, enTopicRes, enHomeRes].map(async (r) => cheerio.load(await r.text())));
     const enDailyH1 = $enDaily("h1").text().replace(/\s+/g, " ").trim();
-    assert.equal($enDaily("h1 svg").length, 0, "/en/daily h1 must not embed SVG nameplate text");
-    assert.ok(!/AI DAILY|\)[A-Za-z]/.test(enDailyH1), `/en/daily h1 must not concatenate SVG nameplate text (got "${enDailyH1}")`);
-    assert.equal(structured($enDaily).find((n) => n["@type"] === "NewsArticle"), undefined, "/en/daily must not duplicate dated NewsArticle");
+    assert.equal($enDaily("h1 svg").length, 0, "/daily h1 must not embed SVG nameplate text");
+    assert.ok(!/AI DAILY|\)[A-Za-z]/.test(enDailyH1), `/daily h1 must not concatenate SVG nameplate text (got "${enDailyH1}")`);
+    assert.equal(structured($enDaily).find((n) => n["@type"] === "NewsArticle"), undefined, "/daily must not duplicate dated NewsArticle");
     assert.equal($enHome("h1").text().trim(), "Top Picks", "EN homepage h1 keeps original copy");
     const enTopicDesc = $enTopic('meta[name="description"]').attr("content") ?? "";
     assert.ok(enTopicDesc.includes("OpenAI launches o4 reasoning"), `EN topic meta description must include translated headline (got "${enTopicDesc}")`);
@@ -374,8 +374,8 @@ test("Gate 4: JSON-LD, H1 hygiene and metadata uniqueness hold across home, dail
   // Topic page 1 holds edge cache for 1 hour (avoiding 5-minute origin churn on high-frequency crawlers)
   // while keeping browser max-age within the 5-minute withdrawal window; page 2+ holds 5 minutes.
   const [topicP1Res, topicP2Res] = await Promise.all([
-    fetch(`${web.origin}/topics/openai`),
-    fetch(`${web.origin}/topics/openai/page/2`),
+    fetch(`${web.origin}/zh/topics/openai`),
+    fetch(`${web.origin}/zh/topics/openai/page/2`),
   ]);
   assert.equal(topicP1Res.status, 200);
   assert.equal(topicP2Res.status, 200);
@@ -394,9 +394,9 @@ test("Gate 4: JSON-LD, H1 hygiene and metadata uniqueness hold across home, dail
 });
 
 // Gate 5: HTML weight (no double-serialized article body) & SSR upstream query budget.
-test("Gate 5: article body is never double-serialized in SSR HTML, followups are inlined, and /agent skips /api/health", async () => {
+test("Gate 5: article body is never double-serialized in SSR HTML, followups are inlined, and /zh/agent skips /api/health", async () => {
   hits.length = 0;
-  const heavyRes = await fetch(`${web.origin}/items/heavy-body`);
+  const heavyRes = await fetch(`${web.origin}/zh/items/heavy-body`);
   assert.equal(heavyRes.status, 200);
   const heavyHtml = await heavyRes.text();
   const occurrences = heavyHtml.split(SENTINEL).length - 1;
@@ -404,17 +404,17 @@ test("Gate 5: article body is never double-serialized in SSR HTML, followups are
   assert.ok(Buffer.byteLength(heavyHtml, "utf8") < Buffer.byteLength(HEAVY_BODY, "utf8") + 100_000, "article SSR HTML must not double body weight");
 
   hits.length = 0;
-  const followRes = await fetch(`${web.origin}/items/with-followups`);
+  const followRes = await fetch(`${web.origin}/zh/items/with-followups`);
   assert.equal(followRes.status, 200);
   const followHtml = await followRes.text();
   assert.ok(followHtml.includes("Follow-up article title"), "inlined followups render in SSR HTML");
   assert.equal(hits.filter((h) => h.includes("/followups")).length, 0, "inlined followups must eliminate the 2nd /followups HTTP request");
 
   hits.length = 0;
-  const agentRes = await fetch(`${web.origin}/agent`);
+  const agentRes = await fetch(`${web.origin}/zh/agent`);
   assert.equal(agentRes.status, 200);
   await agentRes.text();
-  assert.equal(hits.filter((h) => h === "/api/health").length, 0, "/agent SSR must not call /api/health");
+  assert.equal(hits.filter((h) => h === "/api/health").length, 0, "/zh/agent SSR must not call /api/health");
 });
 
 // Gate 6: Bot parity, 410 withdrawn edge caching, .data X-Robots-Tag, and ETag exp/sig stability.
@@ -426,7 +426,7 @@ test("Gate 6: crawlers see identical SSR main content, withdrawn items cache 410
     "Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)",
     "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0",
   ];
-  for (const route of ["/", "/items/en-ready", "/daily/2026-10-04", "/story/story-ready"]) {
+  for (const route of ["/", "/zh/items/en-ready", "/zh/daily/2026-10-04", "/zh/story/story-ready"]) {
     const baseRes = await fetch(`${web.origin}${route}`, { headers: { "user-agent": chromeUa } });
     assert.equal(baseRes.status, 200, route);
     const $base = cheerio.load(await baseRes.text());
@@ -442,44 +442,44 @@ test("Gate 6: crawlers see identical SSR main content, withdrawn items cache 410
   }
 
   // Confirmed withdrawn item -> 410 with bounded shared cache; missing item -> 404 private, no-store.
-  const goneRes = await fetch(`${web.origin}/items/withdrawn-item`);
+  const goneRes = await fetch(`${web.origin}/zh/items/withdrawn-item`);
   assert.equal(goneRes.status, 410);
   const goneCc = goneRes.headers.get("cache-control") ?? "";
   assert.ok(goneCc.includes("public") && goneCc.includes("s-maxage=3600"), `410 should edge-cache 1h (got ${goneCc})`);
   await goneRes.text();
 
-  const missingRes = await fetch(`${web.origin}/items/does-not-exist-404`);
+  const missingRes = await fetch(`${web.origin}/zh/items/does-not-exist-404`);
   assert.equal(missingRes.status, 404);
   assert.match(missingRes.headers.get("cache-control") ?? "", /private.*no-store|no-store.*private/);
   await missingRes.text();
 
   // React Router .data endpoints carry X-Robots-Tag: noindex.
-  const dataRes = await fetch(`${web.origin}/about.data`);
+  const dataRes = await fetch(`${web.origin}/zh/about.data`);
   assert.equal(dataRes.status, 200);
   assert.equal(dataRes.headers.get("x-robots-tag"), "noindex");
   await dataRes.text();
 
-  // /en/items/:id/original 301s to /en/items/:id; ZH /original link carries rel=nofollow.
+  // /items/:id/original 301s to /items/:id; ZH /original link carries rel=nofollow.
   if (ENGLISH) {
-    const origRedirect = await fetch(`${web.origin}/en/items/en-ready/original`, { redirect: "manual" });
+    const origRedirect = await fetch(`${web.origin}/items/en-ready/original`, { redirect: "manual" });
     assert.equal(origRedirect.status, 301);
-    assert.equal(origRedirect.headers.get("location"), "/en/items/en-ready");
+    assert.equal(origRedirect.headers.get("location"), "/items/en-ready?body=original");
   }
-  const zhItem = cheerio.load(await (await fetch(`${web.origin}/items/en-ready`)).text());
-  const origTab = zhItem('a[href="/items/en-ready/original"]');
+  const zhItem = cheerio.load(await (await fetch(`${web.origin}/zh/items/en-ready`)).text());
+  const origTab = zhItem('a[href="/zh/items/en-ready/original"]');
   if (origTab.length > 0) assert.match(origTab.attr("rel") ?? "", /\bnofollow\b/);
 
   // SsrCache ETag stays stable within the same 30-day signature window (304), and MUST change when
   // exp/sig rotates so conditional fetches never keep HTML holding expired image links.
   proxySigEpoch = 1;
-  const first = await fetch(`${web.origin}/items/en-ready`);
+  const first = await fetch(`${web.origin}/zh/items/en-ready`);
   const etag1 = first.headers.get("etag");
   assert.ok(etag1, "SSR item page must emit an ETag");
   await first.text();
-  const sameWindow = await fetch(`${web.origin}/items/en-ready`, { headers: { "if-none-match": etag1 } });
+  const sameWindow = await fetch(`${web.origin}/zh/items/en-ready`, { headers: { "if-none-match": etag1 } });
   assert.equal(sameWindow.status, 304, "ETag must reuse 304 within the same signature window");
   proxySigEpoch = 2;
-  const rotated = await fetch(`${web.origin}/items/en-ready`, { headers: { "if-none-match": etag1 } });
+  const rotated = await fetch(`${web.origin}/zh/items/en-ready`, { headers: { "if-none-match": etag1 } });
   assert.equal(rotated.status, 200, "ETag must bust 304 when img-proxy exp/sig rotates to prevent expired links");
   assert.notEqual(rotated.headers.get("etag"), etag1);
   await rotated.text();
@@ -487,11 +487,11 @@ test("Gate 6: crawlers see identical SSR main content, withdrawn items cache 410
 
 // Gate 7: utility links are nofollow, sidebar stays clean, and trailing-slash/case routes 301 cleanly.
 test("Gate 7: utility links are nofollow, sidebar omits unsolicited language footer link, and trailing-slash/case routes 301 cleanly", async () => {
-  const $zhHome = cheerio.load(await (await fetch(`${web.origin}/`)).text());
+  const $zhHome = cheerio.load(await (await fetch(`${web.origin}/zh`)).text());
   if (ENGLISH) {
-    assert.equal($zhHome('aside a[href="/en"]').length, 0, "sidebar footer must not inject visible English link");
+    assert.equal($zhHome('aside a[href="/"]').length, 0, "sidebar footer must not inject visible English link");
   }
-  for (const utility of ["/starred", "/feedback"]) {
+  for (const utility of ["/zh/starred", "/zh/feedback"]) {
     const links = $zhHome(`aside a[href="${utility}"]`);
     assert.ok(links.length >= 1, `sidebar should link to ${utility}`);
     links.each((_, el) => {
@@ -500,12 +500,12 @@ test("Gate 7: utility links are nofollow, sidebar omits unsolicited language foo
   }
 
   for (const [from, to] of [
-    ["/hot/", "/hot"],
-    ["/HOT", "/hot"],
-    ["/DAILY", "/daily"],
-    ["/daily/2026-10-04/", "/daily/2026-10-04"],
-    ["/topics/OpenAI/", "/topics/openai"],
-    ...(ENGLISH ? [["/en/", "/en"], ["/EN/HOT/", "/en/hot"]] as const : []),
+    ["/zh/hot/", "/zh/hot"],
+    ["/ZH/HOT", "/zh/hot"],
+    ["/ZH/DAILY", "/zh/daily"],
+    ["/zh/daily/2026-10-04/", "/zh/daily/2026-10-04"],
+    ["/zh/topics/OpenAI/", "/zh/topics/openai"],
+    ...(ENGLISH ? [["/zh/", "/zh"], ["/ZH/HOT/", "/zh/hot"]] as const : []),
   ] as const) {
     const d = resolveRedirect(from, "");
     assert.equal(d?.status, 301, `${from} status`);
@@ -518,9 +518,9 @@ test("Gate 7: utility links are nofollow, sidebar omits unsolicited language foo
   }
   if (ENGLISH) {
     for (const [from, to, search] of [
-      ["/en/items/en-ready/original", "/en/items/en-ready", ""],
-      ["/en/items/en-ready/original", "/en/items/en-ready?utm_source=legacy", "?utm_source=legacy"],
-      ["/en/items/en-ready/original.data", "/en/items/en-ready.data?utm_source=legacy", "?utm_source=legacy"],
+      ["/items/en-ready/original", "/items/en-ready?body=original", ""],
+      ["/items/en-ready/original", "/items/en-ready?body=original&utm_source=legacy", "?utm_source=legacy"],
+      ["/items/en-ready/original.data", "/items/en-ready.data?body=original&utm_source=legacy", "?utm_source=legacy"],
     ] as const) {
       const orig = resolveRedirect(from, search);
       assert.equal(orig?.status, 301, `${from}${search}`);
@@ -530,16 +530,16 @@ test("Gate 7: utility links are nofollow, sidebar omits unsolicited language foo
 
     // Waiting-for-EN ZH pages must also be capped to <= 60s at SSR (via upstream X-Accel-Expires / waitingEn),
     // while ready historical ZH pages keep their long edge TTL.
-    for (const waitingPath of ["/items/en-untranslated", "/daily/2026-10-03", "/story/story-en-wait"]) {
+    for (const waitingPath of ["/zh/items/en-untranslated", "/zh/daily/2026-10-03", "/zh/story/story-en-wait"]) {
       const res = await fetch(`${web.origin}${waitingPath}`);
       assert.equal(res.status, 200, waitingPath);
       const sMaxAge = Number(res.headers.get("cache-control")?.match(/s-maxage=(\d+)/)?.[1] ?? "999999");
       assert.ok(sMaxAge > 0 && sMaxAge <= 60, `${waitingPath} must cap SSR s-maxage <= 60 while waiting for EN (got ${res.headers.get("cache-control")})`);
     }
-    const readyZh = await fetch(`${web.origin}/items/en-ready`);
+    const readyZh = await fetch(`${web.origin}/zh/items/en-ready`);
     assert.equal(readyZh.status, 200);
     const readySMaxAge = Number(readyZh.headers.get("cache-control")?.match(/s-maxage=(\d+)/)?.[1] ?? "0");
-    assert.ok(readySMaxAge >= 3600, `/items/en-ready historical ZH page keeps long edge TTL (got ${readyZh.headers.get("cache-control")})`);
+    assert.ok(readySMaxAge >= 3600, `/zh/items/en-ready historical ZH page keeps long edge TTL (got ${readyZh.headers.get("cache-control")})`);
   }
 });
 

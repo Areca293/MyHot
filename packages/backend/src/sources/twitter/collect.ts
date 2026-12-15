@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { sql, type Tx } from "../../db.ts";
+import { sql, type Db, type Tx } from "../../db.ts";
 import { shutdownSignal } from "../../lib/shutdown.ts";
 import { tweetIdFromUrl } from "../../lib/url.ts";
 import { receiptState, completeReceipt, BudgetExceededError, ReceiptBusyError, ReceiptUnknownError, logicalKeyFor } from "../../providers/receipts.ts";
@@ -157,7 +157,18 @@ async function applyPage(tx: Tx, plan: Plan, page: TwitterPage, name: TwitterPro
   return next;
 }
 
+async function recordBatchFailure(db: Db, plan: Plan, name: TwitterProviderName, now: Date, reason: string) {
+  const failureScope = reason === "quota" ? "budget" : "provider";
+  await db`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, error, detail)
+    SELECT id, ${now}, ${now}, 'skipped', ${reason}, ${db.json({ failureScope, twitterProvider: name })}
+    FROM sources WHERE enabled AND id = ANY(${plan.members.map(member => member.id)}::text[])`;
+}
+
 async function finish(tx: Tx, plan: Plan, name: TwitterProviderName, now: Date, problem?: string, budgetTight = false) {
+  if (problem) {
+    await recordBatchFailure(tx, plan, name, now, problem);
+    return;
+  }
   const rows = await tx<SourceRow[]>`SELECT id, name, kind, config, tier, participation_mode, uses, interval_minutes, enabled, cursor, fail_count
     FROM sources WHERE enabled AND id = ANY(${plan.members.map(member => member.id)}::text[]) ORDER BY id FOR UPDATE`;
   const options = twitterConfig();
@@ -171,17 +182,15 @@ async function finish(tx: Tx, plan: Plan, name: TwitterProviderName, now: Date, 
     const previous = saved?.scope === member.scope ? saved : undefined;
     const lastTweetId = [plan.newest[source.id], member.lastId, previous?.lastTweetId].reduce((a, b) => asId(a) >= asId(b) ? a : b);
     const checkedThrough = [plan.until, previous?.checkedThrough ?? ""].sort().at(-1);
-    const cursor = problem ? source.cursor : { ...source.cursor, initializedAt: source.cursor?.initializedAt ?? now.toISOString(),
+    const cursor = { ...source.cursor, initializedAt: source.cursor?.initializedAt ?? now.toISOString(),
       lastOkAt: now.toISOString(), twitter: { scope: member.scope, checkedThrough, lastTweetId } };
-    await tx`UPDATE sources SET cursor = ${cursor ? tx.json(cursor as never) : null}, last_fetch_at = ${now},
-      last_ok_at = CASE WHEN ${!!problem} THEN last_ok_at ELSE ${now} END,
-      last_error = ${problem ?? null}, fail_count = CASE WHEN ${!!problem} THEN fail_count + 1 ELSE 0 END,
-      health = CASE WHEN NOT ${!!problem} THEN 'ok' WHEN fail_count >= 4 THEN 'failing' ELSE 'degraded' END,
+    await tx`UPDATE sources SET cursor = ${tx.json(cursor as never)}, last_fetch_at = ${now},
+      last_ok_at = ${now}, last_error = NULL, fail_count = 0, health = 'ok',
       next_fetch_at = ${new Date(+now + Math.min(pace, 1440) * MINUTE)}, updated_at = now() WHERE id = ${source.id}`;
     const counts = plan.counts?.[source.id];
     await tx`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, found_count, new_count, error, detail)
-      VALUES (${source.id}, ${new Date(plan.until)}, ${now}, ${problem ? "failed" : "ok"}, ${counts?.found ?? 0}, ${counts?.created ?? 0},
-        ${problem ?? null}, ${tx.json({ twitterProvider: name, accounts: rows.length, pages: plan.page + 1 })})`;
+      VALUES (${source.id}, ${new Date(plan.until)}, ${now}, 'ok', ${counts?.found ?? 0}, ${counts?.created ?? 0},
+        NULL, ${tx.json({ twitterProvider: name, accounts: rows.length, pages: plan.page + 1, unmeasured: true })})`;
   }
 }
 
@@ -246,6 +255,7 @@ async function brightStep(provider: SnapshotProvider, job: BrightJob, now: Date,
     const receiptId = job.receiptId!;
     await completeReceipt(tx, receiptId, "payload");
     if (!page) {
+      await recordBatchFailure(tx, job.plan, "brightdata", now, "server");
       await settleTwitterFailure(tx, "brightdata", receiptId);
       await saveTwitterState(tx, BRIGHT, null);
       return { status: "snapshot-failed", provider: "brightdata" };
@@ -287,9 +297,11 @@ async function runCollection(sourceId?: string): Promise<CollectionResult> {
   if (waiting?.snapshot && !waiting.blocked && waiting.nextPoll && waiting.nextPoll > +now
     && config.priority.includes("brightdata") && !brightConfig.reason) return { status: "pending", provider: "brightdata" };
   if (waiting && config.priority.includes("brightdata") && !brightConfig.reason && !waiting.blocked && (waiting.nextPoll ?? 0) <= +now) {
+    let recorded = false;
     try {
       const result = await brightStep(brightDataProvider(brightConfig), waiting, now);
       if (result.status === "snapshot-failed" || result.status === "invalid-response") {
+        recorded = true;
         throw new TwitterError(result.status === "snapshot-failed" ? "server" : "invalid-response");
       }
       await saveTwitterState(sql, circuitKey("brightdata"), null);
@@ -297,6 +309,7 @@ async function runCollection(sourceId?: string): Promise<CollectionResult> {
       return result;
     } catch (error) {
       const problem = failure(error);
+      if (!recorded && !shutdownSignal.signal.aborted) await recordBatchFailure(sql, waiting.plan, "brightdata", now, problem.kind);
       const state = await stop("brightdata", problem);
       note("brightdata", problem.kind, state.until);
       const remaining = await twitterState<BrightJob>(BRIGHT);
@@ -347,11 +360,12 @@ async function runCollection(sourceId?: string): Promise<CollectionResult> {
     if (circuit && circuit.until > +now) { note(name, circuit.reason, circuit.until); continue; }
     if (name === "brightdata" && await twitterState<BrightJob>(BRIGHT)) { note(name, "snapshot outstanding"); continue; }
     let started: Plan | null = null;
+    let recorded = false;
     try {
       if (name === "weir" && weir) {
         started = weir;
         const result = await weirPage(weirProvider(cfg), weir, now);
-        if (result.status === "invalid-response") throw new TwitterError("invalid-response");
+        if (result.status === "invalid-response") { recorded = true; throw new TwitterError("invalid-response"); }
         await saveTwitterState(sql, circuitKey(name), null);
         await routeResult(name, result.status);
         return result;
@@ -378,7 +392,7 @@ async function runCollection(sourceId?: string): Promise<CollectionResult> {
       if (provider.name === "weir") {
         await saveTwitterState(sql, PLAN, plan);
         result = await weirPage(provider, plan, now, usage);
-        if (result.status === "invalid-response") throw new TwitterError("invalid-response");
+        if (result.status === "invalid-response") { recorded = true; throw new TwitterError("invalid-response"); }
       } else {
         const job: BrightJob = { plan, part: "discover", cap: plan.members.length * limit, perAccount: limit };
         await saveTwitterState(sql, BRIGHT, job);
@@ -389,6 +403,7 @@ async function runCollection(sourceId?: string): Promise<CollectionResult> {
       return result;
     } catch (error) {
       const problem = failure(error);
+      if (started && !recorded && !shutdownSignal.signal.aborted) await recordBatchFailure(sql, started, name, now, problem.kind);
       const stopped = await stop(name, problem);
       note(name, problem.kind, stopped.until);
       if (started && name === "weir") {
@@ -417,14 +432,14 @@ export async function collectTwitter(sourceId?: string): Promise<CollectionResul
   return await locked(() => runCollection(sourceId)) ?? { status: "busy" };
 }
 
-export async function twitterStatus() {
-  const router = await twitterState<Router>(ROUTER);
-  const pending = await twitterState<BrightJob>(BRIGHT);
+export async function twitterStatus(db: Db = sql) {
+  const router = await twitterState<Router>(ROUTER, db);
+  const pending = await twitterState<BrightJob>(BRIGHT, db);
   const options = twitterConfig();
   const providers = await Promise.all(TWITTER_PROVIDERS.map(async name => {
     const cfg = providerConfig(name);
-    const quota = await twitterBudget(name);
-    const circuit = await twitterState<Circuit>(circuitKey(name));
+    const quota = await twitterBudget(name, undefined, db);
+    const circuit = await twitterState<Circuit>(circuitKey(name), db);
     return { name, configuration: cfg.reason ?? (!options.priority.includes(name) ? "omitted" : null), modelAllowed: cfg.modelAllowed,
       circuit, quota, usageSource: quota.official ? "official" : "unknown" };
   }));

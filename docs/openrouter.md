@@ -33,7 +33,7 @@ OpenRouter 是 Tier 1 的第二个供应商。可用时先尝试 ERNIE，再试�
 - 每个模型有独立的共享价格缓存，最多 300 秒。每次发送前要求模型和固定上游仍存在，输入、输出和所有列出的费用均为零。缓存过期又无法刷新、价格不明、模型下架和端点校验失败时拒绝请求。
 - 出站仅允许固定模型和文本消息，显式关闭流式传输、推理与供应商回退，保留 `require_parameters:true` 和三项 `max_price:0`。禁止模型列表、预设、插件、联网、文件、图像、音频、服务端工具与缓存配置。模型和端点都从后端固定，OpenRouter 地址或 Key 无法通过旧模型预设或向量客户端使用。
 - 发出请求前，同一事务保存额度尝试并占用该账号的并发槽位，`OPENROUTER_MAX_CONCURRENCY` 默认为 2，可设为 1–3。任一请求触发费用或策略违规时，整个账号停用，需人工复核。每笔占位 135 秒后自动过期。调用时仍要求有效的官方零价报价。模型目录或固定上游显示非零价格、缺少必要价格字段，或价格缓存过期又无法刷新时，阻止该路线，按现有顺序尝试其他合格免费路线。
-- 同一 Worker 的并行编辑步骤按顺序等待该槽位，最多等待 2.5 秒。距离本站分钟额度恢复不超过 8 秒时，会释放本地槽位，等到恢复再做一次准入检查。尚不能准入的文章按恢复时间留在优先队列，到期继续处理。多个 Worker 仍共享统一的计费保护和配额。
+- 同一 Worker 的并行编辑步骤按顺序等待该槽位，最多等待 25 秒。距离本站分钟额度恢复不超过 8 秒时，会释放本地槽位，等到恢复再做一次准入检查。尚不能准入的文章按恢复时间留在优先队列，到期继续处理。多个 Worker 仍共享统一的计费保护和配额。
 - 记录响应中的模型、Generation ID、Tokens、账户费用和价格核对时间。费用字段缺失或响应超时时保留为未核实，正常业务无需逐笔查询 `/generation`。超时只为当前模型启动冷却，其他免费路线仍可用。`ops.recover` 每十分钟处理退出 Worker 留下的请求槽位，并在价格验证通过后清理旧版按未知费用设置的停用状态。未知结果回执保留原状态，避免复发原请求。
 - 实际扣费、BYOK、意外模型或服务端拒绝零价格配置时仍触发跨重启的计费熔断。上游报告的内部成本不进入账户支出汇总。手动核账时，Generation API 的版本化 `:free` ID 须精确匹配登记版本和固定上游。 [用量字段](https://openrouter.ai/docs/cookbook/administration/usage-accounting) · [Generation API](https://openrouter.ai/docs/api/api-reference/generations/get-generation)
 
@@ -55,6 +55,10 @@ node --env-file=.env scripts/openrouter-billing.ts reset <attempt-id> --reviewed
 该命令用于人工复位已核实的非零费用或策略异常。它会重新验证运行配置与实时价格，历史记录保留。日常的未知费用由现行免费报价策略处理，故障时可查询 `openRouter.cooldowns` 和未核实请求数。
 
 ## Dashboard 设置
+
+在 [OpenRouter Management Keys](https://openrouter.ai/settings/management-keys) 免费创建一把管理密钥，填入后端的 `OPENROUTER_MANAGEMENT_KEY`。后台每十分钟读取一次账户余额，也可以在「模型与评测」手动同步。该密钥只传给 [账户额度接口](https://openrouter.ai/docs/api/api-reference/credits/get-credits)。
+
+未配置管理密钥或账户接口拒绝访问时，后台仍可通过普通 Key 查询其额度。未设单 Key 上限时显示「无单 Key 上限」。账户余额与单 Key 余额各自显示。
 
 - 为该站使用专用 Key，并在专用 Workspace 配置 Guardrail，将模型限制到已启用的完整免费 ID，并允许上表对应的固定上游。确认工作区和账户的继承设置均无 BYOK、默认插件或预设。完成配置并核查后才可设 `OPENROUTER_WORKSPACE_CONFIRMED=true`。 [工作区](https://openrouter.ai/docs/guides/features/workspaces/overview) · [Dashboard](https://openrouter.ai/)
 - 在 Credits 页面关闭自动充值。OpenRouter 支持 Key 消费限额及每日、每周、每月与不重置模式。零美元限额是否可保留该免费路线的可用性尚未验证。若平台以 402 拒绝，保持关闭并联系 OpenRouter 核实，余额与限额由账户持有人管理。 [Credits](https://openrouter.ai/settings/credits) · [Key 限额](https://openrouter.ai/docs/api/api-reference/api-keys/create-keys) · [限额语义](https://learn.openrouter.ai/courses/first-request/create-an-api-key)

@@ -1,11 +1,12 @@
 // In-doubt work. A stopped process leaves "pending" receipts and deliveries: they become
 // "unknown" and are never re-sent on their own. An unknown receipt is released once automatically after
 // half an hour without checking the provider's bill, so a lost answer costs at most one repeat; one that
-// turns unknown again waits for an authorized manual release with the actual billing state and a note. A released
+// turns unknown again waits for an authorized manual release with the billing state and an optional note. A released
 // receipt lets its request call again, and an article that stopped on it goes back to processing.
 // A primary already handed to a backup is retained for billing; only the backup may need recovery.
+import { z } from "zod";
 import { audit, Conflict } from "../audit.ts";
-import { sql } from "../db.ts";
+import { adminSql, sql } from "../db.ts";
 import { invalidateEnglishIdleMark } from "../editorial/english.ts";
 import { resumeAfterRelease } from "../jobs/content.ts";
 import { sweepUngrouped } from "../jobs/events.ts";
@@ -17,10 +18,21 @@ import { AUTO_RELEASE_NOTE, alreadyAutoReleased, awaitingRelease, markStalePendi
 
 const AUTO_RELEASE_AFTER_MS = 30 * 60_000;
 
-async function release(id: number, error: string, actor: string, note: string, billed: boolean | null, autoReleased = false) {
-  const released = await sql.begin(async (tx) => {
+async function release(id: number, error: string, actor: string, note: string | null, billed: boolean | null, autoReleased = false) {
+  const db = autoReleased ? sql : adminSql;
+  const released = await db.begin(async (tx) => {
     const receipt = await releaseUnknownReceipt(tx, id, error, { autoReleased });
-    if (!receipt) return null;
+    if (!receipt) {
+      if (autoReleased) return null;
+      const [row] = await tx<{ status: string; service: string; awaiting: boolean }[]>`
+        SELECT status, service, ${awaitingRelease()} AS awaiting
+        FROM receipts WHERE id = ${id}`;
+      if (!row) return null;
+      if (row.status !== "unknown") throw new Conflict("只有结果未知的回执需要人工核对");
+      if (!row.awaiting) throw new Conflict("备用模型已接管此请求，原回执仅用于核账。", "superseded_by_fallback");
+      if (row.service === "openrouter") throw new Conflict("请先完成 OpenRouter 账单核验，再放行此回执。", "openrouter_review_required");
+      throw new Conflict("回执状态已改变，请刷新后重试");
+    }
     const requeued = await resumeAfterRelease(receipt, tx);
     await audit(actor, "receipt.release", `receipt:${id}`, note, { status: "unknown" }, { status: "failed", billed, requeued }, { db: tx });
     return { id, status: "failed", subject: receipt.subject, purpose: receipt.purpose, requeued };
@@ -30,15 +42,14 @@ async function release(id: number, error: string, actor: string, note: string, b
 }
 
 /** Record verified billing, or explicitly unknown billing for an authorized manual recovery. */
-export async function releaseReceipt(id: number, input: { billed: boolean | null; note: string }, actor: string) {
-  if (!input.note?.trim()) throw new Error("note is required");
-  if (input.billed !== null && typeof input.billed !== "boolean") throw new Error("billed must be true, false or null");
-  const [row] = await sql<{ status: string }[]>`SELECT status FROM receipts WHERE id = ${id}`;
-  if (!row) return null;
-  if (row.status !== "unknown") throw new Conflict("只有结果未知的回执需要人工核对");
-  const error = input.billed === null ? `人工放行：计费未知，按授权恢复。${input.note}`
-    : `人工核对：${input.billed ? "供应商已计费但结果未取回" : "供应商未计费"}。${input.note}`;
-  return release(id, error, actor, input.note, input.billed);
+export async function releaseReceipt(id: number, input: { billed: boolean | null; note?: string | null }, actor: string) {
+  const { billed, note } = z.object({
+    billed: z.boolean().nullable(),
+    note: z.string().trim().max(500).nullish(),
+  }).parse(input);
+  const error = billed === null ? "人工放行：计费未知，按授权恢复"
+    : `人工核对：${billed ? "供应商已计费但结果未取回" : "供应商未计费"}`;
+  return release(id, note ? `${error}。 ${note}` : error, actor, note || null, billed);
 }
 
 /**

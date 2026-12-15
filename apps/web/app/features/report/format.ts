@@ -12,7 +12,7 @@ import { feedPath, L, pagePath, translator, zh, type Locale, type Phrase } from 
 export const KINDS: readonly ReportKind[] = REPORT_KINDS;
 export const KIND_PATH: Record<ReportKind, string> = { daily: "/daily", weekly: "/weekly", monthly: "/monthly" };
 
-/** The kind of report a page's address is for, the English edition's (/en/weekly) as well. */
+/** The kind of report a page's address is for, the Chinese edition's (/zh/weekly) as well. */
 export function kindFromPath(pathname: string): ReportKind {
   const path = pagePath(pathname);
   if (path.startsWith("/weekly")) return "weekly";
@@ -240,7 +240,7 @@ export function metricItems(metrics: Record<string, number>, locale: Locale): Ar
  */
 export function neighbourLabel(kind: ReportKind, key: string, direction: "prev" | "next", now: number = Date.now(), locale: Locale = "zh"): string {
   const t = translator(locale);
-  if (kind === "daily") return t(`${direction === "prev" ? "前一日" : "后一日"} · ${monthDay(key, now)}`, `${direction === "prev" ? "Previous" : "Next"} · ${monthDay(key, now, "en")}`);
+  if (kind === "daily") return t(`${direction === "prev" ? "前一日" : "后一日"} · ${monthDay(key, now, "zh")}`, `${direction === "prev" ? "Previous" : "Next"} · ${monthDay(key, now, "en")}`);
   const which = direction === "prev" ? t("上一期", "Previous") : t("下一期", "Next");
   return kind === "weekly" ? t(`${which} · ${reportDateLabel("weekly", key)}`, `${which} · ${reportDateLabelEn("weekly", key)}`) : t(`${which} · ${Number(key.slice(5, 7))} 月`, `${which} · ${monthEn(key)}`);
 }

@@ -18,10 +18,27 @@ function endToEnd(headers: IncomingHttpHeaders): IncomingHttpHeaders {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !drop.has(name)));
 }
 
-/** `set` replaces headers after the filter: the proxy's own facts, which a client cannot remove. */
+/** Internal headers that must never be forwarded from external visitors to the api process. */
+const STRIP_REQUEST_HEADERS = [
+  "x-internal-api-secret",
+  "x-aihot-accel",
+  "x-aihot-l0-accel",
+  "x-aihot-l0-skip",
+  "x-aihot-internal-prefresh",
+  "x-aihot-internal-l0",
+];
+
+/** `set` replaces headers after the filter: the proxy's own facts, which a client cannot remove. Pass `undefined` to strip a header. */
 export function proxyToApi(req: IncomingMessage, res: ServerResponse, set: OutgoingHttpHeaders = {}): void {
-  const headers: OutgoingHttpHeaders = { ...endToEnd(req.headers), ...set };
-  delete headers["x-internal-api-secret"];
+  const headers: OutgoingHttpHeaders = { ...endToEnd(req.headers) };
+  for (const name of STRIP_REQUEST_HEADERS) delete headers[name];
+  for (const name of Object.keys(headers)) {
+    if (name.startsWith("x-aihot-internal-")) delete headers[name];
+  }
+  for (const [name, value] of Object.entries(set)) {
+    if (value === undefined) delete headers[name];
+    else headers[name] = value;
+  }
   // A body without a length arrived chunked; it goes on chunked, since Node frames only some methods
   // that way by default (not DELETE, for one) and an unframed body would corrupt the pooled connection.
   if (req.headers["transfer-encoding"] && req.headers["content-length"] === undefined) headers["transfer-encoding"] = "chunked";

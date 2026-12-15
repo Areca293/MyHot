@@ -3,7 +3,7 @@ import {
 } from "react-router";
 import { latestVersion } from "./lib/changelog-version.server";
 import { SITE } from "@aihot/site";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
+import { LogoMark } from "@aihot/site/brand/Logo.tsx";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { Route } from "./+types/root";
 import "./app.css";
@@ -13,7 +13,7 @@ import { usePageTransition } from "./components/shell/transitions";
 import { useDisclosureMotion } from "./lib/disclosure";
 import { SearchOverlay } from "./features/search/SearchOverlay";
 import { BackToTop, NavigationProgress, refreshAsked } from "./components/shell/Chrome";
-import { EnglishHint } from "./components/shell/EnglishHint";
+import { ChineseHint } from "./components/shell/ChineseHint";
 import { buttonClass } from "./components/ui/Controls";
 import { rememberPage, APPEARANCE_BOOT_SCRIPT, THEME_COLOR, useAppearanceSync } from "./lib/local-state";
 import { documentRead } from "./lib/api.server";
@@ -37,10 +37,10 @@ function isStandaloneDisplay(): boolean {
 }
 
 export const links: Route.LinksFunction = () => [
-  { rel: "icon", href: "/favicon.ico?v=myhot", sizes: "any" },
-  { rel: "icon", type: "image/png", href: "/icon.png?v=myhot" },
-  { rel: "apple-touch-icon", href: "/apple-icon.png?v=myhot" },
-  { rel: "manifest", href: "/manifest.webmanifest?v=myhot" },
+  { rel: "icon", href: "/favicon.ico?v=myhot2", sizes: "any" },
+  { rel: "icon", type: "image/png", href: "/icon.png?v=myhot2" },
+  { rel: "apple-touch-icon", href: "/apple-icon.png?v=myhot2" },
+  { rel: "manifest", href: "/manifest.webmanifest?v=myhot2" },
 ];
 
 /** The release rendering this document: once a newer one is deployed, a render error reloads the page (entry.client). */
@@ -60,7 +60,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const locale = useLocale();
   const t = useT();
   return (
-    <html lang={locale === "en" ? "en" : SITE.locale} suppressHydrationWarning>
+    <html lang={locale === "zh" ? "zh-CN" : "en"} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         {documentRelease && <meta name="aihot-release" content={documentRelease} />}
@@ -125,7 +125,7 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
       {interactive && <SearchOverlay />}
       {interactive && isStandaloneDisplay() && <Suspense fallback={null}><PullToRefresh /></Suspense>}
       <BackToTop />
-      <EnglishHint />
+      <ChineseHint />
     </div>
   );
 }
@@ -173,7 +173,7 @@ export function ErrorBoundary() {
   const body = (
     <div className="flex min-h-[70vh] items-center justify-center px-2 py-16">
       <div className="max-w-sm text-center">
-        <RingMark className="mx-auto mb-5 size-10 text-accent" />
+        <LogoMark className="mx-auto mb-5 block size-10" />
         <div className="mono text-ui-caption text-ink-4">{status}</div>
         <h1 className="mt-1.5 text-ui-heading font-bold text-ink">
           {gone ? t("这条内容已下架", "This page has been removed") : missing ? t("找不到这个页面", "Page not found") : t("暂时无法加载", "Can't load this page")}

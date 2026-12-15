@@ -181,6 +181,7 @@ const OWNERS: Record<string, string> = {
   reports: "reports/", report_revisions: "reports/",
   article_discoveries: "content/materials.ts", article_revisions: "content/materials.ts",
   english_copy: "editorial/english.ts", quote_translations: "editorial/translate.ts", translation_attempts: "editorial/translate.ts",
+  quote_translations_en: "editorial/translate.ts", translation_attempts_en: "editorial/translate.ts",
   admin_sessions: "admin/auth.ts", admin_users: "admin/auth.ts", editorial_overrides: "admin/content.ts",
   selectbench_runs: "admin/selectbench.ts", selectbench_results: "admin/selectbench.ts",
   audit_log: "audit.ts",
@@ -311,6 +312,7 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   feedback_bans: "bounded",
   feedback_submission_state: "bounded",
   fetch_runs: "bounded",
+  source_daily_stats: "core",
   grouping_decisions: "bounded",
   hot_rankings: "bounded",
   ingest_events: "bounded",
@@ -336,6 +338,7 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   pool_search: "core",
   publications: "core",
   quote_translations: "core",
+  quote_translations_en: "core",
   receipt_attempts: "core",
   report_revisions: "core",
   reports: "core",
@@ -352,6 +355,7 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   story_links: "core",
   story_signals: "core",
   translation_attempts: "core",
+  translation_attempts_en: "core",
   translations: "core",
 };
 
@@ -587,7 +591,7 @@ test("every environment variable the code reads is listed in a template, and eve
     ...(DEPLOYMENT.includes(COMPOSE) ? assigned(COMPOSE, /^\s+([A-Z][A-Z0-9_]+):\s/gm) : []),
     ...tracked("*.service").flatMap((unit) => assigned(unit, /^Environment="?([A-Z][A-Z0-9_]+)=/gm)),
   ]);
-  const read = envReads(production());
+  const read = envReads([...production(), { file: "apps/web/server.ts", text: readFileSync(path.join(ROOT, "apps/web/server.ts"), "utf8") }]);
   const readAnywhere = new Set([...read, ...envReads(sources("scripts")),
     ...[...production(), ...sources("scripts")].flatMap(({ text }) => matches(text, NAMED)),
     ...DEPLOYMENT.flatMap((file) => matches(readFileSync(path.join(ROOT, file), "utf8"), SUBSTITUTED))]);
@@ -933,6 +937,7 @@ test("paid providers route through receipts and restrict unknown-outcome re-bill
   // Fortytwo pricing/catalog, OpenRouter metadata and Cloudflare subscription checks are read-only. The shared X transport is also used for balance and
   // snapshot reads. Twitter collection integration tests exercise the paid admission boundary.
   const transports = new Map([
+    [`${BACKEND}/providers/balance-sync.ts`, "accountMetadata"],
     [`${BACKEND}/providers/openrouter.ts`, "metadata"],
     [`${BACKEND}/providers/fortytwo.ts`, "verifyPrice"],
     [`${BACKEND}/providers/cloudflare.ts`, "checkCloudflareDispatch"],

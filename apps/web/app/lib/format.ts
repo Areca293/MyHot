@@ -8,7 +8,7 @@ import { useHydrated } from "./hydration.ts";
  * "9月28日" / "Nov 28" of a calendar date (YYYY-MM-DD). A day of another year than `now` (Beijing) carries its year, so
  * an archived item is not read as this year's: "2019年2月19日", "Feb 19, 2019". The engine's monthDay does this only when given today.
  */
-export function monthDay(date: string, now: number = Date.now(), locale: Locale = "zh"): string {
+export function monthDay(date: string, now: number = Date.now(), locale: Locale = "en"): string {
   return locale === "en" ? monthDayEn(date, beijingDate(now)) : engineMonthDay(date, beijingDate(now));
 }
 
@@ -25,17 +25,17 @@ export function byDay<T>(list: readonly T[], at: (entry: T) => string, date: (at
 }
 
 /** "周六" / "Sat" of a calendar date (YYYY-MM-DD). */
-export function weekdayShort(date: string, locale: Locale = "zh"): string {
+export function weekdayShort(date: string, locale: Locale = "en"): string {
   return locale === "en" ? weekdayEn(date).slice(0, 3) : beijingWeekday(date).replace(zh("星期"), zh("周"));
 }
 
 /** "星期六" / "Saturday" of a calendar date (YYYY-MM-DD). */
-export function weekdayLong(date: string, locale: Locale = "zh"): string {
+export function weekdayLong(date: string, locale: Locale = "en"): string {
   return locale === "en" ? weekdayEn(date) : beijingWeekday(date);
 }
 
 /** "3 天前" / "3d ago" while that is under a month, else null: beside a full time, the date it would fall back to says nothing new. */
-export function timeAgo(iso: string, now = Date.now(), locale: Locale = "zh"): string | null {
+export function timeAgo(iso: string, now = Date.now(), locale: Locale = "en"): string | null {
   const t = translator(locale);
   const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
   if (s < 60) return t("刚刚", "just now");
@@ -57,11 +57,11 @@ function displayClock(local: boolean) {
   }
   const date = (at: Instant) => iso(at).slice(0, 10);
   const time = (at: Instant) => iso(at).slice(11, 16);
-  function dateLabel(at: Instant, locale: Locale = "zh") {
+  function dateLabel(at: Instant, locale: Locale = "en") {
     const format = locale === "en" ? monthDayEn : engineMonthDay;
     return format(date(at), date(Date.now()));
   }
-  function monthDayTime(at: Instant, locale: Locale = "zh") {
+  function monthDayTime(at: Instant, locale: Locale = "en") {
     return dateLabel(at, locale) + (locale === "en" ? ", " : " ") + time(at);
   }
   return {
@@ -70,7 +70,7 @@ function displayClock(local: boolean) {
     dateLabel,
     monthDayTime,
     fullDateTime: (at: Instant) => iso(at).slice(0, 16).replace("T", " "),
-    relativeTime(at: string, now = Date.now(), locale: Locale = "zh") {
+    relativeTime(at: string, now = Date.now(), locale: Locale = "en") {
       return timeAgo(at, now, locale) ?? date(at);
     },
 
@@ -115,11 +115,11 @@ export function readerDayLabel(day: string, today: string | null, locale: Locale
 }
 
 /** A count as the page's language writes it: 1240 in Chinese, 1,240 in English. */
-export function formatCount(n: number, locale: Locale = "zh"): string {
+export function formatCount(n: number, locale: Locale = "en"): string {
   return locale === "en" ? n.toLocaleString("en-US") : String(n);
 }
 
-export function monthDayTime(iso: string, locale: Locale = "zh"): string {
+export function monthDayTime(iso: string, locale: Locale = "en"): string {
   const date = monthDay(beijingDate(iso), undefined, locale);
   return locale === "en" ? `${date}, ${beijingTime(iso)}` : `${date} ${beijingTime(iso)}`;
 }

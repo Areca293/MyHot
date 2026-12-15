@@ -1,8 +1,8 @@
-# MyHot 的 Cloudflare 免费翻译
+# MyHOT 的 Cloudflare 免费翻译
 
 ## 路由与原有流程
 
-MyHot 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.translate` 翻译允许展示全文的精选文章和 X 引用帖。`content.english` 处理现有标题、摘要、推荐理由、事件及报告的双语文案。有英文版时，编辑流程先生成原始英文文案，Worker 再翻译它。全文任务会保护链接、代码、图片与排版。重复采集沿用来源和文章判重。打开网页只读取已经保存的内容。
+MyHOT 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.translate`（当 `POLICY.translateArticleBodies` 开启时译入简体中文）与 `content.translate-en-bodies`（当 `POLICY.translateEnglishBodies` 开启时将非英文精选正文译入英文）负责翻译允许展示全文的精选文章和 X 引用帖。`content.english` 处理现有标题、摘要、推荐理由、事件及报告的双语文案。有英文版时，编辑流程先生成原始英文文案，Worker 再翻译它。全文任务会保护链接、代码、图片与排版。重复采集沿用来源和文章判重。打开网页只读取已经保存的内容。
 
 启用后，这些纯翻译入口预先读取已存译文和回执，未命中时按免费档路由：
 
@@ -12,7 +12,7 @@ MyHot 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.tr
 
 中文文案 Worker 每分钟检查标题、摘要和推荐理由，每次最多处理六批近期文案。单批没有合格译文时，未通过的文章按退避规则重试，Worker 继续处理其他就绪文案。分析队列积压时，中文补稿仍可直接用独立的 Cloudflare 配额，共享模型留给分析。独立启用 Cloudflare 翻译时也可沿用直连。升级中文文案提示词后，之前用尽尝试次数的未译文案有一次新的重试周期，已有译文和结果未知的回执继续保留。
 
-英文已有的按文本哈希去重、全文已有的文章修订和 X 引用帖 ID 去重继续生效。新版正文片段按原文哈希、源语言、目标语言和提示版本复用。新版英文转中文文案也按内容与版本复用，具体发布仍写回文章修订。缓存保留 30 天。已有译文按原正常路径读取，没有迁移后批量重译。正文每批最多 16 段，通常限制在 3,500 字符以内。英文短文本每批最多 16 条、3,000 字符。Cloudflare 中文文案每批最多 8 条、多条合计最多 5,500 字符，仍受 4,096 输出 Tokens 上限和 Neurons 预留约束。重试的文案单独发送。长文保留分段和现有 60,000 字符上限。短文案原有双语方向保留，现有正文译入简体中文，仍使用信源语言提示或自动判断。
+英文已有的按文本哈希去重、全文已有的文章修订和 X 引用帖 ID 去重继续生效。新版正文片段按原文哈希、源语言、目标语言和提示版本复用。新版英文转中文文案也按内容与版本复用，具体发布仍写回文章修订。缓存保留 30 天。已有译文按原正常路径读取，没有迁移后批量重译。正文每批最多 16 段，通常限制在 3,500 字符以内。英文短文本每批最多 16 条、3,000 字符。Cloudflare 中文文案每批最多 8 条、多条合计最多 5,500 字符，仍受 4,096 输出 Tokens 上限和 Neurons 预留约束。重试的文案单独发送。长文保留分段和现有 60,000 字符上限。短文案原有双语方向保留，正文翻译目标由 `site/site.ts` 的 `POLICY.translateArticleBodies`（译入简体中文）与 `POLICY.translateEnglishBodies`（译入英文）控制，仍使用信源语言提示或自动判断。
 
 每条输入携带 ID。校验会排除重复、未知 ID 和无效记录，保存可用译文，重试缺失记录。核对链接、代码占位符、金额、日期、百分比等数字，引号里的指令随原文翻译。模型的独立推理字段不写入正文或翻译回执。对语义、术语及数值归属仍应按真实样本人工验收。
 
@@ -28,6 +28,10 @@ MyHot 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.tr
 - 本地 Neurons 仅覆盖共用本数据库的 MyHot Worker。其他应用、Playground、其他数据库及当前账户已有的用量应在 Cloudflare 控制台核对。标准直连接口的推理响应未承诺返回账户每日 Neurons 总账或账单。通过 Free 套餐的供应商硬停止保护共享额度，收到 3036 后 MyHot 当天停止该账户的推理。使用专门的 Workers Free 账户可避免别的应用挤占翻译额度。
 
 ## 配置与启动
+
+可在 Cloudflare Dashboard 的 API Tokens 创建免费的自定义令牌，权限选 `Account → Account Analytics → Read`，账户范围选运行翻译的账户。填入后端的 `CLOUDFLARE_ANALYTICS_API_KEY` 后，Worker 每 15 分钟读取一次当前 UTC 日的官方 Neurons，后台也支持手动同步。 [Cloudflare Analytics 令牌设置](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)
+
+分析服务可能延迟数分钟。令牌缺失、读取被拒，或官方查询暂时为空而本地已有用量时，后台继续显示本地账本。调用前的预算和预留额度始终以本地账本为准。
 
 1. 在 [Cloudflare Dashboard](https://dash.cloudflare.com/) 选中账户，在 **Workers & Pages** 核对当前计划，在 **Manage Account → Billing** 核对订阅与账单，确认是 **Workers Free**、没有待生效的升级或用于该流量的 AI Gateway 预付计费。到 Compute 的 **Workers AI** 页面看模型及 Neurons 用量。 [价格和控制台入口](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 2. 在账户首页复制 **Account ID**，也可以从 Workers AI REST API 示例获取。 [查找 Account ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)

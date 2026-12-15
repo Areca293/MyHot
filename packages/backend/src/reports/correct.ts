@@ -6,6 +6,10 @@ import { isRelease } from "../editorial/vocabulary.ts";
 import { emit } from "../modules.ts";
 import { SECTION_KEY_ORDER, SECTIONS, sectionKeyOf, sectionOf } from "./edition.ts";
 
+export async function saveLocalizedPeriod(tx: Tx, id: number, revision: number, copy: { overview: string | null; sections: Record<string, string | null> }) {
+  return (await tx`UPDATE reports SET zh_copy = ${tx.json(copy)} WHERE id = ${id} AND revision = ${revision} AND zh_copy IS NULL`).count;
+}
+
 interface Entry { itemId: string; followUp?: string; firstParty?: boolean; official?: boolean; release?: boolean; role?: string; [key: string]: unknown }
 interface Group { key?: string; label?: string; heading?: string; summary?: unknown; items?: Entry[]; storyRefs?: Entry[]; [key: string]: unknown }
 interface Content { sections?: Group[]; themes?: Group[]; metrics?: Record<string, number>; [key: string]: unknown }
@@ -74,7 +78,7 @@ export async function correctReportClassification(tx: Tx, articleId: string, rea
     if (JSON.stringify(content) === JSON.stringify(report.content)) continue;
     await tx`INSERT INTO report_revisions (report_id,revision,content,generated_at,reason)
       VALUES (${report.id},${report.revision},${tx.json(report.content as never)},${report.generated_at},${`classification ${articleId}: ${reason}`})`;
-    await tx`UPDATE reports SET content=${tx.json(content as never)},revision=revision+1,updated_at=now() WHERE id=${report.id}`;
+    await tx`UPDATE reports SET content=${tx.json(content as never)},zh_copy=NULL,revision=revision+1,updated_at=now() WHERE id=${report.id}`;
     changed = true;
   }
   if (changed) await emit("reportsChanged", { reason: `report classification ${articleId}` }, tx);

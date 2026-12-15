@@ -3,7 +3,6 @@
 import { config } from "../config.ts";
 import { readPushState, savePushState } from "./discovery-push-state.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
-import { siteUrl } from "../publication/links.ts";
 import { loadDiscoveryEntries } from "../publication/sitemap.ts";
 
 const KEY = "indexnow.watermark";
@@ -23,7 +22,7 @@ export async function submitIndexNow(now = new Date()) {
   const changes = [...new Set([...Object.keys(acknowledged), ...Object.keys(current)])]
     .filter((loc) => acknowledged[loc] !== current[loc]).sort();
   const sent = changes.slice(0, MAX_URLS);
-  const urls = sent.map((loc) => siteUrl(loc));
+  const urls = sent.map(loc => `${config.siteUrl}${loc}`);
   let status: "sent" | "disabled" | "empty" | "failed" = urls.length ? "disabled" : "empty";
   let httpStatus: number | null = null;
   const key = config.indexNowKey;
@@ -31,7 +30,7 @@ export async function submitIndexNow(now = new Date()) {
     const res = await fetch("https://api.indexnow.org/indexnow", {
       method: "POST",
       headers: { "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ host: new URL(config.siteUrl).host, key, keyLocation: siteUrl(`/${key}.txt`), urlList: urls }),
+      body: JSON.stringify({ host: new URL(config.siteUrl).host, key, keyLocation: `${config.siteUrl}/${key}.txt`, urlList: urls }),
       signal: AbortSignal.timeout(30_000),
     });
     httpStatus = res.status;

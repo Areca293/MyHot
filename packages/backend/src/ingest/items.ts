@@ -26,6 +26,7 @@ interface ItemIn {
 }
 
 export async function ingestItems(body: { sourceId?: unknown; sourceName?: unknown; items?: unknown }): Promise<{ ok: true; created: number }> {
+  const startedAt = new Date();
   const sourceId = typeof body.sourceId === "string" ? body.sourceId.trim() : "";
   const items = Array.isArray(body.items) ? (body.items as ItemIn[]) : [];
   if (!sourceId || !items.length) throw new IngestError(400, "sourceId and items[] required");
@@ -66,7 +67,11 @@ export async function ingestItems(body: { sourceId?: unknown; sourceName?: unkno
     if (res.created) created += 1;
     if (res.processingNeeded) await queueProcessing(res.articleId);
   }
-  await sql`UPDATE sources SET last_fetch_at = now(), last_ok_at = now() WHERE id = ${source!.id}`;
-  await sql`INSERT INTO ingest_events (client, kind, status, summary) VALUES ('ingest-items', 'items', 'ok', ${sql.json({ sourceId: source!.id, received: items.length, created })})`;
+  await sql.begin(async tx => {
+    await tx`UPDATE sources SET last_fetch_at = now(), last_ok_at = now() WHERE id = ${source.id}`;
+    await tx`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, found_count, new_count, detail)
+      VALUES (${source.id}, ${startedAt}, now(), 'ok', ${seen.size}, ${created}, '{"ingest":true,"unmeasured":true}')`;
+    await tx`INSERT INTO ingest_events (client, kind, status, summary) VALUES ('ingest-items', 'items', 'ok', ${tx.json({ sourceId: source.id, received: items.length, created })})`;
+  });
   return { ok: true, created };
 }

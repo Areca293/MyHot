@@ -42,7 +42,7 @@ async function blocked<T>(read: () => Promise<T>): Promise<T> {
 }
 
 test('a burst of identical searches completes without consuming the distinct-search queue', async () => {
-  for (const path of [`/api/site/pool?tag=${id}&q=${id}&tab=relevance`, `/api/v1/items?mode=all&window=7d&q=${id}`]) {
+  for (const path of [`/api/site/zh/pool?tag=${id}&q=${id}&tab=relevance`, `/api/v1/items?mode=all&window=7d&q=${id}&lang=zh`]) {
     const responses = await blocked(() => Promise.all(Array.from({ length: 20 }, () => app.inject(path))));
     assert.deepEqual(responses.map(r => r.statusCode), Array(20).fill(200), path);
     for (const response of responses) assert.deepEqual(response.json().items.map((i: { id: string }) => i.id), [id]);
@@ -63,7 +63,7 @@ test('overlapping searches keep their category and explicit clock, and retain ov
   assert.deepEqual(afterRelease.items.map(i => i.id), [id]);
   await sql`UPDATE publications SET selected=false WHERE article_id=${id}`;
   const responses = await blocked(() => Promise.all(Array.from({ length: 20 }, (_, i) =>
-    app.inject(`/api/site/pool?q=distinct${i}${id}&tab=relevance`))));
+    app.inject(`/api/site/zh/pool?q=distinct${i}${id}&tab=relevance`))));
   assert.ok(responses.some(r => r.statusCode === 503));
   assert.ok(responses.filter(r => r.statusCode === 503).every(r => r.headers['retry-after'] === '5'));
 });

@@ -87,7 +87,7 @@ export function isModulePagePath(pathname: string): boolean {
   return MODULES.some((m) => m.pages?.some((p) => "path" in p && `/${p.path}` === pathname));
 }
 
-/** Whether a public page path (without /en, query or hash) is registered on this site. */
+/** Whether an edition-neutral public path is registered on this site. */
 export function hasRegisteredPage(pathname: string): boolean {
   return registeredPages().some((pattern) => matchRoutePattern(pattern, pathname));
 }
@@ -109,19 +109,18 @@ export function englishPages(): readonly string[] {
   return english;
 }
 
-/** Whether a Chinese page's path (without /en, query or hash) has an English edition. */
+/** Whether an edition-neutral path has an English edition. */
 export function hasEnglish(pathname: string): boolean {
   return englishPages().some((pattern) => matchRoutePattern(pattern, pathname));
 }
 
 /**
- * Where a site link goes in this language: on an English page, a page that has an English edition is linked at
- * /en<path>; everything else (the Chinese pages, the api, feeds, files) as written.
+ * Prefix internal reader pages in the Chinese edition. API and asset URLs keep their own routing.
  */
 export function localizePath(to: string, locale: Locale): string {
-  if (locale !== "en" || !to.startsWith("/") || to.startsWith("//") || localeOf(to) === "en") return to;
+  if (locale !== "zh" || !to.startsWith("/") || to.startsWith("//") || localeOf(to) === "zh") return to;
   const at = to.search(/[?#]/);
   const pathname = at < 0 ? to : to.slice(0, at);
-  if (!hasEnglish(pathname)) return to;
+  if (!hasRegisteredPage(pathname)) return to;
   return inLanguage(pathname, locale) + (at < 0 ? "" : to.slice(at));
 }

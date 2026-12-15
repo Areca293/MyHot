@@ -31,8 +31,8 @@ function report(kind: ReportKind, key: string): ReportDetail {
 let web: WebServer;
 const api = fakeApi((url) => {
   const path = url.pathname;
-  if (/^\/api\/site(?:\/en)?\/reports\/daily$/.test(path)) return { kind: "daily", items: index("daily").map((entry) => ({ ...entry, count: 1 })) };
-  const match = /^\/api\/site(?:\/en)?\/reports\/(daily|weekly|monthly)\/(.+)$/.exec(path);
+  if (/^\/api\/site(?:\/zh)?\/reports\/daily$/.test(path)) return { kind: "daily", items: index("daily").map((entry) => ({ ...entry, count: 1 })) };
+  const match = /^\/api\/site(?:\/zh)?\/reports\/(daily|weekly|monthly)\/(.+)$/.exec(path);
   if (match) {
     const kind = match[1] as ReportKind;
     const key = match[2]!;
@@ -54,7 +54,7 @@ function masthead(html: string): string {
 
 for (const kind of kinds) {
   test(`the ${kind} masthead numbers the newest of 405 issues 405, not the navigation's 400`, async () => {
-    const response = await fetch(`${web.origin}/${kind}`);
+    const response = await fetch(`${web.origin}/zh/${kind}`);
     assert.equal(response.status, 200, web.logs());
     const visible = masthead(await response.text());
     assert.match(visible, /第\s*405\s*期/);
@@ -64,7 +64,7 @@ for (const kind of kinds) {
   test(`the oldest ${kind} issue, outside the navigation, keeps its number`, async () => {
     const first = keys[kind][0]!;
     assert.ok(!index(kind).some((entry) => entry.key === first));
-    const response = await fetch(`${web.origin}/${kind}/${first}`);
+    const response = await fetch(`${web.origin}/zh/${kind}/${first}`);
     assert.equal(response.status, 200, web.logs());
     assert.match(masthead(await response.text()), /第\s*1\s*期/);
   });
@@ -83,7 +83,7 @@ for (const kind of kinds) {
 }
 
 test("the daily archive counts every issue, as the masthead numbers them", async () => {
-  const response = await fetch(`${web.origin}/daily/archive`);
+  const response = await fetch(`${web.origin}/zh/daily/archive`);
   assert.equal(response.status, 200, web.logs());
   assert.match(masthead(await response.text()), /共\s*405\s*期/);
 });
@@ -120,15 +120,15 @@ test("daily masthead displays the Beijing coverage window in Chinese and English
     "Covers Dec 31, 2026, 08:00 – Jan 1, 08:00 (GMT+8)",
   );
   const first = keys.daily[0]!; // 2020-01-06
-  const zhRes = await fetch(`${web.origin}/daily/${first}`);
+  const zhRes = await fetch(`${web.origin}/zh/daily/${first}`);
   assert.equal(zhRes.status, 200, web.logs());
   assert.match(masthead(await zhRes.text()), /收录 1月5日 08:00 — 1月6日 08:00/);
   if (ENGLISH !== null) {
-    const enRes = await fetch(`${web.origin}/en/daily/${first}`);
+    const enRes = await fetch(`${web.origin}/daily/${first}`);
     assert.equal(enRes.status, 200, web.logs());
     assert.match(masthead(await enRes.text()), /Covers Jan 5, 08:00 – Jan 6, 08:00 \(GMT\+8\)/);
   }
-  const weeklyRes = await fetch(`${web.origin}/weekly/${keys.weekly[0]!}`);
+  const weeklyRes = await fetch(`${web.origin}/zh/weekly/${keys.weekly[0]!}`);
   assert.equal(weeklyRes.status, 200, web.logs());
   assert.doesNotMatch(masthead(await weeklyRes.text()), /收录/);
 });
@@ -147,14 +147,14 @@ test("trimReportForLoader preserves exact linkMentions output across deduplicate
     available: true,
   });
   const mentions = [
-    { href: "/leaderboard/m1", names: ["AlphaOne"] },
-    { href: "/leaderboard/m2", names: ["BetaTwo"] },
-    { href: "/leaderboard/m3", names: ["GammaThree"] },
-    { href: "/leaderboard/m4", names: ["DeltaFour"] },
-    { href: "/leaderboard/gpt5", names: ["GPT-5"] },
-    { href: "/leaderboard/gpt5-pro", names: ["GPT-5 Pro"] },
+    { href: "/zh/leaderboard/m1", names: ["AlphaOne"] },
+    { href: "/zh/leaderboard/m2", names: ["BetaTwo"] },
+    { href: "/zh/leaderboard/m3", names: ["GammaThree"] },
+    { href: "/zh/leaderboard/m4", names: ["DeltaFour"] },
+    { href: "/zh/leaderboard/gpt5", names: ["GPT-5"] },
+    { href: "/zh/leaderboard/gpt5-pro", names: ["GPT-5 Pro"] },
     { href: null, names: ["SharedBox"] },
-    { href: "/leaderboard/unused", names: ["NeverMentionedModel"] },
+    { href: "/zh/leaderboard/unused", names: ["NeverMentionedModel"] },
   ];
   const full: ReportDetail = {
     kind: "daily",
@@ -191,7 +191,7 @@ test("trimReportForLoader preserves exact linkMentions output across deduplicate
   };
 
   const trimmed = trimReportForLoader(full);
-  assert.equal(trimmed.mentions.some((m) => m.href === "/leaderboard/unused"), false, "unused mentions must be trimmed");
+  assert.equal(trimmed.mentions.some((m) => m.href === "/zh/leaderboard/unused"), false, "unused mentions must be trimmed");
   assert.equal(trimmed.highlights[0]?.summary, null, "highlight summary stripped");
   assert.equal(trimmed.flashes[0]?.summary, null, "flash summary stripped");
   assert.equal("sourceId" in trimmed.sections[0]!.items[0]!, false, "sourceId stripped from story citations");

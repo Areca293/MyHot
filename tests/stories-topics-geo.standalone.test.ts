@@ -1,9 +1,9 @@
 // Engine-pure standalone tests for Phase B Topics, Multi-Source Stories Archive, Link Graph & Bilingual GEO:
-// - /stories & /en/stories SSR pagination, JSON-LD, hreflang reciprocity, redirects & cache eviction;
-// - Expanded entity/tag topics in industry/topics.json & /topics quality-gate filtering (zero thin hubs);
+// - /zh/stories & /stories SSR pagination, JSON-LD, hreflang reciprocity, redirects & cache eviction;
+// - Expanded entity/tag topics in industry/topics.json & /zh/topics quality-gate filtering (zero thin hubs);
 // - Homepage SSR Organization.sameAs without deprecated JSON-LD and clean original UI on existing pages;
 // - Deterministic mentions expansion (Agent, MCP, Coding, RAG + registered hubs only);
-// - Bilingual /llms.txt & /en/llms.txt dynamic discovery.
+// - Bilingual /zh/llms.txt & /llms.txt dynamic discovery.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
@@ -86,8 +86,8 @@ const topicsFixture: TopicsResponse = {
 let web: WebServer;
 
 const api = fakeApi((url, res) => {
-  const locale: "zh" | "en" = url.pathname.startsWith("/api/site/en/") ? "en" : "zh";
-  const path = url.pathname.replace(/^\/api\/site\/en\//, "/api/site/");
+  const locale: "zh" | "en" = url.pathname.startsWith("/api/site/zh/") ? "zh" : "en";
+  const path = url.pathname.replace(/^\/api\/site\/zh\//, "/api/site/");
   if (path === "/api/site/stories") {
     const page = Number(url.searchParams.get("page") ?? "1");
     if (page > 2) {
@@ -144,24 +144,24 @@ function structured($: cheerio.CheerioAPI): Array<Record<string, unknown>> {
   return $('script[type="application/ld+json"]').toArray().flatMap((node) => JSON.parse($(node).text()));
 }
 
-test("/stories and /en/stories render indexable page 1 with CollectionPage+ItemList+hreflang, noindex page 2+, and canonical redirects", async () => {
-  const zh1Res = await fetch(`${web.origin}/stories`);
+test("/zh/stories and /stories render indexable page 1 with CollectionPage+ItemList+hreflang, noindex page 2+, and canonical redirects", async () => {
+  const zh1Res = await fetch(`${web.origin}/zh/stories`);
   assert.equal(zh1Res.status, 200);
   assert.match(zh1Res.headers.get("cache-control") ?? "", /s-maxage=(?:29\d|300)\b/);
   const $zh1 = cheerio.load(await zh1Res.text());
-  assert.ok(!($zh1('meta[name="robots"]').attr("content") ?? "").includes("noindex"), "/stories page 1 must be indexable");
-  assert.equal($zh1('a[href="/story/11111111-1111-4111-8111-111111111111"]').length, 1);
-  assert.equal($zh1('a[href="/topics/openai"]').length, 1);
-  assert.equal($zh1('a[href="/stories/page/2"]').length >= 1, true, "page 1 links to page 2");
+  assert.ok(!($zh1('meta[name="robots"]').attr("content") ?? "").includes("noindex"), "/zh/stories page 1 must be indexable");
+  assert.equal($zh1('a[href="/zh/story/11111111-1111-4111-8111-111111111111"]').length, 1);
+  assert.equal($zh1('a[href="/zh/topics/openai"]').length, 1);
+  assert.equal($zh1('a[href="/zh/stories/page/2"]').length >= 1, true, "page 1 links to page 2");
   const zh1Ld = structured($zh1);
   const collection = zh1Ld.find((n) => n["@type"] === "CollectionPage") as Record<string, any> | undefined;
-  assert.ok(collection, "/stories page 1 must emit CollectionPage JSON-LD");
+  assert.ok(collection, "/zh/stories page 1 must emit CollectionPage JSON-LD");
   assert.equal(collection.mainEntity?.["@type"], "ItemList");
   assert.equal(collection.mainEntity?.numberOfItems, 2);
-  assert.equal(collection.mainEntity?.itemListElement?.[0]?.url, `${web.origin}/story/11111111-1111-4111-8111-111111111111`);
+  assert.equal(collection.mainEntity?.itemListElement?.[0]?.url, `${web.origin}/zh/story/11111111-1111-4111-8111-111111111111`);
 
   // Page 2+ is noindex, follow, caps shared cache at 60s, and omits hreflang & CollectionPage.
-  const zh2Res = await fetch(`${web.origin}/stories/page/2`);
+  const zh2Res = await fetch(`${web.origin}/zh/stories/page/2`);
   assert.equal(zh2Res.status, 200);
   assert.match(zh2Res.headers.get("cache-control") ?? "", /s-maxage=(?:5\d|60)\b/);
   const $zh2 = cheerio.load(await zh2Res.text());
@@ -169,45 +169,45 @@ test("/stories and /en/stories render indexable page 1 with CollectionPage+ItemL
   assert.equal($zh2('link[rel="alternate"][hreflang]').length, 0);
   assert.equal(structured($zh2).find((n) => n["@type"] === "CollectionPage"), undefined);
 
-  // /stories/page/1 -> 308 /stories; past-end -> 307 /stories/page/2
-  const page1Redirect = await fetch(`${web.origin}/stories/page/1`, { redirect: "manual" });
+  // /zh/stories/page/1 -> 308 /stories; past-end -> 307 /zh/stories/page/2
+  const page1Redirect = await fetch(`${web.origin}/zh/stories/page/1`, { redirect: "manual" });
   assert.equal(page1Redirect.status, 308);
-  assert.equal(page1Redirect.headers.get("location"), "/stories");
-  const pastRedirect = await fetch(`${web.origin}/stories/page/5`, { redirect: "manual" });
+  assert.equal(page1Redirect.headers.get("location"), "/zh/stories");
+  const pastRedirect = await fetch(`${web.origin}/zh/stories/page/5`, { redirect: "manual" });
   assert.equal(pastRedirect.status, 307);
-  assert.equal(pastRedirect.headers.get("location"), "/stories/page/2");
+  assert.equal(pastRedirect.headers.get("location"), "/zh/stories/page/2");
 
   // Trailing slash & case canonicalization
-  assert.equal(resolveRedirect("/STORIES/", "")?.location, "/stories");
-  assert.equal(resolveRedirect("/STORIES/PAGE/2/", "")?.location, "/stories/page/2");
+  assert.equal(resolveRedirect("/ZH/STORIES/", "")?.location, "/zh/stories");
+  assert.equal(resolveRedirect("/ZH/STORIES/PAGE/2/", "")?.location, "/zh/stories/page/2");
 
   // Cache eviction & key normalization
+  assert.equal(shouldEvictPath("/zh/stories", "stories"), true);
+  assert.equal(shouldEvictPath("/zh/stories/page/2", "stories"), true);
   assert.equal(shouldEvictPath("/stories", "stories"), true);
-  assert.equal(shouldEvictPath("/stories/page/2", "stories"), true);
-  assert.equal(shouldEvictPath("/en/stories", "stories"), true);
-  assert.equal(shouldEvictPath("/api/site/stories", "stories"), true);
-  assert.equal(shouldEvictPath("/stories", "lists"), true);
-  assert.equal(shouldEvictPath("/daily", "stories"), false);
+  assert.equal(shouldEvictPath("/api/site/zh/stories", "stories"), true);
+  assert.equal(shouldEvictPath("/zh/stories", "lists"), true);
+  assert.equal(shouldEvictPath("/zh/daily", "stories"), false);
   assert.equal(originCacheKey("/api/site/stories", "?page=2&utm_source=x"), "/api/site/stories?page=2");
-  assert.equal(pageCacheKey("/stories", "?utm_source=x"), "/stories");
-  assert.equal(originCacheKey("/en/llms.txt", "?v=1"), "/en/llms.txt");
+  assert.equal(pageCacheKey("/zh/stories", "?utm_source=x"), "/zh/stories");
+  assert.equal(originCacheKey("/llms.txt", "?v=1"), "/llms.txt");
 
   if (ENGLISH) {
-    const en1Res = await fetch(`${web.origin}/en/stories`);
+    const en1Res = await fetch(`${web.origin}/stories`);
     assert.equal(en1Res.status, 200);
     const $en1 = cheerio.load(await en1Res.text());
     assert.ok(!($en1('meta[name="robots"]').attr("content") ?? "").includes("noindex"));
-    assert.equal($en1('a[href="/en/story/11111111-1111-4111-8111-111111111111"]').length, 1);
-    assert.equal($zh1('link[rel="alternate"][hreflang="en"]').attr("href"), `${web.origin}/en/stories`);
-    assert.equal($en1(`link[rel="alternate"][hreflang="${SITE.locale}"]`).attr("href"), `${web.origin}/stories`);
-    assert.equal(resolveRedirect("/EN/STORIES/PAGE/2/", "")?.location, "/en/stories/page/2");
-    const enPage1Redirect = await fetch(`${web.origin}/en/stories/page/1`, { redirect: "manual" });
+    assert.equal($en1('a[href="/story/11111111-1111-4111-8111-111111111111"]').length, 1);
+    assert.equal($zh1('link[rel="alternate"][hreflang="en"]').attr("href"), `${web.origin}/stories`);
+    assert.equal($en1(`link[rel="alternate"][hreflang="zh-Hans"]`).attr("href"), `${web.origin}/zh/stories`);
+    assert.equal(resolveRedirect("/ZH/STORIES/PAGE/2/", "")?.location, "/zh/stories/page/2");
+    const enPage1Redirect = await fetch(`${web.origin}/stories/page/1`, { redirect: "manual" });
     assert.equal(enPage1Redirect.status, 308);
-    assert.equal(enPage1Redirect.headers.get("location"), "/en/stories");
+    assert.equal(enPage1Redirect.headers.get("location"), "/stories");
   }
 });
 
-test("expanded industry/topics.json covers all ENTITIES + RAG/search and /topics hides non-indexable thin hubs", async () => {
+test("expanded industry/topics.json covers all ENTITIES + RAG/search and /zh/topics hides non-indexable thin hubs", async () => {
   const pack = JSON.parse(readFileSync(new URL("../industry/topics.json", import.meta.url), "utf8")) as {
     topics: Array<{ slug: string; entityId?: string; tags?: string[] }>;
   };
@@ -221,18 +221,18 @@ test("expanded industry/topics.json covers all ENTITIES + RAG/search and /topics
     assert.ok(TOPIC_EN[t.slug]?.name && TOPIC_EN[t.slug]?.definition, `TOPIC_EN must define ${t.slug}`);
   }
 
-  // /topics directory excludes non-indexable thin hub (bytedance has indexable: false) and empty genre group.
-  const res = await fetch(`${web.origin}/topics`);
+  // /zh/topics directory excludes non-indexable thin hub (bytedance has indexable: false) and empty genre group.
+  const res = await fetch(`${web.origin}/zh/topics`);
   assert.equal(res.status, 200);
   const $ = cheerio.load(await res.text());
-  assert.equal($('a[href="/topics/openai"]').length, 1);
-  assert.equal($('a[href="/topics/rag"]').length, 1);
-  assert.equal($('a[href="/topics/bytedance"]').length, 0, "thin non-indexable topic must not appear on /topics");
+  assert.equal($('a[href="/zh/topics/openai"]').length, 1);
+  assert.equal($('a[href="/zh/topics/rag"]').length, 1);
+  assert.equal($('a[href="/zh/topics/bytedance"]').length, 0, "thin non-indexable topic must not appear on /zh/topics");
   assert.equal($("#topics-genre").length, 0, "empty topic group must not render");
 });
 
 test("homepage renders Organization.sameAs without deprecated JSON-LD and keeps original clean UI on existing pages", async () => {
-  const res = await fetch(`${web.origin}/`);
+  const res = await fetch(`${web.origin}/zh`);
   assert.equal(res.status, 200);
   const $ = cheerio.load(await res.text());
   const ld = structured($);
@@ -248,12 +248,12 @@ test("homepage renders Organization.sameAs without deprecated JSON-LD and keeps 
   // Existing homepage UI stays untouched: original H1, no extra evergreen hub nav, no card topic/story pills, no FeedEnd archive block.
   assert.equal($("h1").text().trim(), "精选");
   assert.equal($('nav[aria-label="常青栏目索引"]').length, 0);
-  assert.equal($('article[data-item-id="home-card-1"] a[href^="/topics/"]').length, 0);
-  assert.equal($('article[data-item-id="home-card-1"] a[href^="/story/"]').length, 0);
-  assert.equal($('main a[href="/stories"]').length, 0);
+  assert.equal($('article[data-item-id="home-card-1"] a[href^="/zh/topics/"]').length, 0);
+  assert.equal($('article[data-item-id="home-card-1"] a[href^="/zh/story/"]').length, 0);
+  assert.equal($('main a[href="/zh/stories"]').length, 0);
 
   // Topic pages stay untouched without injected reset-tracker header pills.
-  const openaiRes = await fetch(`${web.origin}/topics/openai`);
+  const openaiRes = await fetch(`${web.origin}/zh/topics/openai`);
   const $openai = cheerio.load(await openaiRes.text());
   assert.equal($openai('main a[href="/codex-reset"]').length, 0);
 });
@@ -287,7 +287,7 @@ test("deterministic mentions expand cleanly to field topics and registered featu
   assert.deepEqual(resetLinks.map((l) => l.href), ["/codex-reset", "/free-tokens"]);
 });
 
-test("bilingual llms.txt and /en/llms.txt cover evergreen routes cleanly and stay OSS-pure when no modules are registered", () => {
+test("bilingual llms.txt and /llms.txt cover evergreen routes cleanly and stay OSS-pure when no modules are registered", () => {
   const baseOpts = {
     hasDailies: true,
     hasWeekly: true,
@@ -298,38 +298,38 @@ test("bilingual llms.txt and /en/llms.txt cover evergreen routes cleanly and sta
   };
   // OSS-pure: no module routes registered
   const ossZh = llmsTxt({ ...baseOpts, registered: [] });
-  assert.ok(ossZh.includes("/stories"), "ZH llms.txt must list /stories");
-  assert.ok(ossZh.includes("/daily/archive"), "ZH llms.txt must list /daily/archive");
-  assert.ok(!ossZh.includes("/leaderboard/open-weights"), "OSS llms.txt omits unregistered module routes");
-  assert.ok(!ossZh.includes("/free-tokens/api"), "OSS llms.txt omits unregistered module routes");
+  assert.ok(ossZh.includes("/zh/stories"), "ZH llms.txt must list /zh/stories");
+  assert.ok(ossZh.includes("/zh/daily/archive"), "ZH llms.txt must list /zh/daily/archive");
+  assert.ok(!ossZh.includes("/zh/leaderboard/open-weights"), "OSS llms.txt omits unregistered module routes");
+  assert.ok(!ossZh.includes("/zh/free-tokens/api"), "OSS llms.txt omits unregistered module routes");
 
   // With module routes registered
   const prodZh = llmsTxt({
     ...baseOpts,
     registered: ["/leaderboard", "/leaderboard/open-weights", "/leaderboard/providers", "/leaderboard/providers/:slug", "/leaderboard/compare/:pair", "/free-tokens/api"],
   });
-  assert.ok(prodZh.includes("/leaderboard/open-weights"));
-  assert.ok(prodZh.includes("/leaderboard/providers/{slug}"));
-  assert.ok(prodZh.includes("/leaderboard/compare/{slug-a}-vs-{slug-b}"));
-  assert.ok(prodZh.includes("/free-tokens/api"));
+  assert.ok(prodZh.includes("/zh/leaderboard/open-weights"));
+  assert.ok(prodZh.includes("/zh/leaderboard/providers/{slug}"));
+  assert.ok(prodZh.includes("/zh/leaderboard/compare/{slug-a}-vs-{slug-b}"));
+  assert.ok(prodZh.includes("/zh/free-tokens/api"));
 
   if (ENGLISH) {
-    assert.equal(isApiOwned("/en/llms.txt"), true, "/en/llms.txt must route to api process");
+    assert.equal(isApiOwned("/llms.txt"), true, "/llms.txt must route to api process");
     const ossEn = llmsTxtEn({ ...baseOpts, registered: [] });
-    assert.ok(ossEn.includes("/en/stories"));
-    assert.ok(ossEn.includes("/en/topics/openai"));
-    assert.ok(ossEn.includes("/en/feed.xml"));
-    assert.ok(ossEn.includes("/api/v1/agent/latest?lang=en"));
-    assert.ok(ossEn.includes("/sitemaps/en-news.xml"));
-    assert.ok(!ossEn.includes("/en/leaderboard"), "OSS /en/llms.txt omits unregistered module routes");
+    assert.ok(ossEn.includes("/stories"));
+    assert.ok(ossEn.includes("/topics/openai"));
+    assert.ok(ossEn.includes("/feed.xml"));
+    assert.ok(ossEn.includes("/api/v1/agent/latest"));
+    assert.ok(ossEn.includes("/sitemaps/news.xml"));
+    assert.ok(!ossEn.includes("/leaderboard"), "OSS /llms.txt omits unregistered module routes");
 
     const prodEn = llmsTxtEn({
       ...baseOpts,
       registered: ["/leaderboard", "/leaderboard/prices", "/leaderboard/open-weights", "/free-tokens", "/free-tokens/api", "/codex-reset"],
     });
-    assert.ok(prodEn.includes("/en/leaderboard/open-weights"));
-    assert.ok(prodEn.includes("/en/free-tokens/api"));
-    assert.ok(prodEn.includes("/en/codex-reset"));
+    assert.ok(prodEn.includes("/leaderboard/open-weights"));
+    assert.ok(prodEn.includes("/free-tokens/api"));
+    assert.ok(prodEn.includes("/codex-reset"));
 
     // Finding #7: inactiveEnPaths / inactiveZhPaths suppress 404 sub-hubs dynamically.
     const gatedEn = llmsTxtEn({
@@ -337,14 +337,14 @@ test("bilingual llms.txt and /en/llms.txt cover evergreen routes cleanly and sta
       modules: { ...baseOpts.modules, inactiveEnPaths: ["/free-tokens/api", "/leaderboard/open-weights"] },
       registered: ["/leaderboard", "/leaderboard/prices", "/leaderboard/open-weights", "/free-tokens", "/free-tokens/api"],
     });
-    assert.ok(!gatedEn.includes("/en/free-tokens/api"), "inactiveEnPaths omits 404 /en/free-tokens/api");
-    assert.ok(!gatedEn.includes("/en/leaderboard/open-weights"), "inactiveEnPaths omits 404 /en/leaderboard/open-weights");
+    assert.ok(!gatedEn.includes("/free-tokens/api"), "inactiveEnPaths omits 404 /free-tokens/api");
+    assert.ok(!gatedEn.includes("/leaderboard/open-weights"), "inactiveEnPaths omits 404 /leaderboard/open-weights");
     const gatedZh = llmsTxt({
       ...baseOpts,
       modules: { ...baseOpts.modules, inactiveZhPaths: ["/free-tokens/api", "/leaderboard/open-weights"] },
       registered: ["/leaderboard/open-weights", "/free-tokens/api"],
     });
-    assert.ok(!gatedZh.includes("/free-tokens/api"), "inactiveZhPaths omits 404 /free-tokens/api");
-    assert.ok(!gatedZh.includes("/leaderboard/open-weights"), "inactiveZhPaths omits 404 /leaderboard/open-weights");
+    assert.ok(!gatedZh.includes("/zh/free-tokens/api"), "inactiveZhPaths omits 404 /zh/free-tokens/api");
+    assert.ok(!gatedZh.includes("/zh/leaderboard/open-weights"), "inactiveZhPaths omits 404 /zh/leaderboard/open-weights");
   }
 });

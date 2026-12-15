@@ -1,10 +1,10 @@
-# MyHot 的 Fortytwo 免费路线
+# MyHOT 的 Fortytwo 免费路线
 
-MyHot 通过 `https://api.fortytwo.network/v1/chat/completions` 直连 `deepseek/deepseek-v4.1-flash-1017:free`。截至 2026 年 12 月 11 日，输入、缓存输入和输出的官方单价均为 $0。上下文为 1,048,576 Tokens，最大模型输出为 262,144 Tokens。MyHot 沿用各任务原有的提示、Zod 校验和输出预算，结构化请求发送 `response_format.json_schema.strict=true`。请求使用 `max_tokens`、顶层 `reasoning_effort` 和 `stream:false`，超时最多 120 秒。推理文本留在供应商响应中，回执只保留答案和用量。 [接口](https://docs.fortytwo.network/apis/chat-completions) · [模型](https://docs.fortytwo.network/docs/models) · [定价](https://docs.fortytwo.network/docs/pricing)
+MyHOT 通过 `https://api.fortytwo.network/v1/chat/completions` 直连 `deepseek/deepseek-v4.1-flash-1017:free`。截至 2026 年 12 月 11 日，输入、缓存输入和输出的官方单价均为 $0。上下文为 1,048,576 Tokens，最大模型输出为 262,144 Tokens。MyHOT 沿用各任务原有的提示、Zod 校验和输出预算，结构化请求发送 `response_format.json_schema.strict=true`。请求使用 `max_tokens`、顶层 `reasoning_effort` 和 `stream:false`，超时最多 120 秒。推理文本留在供应商响应中，回执只保留答案和用量。 [接口](https://docs.fortytwo.network/apis/chat-completions) · [模型](https://docs.fortytwo.network/docs/models) · [定价](https://docs.fortytwo.network/docs/pricing)
 
 ## 启用
 
-1. 在 Fortytwo 控制台核对专用 Key 所属账户与免费模型限额。确认 Auto-reload 已关闭，并在账户或 Key 层禁止 Web Search。用无可付费余额的专用账户进一步约束实际支出。账户的 $0 月消费上限会挡住所有新请求。通过账户政策确认可使用免费推理后，才填写下方账户确认项。MyHot 仅读取模型目录和公开价格，计费设置由账户持有人管理。 [账户和 Logs](https://docs.fortytwo.network/docs/access) · [Web Search 账户限制](https://docs.fortytwo.network/docs/data-handling#web-search)
+1. 在 Fortytwo 控制台核对专用 Key 所属账户与免费模型限额。确认 Auto-reload 已关闭，并在账户或 Key 层禁止 Web Search。用无可付费余额的专用账户进一步约束实际支出。账户的 $0 月消费上限会挡住所有新请求。通过账户政策确认可使用免费推理后，才填写下方账户确认项。MyHOT 仅读取模型目录和公开价格，计费设置由账户持有人管理。 [账户和 Logs](https://docs.fortytwo.network/docs/access) · [Web Search 账户限制](https://docs.fortytwo.network/docs/data-handling#web-search)
 2. 审核需要发送的任务及其完整输入。Fortytwo 免费版会保留输入和输出并用于训练。仅将全链路输入都符合公开性、权利和隐私要求的用途填入 `FORTYTWO_PUBLIC_PURPOSES`。这项确认适用于该用途所有来源、提示、历史上下文和批次。保持未经审核的用途为空。应用排除反馈、未知用途、图片及常见邮箱、电话和凭据格式。格式检查无法识别任意个人姓名或秘密，启用的流程需在来源和内容环节保证这一条件。 [数据处理](https://docs.fortytwo.network/docs/data-handling)
 3. 将配置写入后端 `.env`。相同账户的所有 Worker 使用同一 PostgreSQL、同一个稳定的 `FORTYTWO_ACCOUNT_ID` 和额度配置，即使使用不同 Key。账户标签可自定，不含密钥。确认后启用 Worker 的模型调用。
 
@@ -20,7 +20,7 @@ FORTYTWO_PUBLIC_PURPOSES=
 MODEL_CALLS_ENABLED=true
 ```
 
-用途检查以回执 `purpose` 为单位。例如独立审核过的中文短文案可配置 `translate_copy_zh`，预筛单条和批次分别为 `prefilter_article,prefilter_batch`，摘要为 `summarize_article`。完整登记见 `fortytwo-policy.ts`。选填 `FORTYTWO_REASONING_BY_PURPOSE` 可按 JSON 指定个别用途的推理等级。`FORTYTWO_REASONING_EFFORT` 可提供统一默认。省略时，翻译和预筛用 `none`，结构抽取、摘要和写作用 `low`，评分、归组与综述用 `medium`，归组复核和周月报用 `high`。每档包含有限的推理输出余量，仍受请求输出和额度约束。`FORTYTWO_INPUT_LIMIT`、`FORTYTWO_OUTPUT_LIMIT` 可下调模型容量。`FORTYTWO_MODEL` 和 `FORTYTWO_BASE_URL` 如填写，值须与官方固定值一致。
+用途检查以回执 `purpose` 为单位。例如独立审核过的中文短文案可配置 `translate_copy_zh`，预筛单条和批次分别为 `prefilter_article,prefilter_batch`，摘要为 `summarize_article`。完整登记见 `fortytwo-policy.ts`。选填 `FORTYTWO_REASONING_BY_PURPOSE` 可按 JSON 指定个别用途的推理等级。`FORTYTWO_REASONING_EFFORT` 可提供统一默认。省略时，翻译和预筛用 `none`，结构抽取、摘要和写作用 `low`，评分、归组与综述用 `medium`，周报和月报用 `high`。每档包含有限的推理输出余量，仍受请求输出和额度约束。`FORTYTWO_INPUT_LIMIT`、`FORTYTWO_OUTPUT_LIMIT` 可下调模型容量。`FORTYTWO_MODEL` 和 `FORTYTWO_BASE_URL` 如填写，值须与官方固定值一致。
 
 需要逐条审核一批积压材料时，可设置 `FORTYTWO_REVIEWED_INPUTS`。它接受逗号分隔的 `fortytwoInputFingerprint(purpose, subject, system, user)`。只有用途也已获准、且完整提示和输入匹配指纹的请求才发给 Fortytwo。原文更新后需重新审核。显式设为空会挡住该供应商的所有推理请求。未匹配的稿件沿既有免费路由继续处理。
 

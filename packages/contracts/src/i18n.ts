@@ -1,11 +1,12 @@
 // The two languages' words, for every part of the engine: the reader's language comes from the page's address
-// (/en/… is English), and text for readers is written in both languages where it is used — t("精选", "Top Picks"),
+// (/zh/… is Chinese), and text for readers is written in both languages where it is used — t("精选", "Top Picks"),
 // L("精选", "Top Picks") outside a component — so neither drifts. Chinese that is data, not text for the reader
 // (a prefix to match, a name from a feed), is marked zh("…"). The web adds the page's own language
 // (apps/web/app/lib/i18n.ts); the architecture test "reader-facing web text has its English beside it" checks the
 // web's text.
 
 export type Locale = "zh" | "en";
+export const PRIMARY_LOCALE = "en" satisfies Locale;
 
 /** Text in both languages, for text defined outside a component. */
 export interface Phrase {
@@ -33,19 +34,19 @@ export function shownIn<T>(locale: Locale, entries: readonly T[], text: (entry: 
   return locale === "zh" ? [...entries] : entries.filter((entry) => isPhrase(text(entry)));
 }
 
-/** The page's language from its address; a data request (/en.data, /en/all.data) follows the page it is for. */
+/** The page's language from its address; data requests follow the page they are for. */
 export function localeOf(pathname: string): Locale {
-  return /^\/en(?:[/.]|$)/.test(pathname) ? "en" : "zh";
+  return /^\/zh(?:[/.]|$)/.test(pathname) ? "zh" : PRIMARY_LOCALE;
 }
 
-/** A page's path without /en: what code matching the page's address (navigation, tabs, page checks) compares. */
+/** The edition-neutral path used for navigation and route matching. */
 export function pagePath(pathname: string): string {
-  return pathname.replace(/^\/en(?=\/|$)/, "") || "/";
+  return pathname.replace(/^\/zh(?=\/|$)/, "") || "/";
 }
 
 /** A known reader or feed path, in the requested edition. */
 export function inLanguage(path: string, lang: Locale): string {
-  return lang === "en" ? `/en${path === "/" ? "" : path}` : path;
+  return lang === "zh" && localeOf(path) !== "zh" ? `/zh${path === "/" || path === "" ? "" : path}` : path;
 }
 
 export interface Translate {

@@ -40,8 +40,8 @@ function fillPlaceholders(text: string, json: boolean): string {
   const values: Record<string, string> = {
     siteName: SITE.name,
     siteUrl: config.siteUrl,
-    description: SITE.description,
-    tagline: SITE.tagline,
+    description: ENGLISH?.description ?? SITE.description,
+    tagline: ENGLISH?.tagline ?? SITE.tagline,
     locale: SITE.locale,
     dailyTime: EDITION_TIMES.daily,
     weeklyTime: EDITION_TIMES.weekly,
@@ -111,9 +111,10 @@ export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: s
 
 export function registerStatic(app: FastifyInstance) {
   const sendSitemap = async (req: FastifyRequest, reply: FastifyReply, file: string) => {
+    if (!/^[a-z0-9._-]+\.xml$/i.test(file)) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
     try {
       const { files, expiresAt } = await loadSitemap();
-      const xml = files[file];
+      const xml = Object.hasOwn(files, file) ? files[file] : undefined;
       if (xml === undefined) return reply.code(404).type("text/plain; charset=utf-8").send("Not found");
       const seconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
       return sendTextWithEtag(req, reply, xml, { etagPrefix: "sitemap", cacheControl: seconds > 0 ? `public, max-age=0, s-maxage=${seconds}, must-revalidate` : "no-store", contentType: "application/xml" });
@@ -126,17 +127,17 @@ export function registerStatic(app: FastifyInstance) {
   app.get<{ Params: { file: string } }>("/sitemaps/:file", (req, reply) => sendSitemap(req, reply, req.params.file));
 
   app.get("/llms.txt", async (req, reply) => {
-    const text = llmsTxt(await loadLlmsAvailability());
+    const text = llmsTxtEn(await loadLlmsAvailability());
     applyPublicHeaders(reply, { cors: false });
     // Cached like /openapi-v1.json: a release that adds an ability is described everywhere within minutes.
     return sendTextWithEtag(req, reply, text, { etagPrefix: "llms", cacheControl: "public, max-age=300, must-revalidate", contentType: "text/plain; charset=utf-8" });
   });
 
   if (ENGLISH) {
-    app.get("/en/llms.txt", async (req, reply) => {
-      const text = llmsTxtEn(await loadLlmsAvailability());
+    app.get("/zh/llms.txt", async (req, reply) => {
+      const text = llmsTxt(await loadLlmsAvailability());
       applyPublicHeaders(reply, { cors: false });
-      return sendTextWithEtag(req, reply, text, { etagPrefix: "en-llms", cacheControl: "public, max-age=300, must-revalidate", contentType: "text/plain; charset=utf-8" });
+      return sendTextWithEtag(req, reply, text, { etagPrefix: "zh-llms", cacheControl: "public, max-age=300, must-revalidate", contentType: "text/plain; charset=utf-8" });
     });
   }
 

@@ -207,13 +207,13 @@ test("the page, Markdown and full RSS show the cover above a body without pictur
   assert.equal(source.pathname, "/api/img-proxy");
   assert.equal(source.searchParams.get("u"), cover.url);
   assert.equal(source.searchParams.get("mode"), "reading");
-  assert.match((await exportMarkdown(plain))!.body, /!\[A lab bench\]\(https:\/\/cdn\.publisher\.example\/cover\.jpg\)/);
-  const feed = await itemFeed("selected-full", null, { now });
+  assert.match((await exportMarkdown(plain, "zh"))!.body, /!\[A lab bench\]\(https:\/\/cdn\.publisher\.example\/cover\.jpg\)/);
+  const feed = await itemFeed("selected-full", null, { now, lang: "zh" });
   const item = (id: string) => feed.split("<item>").find((x) => x.includes(`<guid isPermaLink="false">${id}</guid>`)) ?? "";
   assert.ok(item(plain).includes(proxied), "full RSS carries it");
 
   const other = await loadItemDetail(pictured, "original", now);
   assert.ok(other.kind === "found" && !(other.item.body?.original ?? "").includes(proxied), "a body with its own picture shows that instead");
-  assert.doesNotMatch((await exportMarkdown(pictured))!.body, /cover\.jpg/);
+  assert.doesNotMatch((await exportMarkdown(pictured, "zh"))!.body, /cover\.jpg/);
   assert.ok(item(pictured) && !item(pictured).includes(proxied));
 });

@@ -34,7 +34,7 @@
 
 ## What this is
 
-[AIHOT](https://aihot.news) is an AI news site I built. Every day it collects material from a set of sources. A language model screens every item, then scores the promising ones twice, independently, to pick what is really worth reading, and writes a headline and a summary for each. Reports of the same story from different sources are clustered into one event, and events are ranked by how many sources are talking about them. Every morning it publishes a daily briefing.
+[AIHOT](https://aihot.news) is an AI news site I built. Every day it collects material from a set of sources. A language model screens every item, scores the promising ones, and runs a second independent vote when the first score lands within 12 points of the threshold to pick what is really worth reading, then writes a headline and a summary for each. Reports of the same story from different sources are clustered into one event, and events are ranked by how many sources are talking about them. Every morning it publishes a daily briefing.
 
 This repository is its engine and framework: the website, the admin, the selection pipeline, the clustering and heat algorithms, and **the full text of every prompt and every selection threshold**.
 
@@ -50,20 +50,20 @@ Since I can't do it for everyone, I'm handing the spark to all of you.
 
 ## Before you start
 
-- **The interface and everything the site writes are in Chinese.** The prompts in [`industry/prompts/`](industry/prompts/) set the output language; the interface text is in [`site/site.ts`](site/site.ts) and in the code. To run it in another language, ask your agent to translate those (see [Make it your field](#make-it-your-field)). The other documents in this repository are in Chinese too; coding agents read them without trouble.
+- **Bilingual Chinese & English UI with Chinese documentation.** The default MyHOT configuration ships both Chinese (`/`) and English (`/en`) editions via `ENGLISH` in [`site/site.ts`](site/site.ts), with prompts in [`industry/prompts/`](industry/prompts/). To adapt it to another language, ask your agent to translate the copy and prompts (see [Make it your field](#make-it-your-field)). The documents under `docs/` are in Chinese; coding agents read them without trouble.
 - **I'm not a professional developer.** I started out as a designer, and half a year ago I could barely read code. I rewrote this codebase together with AI. It is much cleaner than before, but there are surely parts that aren't written well. Issues are welcome. I may not reply quickly, and I apologise in advance.
 - **This is AIHOT's engine.** It is the same engine code that runs AIHOT in production, exported directly from it, not a carefully polished general-purpose framework. I'll try to bring AIHOT's updates over, but I can't promise every one. Features that only make sense for AI, such as the model leaderboard, the Codex reset monitor and the milestone timelines on topic pages, stay on AIHOT, along with the installable Agent Skill files and AIHOT's own operations tools; here, agents come in through MCP and the site's `/agent` page.
-- **AIHOT's source list and operating data are not included.** The repository ships 18 public AI news sources as a demo, enough to run it and see what it does. The real sources should be your own field's.
+- **AIHOT's source list and operating data are not included.** The repository ships 58 core public AI news sources in `industry/sources.json` (29 RSS + 29 web lists) plus 302 extended sources in `industry/additional-sources.json` seeded on first start, enough to run it and see what it does. The real sources should be your own field's.
 - **Please don't use AIHOT's name or logo.** Put your own name on it, and it's your site.
 
 ## How it works
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-dark.png">
-  <img src="docs/assets/how-light.png" alt="Six stages: collect, pre-screen, score twice, write, cluster, heat and publish" width="100%">
+  <img src="docs/assets/how-light.png" alt="Six stages: collect, pre-screen, score, write, cluster, heat and publish" width="100%">
 </picture>
 
-An item comes in from a source, is checked for duplicates, and pre-screened. Items that might matter are scored twice, independently, get a headline and a summary, are clustered with other reports into an event, and count toward its heat. X posts with no text or only links keep their original links and media without a writing or translation model call. An item enters the selection only if its score clears the threshold and it doesn't repeat news already selected. The daily briefing is compiled from the day's top stories by rule; weekly and monthly reports are compiled from the dailies. Every step's prompt is in [`industry/prompts/`](industry/prompts/), so changing the standard doesn't mean changing code. See [Selection and calibration](docs/selection.md).
+An item comes in from a source, is checked for duplicates, and pre-screened. Items that might matter are scored, and when the score is within 12 points of the threshold a second independent vote runs; items then get a headline and a summary, are clustered with other reports into an event, and count toward its heat. X posts with no text or only links keep their original links and media without a writing or translation model call. An item enters the selection only if its score clears the threshold and it doesn't repeat news already selected. The daily briefing is compiled from the day's top stories by rule; weekly and monthly reports are compiled from the dailies. Every step's prompt is in [`industry/prompts/`](industry/prompts/), so changing the standard doesn't mean changing code. See [Selection and calibration](docs/selection.md).
 
 ### Clustering and heat
 
@@ -72,7 +72,7 @@ An item comes in from a source, is checked for duplicates, and pre-screened. Ite
   <img src="docs/assets/cluster-light.png" alt="Reports from five sources cluster into one event, and the event enters the current trending list" width="100%">
 </picture>
 
-The same thing happens once: the official site posts it, ten outlets repeat it, X argues about it all day. Readers only need to see it once. AIHOT clusters these into one **event**. It looks for candidates from the past two weeks by embedding the headline and summary (or, without an embedding service, by text overlap), then asks a model whether they are the same story, a follow-up, or two different stories. When in doubt it merges, and before writing, a model reviews the merge again (the review can use a different provider; set `GROUP_REVIEW_MODEL`).
+The same thing happens once: the official site posts it, ten outlets repeat it, X argues about it all day. Readers only need to see it once. AIHOT clusters these into one **event**. It looks for candidates from the past two weeks by embedding the headline and summary (or, without an embedding service, by text overlap), then asks a model whether they are the same story, a follow-up, or two different stories (you can set `GROUP_MODEL` to choose a dedicated grouping model).
 
 **Heat** is computed per event, not per article: within 48 hours, each independent source counts once, halving every 24 hours. Repeated fetches don't add up, and one outlet posting ten articles still counts once, so what ranks at the top is what many people are really talking about.
 
@@ -87,8 +87,8 @@ The same thing happens once: the official site posts it, ten outlets repeat it, 
 
 | | |
 |---|---|
-| **Six kinds of sources** | RSS, web listing pages, JSON APIs, X accounts, WeChat Official Accounts submitted by an external collector, and other content your own scripts push in. Sources come in three tiers (official first-hand, official and semi-official accounts, and media and individuals), each with its own selection threshold. Scheduled fetches adjust to how often a source publishes |
-| **Selection** | A pre-screen, then two independent scores on the same rubric, then a threshold set by the source's tier. One piece of news takes one slot; the same news reworded doesn't get in. All prompts and thresholds are public and editable; calibrate them in SelectBench with samples you labelled yourself |
+| **Six kinds of sources** | RSS, web listing pages, JSON APIs, X accounts, WeChat Official Accounts (scheduled via Dajiala when `DAJIALA_KEY` is configured), and other content your own scripts push in (`external`). Sources come in three tiers (official first-hand, official and semi-official accounts, and media and individuals), each with its own selection threshold. Scheduled fetches adjust to how often a source publishes |
+| **Selection** | A pre-screen, then scoring against a threshold set by the source's tier, with an independent second vote when within 12 points of the threshold. One piece of news takes one slot; the same news reworded doesn't get in. All prompts and thresholds are public and editable; calibrate them in SelectBench with samples you labelled yourself |
 | **Writing** | Headlines, answer-first summaries, reasons to read, full translation of foreign-language text; categories, tags and news facts extracted separately; guards against the model putting companies the original never mentioned into a headline |
 | **Clustering** | Reports of the same story from different sources become one event, with follow-ups under the same event and an overview on the event page. Follow-ups and the report timeline switch together between newest first and oldest first. Manual corrections to clustering are never overwritten |
 | **Trending** | Heat per event: the more independent sources, the higher, and discussion on X counts too. Compared with six hours earlier, fast risers are marked rising and newcomers are marked new |
@@ -122,7 +122,9 @@ node scripts/init-env.ts --llm-key <your model API key>
 docker compose up -d --build
 ```
 
-Open <http://localhost:3000>. Content starts to appear after a minute or two, and the first import takes about half an hour to process. Manage sources and operations via `industry/sources.json` and the backend ops functions in `packages/backend/src/admin/`.
+Open <http://localhost:3000>. Content starts to appear after a minute or two, and the first import takes about half an hour to process. Open `/admin` (using the `ADMIN_PASSWORD` printed by `init-env` or set in `.env`) to manage sources and operations; `industry/sources.json` and `packages/backend/src/admin/` are also available for seeding and scripting.
+
+MyHOT can optionally enable [three-tier free model routing](docs/ai-routing.md) (Fortytwo / OpenRouter → Gemini / Cloudflare translation → Groq) and [dual-provider Twitter/X collection](docs/twitter-sources.md) (Weir and Bright Data, off by default). Review each provider's free-tier terms and quota limits in the linked guides before enabling.
 
 For machines without Node, servers in mainland China, domains and HTTPS, or running directly on Linux or macOS without Docker (WSL2 on Windows), see [Deployment](docs/deploy.md).
 
@@ -130,9 +132,9 @@ Once the site is up, `/agent` lets you copy how to connect over MCP, RSS or the 
 
 ## MyHOT reader editions
 
-The site opens in English at `/` and uses `/en` for shareable English links. Open `/zh` for the Chinese homepage. Existing unprefixed article and feature links open the Chinese edition. Choose **More → Language** on desktop or in the mobile tab bar to switch editions.
+The site serves the Chinese edition at `/` and the English edition at `/en` (the legacy `/zh` path permanently 301-redirects to `/`). Choose **More → Language** on desktop or in the mobile tab bar to switch editions.
 
-The English edition reads English originals. It can use the original title before editorial translations are ready, and summaries or other prose may be temporarily unavailable. Both editions use the same local saved items. The existing `/feed.xml` subscription stays Chinese, and `/en/feed.xml` is the English subscription. Reader API endpoints support `lang=en`. Selected sync keeps its existing behavior.
+The English-first editorial pipeline writes English copy directly from original materials and translates Chinese copy in the background; both editions gate pagination on language readiness independently and share the same local saved items. The English edition is at `/`, including RSS and `llms.txt`. The Chinese edition is at `/zh`. Legacy `/en` links redirect permanently to the corresponding English pages. Reader API and MCP default to English and accept `lang=zh` for Chinese. The back office also defaults to English and offers a Chinese language switch.
 
 ## Make it your field
 
@@ -151,7 +153,7 @@ Nearly everything to change is in the [`site/`](site/) and [`industry/`](industr
 |---|---|
 | `site/site.ts` | Site name, field terms, publishing times, home page copy, about page, the wording on items and reports, the categories of the public interfaces |
 | `industry/taxonomy.ts`, `industry/topics.json` | Categories, tags, topics |
-| `industry/sources.json` | The sources imported on first start |
+| `industry/sources.json`, `industry/additional-sources.json` | The core and extended sources imported on first start (plus optional X seeds in `industry/twitter-sources.json`) |
 | `industry/prompts/` | The selection standard and the writing requirements. **Your field's know-how goes here** |
 | `industry/selection.ts` | Selection thresholds |
 | `site/models.ts` | Which model each step uses by default (optional: otherwise every step uses the one in `.env`) |
@@ -172,7 +174,13 @@ The documents below are in Chinese.
 | [Event grouping and relation evaluation](docs/grouping.md) | How relations between events are judged, and how to evaluate with your own labelled pairs |
 | [Overview evaluation](docs/story-digest-evaluation.md) | Before changing the event overview prompt, how to compare versions side by side on the same events |
 | [Deployment](docs/deploy.md) | Docker, domains and HTTPS, mainland China, updates, backups, what it costs, and running on Linux or macOS (WSL2 on Windows) without Docker |
-| [Architecture](docs/architecture.md) | Three processes, the rules that don't change, directories, modules, database migrations, public outputs, tests |
+| [Three-tier free model routing](docs/ai-routing.md) | Free-tier routing and quota protection across Fortytwo, OpenRouter, Gemini, Cloudflare, and Groq |
+| [Fortytwo free route](docs/fortytwo.md) | DeepSeek setup, official pricing verification, quotas, billing, and capacity |
+| [OpenRouter free route](docs/openrouter.md) | Free model pool setup, concurrency slots, zero-price checks, and circuit breakers |
+| [Cloudflare free translation](docs/cloudflare-translation.md) | GPT-OSS-20B translation setup, account verification, Neurons guard, and capacity |
+| [Twitter/X dual-provider sources](docs/twitter-sources.md) | Optional Weir and Bright Data free-tier X collection and rate-limit protection |
+| [System optimization notes](docs/system-optimization.md) | Cache events, L0 snapshots, media process split, and performance benchmarks |
+| [Architecture](docs/architecture.md) | Process topology, the rules that don't change, directories, modules, database migrations, public outputs, tests |
 
 Stack: Node.js 24 · TypeScript · React Router (server-side rendering) · Fastify · PostgreSQL · pg-boss · Tailwind CSS · Docker Compose.
 

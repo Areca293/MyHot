@@ -38,10 +38,10 @@ test('an unresolved selection never leaks after the old deadline and completion 
   await sql`UPDATE articles SET grouping_status='failed',grouped_at=now()-interval '1 hour',grouping_error='provider timeout' WHERE id=${id}`;
   await publishArticle(id, { now: new Date(Date.now() - 3600_000) });
   await publishArticle(id);
-  const selectedOutlets = ['/api/site/timeline?limit=40','/api/v1/items?mode=selected',
-    '/feed.xml','/api/v1/agent/latest?limit=30','/api/v1/selected/snapshot?limit=1000'];
+  const selectedOutlets = ['/api/site/zh/timeline?limit=40','/api/v1/items?mode=selected&lang=zh',
+    '/zh/feed.xml','/api/v1/agent/latest?limit=30&lang=zh','/api/v1/selected/snapshot?limit=1000'];
   for (const path of selectedOutlets) assert.ok(!(await read(path)).includes(id), `${path} exposed unresolved news`);
-  for (const path of ['/api/site/pool', '/api/v1/items?mode=all', `/api/site/items/${id}`]) {
+  for (const path of ['/api/site/zh/pool', '/api/v1/items?mode=all&lang=zh', `/api/site/zh/items/${id}`]) {
     assert.ok((await read(path)).includes(id), `${path} hid otherwise readable content`);
   }
   assert.equal((await selectedContent(id)).status, 'skipped');
@@ -64,12 +64,12 @@ test('a confirmed but redundant explanation stays in all, and an editor can expl
     selection_value_reason='已选发布稿已经包含全部要点' WHERE id=${id}`;
   await publishArticle(id);
   mock.timers.tick(5_100); // read past the previous test's snapshot, or this check passes on stale rows
-  assert.ok(!(await read('/api/site/timeline?limit=40')).includes(id));
-  assert.ok((await read('/api/v1/items?mode=all')).includes(id));
+  assert.ok(!(await read('/api/site/zh/timeline?limit=40')).includes(id));
+  assert.ok((await read('/api/v1/items?mode=all&lang=zh')).includes(id));
   assert.equal((await selectedContent(id)).status, 'skipped');
   await sql`INSERT INTO editorial_overrides(article_id,fields,reason,updated_by)
     VALUES (${id},'{"selected":true}','editor verified independent value','test')`;
   await publishArticle(id);
   mock.timers.tick(5_100);
-  assert.ok((await read('/api/site/timeline?limit=40')).includes(id));
+  assert.ok((await read('/api/site/zh/timeline?limit=40')).includes(id));
 });

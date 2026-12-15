@@ -59,7 +59,7 @@ test("a folded card's other sources are those of the fact its representative rep
   for (const id of [leaked, official, media]) await publishArticle(id, { releasedAt: new Date(Date.now() - 60_000) });
 
   // This test's reports only.
-  const res = await app.inject({ method: "GET", url: `/api/site/timeline?limit=40&tag=${encodeURIComponent(`t-${T}`)}` });
+  const res = await app.inject({ method: "GET", url: `/api/site/zh/timeline?limit=40&tag=${encodeURIComponent(`t-${T}`)}` });
   const card = (JSON.parse(res.body).cards as Array<{ item: { id: string }; group: { factId: string; additionalSourceCount: number } | null }>)
     .find((c) => c.item.id === official || c.item.id === media);
   assert.ok(card, "the story has a card");
@@ -74,7 +74,7 @@ test("a query that names a company also finds the articles about it", async () =
   const other = await report(MEDIA, { selected: false, hoursAgo: 5, title: `无关的新闻 ${T}` });
   for (const id of [about, mention, other]) await publishArticle(id);
   const search = async (q: string, tab = "") => {
-    const res = await app.inject({ method: "GET", url: `/api/site/pool?q=${encodeURIComponent(q)}${tab}` });
+    const res = await app.inject({ method: "GET", url: `/api/site/zh/pool?q=${encodeURIComponent(q)}${tab}` });
     return (JSON.parse(res.body).items as Array<{ id: string }>).map((i) => i.id);
   };
   const latest = await search("Claude");

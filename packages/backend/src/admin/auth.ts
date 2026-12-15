@@ -3,12 +3,13 @@
 // Development may impersonate an admin with DEV_AUTH_ROLE=admin; production refuses to start with it.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { safeReturn } from "@aihot/contracts/admin";
+import { ADMIN_SESSION_COOKIES } from "@aihot/contracts/http-policy";
 import { audit } from "../audit.ts";
 import { config, credential } from "../config.ts";
 import { sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 
-export const SESSION_COOKIE = "aihot_admin";
+export const [SESSION_COOKIE, LEGACY_SESSION_COOKIE] = ADMIN_SESSION_COOKIES;
 export const SESSION_DAYS = 30;
 export interface AdminPrincipal {
   userId: number | null;
@@ -83,8 +84,10 @@ export async function passwordLogin(password: string, returnTo: string, userAgen
 }
 
 export async function sessionPrincipal(cookieHeader: string | undefined): Promise<AdminPrincipal | null> {
-  const token = parseCookies(cookieHeader)[SESSION_COOKIE];
-  if (token) {
+  const cookies = parseCookies(cookieHeader);
+  for (const name of ADMIN_SESSION_COOKIES) {
+    const token = cookies[name];
+    if (!token) continue;
     const hash = sha256(token);
     const [row] = await sql<{ user_id: number; csrf_token: string; name: string | null; email: string | null; auth_method: string | null; auth_binding: string | null }[]>`
       SELECT s.user_id, s.csrf_token, s.auth_method, s.auth_binding, u.display_name AS name, u.email
@@ -106,8 +109,9 @@ export function devPrincipal(): AdminPrincipal | null {
 }
 
 export async function endSession(cookieHeader: string | undefined) {
-  const token = parseCookies(cookieHeader)[SESSION_COOKIE];
-  if (token) await sql`DELETE FROM admin_sessions WHERE id_hash = ${sha256(token)}`;
+  const cookies = parseCookies(cookieHeader);
+  const hashes = ADMIN_SESSION_COOKIES.flatMap(name => cookies[name] ? [sha256(cookies[name])] : []);
+  if (hashes.length) await sql`DELETE FROM admin_sessions WHERE id_hash IN ${sql(hashes)}`;
 }
 
 export function actorOf(p: AdminPrincipal): string {

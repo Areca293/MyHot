@@ -17,7 +17,7 @@ const topic = {
 test("a topic page is a collection at its own address", () => {
   const json = topicLd(topic);
   assert.equal(json["@type"], "CollectionPage");
-  assert.equal(json.url, `${siteUrl()}/topics/tutorials`);
+  assert.equal(json.url, `${siteUrl()}/zh/topics/tutorials`);
   assert.equal(json.dateModified, topic.dateModified);
   // Without a list it makes no empty claim.
   assert.equal("mainEntity" in json, false);
@@ -32,7 +32,7 @@ test("a list the page shows keeps its ordered entry names and public story links
   const list = json.mainEntity as { numberOfItems: number; itemListElement: unknown[] };
   assert.equal(list.numberOfItems, 2);
   assert.deepEqual(list.itemListElement, [
-    { "@type": "ListItem", position: 1, name: "正式发布", url: `${siteUrl()}/story/model-release` },
+    { "@type": "ListItem", position: 1, name: "正式发布", url: `${siteUrl()}/zh/story/model-release` },
     { "@type": "ListItem", position: 2, name: "历史节点" },
   ]);
 });

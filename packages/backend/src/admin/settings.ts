@@ -1,3 +1,4 @@
+import { adminReads } from "./parallel.ts";
 // Operator settings: about-page QR codes (replaced without a release), notification targets
 // (switching a group on records enabled_at so older content is never back-filled) and per-service
 // request budgets (the circuit breaker paid calls check before sending).
@@ -6,7 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { config } from "../config.ts";
-import { sql } from "../db.ts";
+import { adminSql as sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { loadContact, saveContact, type ContactSettings } from "../site/contact.ts";
 import { audit } from "../audit.ts";
@@ -14,27 +15,33 @@ import { pushEnabled } from "../notify/deliver.ts";
 
 const MAX_QR_BYTES = 2 * 1024 * 1024;
 
-export async function replaceContactQr(input: { slot: keyof ContactSettings; data: Buffer }, actor: string) {
-  if (input.slot !== "wechatQr" && input.slot !== "feishuQr") throw new Error("unknown slot");
-  if (input.data.length > MAX_QR_BYTES) throw new Error("二维码图片最大 2MB");
-  const meta = await sharp(input.data).metadata().catch(() => null);
-  if (!meta || !["png", "jpeg", "webp"].includes(meta.format ?? "")) throw new Error("需要 PNG、JPG 或 WebP 图片");
-  if ((meta.width ?? 0) < 120 || (meta.height ?? 0) < 120) throw new Error("图片太小，二维码可能扫不出来");
+async function storeQr(slot: keyof ContactSettings, image: Buffer): Promise<string> {
+  const invalid = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
+  if (image.length > MAX_QR_BYTES) throw invalid("QR images must be at most 2 MB.");
+  const meta = await sharp(image).metadata().catch(() => null);
+  if (!meta || !["png", "jpeg", "webp"].includes(meta.format ?? "")) throw invalid("Use a PNG, JPEG or WebP image.");
+  if ((meta.width ?? 0) < 120 || (meta.height ?? 0) < 120) throw invalid("The QR image must be at least 120 by 120 pixels.");
   const ext = meta.format === "jpeg" ? "jpg" : meta.format!;
-  const name = `qr-${input.slot === "wechatQr" ? "wechat" : "feishu"}-${sha256(input.data).slice(0, 8)}.${ext}`;
+  const name = `qr-${slot === "wechatQr" ? "wechat" : "feishu"}-${sha256(image).slice(0, 8)}.${ext}`;
   const dir = path.join(config.dataDir, "uploads");
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, name), input.data);
-  const before = await loadContact();
-  const next = { ...before, [input.slot]: `/contact/${name}` };
-  await saveContact(next, actor);
-  await audit(actor, "settings.contact_qr", "settings:contact_qr", null, { [input.slot]: before[input.slot] }, { [input.slot]: next[input.slot] });
-  return next;
+  await writeFile(path.join(dir, name), image);
+  return `/contact/${name}`;
+}
+
+export async function replaceContactQr(input: { slot: keyof ContactSettings; data: Buffer | null }, actor: string) {
+  const { slot } = input;
+  const url = input.data === null ? null : await storeQr(slot, input.data);
+  return sql.begin(async db => {
+    const { before, after } = await saveContact(db, slot, url, actor);
+    await audit(actor, "settings.contact_qr", "settings:contact_qr", null, { [slot]: before[slot] }, { [slot]: after[slot] }, { db });
+    return after;
+  });
 }
 
 /** The settings page: contact QR codes, content push targets and paid-service budgets. */
 export async function settingsOverview(): Promise<BeforeJson<AdminSettings>> {
-  const [contact, targets, budgets] = await Promise.all([loadContact(), listTargets(), listBudgets()]);
+  const [contact, targets, budgets] = await adminReads([() => loadContact(sql), listTargets, listBudgets]);
   return { contact, targets, budgets };
 }
 

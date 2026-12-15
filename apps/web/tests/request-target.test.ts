@@ -9,13 +9,13 @@ let web: WebServer;
 const upstreamPaths: string[] = [];
 const api = fakeApi((url, _res, req) => {
   upstreamPaths.push(req.url ?? "");
-  if (url.pathname === "/api/site/timeline") return { cards: [], nextCursor: null, dayCounts: {}, hot: [], filters: { category: null, channel: null, tag: null } };
+  if (["/api/site/timeline", "/api/site/zh/timeline"].includes(url.pathname)) return { cards: [], nextCursor: null, dayCounts: {}, hot: [], filters: { category: null, channel: null, tag: null } };
 });
 
 before(async () => { web = await startWebServer(api); });
 after(() => web.stop());
 
-function raw(path: string, method: "GET" | "HEAD") {
+function raw(path: string, method: "GET" | "HEAD" = "GET") {
   return new Promise<{ status: number; headers: import("node:http").IncomingHttpHeaders; body: string }>((resolve, reject) => {
     const req = request({ hostname: "127.0.0.1", port: web.port, path, method }, (res) => {
       let body = "";
@@ -51,8 +51,18 @@ test("origin-form slashes keep the router's homepage and unknown-route semantics
   assert.ok(upstreamPaths.every((path) => path.startsWith("/api/site/")));
 });
 
-test("the former Chinese homepage redirects without losing filters", async () => {
-  const res = await raw("/zh?category=ai-models", "GET");
-  assert.equal(res.status, 301);
-  assert.equal(res.headers.location, "/?category=ai-models");
+test("the Chinese homepage serves Chinese and legacy English URLs preserve filters", async () => {
+  const zh = await raw("/zh?category=ai-models");
+  assert.equal(zh.status, 200);
+  assert.match(zh.body, /<html lang="zh-CN"/);
+  const old = await raw("/en/all?category=ai-models");
+  assert.equal(old.status, 301);
+  assert.equal(old.headers.location, "/all?category=ai-models");
+  assert.equal(old.headers["cache-control"], "private, no-store");
+  for (const [from, to] of [["/en", "/"], ["/en/feed.xml", "/feed.xml"], ["/en/llms.txt", "/llms.txt"], ["/og/en/site.png", "/og/site.png"]]) {
+    const moved = await raw(from!);
+    assert.equal(moved.status, 301);
+    assert.equal(moved.headers.location, to);
+    assert.equal(moved.headers["cache-control"], "public, max-age=86400");
+  }
 });

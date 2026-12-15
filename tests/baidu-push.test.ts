@@ -74,7 +74,7 @@ test('the first run records the site as it is and submits nothing; later runs su
   assert.equal((await submitBaiduPush(DAY1)).status, 'empty');
   paths = [...paths, '/p/new'];
   assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'sent');
-  assert.deepEqual(requests.flat(), [`${config.siteUrl}/p/new`]);
+  assert.deepEqual(requests.flat(), [`${config.siteUrl}/zh/p/new`]);
   assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'empty');
   assert.equal(requests.length, 1);
 });
@@ -90,7 +90,7 @@ test('a dry run makes no request and acknowledges nothing', async () => {
   assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'disabled', 'no token, nothing to send with');
   const { requests } = baidu(100);
   await submitBaiduPush(DAY1_LATER);
-  assert.deepEqual(requests.flat(), [`${config.siteUrl}/p/new`]);
+  assert.deepEqual(requests.flat(), [`${config.siteUrl}/zh/p/new`]);
 });
 
 test('requests stay within the remaining quota and the rest waits for the next day', async () => {
@@ -127,7 +127,7 @@ test('rejected and failed requests acknowledge nothing', async () => {
   await assert.rejects(submitBaiduPush(DAY2), /transport failed/);
   const { requests } = baidu(100);
   assert.equal((await submitBaiduPush(DAY2)).status, 'sent');
-  assert.deepEqual(requests.flat(), [`${config.siteUrl}/p/new`]);
+  assert.deepEqual(requests.flat(), [`${config.siteUrl}/zh/p/new`]);
 });
 
 test('what Baidu accepted stays accepted when a later request of the same run fails', async () => {
@@ -196,14 +196,14 @@ test('the report goes first, then pages that answer lasting searches, then stori
   await submitBaiduPush(DAY1_LATER);
   const sent = requests.flat().map(url => new URL(url).pathname);
   const at = (path: string) => sent.indexOf(path);
-  assert.equal(sent[0], '/daily/2026-10-09', 'the one URL that learns the quota is the most valuable one');
-  assert.ok(at('/leaderboard/prices') > 0 && at('/leaderboard/prices') < at('/topics/baidu-topic'));
-  assert.ok(at('/topics/baidu-topic') < at(`/story/${publicId}`), 'pages for lasting searches before the day\'s news');
-  assert.ok(at(`/story/${publicId}`) > 0);
-  assert.ok(at(`/story/${publicId}`) < at(`/story/${olderStory}`), 'the newer story first');
-  assert.ok(at(`/story/${olderStory}`) < at('/items/baidu-newer'));
-  assert.ok(at('/items/baidu-newer') < at('/items/baidu-older'));
-  assert.ok(at('/items/baidu-older') < at('/about-new'), 'any other page last');
+  assert.equal(sent[0], '/zh/daily/2026-10-09', 'the one URL that learns the quota is the most valuable one');
+  assert.ok(at('/zh/leaderboard/prices') > 0 && at('/zh/leaderboard/prices') < at('/zh/topics/baidu-topic'));
+  assert.ok(at('/zh/topics/baidu-topic') < at(`/zh/story/${publicId}`), 'pages for lasting searches before the day\'s news');
+  assert.ok(at(`/zh/story/${publicId}`) > 0);
+  assert.ok(at(`/zh/story/${publicId}`) < at(`/zh/story/${olderStory}`), 'the newer story first');
+  assert.ok(at(`/zh/story/${olderStory}`) < at('/zh/items/baidu-newer'));
+  assert.ok(at('/zh/items/baidu-newer') < at('/zh/items/baidu-older'));
+  assert.ok(at('/zh/items/baidu-older') < at('/zh/about-new'), 'any other page last');
 });
 
 test('root hub routes (/daily, /leaderboard, /free-tokens, /codex-reset, /topics) keep top priority without trailing slash', async () => {
@@ -213,18 +213,18 @@ test('root hub routes (/daily, /leaderboard, /free-tokens, /codex-reset, /topics
   await submitBaiduPush(DAY1);
   // Simulate newly discovered hub pages alongside an item and a generic page.
   await sql`UPDATE discovery_push_state SET value = jsonb_set(value, '{known}', (
-    SELECT jsonb_agg(v) FROM jsonb_array_elements_text(value->'known') v WHERE v NOT IN ('/daily', '/topics')
+    SELECT jsonb_agg(v) FROM jsonb_array_elements_text(value->'known') v WHERE v NOT IN ('/zh/daily', '/zh/topics')
   )) WHERE key = 'baidu-push.state'`;
   dynamic = ['/about-misc', '/items/baidu-hub-item', '/codex-reset', '/free-tokens', '/leaderboard'];
   await submitBaiduPush(DAY1_LATER);
   const sent = requests.flat().map(url => new URL(url).pathname);
   const at = (path: string) => sent.indexOf(path);
-  assert.ok(at('/daily') >= 0 && at('/daily') < at('/leaderboard'), '/daily ranks ahead of /leaderboard');
+  assert.ok(at('/zh/daily') >= 0 && at('/zh/daily') < at('/zh/leaderboard'), '/daily ranks ahead of /leaderboard');
   for (const hub of ['/leaderboard', '/free-tokens', '/codex-reset']) {
-    assert.ok(at(hub) > at('/daily') && at(hub) < at('/topics'), `${hub} ranks ahead of /topics and items`);
+    assert.ok(at('/zh' + hub) > at('/zh/daily') && at('/zh' + hub) < at('/zh/topics'), `${hub} ranks ahead of /topics and items`);
   }
-  assert.ok(at('/topics') < at('/items/baidu-hub-item'), '/topics ranks ahead of single items');
-  assert.ok(at('/items/baidu-hub-item') < at('/about-misc'), 'single items rank ahead of fallback pages');
+  assert.ok(at('/zh/topics') < at('/zh/items/baidu-hub-item'), '/topics ranks ahead of single items');
+  assert.ok(at('/zh/items/baidu-hub-item') < at('/zh/about-misc'), 'single items rank ahead of fallback pages');
 });
 
 test('legacy Baidu state supplies the inventory and quota until the next acknowledged push', async () => {
@@ -236,7 +236,7 @@ test('legacy Baidu state supplies the inventory and quota until the next acknowl
     INSERT INTO settings (key, value) SELECT key, value || '{"day":"2026-10-09","remain":2}' FROM moved`;
   paths = [...paths, '/p/fresh-a', '/p/fresh-b'];
   assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'sent');
-  assert.deepEqual(requests, [[`${config.siteUrl}/p/fresh-a`, `${config.siteUrl}/p/fresh-b`]]);
+  assert.deepEqual(requests, [[`${config.siteUrl}/zh/p/fresh-a`, `${config.siteUrl}/zh/p/fresh-b`]]);
   assert.equal((await sql`SELECT 1 FROM settings WHERE key='baidu-push.state'`).length, 0);
   await sql`INSERT INTO settings (key, value) VALUES ('baidu-push.state', '{"known":[],"day":"","remain":null}')`;
   assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'empty', 'the new copy takes precedence');

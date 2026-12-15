@@ -20,7 +20,7 @@ const serverTab = () => null;
 export function TabBar({ changelogVersion }: { changelogVersion: string | null }) {
   const screen = useScreen();
   const { pathname: address, key } = useLocation();
-  // Tabs name the pages' paths; an English page's address carries /en in front.
+  // Tabs name the pages' paths; a Chinese page's address carries /zh in front.
   const pathname = pagePath(address);
   const revalidator = useRevalidator();
   const dot = useChangelogDot(changelogVersion);

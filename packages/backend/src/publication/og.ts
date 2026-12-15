@@ -13,7 +13,7 @@ import { inEnglish } from './english.ts';
 import { itemUrl } from './links.ts';
 import { hasItemPage, publicSourceName } from './rules.ts';
 
-export async function loadItemShare(id: string, lang: Locale = 'zh') {
+export async function loadItemShare(id: string, lang: Locale = 'en') {
   const [row] = await sql<{
     id: string; title: string; summary: string | null; category: CategoryKey | null; selected: boolean;
     score: number | null; timeline_at: Date; source_name: string; source_mode: string; visibility: string;
@@ -38,7 +38,7 @@ export async function loadItemShare(id: string, lang: Locale = 'zh') {
 
 type ItemShare = NonNullable<Awaited<ReturnType<typeof loadItemShare>>>;
 
-export function itemOgCard(item: ItemShare, lang: Locale = 'zh'): OgCard {
+export function itemOgCard(item: ItemShare, lang: Locale = 'en'): OgCard {
   if (lang === 'en') {
     return {
       kicker: item.category ? categoryLabel(item.category, 'en') : withSubject('News'),
@@ -59,12 +59,12 @@ export function itemOgCard(item: ItemShare, lang: Locale = 'zh'): OgCard {
 }
 
 /** The article card used by both HTTP responses and preparation before publishing a link. */
-export async function loadItemOgCard(id: string, lang: Locale = 'zh'): Promise<OgCard | null> {
+export async function loadItemOgCard(id: string, lang: Locale = 'en'): Promise<OgCard | null> {
   const item = await loadItemShare(id, lang);
   return item ? itemOgCard(item, lang) : null;
 }
 
-export function itemPoster(d: ItemShare, lang: Locale = 'zh'): Poster {
+export function itemPoster(d: ItemShare, lang: Locale = 'en'): Poster {
   const en = lang === 'en';
   return {
     url: itemUrl(d.id, lang),
@@ -74,13 +74,12 @@ export function itemPoster(d: ItemShare, lang: Locale = 'zh'): Poster {
     source: d.source.name,
     date: en ? longDateEn(beijingDate(d.timelineAt)) : beijingDate(d.timelineAt),
     score: d.selected && ITEM_COPY.showScore ? d.score : null,
-    // Only an English poster says so: a Chinese one keeps the cache key it had.
-    ...(en ? { lang: 'en' as const } : {}),
+    lang,
   };
 }
 
 /** The article's phone poster: its QR code opens the article's page in the poster's language. */
-export async function loadItemPoster(id: string, lang: Locale = 'zh'): Promise<Poster | null> {
+export async function loadItemPoster(id: string, lang: Locale = 'en'): Promise<Poster | null> {
   const d = await loadItemShare(id, lang);
   return d ? itemPoster(d, lang) : null;
 }

@@ -1,4 +1,5 @@
 import { providerTransport, responseText } from "./transport.ts";
+import { captureGroqQuotas } from "./balance-sync.ts";
 // OpenAI-compatible chat calls, always through receipts. Legacy deployments can use a single
 // default endpoint; managed deployments route through the same transport and validation.
 import { setTimeout as sleep } from "node:timers/promises";
@@ -647,6 +648,9 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       let fortytwoBilling: Awaited<ReturnType<typeof auditFortytwo>> | undefined;
       try {
         observe?.(res, text);
+        if (groq && new URL(baseUrl).hostname === "api.groq.com") {
+          await captureGroqQuotas(res.headers).catch(() => {});
+        }
         if (cloudflare) {
           let reply: Record<string, unknown> | null = null;
           try { reply = record(parseOpenRouterJson(text)); } catch { /* Missing usage stays reserved. */ }

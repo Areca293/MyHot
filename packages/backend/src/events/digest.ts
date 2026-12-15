@@ -1,6 +1,7 @@
 // Story digest: rewritten incrementally as reports arrive; contradictions with earlier reporting are
 // stated explicitly. Latest progress is bound to a current public report, not generated independently.
 import { z } from "zod";
+import { ENGLISH } from "@aihot/contracts/english";
 import { modelRoute } from "../editorial/models.ts";
 import { invalidateEnglishIdleMark } from "../editorial/english.ts";
 import { beijingDate, beijingTime } from "@aihot/contracts/time";
@@ -12,9 +13,9 @@ import { publicSourceName } from "../publication/rules.ts";
 import { digestFactEvidence, digestInputsHash, digestInputsHashMatches, digestReports, type DigestReport } from "../publication/story-evidence.ts";
 import { promptText, promptVersion } from "../editorial/prompts.ts";
 
-export const DIGEST_PROMPT_VERSION = promptVersion("story-digest");
-
-export const DIGEST_SYSTEM = promptText("story-digest");
+const DIGEST_PROMPT = ENGLISH ? "story-digest-en" : "story-digest";
+export const DIGEST_PROMPT_VERSION = promptVersion(DIGEST_PROMPT);
+export const DIGEST_SYSTEM = promptText(DIGEST_PROMPT);
 
 export const DigestSchema = z.object({
   title: z.string().max(120).catch(""),

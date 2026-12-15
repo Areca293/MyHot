@@ -1,4 +1,7 @@
 import { forEachConcurrent } from "../lib/http-fetch.ts";
+import { beijingDate } from "@aihot/contracts/time";
+import { flushSkippedOkCounts } from "../sources/collect.ts";
+import { rollupSourceDays, sourceHistoryCutoff } from "../sources/daily-stats.ts";
 // Daily housekeeping: expired leases, old run history, events the hub took, feedback screenshots left behind,
 // derived caches, aged-out recall vectors, expired hot_signal raw payloads, and raw provider payloads on
 // settled receipts past their review window (keeping every receipt row, logical key, request summary, usage
@@ -140,8 +143,10 @@ export async function dailyRetention(now = new Date()) {
   const deletedJobRuns = await inBatches(5000, limit => sql`DELETE FROM job_runs WHERE id IN (
     SELECT id FROM job_runs WHERE status <> 'running' AND started_at < ${monthAgo}
       AND (status <> 'failed' OR started_at < ${quarterAgo}) LIMIT ${limit} FOR UPDATE)`);
+  await flushSkippedOkCounts(beijingDate(now));
+  const rolledUpSourceDays = await rollupSourceDays(now);
   const deletedFetchRuns = await inBatches(5000, limit => sql`DELETE FROM fetch_runs WHERE id IN (
-    SELECT f.id FROM fetch_runs f WHERE f.status <> 'running' AND f.started_at < ${monthAgo}
+    SELECT f.id FROM fetch_runs f WHERE f.status <> 'running' AND f.started_at < ${sourceHistoryCutoff(now)}
       AND EXISTS (SELECT 1 FROM fetch_runs newer WHERE newer.source_id = f.source_id
         AND (newer.started_at, newer.id) > (f.started_at, f.id)
         AND (f.status = 'skipped' OR newer.status IN ('ok', 'failed')))
@@ -185,6 +190,7 @@ export async function dailyRetention(now = new Date()) {
     expiredFeedbackState,
     deletedJobRuns, deletedPrefilters,
     deletedFetchRuns,
+    rolledUpSourceDays,
     deletedIngestEvents,
     deletedStoryHeat,
     deletedGroupingDecisions,

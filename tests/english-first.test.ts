@@ -103,11 +103,11 @@ test("current English goes out after one original writing pass and Chinese waits
   assert.equal(first.page.hasMore, true);
   assert.equal(first.items.length, 1);
   assert.ok(!needsEnglish(first.items[0].title) && !needsEnglish(first.items[0].source.name));
-  const pending = await get(`/api/site/items/${en.articleId}`);
+  const pending = await get(`/api/site/zh/items/${en.articleId}`);
   assert.deepEqual(pending, { editionPending: true, id: en.articleId, availableLanguage: "en" });
   assert.equal((await curated("zh")).items.length, 0);
   assert.ok((await get("/api/v1/items?lang=en&q=atlas")).items.some((item: any) => item.id === en.articleId));
-  const rss = await app.inject("/en/feed.xml");
+  const rss = await app.inject("/feed.xml");
   assert.ok(rss.body.includes(en.articleId) && !rss.body.includes("技术社区"));
 
   translationBusy = true;
@@ -118,16 +118,16 @@ test("current English goes out after one original writing pass and Chinese waits
   translationBusy = false;
   assert.equal((await translateChineseCopy()).stored, 2);
   assert.deepEqual(await readiness(), { zh_ready: true, en_ready: true });
-  const localized = await get("/api/site/timeline");
+  const localized = await get("/api/site/zh/timeline");
   assert.ok(localized.cards.some(({ item }: any) => item.id === en.articleId && needsEnglish(item.title)));
   assert.ok((await get("/api/v1/items?lang=zh&q=评分方法")).items.some((item: any) => item.id === en.articleId));
 
   await upsertMaterial({ ...en.input, bodyText: bodyEn + " A correction changes the scoring method." });
-  const revised = await get(`/api/site/en/items/${en.articleId}`);
+  const revised = await get(`/api/site/items/${en.articleId}`);
   assert.deepEqual(revised, { editionPending: true, id: en.articleId, availableLanguage: null });
   assert.ok(!(await get("/api/v1/items?lang=en&q=atlas")).items.some((item: any) => item.id === en.articleId));
   await sql`INSERT INTO editorial_overrides (article_id, visibility) VALUES (${zh.articleId}, 'withdrawn') ON CONFLICT DO NOTHING`;
   await publishArticle(zh.articleId);
-  assert.equal((await app.inject(`/api/site/en/items/${zh.articleId}`)).statusCode, 410);
+  assert.equal((await app.inject(`/api/site/items/${zh.articleId}`)).statusCode, 410);
   assert.equal((await curated("en")).items.length, 0);
 });

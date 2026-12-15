@@ -1,5 +1,5 @@
 import type { AdminNavCounts } from "@aihot/contracts/admin";
-import { sql } from "../db.ts";
+import { adminSql as sql } from "../db.ts";
 import { awaitingRelease } from "../providers/receipts.ts";
 
 /** Items waiting for the admin, on the navigation: new feedback, failing sources, receipts and deliveries in doubt. */

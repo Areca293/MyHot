@@ -1,6 +1,6 @@
 // /api/v1/agent: Markdown answers for AI agents. They render with the same functions as the MCP tools;
 // errors are the usual v1 Problem JSON. New abilities become new addresses listed in the guide, which
-// agents read without updating. On a site with an English edition the engine's answers take lang=en; the
+// agents read without updating. On a site with an English edition the engine's answers take lang=zh for Chinese; the
 // modules' abilities answer in Chinese only and refuse it.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Locale } from "@aihot/contracts/i18n";

@@ -181,27 +181,31 @@ export async function markStaleDeliveries(): Promise<{ unknown: number; failed: 
 }
 
 /** An in-doubt delivery: confirmed as arrived, given up, or sent again after checking the group. */
-export async function resolveDelivery(id: number, input: { outcome: "sent" | "drop" | "resend"; note: string }, actor: string) {
-  input = z.object({ outcome: z.enum(["sent", "drop", "resend"]), note: z.string().trim().min(1) }).parse(input);
+export async function resolveDelivery(id: number, input: { outcome: "sent" | "drop" | "resend"; note?: string | null }, actor: string) {
+  const { outcome, note } = z.object({
+    outcome: z.enum(["sent", "drop", "resend"]),
+    note: z.string().trim().max(500).nullish(),
+  }).parse(input);
   const [before] = await sql<{ status: string; version: string }[]>`SELECT status, updated_at::text AS version FROM deliveries WHERE id = ${id}`;
   if (!before) return null;
   if (before.status !== "unknown" && before.status !== "failed") throw new Conflict("这条投递不需要处理");
-  if (input.outcome !== "resend") {
+  if (outcome !== "resend") {
     // An explicit drop is terminal, like other skips. Failed is still actionable; encoding a drop
     // in its audit alone left it in the recovery list and allowed it to be sent again.
-    const status = input.outcome === "sent" ? "sent" : "skipped";
+    const status = outcome === "sent" ? "sent" : "skipped";
+    const response = outcome === "sent" ? "人工确认已送达" : "人工放弃";
     return sql.begin(async tx => {
       const changed = await tx`UPDATE deliveries SET status = ${status},
         sent_at = CASE WHEN ${status} = 'sent' THEN coalesce(sent_at, now()) ELSE sent_at END,
-        response = ${`${input.outcome === "sent" ? "人工确认已送达" : "人工放弃"}：${input.note}`}, updated_at = now()
+        response = ${note ? `${response}：${note}` : response}, updated_at = now()
         WHERE id = ${id} AND status IN ('unknown', 'failed') AND updated_at::text = ${before.version}`;
       if (!changed.count) throw new Conflict("这条投递已被其他操作处理，请刷新后重试");
-      await audit(actor, `delivery.${input.outcome}`, `delivery:${id}`, input.note, { status: before.status }, { status }, { db: tx });
+      await audit(actor, `delivery.${outcome}`, `delivery:${id}`, note || null, { status: before.status }, { status }, { db: tx });
       return { id, status };
     });
   }
   const { status } = await resendDelivery(id, before.version);
-  await audit(actor, `delivery.${input.outcome}`, `delivery:${id}`, input.note, { status: before.status }, { status });
+  await audit(actor, "delivery.resend", `delivery:${id}`, note || null, { status: before.status }, { status });
   return { id, status };
 }
 

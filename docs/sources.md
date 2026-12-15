@@ -1,6 +1,6 @@
 # 信源
 
-首次启动时，`industry/sources.json` 里的示范信源会被导入；日常新增、预览、试抓、改频率与启停通过 `packages/backend/src/admin/sources.ts` 导出的后端函数（`previewSource`、`createSource`、`updateSource`、`fetchNow`、`listSources`）操作。
+首次启动时，`industry/sources.json` 与 `industry/additional-sources.json` 里的示范信源会被导入；日常新增、预览、试抓、改频率与启停可在后台 `/admin/sources` 操作，也可调用 `packages/backend/src/admin/sources.ts` 导出的后端函数（`previewSource`、`createSource`、`updateSource`、`fetchNow`、`listSources`）。
 
 ## 六种信源
 
@@ -78,7 +78,7 @@
 
 ## 先预览，再创建
 
-调用 `packages/backend/src/admin/sources.ts` 的 `previewSource` / `createSource` 时，传入 ID、名称、类型，以及对应[下一节](#每种信源怎么配置)的配置对象 `config`（不要额外套一层 `kind` 或 `config`）。
+在后台 `/admin/sources` 新建或调用 `packages/backend/src/admin/sources.ts` 的 `previewSource` / `createSource` 时，传入 ID、名称、类型，以及对应[下一节](#每种信源怎么配置)的配置对象 `config`（不要额外套一层 `kind` 或 `config`）。
 
 名称里全角括号中的备注（比如“某媒体（热点 RSS）”）只给后台看，读者在网页、RSS、Agent Markdown、MCP 和搜索里看到的是去掉备注的名字；X 账号写成 `X：显示名 (@handle)` 的，读者只看到显示名。公开 API 的 JSON 里仍是完整的名字。
 
@@ -198,7 +198,7 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 
 仓库提供两份虚构示例：[news.html](examples/sources/news.html) 和 [news.json](examples/sources/news.json)，各有两条新闻。它们用于核对选择器和字段映射，不是运营信源；示例文章链接不提供正文。
 
-在仓库根目录、Node.js 24.11 以上运行以下命令。服务只监听本机，只提供这两份文件；用 `Ctrl+C` 停止。
+在仓库根目录、Node.js 24.22.1 以上运行以下命令。服务只监听本机，只提供这两份文件；用 `Ctrl+C` 停止。
 
 ```bash
 node --input-type=module -e '
@@ -277,7 +277,7 @@ http.createServer((req, res) => {
 { "ghid": "gh_xxxxxxxx", "nickname": "公众号名称" }
 ```
 
-`ghid` 填公众号原始 ID，`nickname` 填公众号名称。创建信源后，由外部采集工具通过[外部推送接口](#外部推送接口)提交新文章，`sourceId` 填已创建的信源 ID。公众号更新频率由外部工具控制。
+`ghid` 填公众号原始 ID，`nickname` 填公众号名称。在后端 `.env` 配置 `DAJIALA_KEY` 后，Worker 会按计划通过极致了（Dajiala）接口采集新文章（经过付费回执与预算上限）。若由自有外部采集工具推送，可使用 `external` 类型并调用[外部推送接口](#外部推送接口)。
 
 ## 分级、参与方式与全文
 
@@ -288,11 +288,15 @@ http.createServer((req, res) => {
 - **发布方**（可选，写在 `config` 里）：
   - `publisherUrlPrefixes`：`T1` 信源自己文章网址的前缀，比如 `["https://example.com/blog/"]`。别的信源（聚合站、转帖）带来的这些网址的文章，只要能认定是唯一一个官方信源的，就改记到它名下。网页列表信源不写时，认它自己列表所在的路径（这篇也要在它的列表里出现过）。
   - `publisherRole`：`T1_5` 账号的身份，`organization`（机构官方账号）或 `person`（官方人员）。再填上信源的 `owner_entity_id`（`industry/taxonomy.ts` 的 `ENTITIES` id），这个账号发的、主体正是这家公司的新闻，就能当代表报道（排在 `T1` 之后）。
-- **全文**：`site_fulltext` 决定站内能不能显示全文，`syndicate_fulltext` 决定全文 RSS 能不能带正文。两者**默认都关**，只显示摘要和原文链接；来源明确允许时再打开。公众号、付费墙内容不会因为技术上抓得到就获得全文展示。启用站内全文后，仅提供摘要的 RSS 或 JSON 条目会尝试从公开文章页补取正文。可公开的详情默认显示原文，内文图片和订阅附带的图片走站内图片代理。原文采集与中文编辑稿分开，本站暂停自动全文翻译。
+- **全文**：`site_fulltext` 决定站内能不能显示全文，`syndicate_fulltext` 决定全文 RSS 能不能带正文。两者**默认都关**，只显示摘要和原文链接；来源明确允许时再打开。公众号、付费墙内容不会因为技术上抓得到就获得全文展示。启用站内全文后，仅提供摘要的 RSS 或 JSON 条目会尝试从公开文章页补取正文。MyHOT 的 Worker 会把入选且获准展示全文的非英语正文译为英文。读者可以切换回原文。内文图片和订阅附带的图片走站内图片代理。
 
 ## 抓取频率
 
-每个信源有自己的抓取间隔。每天 04:20 会按近 7 天的产出自动调整。免费的 T1 编辑信源默认每 10 分钟检查，普通编辑信源按产出在 15 至 60 分钟之间调整。X 账号和经 Jina 读取的网页列表最长 120 分钟，只作热度证据的信源最长 180 分钟。Jina 列表间隔至少 60 分钟，设置了 `minIntervalMinutes` 的信源遵守各自的下限。合并搜索的 X 账号跟着合并后的节奏：进精选的半小时一次，只作热度证据的一小时一次。
+后台信源页支持 7、30、90 天和全部历史四个窗口，均按北京时间自然日计算。抓取成功率的分母为单源成功和单源失败，供应商故障与额度不足单列，304 计为成功。预筛通过率的分母为已通过和已拦截，待处理和跳过单列。批量调整会逐个记录原设置及新设置。
+
+质量分数用于筛选信源。编辑信源按抓取可靠性、预筛通过率、精选率和独家首发率加权。热点信号信源按抓取可靠性和贡献过的热点数加权。两种分数都会按样本量收缩，少于五个样本时显示为新信源。
+
+每个信源有自己的抓取间隔。每天 04:25 会按近 7 天的产出自动调整。免费的 T1 编辑信源默认每 10 分钟检查，普通编辑信源按产出在 15 至 60 分钟之间调整。X 账号和经 Jina 读取的网页列表最长 120 分钟，只作热度证据的信源最长 180 分钟。Jina 列表间隔至少 60 分钟，设置了 `minIntervalMinutes` 的信源遵守各自的下限。合并搜索的 X 账号跟着合并后的节奏：进精选的半小时一次，只作热度证据的一小时一次。
 
 抓取失败不推进位置，下次从同一处继续；连续失败的信源在后台标红，每周一会在运营群发一份信源周报（配置了飞书告警时）。
 

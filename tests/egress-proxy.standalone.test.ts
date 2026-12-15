@@ -148,3 +148,24 @@ test("a public A answer survives failure of its AAAA sibling", async () => {
   assert.deepEqual(await resolve("partial-public.invalid"), ["93.184.216.35"]);
   assert.equal(asked.get("93.184.216.34 partial-public.invalid"), undefined);
 });
+
+test("a blocked AAAA answer fails the lookup even when A returns a public IPv4", async () => {
+  const dualStackBlocked = createServer((req, res) => {
+    const type = new URL(req.url!, "http://dns").searchParams.get("type");
+    res.setHeader("content-type", "application/dns-json");
+    res.end(JSON.stringify({
+      Status: 0,
+      Answer: type === "A"
+        ? [{ type: 1, data: "93.184.216.35", TTL: 30 }]
+        : [{ type: 28, data: "::1", TTL: 30 }],
+    }));
+  });
+  await new Promise<void>((r) => dualStackBlocked.listen(0, "127.0.0.1", r));
+  try {
+    const resolve = createEgressResolver(local(router), [local(dualStackBlocked), local(publicDns)]);
+    await assert.rejects(resolve("dual-stack-blocked.invalid"), /Blocked proxy address/);
+    assert.equal(asked.get("93.184.216.34 dual-stack-blocked.invalid"), undefined);
+  } finally {
+    await new Promise<void>((r) => dualStackBlocked.close(() => r()));
+  }
+});

@@ -90,12 +90,16 @@ export function createEgressResolver(proxyUrl: string, upstreams: string[] = ["h
             if (data.Status !== 0) throw new Error(`DNS lookup failed for ${host}`);
             return (data.Answer ?? []).filter(a => a.type === 1 || a.type === 28);
           };
-          const results = await Promise.all(types.map(type => lookup(type).then(answers => {
-            // Reject a private answer immediately, even if the sibling query has stalled.
-            if (answers.some(a => isBlockedAddress(a.data))) throw new Error(`Blocked proxy address for ${host}`);
+          type Answer = { type: number; data: string; TTL: number };
+          type LookupOutcome = { answers: Answer[] } | { blocked: Error } | { error: unknown };
+          const results = await Promise.all(types.map((type): Promise<LookupOutcome> => lookup(type).then((answers): LookupOutcome => {
+            // Reject a private answer immediately, even if the sibling query has stalled or returned a public IP.
+            if (answers.some(a => isBlockedAddress(a.data))) return { blocked: new Error(`Blocked proxy address for ${host}`) };
             return { answers };
-          }, (error: unknown) => ({ error }))));
-          const failed = results.find(r => "error" in r);
+          }, (error: unknown): LookupOutcome => ({ error }))));
+          const blocked = results.find((r): r is { blocked: Error } => "blocked" in r);
+          if (blocked) throw blocked.blocked;
+          const failed = results.find((r): r is { error: unknown } => "error" in r);
           const ipv4 = results[0]!;
           if (!failed || ("answers" in ipv4 && ipv4.answers.some(r => r.type === 1 && net.isIPv4(r.data)))) {
             cooldown.delete(upstream);

@@ -37,7 +37,7 @@ const stories = [story("links-this-year", recent), story("links-last-year", "202
 let web: WebServer;
 before(async () => {
   web = await startWebServer(fakeApi((url) => {
-    if (url.pathname === "/api/site/pool") {
+    if (url.pathname.replace(/^\/api\/site\/zh\//, "/api/site/") === "/api/site/pool") {
       return {
         filters: { channel: "all", category: null, tag: null, q: null, tab: "time" },
         items: [{ id: "links-tags", title: "带标签", summary: "摘要", reason: null, source: { name: "Fixture" }, publishedAt: FIXTURE_AT, timelineAt: FIXTURE_AT, category: "ai-models", tags: ["Agent", "OpenAI", "框架"], score: 80, selected: true, channel: "news", x: null }],
@@ -46,9 +46,9 @@ before(async () => {
       };
     }
     if (/^\/api\/site\/stories\/[^/]+\/followups$/.test(url.pathname)) return { items: [], more: false };
-    const item = items.find((i) => url.pathname === `/api/site/items/${i.id}`);
+    const item = items.find((i) => url.pathname.replace(/^\/api\/site\/zh\//, "/api/site/") === `/api/site/items/${i.id}`);
     if (item) return item;
-    return stories.find((s) => url.pathname === `/api/site/stories/${s.publicId}`);
+    return stories.find((s) => url.pathname.replace(/^\/api\/site\/zh\//, "/api/site/") === `/api/site/stories/${s.publicId}`);
   }));
 });
 after(async () => { await web?.stop(); });
@@ -60,10 +60,10 @@ async function page(path: string) {
 }
 
 test("both language links on the cached Me page have canonical addresses", { skip: !ENGLISH }, async () => {
-  for (const path of ["/more", "/en/more"]) {
+  for (const path of ["/zh/more", "/more"]) {
     const $ = await page(path + "?utm_source=newsletter");
     const links = $("nav[aria-label='语言'] a, nav[aria-label='Language'] a");
-    assert.deepEqual(links.toArray().map(a => $(a).attr("href")), ["/more", "/en/more"]);
+    assert.deepEqual(links.toArray().map(a => $(a).attr("href")), ["/more", "/zh/more"]);
   }
 });
 
@@ -77,8 +77,8 @@ function railOf($: cheerio.CheerioAPI, heading: string): string[] {
 test("an article a daily carries links to that issue, in the rail and first among the phone chips", async () => {
   const daily = withSubject("日报");
   for (const [id, name] of [["links-lead", `11月7日 ${daily} · 头条`], ["links-entry", `11月7日 ${daily}`]] as const) {
-    const $ = await page(`/items/${id}`);
-    const links = $("a[href='/daily/2026-11-07']");
+    const $ = await page(`/zh/items/${id}`);
+    const links = $("a[href='/zh/daily/2026-11-07']");
     // On phones it heads the row of topic and tag chips at the end of the text; wide screens have it in the rail.
     assert.deepEqual(links.toArray().map((el) => $(el).text()), [`收录于 ${name}`, name], id);
     const chip = links.eq(0);
@@ -86,65 +86,65 @@ test("an article a daily carries links to that issue, in the rail and first amon
     assert.equal(links.eq(1).closest("section").find("h2").text(), "收录于");
   }
   // Between the reason and the topics.
-  assert.deepEqual(railOf(await page("/items/links-lead"), "收录于"), [ITEM_COPY.reasonLabel, "收录于", "主题"]);
-  const $ = await page("/items/links-none");
-  assert.equal($("a[href^='/daily/2']").length, 0);
+  assert.deepEqual(railOf(await page("/zh/items/links-lead"), "收录于"), [ITEM_COPY.reasonLabel, "收录于", "主题"]);
+  const $ = await page("/zh/items/links-none");
+  assert.equal($("a[href^='/zh/daily/2']").length, 0);
   assert.equal($("h2").filter((_, el) => $(el).text() === "收录于").length, 0);
 });
 
 test("a tag that is a topic's own leads to the topic page, and not beside that topic's chip", async () => {
-  const $ = await page("/items/links-tags");
+  const $ = await page("/zh/items/links-tags");
   const hrefs = (text: string) => $("a").filter((_, el) => $(el).text() === text).toArray().map((el) => $(el).attr("href"));
   // The rail and the phone chips alike.
-  assert.deepEqual(hrefs("Agent 智能体"), ["/topics/agent", "/topics/agent"]);
+  assert.deepEqual(hrefs("Agent 智能体"), ["/zh/topics/agent", "/zh/topics/agent"]);
   assert.deepEqual(hrefs("#Agent"), []);
-  assert.deepEqual(hrefs("#OpenAI"), ["/topics/openai", "/topics/openai"]);
-  assert.deepEqual(hrefs("#框架"), [`/all?tag=${encodeURIComponent("框架")}`, `/all?tag=${encodeURIComponent("框架")}`]);
-  assert.equal($("a[href^='/all?tag=Agent']").length, 0);
+  assert.deepEqual(hrefs("#OpenAI"), ["/zh/topics/openai", "/zh/topics/openai"]);
+  assert.deepEqual(hrefs("#框架"), [`/zh/all?tag=${encodeURIComponent("框架")}`, `/zh/all?tag=${encodeURIComponent("框架")}`]);
+  assert.equal($("a[href^='/zh/all?tag=Agent']").length, 0);
   // Non-topic filter links carry nofollow while topic links remain crawlable.
-  assert.ok($(`a[href="/all?tag=${encodeURIComponent("框架")}"]`).toArray().every((el) => $(el).attr("rel") === "nofollow"));
-  assert.ok($('a[href="/topics/openai"]').toArray().every((el) => !$(el).attr("rel")));
+  assert.ok($(`a[href="/zh/all?tag=${encodeURIComponent("框架")}"]`).toArray().every((el) => $(el).attr("rel") === "nofollow"));
+  assert.ok($('a[href="/zh/topics/openai"]').toArray().every((el) => !$(el).attr("rel")));
 
-  const pool = await page("/all");
-  assert.equal(pool('a[href="/topics/agent"]').text(), "#Agent");
-  assert.equal(pool('a[href="/topics/openai"]').text(), "#OpenAI");
-  assert.equal(pool(`a[href="/all?tag=${encodeURIComponent("框架")}"]`).attr("rel"), "nofollow");
-  assert.equal(pool('a[href="/all?category=ai-models"]').first().attr("rel"), "nofollow");
+  const pool = await page("/zh/all");
+  assert.equal(pool('a[href="/zh/topics/agent"]').text(), "#Agent");
+  assert.equal(pool('a[href="/zh/topics/openai"]').text(), "#OpenAI");
+  assert.equal(pool(`a[href="/zh/all?tag=${encodeURIComponent("框架")}"]`).attr("rel"), "nofollow");
+  assert.equal(pool('a[href="/zh/all?category=ai-models"]').first().attr("rel"), "nofollow");
 });
 
 test("an article in an indexable event visibly links to the event page even without other facts; a single-report event does not", async () => {
-  const multi = await page("/items/links-story-indexable");
-  const links = multi('a[href="/story/links-this-year"]');
+  const multi = await page("/zh/items/links-story-indexable");
+  const links = multi('a[href="/zh/story/links-this-year"]');
   assert.ok(links.length > 0, "multi-report event is visibly linked");
   assert.ok(links.toArray().some((el) => multi(el).text().includes("测试事件")), "anchor text names the event");
-  assert.equal(multi("noscript a[href^='/story/']").length, 0);
+  assert.equal(multi("noscript a[href^='/zh/story/']").length, 0);
 
-  const single = await page("/items/links-story-single");
-  assert.equal(single('a[href="/story/links-lone"]').length, 0, "noindex single-report event is not linked");
+  const single = await page("/zh/items/links-story-single");
+  assert.equal(single('a[href="/zh/story/links-lone"]').length, 0, "noindex single-report event is not linked");
 });
 
 test("an event page says when it was first reported, in UTC before hydration and with its year when not this one", async () => {
   const day = recent.slice(0, 10);
   for (const [id, date, at] of [["links-this-year", `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`, recent], ["links-last-year", "2025年12月30日", "2025-12-30T17:00:00.000Z"]] as const) {
-    const header = (await page(`/story/${id}`))("h1").closest("header");
+    const header = (await page(`/zh/story/${id}`))("h1").closest("header");
     const line = header.text();
     assert.ok(line.includes(`${date}首报`), `${id}: ${line}`);
     assert.ok(line.indexOf("个报道来源") < line.indexOf("首报") && line.indexOf("首报") < line.indexOf("更新"), line);
     assert.equal(header.find("time").attr("datetime"), at);
   }
-  const undated = await page("/story/links-undated");
+  const undated = await page("/zh/story/links-undated");
   assert.ok(!undated("h1").closest("header").text().includes("首报"));
 });
 
 
 test("English policy and feedback links stay in the edition", async () => {
   const cases = [
-    ["/en/more", "More", ["/en/terms", "/en/privacy"]],
-    ["/en/about", "About", ["/en/terms", "/en/privacy", "/en/feedback"]],
-    ["/en/terms", "Terms of Use", ["/en/privacy", "/en/agent"]],
-    ["/en/privacy", "Privacy Notice", ["/en/terms", "/en/feedback"]],
-    ["/en/agent?tab=api", "REST API and OpenAPI Docs", ["/en/terms"]],
-    ["/en/feedback", "Feedback", ["/en/privacy"]],
+    ["/more", "More", ["/terms", "/privacy"]],
+    ["/about", "About", ["/terms", "/privacy", "/feedback"]],
+    ["/terms", "Terms of Use", ["/privacy", "/agent"]],
+    ["/privacy", "Privacy Notice", ["/terms", "/feedback"]],
+    ["/agent?tab=api", "REST API and OpenAPI Docs", ["/terms"]],
+    ["/feedback", "Feedback", ["/privacy"]],
   ] as const;
   for (const [path, title, links] of cases) {
     const $ = await page(path);
@@ -155,8 +155,8 @@ test("English policy and feedback links stay in the edition", async () => {
     assert.doesNotMatch(copy.text(), /[㐀-䶿一-鿿]/, path);
     const hrefs = $("main a[href]").toArray().map((a) => $(a).attr("href"));
     for (const link of links) assert.ok(hrefs.includes(link), `${path}: ${link}`);
-    assert.ok(!hrefs.some((href) => href && ["/about", "/terms", "/privacy", "/feedback", "/agent"].includes(href)), path);
+    assert.ok(!hrefs.some((href) => href && ["/zh/about", "/zh/terms", "/zh/privacy", "/zh/feedback", "/zh/agent"].includes(href)), path);
   }
-  assert.equal((await page("/terms"))("html").attr("lang"), "zh-CN");
-  assert.equal((await page("/privacy"))("html").attr("lang"), "zh-CN");
+  assert.equal((await page("/zh/terms"))("html").attr("lang"), "zh-CN");
+  assert.equal((await page("/zh/privacy"))("html").attr("lang"), "zh-CN");
 });

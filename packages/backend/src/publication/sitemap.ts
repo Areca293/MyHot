@@ -1,13 +1,7 @@
 import { areTextsReady, copyKey, englishOf, itemAtomicTexts, storyAtomicTexts, usableCopy } from "./english.ts";
 import { reportFrontTexts } from "./reports.ts";
-// Sitemap from the same public metadata as pages: /sitemap.xml is an index of one file per section, so
-// Search Console reports indexing section by section, plus a news section of the last 48 hours (and
-// en-news.xml on sites with an English edition). Items are sharded by Beijing month (items-YYYY-MM.xml /
-// en-items-YYYY-MM.xml) with 24-hour caching for closed historical months. On a site with an English
-// edition, every page that has one is listed again at /en<path>, in sections of their own (en-…), only
-// once its full atomic copy is ready in English (matching publication/english.ts) and, for items, only
-// when the page is not a Chinese-origin body-stripped stub. Process and HTTP caches share one five-minute
-// deadline; a saved copy may bridge a restart only for the remainder of that original lifetime.
+// The sitemap index groups canonical pages by section and Beijing publication month.
+// The English shards use the main filenames and Chinese shards use the zh- prefix.
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -24,7 +18,7 @@ import { matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-n
 import { loadChangelog } from "../site/meta.ts";
 import { readerReady } from "./reader-copy.ts";
 import { latestHotRanking } from "./hot.ts";
-import { eventPageCondition, isChineseOriginItem, ITEM_FROM, thinPageCondition } from "./items.ts";
+import { eventPageCondition, hasNonEnglishOriginal, ITEM_FROM, thinPageCondition } from "./items.ts";
 import { sql } from "../db.ts";
 import { shared } from "../lib/cache.ts";
 import { escapeXml } from "../lib/text.ts";
@@ -45,12 +39,10 @@ const CACHE_FILE = path.join(config.dataDir, "sitemap-last.json");
 const INDEX = "sitemap.xml";
 /** The news section's window: what appeared or changed this long ago or since. */
 const NEWS_WINDOW_MS = 48 * 60 * 60 * 1000;
-const NEWS = "news.xml";
-const EN_NEWS = "en-news.xml";
+const ZH_NEWS = "zh-news.xml";
+const EN_NEWS = "news.xml";
 /** ISO 639 code for <news:language> (Google News specifies lowercase zh-cn / zh-tw for Chinese). */
-const NEWS_LANGUAGE = SITE.locale.toLowerCase().startsWith("zh-")
-  ? SITE.locale.toLowerCase()
-  : SITE.locale.split("-")[0]!.toLowerCase();
+const ZH_NEWS_LANGUAGE = "zh-cn";
 
 /** The index under `sitemap.xml`, each section under `<section>.xml`. */
 interface SitemapDocument { files: Record<string, string>; expiresAt: number }
@@ -72,12 +64,12 @@ const closedMonthCache = new Map<string, ClosedMonthShard>();
 // Closed historical months validate their own (count, max_updated_at) signature on every sitemap build,
 // so routine current-day `article:<id>` updates keep closed months cached; only global invalidations clear all.
 registerLocalCacheInvalidator((scope) => {
-  if (matchesCacheScope(scope, ["stories", "english", "content-wide:"])) closedMonthCache.clear();
+  if (matchesCacheScope(scope, ["stories", "english", "chinese", "content-wide:"])) closedMonthCache.clear();
 });
 
 /**
  * `newsAt`: the page's own date, which puts it in the news section while recent (and dates it there only).
- * `englishTitle`: an article's, event's or report's English headline for en-news.xml and English identity.
+ * `englishTitle`: an article's, event's or report's English headline for news.xml and English identity.
  */
 type Entry = SitemapEntry & { chineseReady?: boolean; section?: string; newsAt?: Date | null; newsTitle?: string | null; englishTitle?: string | null; enLastmod?: Date | null };
 
@@ -95,6 +87,7 @@ interface ItemDiscoveryRow {
   language: string | null;
   body_text: string | null;
   has_body_html: boolean;
+  has_en_translation: boolean;
   x_post: Record<string, any> | null;
   x_article: { text?: string; html?: string | null } | null;
   has_x_article_html: boolean;
@@ -108,13 +101,17 @@ interface ItemDiscoveryRow {
 function inEnglish(entries: Entry[], revisions: boolean): Entry[] {
   if (!ENGLISH) return [];
   return entries.filter((e) => e.english !== false && hasEnglish(e.loc)).map((e) => ({
-    loc: inLanguage(e.loc, "en"),
+    loc: e.loc,
     revision: !revisions || e.revision === undefined ? undefined : sha256(stableJson([e.revision, e.englishTitle ?? null])),
     lastmod: e.enLastmod !== undefined ? e.enLastmod : e.lastmod,
     newsAt: e.newsAt,
     newsTitle: e.englishTitle ?? undefined,
-    ...(e.section ? { section: `en-${e.section}` } : {}),
+    section: e.section,
   }));
+}
+
+function inChinese(entries: Entry[]): Entry[] {
+  return entries.filter(e => e.chineseReady !== false).map(e => ({ ...e, loc: inLanguage(e.loc, "zh") }));
 }
 
 function maxDate(dates: Iterable<Date | null | undefined>): Date | null {
@@ -144,7 +141,7 @@ async function itemRowsToEntries(
   if (ENGLISH) {
     const needed = new Set<string>();
     for (const it of rows) {
-      const zh = isChineseOriginItem(it);
+      const zh = hasNonEnglishOriginal(it) && !it.has_en_translation;
       chineseOrigin.set(it.id, zh);
       if (zh || it.copy_pending) continue;
       for (const text of itemAtomicTexts(it)) if (needsEnglish(text)) needed.add(text);
@@ -396,6 +393,10 @@ async function queryItems(
       CASE WHEN p.selected AND p.seat THEN p.reason END AS reason,
       p.channel, p.body_mode, p.suppress_original,
       a.language, a.body_text, (a.body_html IS NOT NULL) AS has_body_html,
+      (s.site_fulltext AND p.body_mode = 'full' AND p.selected AND NOT p.suppress_original AND EXISTS (
+        SELECT 1 FROM translations et WHERE et.article_id = p.article_id AND et.lang = 'en'
+          AND et.revision = a.revision AND et.complete AND nullif(et.body_html, '') IS NOT NULL
+      )) AS has_en_translation,
       CASE WHEN NOT p.suppress_original THEN a.x_post END AS x_post,
       CASE WHEN p.body_mode = 'full' THEN a.x_article - 'html' END AS x_article,
       (p.body_mode = 'full' AND a.x_article->>'html' IS NOT NULL) AS has_x_article_html,
@@ -422,16 +423,15 @@ export async function loadDiscoveryEntries(at = new Date(), limits?: { urls: num
   const itemRows = await queryItems(at, { forSitemap, limit: limits ? Math.max(0, limits.urls - core.length) : undefined });
   const items = await itemRowsToEntries(itemRows, forSitemap);
   const entries = limits ? [...core, ...items].slice(0, limits.urls) : [...core, ...items];
-  return [...entries.filter((e) => e.chineseReady !== false), ...inEnglish(entries, !limits)];
+  return [...inChinese(entries), ...inEnglish(entries, !limits)];
 }
 
 function sectionOf(e: Entry): string {
-  if (e.section) return e.section;
-  const english = localeOf(e.loc) === "en";
-  const loc = english ? pagePath(e.loc) : e.loc;
-  const section = loc.startsWith("/story/") ? "stories" : loc.startsWith("/items/") ? "items" : /^\/topics(\/|$)/.test(loc) ? "topics"
-    : /^\/(daily|weekly|monthly)(\/|$)/.test(loc) ? "reports" : "pages";
-  return english ? `en-${section}` : section;
+  const chinese = localeOf(e.loc) === "zh";
+  const loc = pagePath(e.loc);
+  const section = e.section ?? (loc.startsWith("/story/") ? "stories" : loc.startsWith("/items/") ? "items" : /^\/topics(\/|$)/.test(loc) ? "topics"
+    : /^\/(daily|weekly|monthly)(\/|$)/.test(loc) ? "reports" : "pages");
+  return chinese ? `zh-${section}` : section;
 }
 
 const URLSET_OPEN = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`;
@@ -448,7 +448,7 @@ function urlset(entries: Entry[]): string {
   return `${URLSET_OPEN}${body}${URLSET_CLOSE}`;
 }
 
-function newsUrlset(entries: Array<Entry & { lastmod: Date }>, language = NEWS_LANGUAGE): string {
+function newsUrlset(entries: Array<Entry & { lastmod: Date }>, language: string): string {
   const pubName = escapeXml(SITE.name);
   const pubLang = escapeXml(language);
   const body = entries
@@ -488,7 +488,7 @@ function mergeUrlsets(xmls: string[]): string {
 }
 
 /**
- * Exposes backward-compatible `/sitemaps/items.xml` (and `/sitemaps/en-items.xml`) as non-enumerable
+ * Exposes backward-compatible `/sitemaps/items.xml` (and `/sitemaps/zh-items.xml`) as non-enumerable
  * merged views of the monthly shards, keeping `sitemap.xml` and disk snapshots free of duplication.
  */
 function attachCompatShards(files: Record<string, string>): Record<string, string> {
@@ -505,12 +505,12 @@ function attachCompatShards(files: Record<string, string>): Record<string, strin
       get: () => (cached ??= mergeUrlsets(monthShards("items"))),
     });
   }
-  if (ENGLISH && !Object.prototype.hasOwnProperty.call(files, "en-items.xml")) {
+  if (!Object.prototype.hasOwnProperty.call(files, "zh-items.xml")) {
     let cached: string | undefined;
-    Object.defineProperty(files, "en-items.xml", {
+    Object.defineProperty(files, "zh-items.xml", {
       enumerable: false,
       configurable: true,
-      get: () => (cached ??= mergeUrlsets(monthShards("en-items"))),
+      get: () => (cached ??= mergeUrlsets(monthShards("zh-items"))),
     });
   }
   return files;
@@ -546,11 +546,11 @@ async function buildItemMonthShards(at: Date): Promise<{
           && (await sql`SELECT 1 FROM english_copy c WHERE c.zh_hash = ANY(${hit.missingEnHashes}::text[]) AND c.en IS NOT NULL AND ${usableCopy} LIMIT 1`).length > 0;
         if (!enArrived) {
           if (!hit.zhXml) continue;
-          files[`items-${month}.xml`] = hit.zhXml;
-          if (hit.zhLastmod) lastmods.set(`items-${month}.xml`, hit.zhLastmod);
+          files[`zh-items-${month}.xml`] = hit.zhXml;
+          if (hit.zhLastmod) lastmods.set(`zh-items-${month}.xml`, hit.zhLastmod);
           if (ENGLISH && hit.enXml) {
-            files[`en-items-${month}.xml`] = hit.enXml;
-            if (hit.enLastmod) lastmods.set(`en-items-${month}.xml`, hit.enLastmod);
+            files[`items-${month}.xml`] = hit.enXml;
+            if (hit.enLastmod) lastmods.set(`items-${month}.xml`, hit.enLastmod);
           }
           continue;
         }
@@ -559,17 +559,17 @@ async function buildItemMonthShards(at: Date): Promise<{
     const rows = await queryItems(at, { forSitemap: true, month: bounds, limit: MAX_URLS });
     const missingEnHashes = closed && ENGLISH ? new Set<string>() : undefined;
     const entries = await itemRowsToEntries(rows, true, missingEnHashes);
-    const zhEntries = entries.filter((e) => e.chineseReady !== false);
+    const zhEntries = inChinese(entries);
     const enEntries = inEnglish(entries, false);
     const zhXml = rows.length ? urlset(zhEntries) : "";
     const enXml = ENGLISH && enEntries.length ? urlset(enEntries) : null;
     const zhLastmod = maxDate(zhEntries.map((e) => e.lastmod));
     const enLastmod = maxDate(enEntries.map((e) => e.lastmod));
-    if (zhXml) files[`items-${month}.xml`] = zhXml;
-    if (zhLastmod) lastmods.set(`items-${month}.xml`, zhLastmod);
+    if (zhXml) files[`zh-items-${month}.xml`] = zhXml;
+    if (zhLastmod) lastmods.set(`zh-items-${month}.xml`, zhLastmod);
     if (ENGLISH && enXml) {
-      files[`en-items-${month}.xml`] = enXml;
-      if (enLastmod) lastmods.set(`en-items-${month}.xml`, enLastmod);
+      files[`items-${month}.xml`] = enXml;
+      if (enLastmod) lastmods.set(`items-${month}.xml`, enLastmod);
     }
     if (closed) {
       closedMonthCache.set(month, {
@@ -589,27 +589,27 @@ async function buildItemMonthShards(at: Date): Promise<{
 async function build(at: Date): Promise<Record<string, string>> {
   const since = at.getTime() - NEWS_WINDOW_MS;
   // Query recently released selected items directly by `visible_after` so items whose `timeline_at`
-  // sits in a closed historical month still appear in news.xml and en-news.xml once selected.
+  // sits in a closed historical month still appear in news.xml and zh-news.xml once selected.
   const [coreZh, itemShards, recentNewsRows] = await Promise.all([
     loadCoreEntries(at, true, true),
     buildItemMonthShards(at),
     queryItems(at, { forSitemap: true, newsSince: new Date(since), limit: MAX_NEWS_URLS }),
   ]);
   const recentNewsItems = await itemRowsToEntries(recentNewsRows, true);
-  const recentNewsZh = recentNewsItems.filter((e) => e.chineseReady !== false);
+  const recentNewsZh = inChinese(recentNewsItems);
   const recentNewsEn = inEnglish(recentNewsItems, false);
   const coreEn = inEnglish(coreZh, false);
-  const coreAll = [...coreZh, ...coreEn];
+  const coreAll = [...inChinese(coreZh), ...coreEn];
 
-  const zhNews = [...coreZh, ...recentNewsZh]
+  const zhNews = [...inChinese(coreZh), ...recentNewsZh]
     .flatMap((e) => (e.newsAt && e.newsAt.getTime() >= since ? [{ ...e, lastmod: e.newsAt }] : []))
     .sort((a, b) => b.lastmod.getTime() - a.lastmod.getTime())
     .slice(0, MAX_NEWS_URLS);
 
-  const files: Record<string, string> = { [NEWS]: newsUrlset(zhNews, NEWS_LANGUAGE) };
+  const files: Record<string, string> = { [ZH_NEWS]: newsUrlset(zhNews, ZH_NEWS_LANGUAGE) };
   const sectionLastmod = new Map<string, Date>();
   const zhNewsLatest = maxDate(zhNews.map((e) => e.lastmod));
-  if (zhNewsLatest) sectionLastmod.set(NEWS, zhNewsLatest);
+  if (zhNewsLatest) sectionLastmod.set(ZH_NEWS, zhNewsLatest);
 
   if (ENGLISH) {
     const enNews = [...coreEn, ...recentNewsEn]
@@ -680,7 +680,8 @@ async function refreshSitemap(): Promise<SitemapDocument> {
       finally { await file.close(); }
     }).catch(() => null);
     if (saved && saved[1].mtimeMs + TTL_MS > Date.now()) {
-      return (lastGood = { files: attachCompatShards(JSON.parse(saved[0]) as Record<string, string>), expiresAt: saved[1].mtimeMs + TTL_MS });
+      const files = JSON.parse(saved[0]) as Record<string, string>;
+      if (Object.hasOwn(files, ZH_NEWS)) return (lastGood = { files: attachCompatShards(files), expiresAt: saved[1].mtimeMs + TTL_MS });
     }
     throw error;
   }

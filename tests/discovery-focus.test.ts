@@ -140,7 +140,7 @@ test("neither the sitemap nor notifications list a topic's archive pages", async
 });
 
 test("a page whose own text is a summary's worth is kept from Google only, and from the sitemap", async () => {
-  const listed = urls(await file("items"));
+  const listed = urls(await file("zh-items"));
   const inventory = new Set((await loadDiscoveryEntries(new Date())).map((e) => e.loc));
   const expected: Record<string, { indexable: boolean; googleNoindex: boolean }> = {
     long: { indexable: true, googleNoindex: false },
@@ -154,46 +154,46 @@ test("a page whose own text is a summary's worth is kept from Google only, and f
     hidden: { indexable: false, googleNoindex: false },
   };
   for (const [name, want] of Object.entries(expected)) {
-    const res = await app.inject(`/api/site/items/${ids[name]}`);
+    const res = await app.inject(`/api/site/zh/items/${ids[name]}`);
     assert.equal(res.statusCode, 200, name);
     const detail = res.json() as { indexable: boolean; googleNoindex: boolean };
     assert.deepEqual({ indexable: detail.indexable, googleNoindex: detail.googleNoindex }, want, name);
-    assert.equal(listed.includes(`/items/${ids[name]}`), want.indexable && !want.googleNoindex, `${name}: the sitemap agrees with the page`);
-    if (want.indexable) assert.ok(inventory.has(`/items/${ids[name]}`), `${name}: engines that index it are still notified`);
+    assert.equal(listed.includes(`/zh/items/${ids[name]}`), want.indexable && !want.googleNoindex, `${name}: the sitemap agrees with the page`);
+    if (want.indexable) assert.ok(inventory.has(`/zh/items/${ids[name]}`), `${name}: engines that index it are still notified`);
   }
 });
 
 test("an article whose event spans at least two sources is left to the event page at Google, while single-source clusters keep their own articles", async () => {
-  const listed = urls(await file("items"));
+  const listed = urls(await file("zh-items"));
   const inventory = new Set((await loadDiscoveryEntries(new Date())).map((e) => e.loc));
   // A full article otherwise indexed everywhere; an editor's mark keeps it; single-source clusters (1 or 2 reports) stay on their articles.
   const expected: Record<string, boolean> = { pairA: true, pairB: true, pairManual: false, sameSourceA: false, sameSourceB: false, single: false };
   for (const [name, googleNoindex] of Object.entries(expected)) {
-    const res = await app.inject(`/api/site/items/${ids[name]}`);
+    const res = await app.inject(`/api/site/zh/items/${ids[name]}`);
     assert.equal(res.statusCode, 200, name);
     const detail = res.json() as { indexable: boolean; googleNoindex: boolean; story: { publicId: string; indexable?: boolean } | null };
     assert.ok(detail.story, `${name}: the page names its event`);
     assert.deepEqual({ indexable: detail.indexable, googleNoindex: detail.googleNoindex }, { indexable: true, googleNoindex }, name);
-    assert.equal(listed.includes(`/items/${ids[name]}`), !googleNoindex, `${name}: the sitemap agrees with the page`);
-    assert.ok(inventory.has(`/items/${ids[name]}`), `${name}: engines that index it are still notified`);
+    assert.equal(listed.includes(`/zh/items/${ids[name]}`), !googleNoindex, `${name}: the sitemap agrees with the page`);
+    assert.ok(inventory.has(`/zh/items/${ids[name]}`), `${name}: engines that index it are still notified`);
   }
-  const events = urls(await file("stories"));
-  assert.ok(events.includes(`/story/${stories.pair}`), "the multi-source event page stands for its reports");
-  assert.ok(!events.includes(`/story/${stories.sameSource}`), "a single-source multi-report cluster is left to its reports' pages");
-  assert.ok(!events.includes(`/story/${stories.single}`), "an event of one report is left to that report's page");
-  assert.ok(inventory.has(`/story/${stories.pair}`));
-  assert.ok(!inventory.has(`/story/${stories.sameSource}`), "its page is noindex: no engine is asked to fetch it");
-  assert.ok(!inventory.has(`/story/${stories.single}`), "its page is noindex: no engine is asked to fetch it");
+  const events = urls(await file("zh-stories"));
+  assert.ok(events.includes(`/zh/story/${stories.pair}`), "the multi-source event page stands for its reports");
+  assert.ok(!events.includes(`/zh/story/${stories.sameSource}`), "a single-source multi-report cluster is left to its reports' pages");
+  assert.ok(!events.includes(`/zh/story/${stories.single}`), "an event of one report is left to that report's page");
+  assert.ok(inventory.has(`/zh/story/${stories.pair}`));
+  assert.ok(!inventory.has(`/zh/story/${stories.sameSource}`), "its page is noindex: no engine is asked to fetch it");
+  assert.ok(!inventory.has(`/zh/story/${stories.single}`), "its page is noindex: no engine is asked to fetch it");
 });
 
 test("the news section lists the last 48 hours of events, selections and reports with Google News metadata", async () => {
   const index = (await app.inject("/sitemap.xml")).body;
-  assert.ok(urls(index).includes("/sitemaps/news.xml"));
-  const xml = await file("news");
+  assert.ok(urls(index).includes("/sitemaps/zh-news.xml"));
+  const xml = await file("zh-news");
   assert.match(xml, /xmlns:news="http:\/\/www\.google\.com\/schemas\/sitemap-news\/0\.9"/);
   const news = urls(xml);
   const newsBlock = (path: string) => new RegExp(`<url>\\n<loc>[^<]*${path}</loc>([\\s\\S]*?)</url>`).exec(xml)?.[1] ?? "";
-  for (const path of [`/items/${ids.long}`, `/story/${stories.fresh}`, "/daily/2099-01-02", "/weekly/2099-W01"]) {
+  for (const path of [`/zh/items/${ids.long}`, `/zh/story/${stories.fresh}`, "/zh/daily/2099-01-02", "/zh/weekly/2099-W01"]) {
     assert.ok(news.includes(path), path);
     assert.ok(lastmod(xml, path), `${path} carries its date`);
     const block = newsBlock(path);
@@ -202,57 +202,57 @@ test("the news section lists the last 48 hours of events, selections and reports
     assert.ok(block.includes(`<news:publication_date>${lastmod(xml, path)}</news:publication_date>`), `${path} publication_date matches`);
     assert.match(block, /<news:title>[^<]+<\/news:title>/, `${path} carries a non-empty news title`);
   }
-  assert.ok(!newsBlock("/daily/2099-01-02").includes("已撤下的头条不应泄露"), "a withdrawn daily lead never leaks into news.xml");
-  assert.ok(newsBlock("/daily/2099-01-02").includes("公开报道"), "daily news title advances to the next live citation");
-  assert.equal(lastmod(xml, `/items/${ids.long}`), ago(1).toISOString(), "a selection is dated by its release");
-  assert.equal(lastmod(index, "/sitemaps/news.xml"), lastmod(xml, `/items/${ids.long}`), "sitemap index carries the shard's latest lastmod");
-  assert.ok(lastmod(index, "/sitemaps/stories.xml"), "dated shards carry lastmod in the sitemap index");
-  assert.ok(lastmod(index, "/sitemaps/pages.xml"), "the pages shard carries its latest content update");
-  for (const path of [`/items/${ids.old}`, `/story/${stories.stale}`, "/daily/2099-01-01"]) assert.ok(!news.includes(path), `${path} is older than 48 hours`);
-  assert.ok(!news.includes(`/items/${ids.noBody}`), "only what the other sections list: not a page kept from Google");
-  assert.ok(!news.includes(`/story/${stories.lone}`), "only what the other sections list: not a one-report event");
-  assert.ok(!news.includes(`/story/${stories.sameSource}`), "only what the other sections list: not a single-source cluster");
-  assert.ok(!news.includes(`/items/${ids.manual}`), "a page an editor marked for indexing is not a selection");
+  assert.ok(!newsBlock("/zh/daily/2099-01-02").includes("已撤下的头条不应泄露"), "a withdrawn daily lead never leaks into news.xml");
+  assert.ok(newsBlock("/zh/daily/2099-01-02").includes("公开报道"), "daily news title advances to the next live citation");
+  assert.equal(lastmod(xml, `/zh/items/${ids.long}`), ago(1).toISOString(), "a selection is dated by its release");
+  assert.equal(lastmod(index, "/sitemaps/zh-news.xml"), lastmod(xml, `/zh/items/${ids.long}`), "sitemap index carries the shard's latest lastmod");
+  assert.ok(lastmod(index, "/sitemaps/zh-stories.xml"), "dated shards carry lastmod in the sitemap index");
+  assert.ok(lastmod(index, "/sitemaps/zh-pages.xml"), "the pages shard carries its latest content update");
+  for (const path of [`/zh/items/${ids.old}`, `/zh/story/${stories.stale}`, "/zh/daily/2099-01-01"]) assert.ok(!news.includes(path), `${path} is older than 48 hours`);
+  assert.ok(!news.includes(`/zh/items/${ids.noBody}`), "only what the other sections list: not a page kept from Google");
+  assert.ok(!news.includes(`/zh/story/${stories.lone}`), "only what the other sections list: not a one-report event");
+  assert.ok(!news.includes(`/zh/story/${stories.sameSource}`), "only what the other sections list: not a single-source cluster");
+  assert.ok(!news.includes(`/zh/items/${ids.manual}`), "a page an editor marked for indexing is not a selection");
 });
 
 test("the news section's dates stay out of the notification inventory", async () => {
   const inventory = await loadDiscoveryEntries(new Date());
-  assert.equal(inventory.find((e) => e.loc === `/items/${ids.long}`)?.lastmod, undefined, "an article has no modification clock of its own");
-  const report = inventory.find((e) => e.loc === "/daily/2099-01-02");
+  assert.equal(inventory.find((e) => e.loc === `/zh/items/${ids.long}`)?.lastmod, undefined, "an article has no modification clock of its own");
+  const report = inventory.find((e) => e.loc === "/zh/daily/2099-01-02");
   const [stamp] = await sql<{ updated_at: Date }[]>`SELECT updated_at FROM reports WHERE kind = 'daily' AND key = '2099-01-02'`;
   assert.equal(report?.lastmod?.getTime(), stamp?.updated_at.getTime());
   const [lastCitation] = await sql<{ updated_at: Date }[]>`
     SELECT max(updated_at) AS updated_at FROM publications WHERE article_id IN (${ids.withdrawn!}, ${ids.long!})`;
-  assert.equal(lastmod(await file("reports"), "/daily/2099-01-02"), lastCitation?.updated_at.toISOString());
+  assert.equal(lastmod(await file("zh-reports"), "/zh/daily/2099-01-02"), lastCitation?.updated_at.toISOString());
 });
 
 test("the news section is served even when nothing is new", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: now + 5 * 24 * HOUR });
   const index = (await app.inject("/sitemap.xml")).body;
-  assert.ok(urls(index).includes("/sitemaps/news.xml"), "an address engines learned does not come and go");
-  const xml = await file("news");
+  assert.ok(urls(index).includes("/sitemaps/zh-news.xml"), "an address engines learned does not come and go");
+  const xml = await file("zh-news");
   assert.equal(urls(xml).length, 0);
   assert.match(xml, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9" xmlns:news="http:\/\/www\.google\.com\/schemas\/sitemap-news\/0\.9">/);
 });
 
-test("on a site with an English edition its pages are listed again at /en, an article once its editorial copy is in English", { skip: ENGLISH === null }, async () => {
+test("on a site with an English edition English pages use the root address, an article once its editorial copy is in English", { skip: ENGLISH === null }, async () => {
   const untranslated = await report("not-yet-english", { at: ago(1), body: long });
   await sql`UPDATE publications SET title = '还没翻成英文的标题' WHERE article_id = ${untranslated}`;
   await sql`INSERT INTO english_copy (zh_hash, zh, kind, en) VALUES
       (encode(sha256(convert_to('公开报道', 'UTF8')), 'hex'), '公开报道', 'headline', 'A public report'),
       (encode(sha256(convert_to('一段转述原文的摘要。', 'UTF8')), 'hex'), '一段转述原文的摘要。', 'text', 'A summary of the original report.')
             ON CONFLICT (zh_hash) DO UPDATE SET en = EXCLUDED.en, failures = 0`;
-  await sql`UPDATE articles SET language = 'en' WHERE id = ${ids.long!}`;
+  await sql`UPDATE articles SET language = 'en', body_text = 'This is licensed English source prose.' WHERE id = ${ids.long!}`;
   const inventory = new Set((await loadDiscoveryEntries(new Date())).map((e) => e.loc));
-  for (const path of ["/en", "/en/all", "/en/hot", "/en/daily", "/en/daily/2099-01-02", "/en/weekly/2099-W01", "/en/topics", "/en/agent", "/en/about", "/en/terms", "/en/privacy", `/en/items/${ids.long}`]) {
+  for (const path of ["/", "/all", "/hot", "/daily", "/daily/2099-01-02", "/weekly/2099-W01", "/topics", "/agent", "/about", "/terms", "/privacy", `/items/${ids.long}`]) {
     assert.ok(inventory.has(path), `${path} is listed`);
   }
-  for (const path of [`/en/items/${untranslated}`, `/en/items/${ids.withdrawn}`]) {
+  for (const path of [`/items/${untranslated}`, `/items/${ids.withdrawn}`]) {
     assert.ok(!inventory.has(path), `${path} is not: no English edition, its title still Chinese, or not public`);
   }
   // The sitemap (built earlier in this file and kept five minutes) has the English pages in sections of their own.
   const index = (await app.inject("/sitemap.xml")).body;
-  for (const section of ["en-pages", "en-reports", "en-topics"]) assert.match(index, new RegExp(`/sitemaps/${section}\\.xml`), section);
-  assert.ok(urls(await file("en-pages")).includes("/en/all"));
-  assert.ok(!urls(await file("pages")).some((path) => path === "/en" || path.startsWith("/en/")), "the Chinese sections stay Chinese");
+  for (const section of ["pages", "reports", "topics"]) assert.match(index, new RegExp(`/sitemaps/${section}\\.xml`), section);
+  assert.ok(urls(await file("pages")).includes("/all"));
+  assert.ok(!urls(await file("zh-pages")).some((path) => path !== "/zh" && !path.startsWith("/zh/")), "the Chinese sections stay Chinese");
 });
