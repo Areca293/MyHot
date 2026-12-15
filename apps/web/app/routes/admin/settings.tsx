@@ -5,8 +5,8 @@ import type { Route } from "./+types/settings";
 import type { AdminSettings } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
-import { useAdminTime, useAdminFormats } from "../../features/admin/format";
-import { AdminPage, Badge, Button, Card, DataTable, Input, ReasonDialog } from "../../features/admin/ui";
+import { useAdminFormats } from "../../features/admin/format";
+import { AdminPage, Button, Card, Input, ReasonDialog } from "../../features/admin/ui";
 import { toast } from "../../features/admin/toast";
 
 
@@ -16,7 +16,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 export const meta: Route.MetaFunction = () => [{ title: `Settings · ${SITE.name} Admin` }];
 
-function QrSlot({ slot, label, src }: { slot: "wechatQr" | "feishuQr"; label: string; src: string | null }) {
+function QrSlot({ slot, label, src }: { slot: "wechatQr"; label: string; src: string | null }) {
   const tr = useAdminT();
   const { run, pending } = useAdminAction();
   const input = useRef<HTMLInputElement>(null);
@@ -87,53 +87,15 @@ function BudgetRow({ b }: { b: AdminSettings["budgets"][number] }) {
   );
 }
 
-function TargetToggle({ t }: { t: AdminSettings["targets"][number] }) {
-  const tr = useAdminT();
-  const { run, pending } = useAdminAction();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button size="sm" tone={t.enabled ? "danger" : "primary"} onClick={() => setOpen(true)}>{t.enabled ? tr("停用", "Disable") : tr("启用", "Enable")}</Button>
-      <ReasonDialog
-        open={open}
-        title={tr(`${t.enabled ? tr("停用", "Disable") : tr("启用", "Enable")}：${t.note ?? t.key}`, `${t.enabled ? tr("停用", "Disable") : tr("启用", "Enable")}: ${t.note ?? t.key}`)}
-        description={t.enabled ? tr("停用后新的推送不再发往这个群。", "New notifications will stop going to this destination.") : tr("启用时间会被记录：启用之前的内容不会补推。开发与彩排环境即使启用也不会真的发出。", "Enabling starts delivery from now. Development and rehearsal environments suppress outgoing deliveries.")}
-        danger={t.enabled}
-        confirmLabel={t.enabled ? tr("停用", "Disable") : tr("启用", "Enable")}
-        busy={pending === "target"}
-        onClose={() => setOpen(false)}
-        onSubmit={async (reason) => (await run("POST", `/api/admin/notify-targets/${encodeURIComponent(t.key)}`, { enabled: !t.enabled, reason }, { label: "target", success: tr("已更新", "Updated") })) !== null}
-      />
-    </>
-  );
-}
-
 export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
-  const { num } = useAdminFormats();
   const tr = useAdminT();
-  const stamp = useAdminTime();
   return (
     <AdminPage title={tr("设置", "Settings")} subtitle={tr("不改代码即可替换的运营设置。每次修改都写入审计记录。", "Manage operational settings. Changes are audited.")}>
-      <div className="grid gap-5 xl:grid-cols-2">
-        <Card title={tr("关于页二维码", "About page QR codes")}>
-          <div className="space-y-5">
-            <QrSlot slot="wechatQr" label={tr("微信公众号二维码", "WeChat QR code")} src={s.contact.wechatQr} />
-            <QrSlot slot="feishuQr" label={tr("飞书群二维码", "Feishu group QR code")} src={s.contact.feishuQr} />
-          </div>
-        </Card>
-        <Card title={tr("通知目的地", "Notification destinations")} pad={false}>
-          <DataTable
-            rows={s.targets}
-            rowKey={(t) => t.key}
-            columns={[
-              { key: "k", label: tr("目的地", "Destination"), render: (t) => <div><div className="font-medium text-ink">{t.note ?? t.key}</div><div className="font-mono text-ui-caption-md text-ink-4">{t.key} · {t.config_ref}</div></div> },
-              { key: "e", label: tr("状态", "Status"), render: (t) => (t.enabled ? <Badge tone="ok">{tr("启用于", "Enabled")} {stamp(t.enabled_at)}</Badge> : <Badge>{tr("停用", "Disabled")}</Badge>) },
-              { key: "d", label: tr("7 天投递", "7-day deliveries"), align: "right", render: (t) => num(t.deliveries_7d) },
-              { key: "a", label: "", align: "right", render: (t) => <TargetToggle t={t} /> },
-            ]}
-          />
-        </Card>
-      </div>
+      <Card title={tr("关于页二维码", "About page QR code")}>
+        <div className="space-y-5">
+          <QrSlot slot="wechatQr" label={tr("微信公众号二维码", "WeChat QR code")} src={s.contact.wechatQr} />
+        </div>
+      </Card>
       <Card className="mt-5" title={tr("付费请求上限", "Paid request limits")} right={<span>{tr("已用：近 1 小时 / 近 24 小时", "Usage in the last hour / 24 hours")}</span>} pad={false}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-ui-label">

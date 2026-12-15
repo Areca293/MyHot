@@ -36,7 +36,7 @@ const api = createServer(async (req, res) => {
     contactHits++;
     const wechatQr = contactQr;
     if (contactGate) await contactGate;
-    return void res.end(JSON.stringify({ wechatQr, feishuQr: "/qr.png" }));
+    return void res.end(JSON.stringify({ wechatQr }));
   }
   if (url.pathname === "/api/site/reports/daily") {
     return void res.end(JSON.stringify({ items: [{ key: "2026-10-15", title: sentinelVersion, issueNumber: 1, itemCount: 1, generatedAt: "2026-10-15T00:00:00Z" }] }));

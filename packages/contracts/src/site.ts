@@ -401,7 +401,6 @@ export interface StoryDetail {
  */
 export interface SiteContact {
   wechatQr: string | null;
-  feishuQr: string | null;
   makerAvatar: string | null;
 }
 

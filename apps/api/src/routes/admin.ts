@@ -13,9 +13,8 @@ import { contentChain, overrideFields, rerun, searchContent, setSeoIndexed, setV
 import { detachFromFact, mergeStories } from "@aihot/backend/events/corrections";
 import { banFeedbackEmail, banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@aihot/backend/admin/feedback";
 import { requeueFailedArticles, runsOverview } from "@aihot/backend/admin/runs";
-import { resolveDelivery } from "@aihot/backend/notify/deliver";
 import { releaseReceipt } from "@aihot/backend/operations/recover";
-import { replaceContactQr, setTargetEnabled, settingsOverview, updateBudget } from "@aihot/backend/admin/settings";
+import { replaceContactQr, settingsOverview, updateBudget } from "@aihot/backend/admin/settings";
 import { batchSourceUpdate, createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource, type SourceListFilters } from "@aihot/backend/admin/sources";
 import { cachedByKey } from "@aihot/backend/lib/cache";
 import { clampedInt, sendProblem } from "../http/respond.ts";
@@ -130,18 +129,13 @@ export function registerAdmin(app: FastifyInstance) {
   // Runs
   app.get("/api/admin/runs", adminHandler(async () => runsOverview()));
   app.post("/api/admin/receipts/:id/release", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await releaseReceipt(positiveIntParam(req), body(req) as never, actorOf(admin)))));
-  app.post("/api/admin/deliveries/:id/resolve", adminHandler(async (req, reply, admin) => orNotFound(req, reply, await resolveDelivery(positiveIntParam(req), body(req) as never, actorOf(admin)))));
   app.post("/api/admin/processing/requeue", adminHandler(async (req, _reply, admin) => requeueFailedArticles(body(req) as never, actorOf(admin))));
 
   // Settings
   app.get("/api/admin/settings", adminHandler(async () => settingsOverview()));
   app.post("/api/admin/settings/contact-qr", { bodyLimit: 10 * 1024 * 1024 }, adminHandler(async (req, _reply, admin) => {
-    const b = z.object({ slot: z.enum(["wechatQr", "feishuQr"]), image: z.string().nullable() }).parse(req.body);
+    const b = z.object({ slot: z.enum(["wechatQr"]), image: z.string().nullable() }).parse(req.body);
     return replaceContactQr({ slot: b.slot, data: b.image === null ? null : decodeImage(b.image) }, actorOf(admin));
-  }));
-  app.post("/api/admin/notify-targets/:key", adminHandler(async (req, reply, admin) => {
-    const b = body<{ enabled: boolean; reason: string }>(req);
-    return orNotFound(req, reply, await setTargetEnabled(param(req, "key"), !!b.enabled, b.reason, actorOf(admin)));
   }));
   app.put("/api/admin/budgets/:service", adminHandler(async (req, _reply, admin) => updateBudget(param(req, "service"), body(req) as never, actorOf(admin))));
 

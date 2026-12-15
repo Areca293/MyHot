@@ -19,7 +19,7 @@ Your saved items, reading history, appearance settings, last ten search terms an
 
 ## 2. Feedback
 
-The server keeps feedback you submit, your optional email address, the page address and any screenshot you attach to handle your feedback. When the site uses an internal Feishu group, it forwards feedback to the group and removes screenshots from the server after uploading them. The server stores a one-way identifier derived from the network address and browser category to rate-limit and block abusive submissions.
+The server keeps feedback you submit, your optional email address, the page address and any screenshot you attach to handle your feedback. The server stores a one-way identifier derived from the network address and browser category to rate-limit and block abusive submissions.
 
 ## 3. Server and network logs
 

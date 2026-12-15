@@ -9,7 +9,7 @@
 //   complete immediately so /all never stalls.
 // - Zero-collision selection candidates complete immediately when vectors are available.
 // - Selection candidates with any gray-zone, 60d selected collision, or embedding outage stay strictly
-//   `pending` (readable in /all, withheld from 精选 and Feishu push) until any provider recovers.
+//   `pending` (readable in /all, withheld from 精选) until any provider recovers.
 import type { Int8Vector } from "@aihot/contracts/grouping";
 import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
 import { isHistorical } from "../content/materials.ts";

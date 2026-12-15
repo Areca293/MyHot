@@ -531,13 +531,8 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
     }
   }
 
-  // Content-group push: once, for an item that arrives live and becomes selected (never for imports,
-  // backfill or stale-on-discovery material).
+  // Warm media for newly selected live items and newly published full-text originals.
   const newPick = selected && !previous?.selected && !options.releasedAt && !article.backfill && visibility === "public";
-  if (newPick) {
-    await enqueue(QUEUES.notifySelected, { articleId }, { singletonKey: `selected:${articleId}`, startAfter: new Date(now.getTime() + 5_000) }, tx);
-  }
-  // Full-text articles warm their authorised original images even outside Top Picks.
   const newOriginal = visibility === "public" && bodyMode === "full"
     && (previous?.body_mode !== "full" || previous.visibility !== "public");
   if (!suppressOriginal && (newPick || newOriginal)) {

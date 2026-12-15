@@ -1,8 +1,7 @@
 import { adminReads } from "./parallel.ts";
-// Operator settings: about-page QR codes (replaced without a release), notification targets
-// (switching a group on records enabled_at so older content is never back-filled) and per-service
+// Operator settings: about-page QR code (replaced without a release) and per-service
 // request budgets (the circuit breaker paid calls check before sending).
-import type { AdminBudget, AdminNotifyTarget, AdminSettings, BeforeJson } from "@aihot/contracts/admin";
+import type { AdminBudget, AdminSettings, BeforeJson } from "@aihot/contracts/admin";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
@@ -11,18 +10,17 @@ import { adminSql as sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { loadContact, saveContact, type ContactSettings } from "../site/contact.ts";
 import { audit } from "../audit.ts";
-import { pushEnabled } from "../notify/deliver.ts";
 
 const MAX_QR_BYTES = 2 * 1024 * 1024;
 
-async function storeQr(slot: keyof ContactSettings, image: Buffer): Promise<string> {
+async function storeQr(_slot: keyof ContactSettings, image: Buffer): Promise<string> {
   const invalid = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
   if (image.length > MAX_QR_BYTES) throw invalid("QR images must be at most 2 MB.");
   const meta = await sharp(image).metadata().catch(() => null);
   if (!meta || !["png", "jpeg", "webp"].includes(meta.format ?? "")) throw invalid("Use a PNG, JPEG or WebP image.");
   if ((meta.width ?? 0) < 120 || (meta.height ?? 0) < 120) throw invalid("The QR image must be at least 120 by 120 pixels.");
   const ext = meta.format === "jpeg" ? "jpg" : meta.format!;
-  const name = `qr-${slot === "wechatQr" ? "wechat" : "feishu"}-${sha256(image).slice(0, 8)}.${ext}`;
+  const name = `qr-wechat-${sha256(image).slice(0, 8)}.${ext}`;
   const dir = path.join(config.dataDir, "uploads");
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, name), image);
@@ -39,29 +37,10 @@ export async function replaceContactQr(input: { slot: keyof ContactSettings; dat
   });
 }
 
-/** The settings page: contact QR codes, content push targets and paid-service budgets. */
+/** The settings page: contact QR code and paid-service budgets. */
 export async function settingsOverview(): Promise<BeforeJson<AdminSettings>> {
-  const [contact, targets, budgets] = await adminReads([() => loadContact(sql), listTargets, listBudgets]);
-  return { contact, targets, budgets };
-}
-
-export async function listTargets(): Promise<BeforeJson<AdminNotifyTarget>[]> {
-  return sql<BeforeJson<AdminNotifyTarget>[]>`
-    SELECT t.key, t.purpose, t.kind, t.enabled, t.enabled_at, t.config_ref, t.note, t.updated_at,
-           (SELECT count(*)::int FROM deliveries d WHERE d.target_key = t.key AND d.created_at > now() - interval '7 days') AS deliveries_7d,
-           (SELECT max(d.sent_at) FROM deliveries d WHERE d.target_key = t.key) AS last_sent_at
-    FROM notify_targets t ORDER BY t.purpose, t.key`;
-}
-
-export async function setTargetEnabled(key: string, enabled: boolean, reason: string, actor: string) {
-  if (!reason?.trim()) throw new Error("reason is required");
-  const [before] = await sql`SELECT enabled, enabled_at FROM notify_targets WHERE key = ${key}`;
-  if (!before) return null;
-  const [after] = await sql`
-    UPDATE notify_targets SET enabled = ${enabled}, enabled_at = CASE WHEN ${enabled} AND NOT enabled THEN now() ELSE enabled_at END, updated_at = now()
-    WHERE key = ${key} RETURNING key, enabled, enabled_at, kind`;
-  await audit(actor, enabled ? "notify.enable" : "notify.disable", `notify-target:${key}`, reason, before, after);
-  return { ...after, pushEnabledHere: pushEnabled(after.kind) };
+  const [contact, budgets] = await adminReads([() => loadContact(sql), listBudgets]);
+  return { contact, budgets };
 }
 
 /** Paid services retired from active collection stay in historical receipts/budgets without exposing live budget knobs. */

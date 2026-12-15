@@ -37,7 +37,7 @@ const api = fakeApi(async (url, res, req) => {
     return res.end("# Article");
   }
   if (url.pathname === "/api/site/stats") return { sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } };
-  if (url.pathname === "/api/site/contact") return { wechatQr: contactQr, feishuQr: "/qr.png" };
+  if (url.pathname === "/api/site/contact") return { wechatQr: contactQr };
   if (url.pathname === "/api/site/stories/merged") {
     res.statusCode = 308;
     return { mergedInto: "surviving-story" };

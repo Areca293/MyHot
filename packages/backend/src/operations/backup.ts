@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { beijingDate, beijingWeekday } from "@aihot/contracts/time";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
-import { FEEDBACK_SCREENSHOTS_DIR, screenshotsForwarded } from "./feedback.ts";
+import { FEEDBACK_SCREENSHOTS_DIR } from "./feedback.ts";
 
 const run = promisify(execFile);
 // Keep only the latest verified local pair once uploaded to the object store.
@@ -221,11 +221,10 @@ export async function runBackup(now = new Date()) {
   // No archive when there are no attachments. A failure to read or pack existing files is
   // tried once more and otherwise reported: the database dump still ships, but the run fails.
   const kept: string[] = [];
-  // Feedback screenshots only waiting to be forwarded are not kept (once forwarded, only the Feishu image
-  // key remains). Without the internal chat they stay here for good, referred to as local: files.
+  // Keep uploads, page snapshots, and local feedback screenshots in the files archive.
   let filesError: string | null = null;
   try {
-    for (const d of screenshotsForwarded() ? ["uploads", "page-snapshots"] : ["uploads", "page-snapshots", FEEDBACK_SCREENSHOTS_DIR]) {
+    for (const d of ["uploads", "page-snapshots", FEEDBACK_SCREENSHOTS_DIR]) {
       const info = await stat(path.join(config.dataDir, d)).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return null;
         throw error;

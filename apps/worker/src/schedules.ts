@@ -23,14 +23,11 @@ import { refreshSourceIcons } from "@aihot/backend/sources/icons";
 import { computeHotRanking, snapshotHeat } from "@aihot/backend/events/hot";
 import { linkRelatedStories } from "@aihot/backend/events/related";
 import { composeDueReports } from "@aihot/backend/reports/compose";
-import { pushDueReports, reportPushConfigured } from "@aihot/backend/notify/reports";
-import { feishuBusyUntil } from "@aihot/backend/notify/feishu";
 import { dailyRetention } from "@aihot/backend/operations/retention";
 import { submitIndexNow } from "@aihot/backend/operations/indexnow";
 import { submitBaiduPush } from "@aihot/backend/operations/baidu-push";
 import { checkAlerts, sendDigest } from "@aihot/backend/operations/alerts";
 import { recoverStaleWork } from "@aihot/backend/operations/recover";
-import { forwardPendingFeedback } from "@aihot/backend/operations/feedback";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
 import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
 
@@ -81,8 +78,6 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   // Every issue that is due and not written yet, each from its edition time (site/site.ts EDITION_TIMES)
   // at the next half hour; a missed or failed one at the next run.
   { name: "reports.compose", cron: "0,30 * * * *", missed: "once", run: () => composeDueReports() },
-  // Checked when the job actually runs, which can be later than scheduled: Feishu refuses custom-bot sends then.
-  { name: "reports.notify", cron: "*/5 * * * *", run: async () => (feishuBusyUntil(new Date()) ? {} : pushDueReports()), when: reportPushConfigured, quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => Object.keys(asRecord(r)).length > 0 },
   // The deletions the privacy notice promises, once their retention periods are over.
   { name: "ops.retention", cron: "30 3 * * *", missed: "once", run: () => dailyRetention() },
   // IndexNow for added, changed and removed discovery URLs, hourly so a new story or report reaches Bing,
@@ -100,15 +95,12 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
         || Number(o.receipts ?? 0) > 0
         || Number(o.released?.released ?? 0) > 0 || Number(o.released?.requeued ?? 0) > 0
         || Number(o.jobs ?? 0) > 0
-        || Number(o.grouping?.enqueued ?? 0) > 0 || Number(o.grouping?.published ?? 0) > 0
-        || Number(o.deliveries?.unknown ?? 0) > 0 || Number(o.deliveries?.failed ?? 0) > 0;
+        || Number(o.grouping?.enqueued ?? 0) > 0 || Number(o.grouping?.published ?? 0) > 0;
     },
   },
   { name: "ops.alerts", cron: "3-59/10 * * * *", run: () => checkAlerts(), quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => (asRecord(r).sent?.length ?? 0) > 0 },
   // One message with other follow-ups and their actual impact (nothing when there are none).
   { name: "ops.digest", cron: "0 9 * * *", missed: "once", run: () => sendDigest() },
-  // Feedback that did not reach the internal Feishu chat when it was sent (off with FEISHU_INTERNAL_ENABLED).
-  { name: "feedback.forward", cron: "4-59/10 * * * *", run: () => forwardPendingFeedback(), quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => Number(asRecord(r).sent ?? 0) > 0 || Number(asRecord(r).failed ?? 0) > 0 },
   { name: "ops.backup", cron: "10 4 * * *", missed: "once", run: () => runBackup(), when: backupConfigured },
   { name: "reports.source-health", cron: "0 9 * * 1", missed: "once", run: () => sourceHealthWeekly() },
   { name: "sources.mp-reconcile", cron: "7-59/15 * * * *", run: () => scheduleMpReconcile(), when: () => collectionEnabled() && dajialaConfigured() },

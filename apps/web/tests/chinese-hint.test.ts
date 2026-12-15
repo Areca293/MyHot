@@ -19,7 +19,7 @@ const api = fakeApi((url, response, request) => {
     return { code: "unauthorized" };
   }
   if (url.pathname === "/api/admin/nav-counts") return {};
-  if (url.pathname === "/api/admin/settings") return { contact: { wechatQr: null, feishuQr: null }, targets: [], budgets: [] };
+  if (url.pathname === "/api/admin/settings") return { contact: { wechatQr: null }, budgets: [] };
   if (/^\/api\/site(?:\/zh)?\/timeline$/.test(url.pathname)) return { cards: [], nextCursor: null, dayCounts: {}, hot: [], filters: { category: null, channel: null, tag: null } };
   if (/^\/api\/site(?:\/zh)?\/reports\/daily\/latest-page$/.test(url.pathname)) return { index: [{ key: report.key, issueNumber: 1 }], report };
 });
@@ -90,7 +90,7 @@ test("admin defaults to English and remembers the chosen language on desktop and
       await page.getByRole("button", { name: "EN", exact: true }).filter({ visible: true }).click();
       await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
       await page.reload();
-      await expect(page.getByRole("heading", { name: "About page QR codes", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "About page QR code", exact: true })).toBeVisible();
     } finally {
       await context.close();
     }

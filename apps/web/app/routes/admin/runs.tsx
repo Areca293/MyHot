@@ -5,7 +5,7 @@ import { SITE } from "@aihot/site";
 import { useFetcher } from "react-router";
 import { useEffect } from "react";
 import type { Route } from "./+types/runs";
-import type { AdminDeliveryIssue, AdminReceiptIssue, AdminRuns, AdminTwitter } from "@aihot/contracts/admin";
+import type { AdminReceiptIssue, AdminRuns, AdminTwitter } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { useAdminTime, duration, useAdminFormats } from "../../features/admin/format";
@@ -30,8 +30,6 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
   const { run, pending } = useAdminAction();
   const [receipt, setReceipt] = useState<AdminReceiptIssue | null>(null);
   const [billed, setBilled] = useState("false");
-  const [delivery, setDelivery] = useState<AdminDeliveryIssue | null>(null);
-  const [outcome, setOutcome] = useState<"sent" | "drop" | "resend">("sent");
   // Failure group to put back into processing ("" = every failure of the last 30 days).
   const [requeue, setRequeue] = useState<string | null>(null);
 
@@ -48,8 +46,8 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
   const failing = r.jobs.filter((j) => j.status === "failed");
 
   return (
-    <AdminPage title={tr("运行", "Runs")} subtitle={<>{tr("任务、队列、信源延迟与需要人工核对的回执和投递。每 20 秒自动刷新 · 最近检查", "Jobs, queues, source delays and receipts or deliveries that need a review. Refreshes every 20 seconds · Last checked")} {stamp(r.checkedAt)}</>}>
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
+    <AdminPage title={tr("运行", "Runs")} subtitle={<>{tr("任务、队列、信源延迟与需要人工核对的回执。每 20 秒自动刷新 · 最近检查", "Jobs, queues, source delays and receipts that need a review. Refreshes every 20 seconds · Last checked")} {stamp(r.checkedAt)}</>}>
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat
           label="worker"
           value={<span className="inline-flex items-center gap-2 text-ui-heading-sm"><Dot tone={worker?.alive ? "ok" : "bad"} />{worker ? (worker.alive ? tr("运行中", "Running") : tr("心跳中断", "Heartbeat interrupted")) : tr("无心跳", "No heartbeat")}</span>}
@@ -58,7 +56,6 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         <Stat label={tr("队列积压", "Queue backlog")} value={num(queued)} tone={queued > 500 ? "warn" : undefined} hint={tr("排队与等待重试", "Queued and waiting for retry")} />
         <Stat label={tr("失败的定时任务", "Failed scheduled jobs")} value={num(failing.length)} tone={failing.length ? "bad" : "ok"} hint={tr("最近一次运行失败", "Most recent run failed")} />
         <Stat label={tr("回执结果未知", "Unknown receipt outcomes")} value={num(r.receipts.issues.filter((x) => x.status === "unknown").length)} tone={r.receipts.issues.some((x) => x.status === "unknown") ? "bad" : "ok"} hint={tr(`7 天 ${num(Object.values(r.receipts.counts).reduce((a, b) => a + b, 0))} 次付费请求`, `${num(Object.values(r.receipts.counts).reduce((a, b) => a + b, 0))} paid calls in 7 days`)} />
-        <Stat label={tr("投递待核实", "Deliveries to verify")} value={num(r.deliveries.filter((d) => d.status === "unknown").length)} tone={r.deliveries.some((d) => d.status === "unknown") ? "bad" : "ok"} />
       </div>
 
       {r.twitter && (r.twitter.enabled || r.twitter.router || r.twitter.snapshot) && <TwitterStatus status={r.twitter} />}
@@ -126,7 +123,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         </Card>
       )}
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-2">
+      <div className="mt-5">
         <Card title={tr("需要核对的付费回执", "Paid receipts to reconcile")} right={<span>{Object.entries(r.receipts.counts).map(([k, v]) => `${k} ${v}`).join(" · ")}</span>} pad={false} scrollable>
           <DataTable
             dense
@@ -140,21 +137,6 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
               { key: "p", label: tr("用途", "Purpose"), render: (x) => (x.subject && /^[\w-]{10,}$/.test(x.subject) && x.purpose.includes("analy") ? <Link className="text-accent" to={`/admin/content/${x.subject}`}>{x.purpose}</Link> : x.purpose) },
               { key: "e", label: tr("错误", "Error"), render: (x) => <span className="line-clamp-2 text-ui-caption text-ink-3" title={x.error ?? ""}>{x.error}</span> },
               { key: "a", label: "", render: (x) => (x.status === "unknown" ? <Button size="sm" onClick={() => setReceipt(x)}>{tr("核对", "Reconcile")}</Button> : null) },
-            ]}
-          />
-        </Card>
-        <Card title={tr("需要核实的投递", "Deliveries to verify")} pad={false} scrollable>
-          <DataTable
-            dense
-            rows={r.deliveries}
-            rowKey={(d) => d.id}
-            empty={tr("没有待核实的投递", "No deliveries awaiting review")}
-            columns={[
-              { key: "t", label: tr("目标", "Destination"), render: (d) => d.target_key },
-              { key: "s", label: tr("状态", "Status"), render: (d) => <Badge tone={d.status === "unknown" ? "bad" : "warn"}>{d.status}</Badge> },
-              { key: "sub", label: tr("内容", "Item"), render: (d) => (d.subject_kind === "selected" ? <Link className="text-accent" to={`/admin/content/${d.subject_id}`}>{d.subject_id}</Link> : `${d.subject_kind} ${d.subject_id}`) },
-              { key: "at", label: tr("时间", "Time"), render: (d) => <Time at={d.updated_at} /> },
-              { key: "a", label: "", render: (d) => <Button size="sm" onClick={() => setDelivery(d)}>{tr("处理", "Resolve")}</Button> },
             ]}
           />
         </Card>
@@ -278,25 +260,6 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         onClose={() => setRequeue(null)}
         onSubmit={async (reason) => (await run("POST", "/api/admin/processing/requeue", { group: requeue || null, reason }, { label: "requeue", success: tr("已重新排队", "Queued again") })) !== null}
       />
-      <ReasonDialog
-        open={!!delivery}
-        reasonMode="optional"
-        title={tr("处理投递", "Resolve delivery")}
-        description={tr("先到对应飞书群确认有没有收到。确认没收到再重发；开发环境不会真的发出。", "Verify delivery in the Feishu group before resending. Development environments suppress outgoing deliveries.")}
-        confirmLabel={tr("确认", "Confirm")}
-        danger={outcome === "resend"}
-        busy={pending === "delivery"}
-        onClose={() => setDelivery(null)}
-        onSubmit={async (note) => (await run("POST", `/api/admin/deliveries/${delivery!.id}/resolve`, { outcome, note }, { label: "delivery", success: tr("已处理", "Resolved") })) !== null}
-      >
-        <Field label={tr("结果", "Outcome")}>
-          <Select value={outcome} onChange={(e) => setOutcome(e.target.value as typeof outcome)}>
-            <option value="sent">{tr("群里已收到，标记为已送达", "Mark as delivered")}</option>
-            <option value="drop">{tr("不再发送", "Cancel delivery")}</option>
-            <option value="resend">{tr("群里没有，重新发送", "Resend")}</option>
-          </Select>
-        </Field>
-      </ReasonDialog>
     </AdminPage>
   );
 }

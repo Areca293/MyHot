@@ -1,8 +1,7 @@
-// The Monday source-health report for the ops chat. It goes through the same gated channel as the
-// alerts (off unless FEISHU_INTERNAL_ENABLED).
+// The Monday source-health report. Sent through the same webhook hub alert channel when configured.
 import { beijingDay } from "@aihot/contracts/time";
 import { sql } from "../db.ts";
-import { sendAlert } from "../notify/feishu.ts";
+import { sendAlert } from "../notify/agent.ts";
 import { serverModules } from "../modules.ts";
 import { useLabels } from "../sources/uses.ts";
 

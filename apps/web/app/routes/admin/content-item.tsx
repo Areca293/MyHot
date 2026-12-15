@@ -220,7 +220,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                 <span className="text-ink-4">{tr("没有进入过精选同步流", "No entries in the selected-items sync log")}</span>
               )}
             </Step>
-            <Step title={tr("事件归组", "Story grouping")} tone={story ? "accent" : "muted"} meta={a.grouped_at ? tr(`归组于 ${stamp(a.grouped_at, true)}`, `Grouped ${stamp(a.grouped_at, true)}`) : tr("未归组", "Ungrouped")}>
+            <Step title={tr("事件归组", "Story grouping")} last tone={story ? "accent" : "muted"} meta={a.grouped_at ? tr(`归组于 ${stamp(a.grouped_at, true)}`, `Grouped ${stamp(a.grouped_at, true)}`) : tr("未归组", "Ungrouped")}>
               {c.membership.map((m) => (
                 <div key={m.fact_id} className="mb-2">
                   <div>
@@ -250,21 +250,6 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                 {c.membership.length > 0 && <Button size="sm" onClick={() => setDialog("detach")}>{tr("移出事件", "Remove from story")}</Button>}
                 {story?.story_id && <Button size="sm" onClick={() => setDialog("merge")}>{tr("把这个事件并入…", "Merge this story into…")}</Button>}
               </div>
-            </Step>
-            <Step title={tr("投递", "Deliveries")} last meta={tr(`${c.deliveries.length} 条`, `${c.deliveries.length} entries`)} tone={c.deliveries.some((d) => d.status === "unknown") ? "bad" : c.deliveries.length ? "accent" : "muted"}>
-              {c.deliveries.length ? (
-                <ul className="space-y-1">
-                  {c.deliveries.map((d, i) => (
-                    <li key={i} className="flex flex-wrap gap-2">
-                      <span>{d.target_key}</span>
-                      <Badge tone={d.status === "sent" ? "ok" : d.status === "unknown" ? "bad" : "muted"}>{d.status}</Badge>
-                      <span className="num text-ink-4">{stamp(d.created_at)}{d.sent_at ? ` → ${stamp(d.sent_at)}` : ""}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="text-ink-4">{tr("没有推送记录", "No deliveries")}</span>
-              )}
             </Step>
           </ol>
         </Card>

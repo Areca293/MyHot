@@ -13,9 +13,8 @@ import { HOT_SIGNAL_PAYLOAD_DAYS, pruneExpiredHotSignalPayloads } from "../conte
 import { inBatches, sql } from "../db.ts";
 import { pruneStoryHeatHourly } from "../events/hot.ts";
 import { pruneGroupingDecisions } from "../events/related.ts";
-import { compactSentDeliveryPayloads } from "../notify/deliver.ts";
 import { READING_DAYS, RECALL_DAYS } from "../events/recall.ts";
-import { expireFeedbackBans, feedbackScreenshotsDir, pruneFeedbackSubmissionState, screenshotsForwarded } from "./feedback.ts";
+import { expireFeedbackBans, pruneFeedbackSubmissionState } from "./feedback.ts";
 import { serverModules } from "../modules.ts";
 import { pruneAcceptedAgentEvents } from "../notify/agent.ts";
 import { pruneExpiredEmbeddings } from "../providers/embeddings.ts";
@@ -32,28 +31,6 @@ export const DERIVED_CACHE_MAX_BYTES = 4 * 1024 * 1024 * 1024;
 const RECEIPT_COLLECTION_PAYLOAD_DAYS = 3;
 /** Legacy un-slimmed settled chat receipts compact after a month (new completions slim immediately). */
 const RECEIPT_PAYLOAD_DAYS = 30;
-
-/** Removes files under `dir` last written more than `maxAgeMs` ago. */
-async function removeOlderThan(dir: string, maxAgeMs: number, now: number): Promise<number> {
-  let removed = 0;
-  const walk = async (d: string): Promise<void> => {
-    const entries = await readdir(d, { withFileTypes: true }).catch(() => []);
-    for (const e of entries) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) {
-        await walk(p);
-        continue;
-      }
-      const info = await stat(p).catch(() => null);
-      if (info && now - info.mtimeMs > maxAgeMs) {
-        await unlink(p).catch(() => {});
-        removed += 1;
-      }
-    }
-  };
-  await walk(dir);
-  return removed;
-}
 
 /**
  * Prunes derived disk cache directories (`imgcache`, `ogcache`): removes entries older than `maxAgeMs`
@@ -127,7 +104,6 @@ export async function dailyRetention(now = new Date()) {
       modules[m.name] = { failed: true };
     }
   }
-  const leases = await sql`DELETE FROM delivery_leases WHERE expires_at < ${now}`;
   const deletedAdminSessions = await pruneExpiredAdminSessions(now);
   const expiredFeedbackBans = await sql.begin(tx => expireFeedbackBans(tx, now));
   const expiredFeedbackState = await pruneFeedbackSubmissionState(now);
@@ -155,16 +131,10 @@ export async function dailyRetention(now = new Date()) {
     SELECT id FROM ingest_events WHERE created_at < ${quarterAgo} LIMIT ${limit} FOR UPDATE)`);
   const deletedStoryHeat = await pruneStoryHeatHourly(monthAgo);
   const deletedGroupingDecisions = await pruneGroupingDecisions(quarterAgo);
-  const compactedDeliveryPayloads = await compactSentDeliveryPayloads(new Date(+now - 60 * DAY_MS));
   const derivedCacheMs = DERIVED_CACHE_DAYS * DAY_MS;
-  // Events the hub took (notify/agent.ts): their readers look back a day (handoff counts) or a week (Token
-  // 羊毛's effectiveness). Undelivered ones stay for their retries. An agent-only problem still open after
-  // the month is handed over once more, which is wanted.
+  // Events the hub took (notify/agent.ts): their readers look back a day (handoff counts) or a week.
+  // Undelivered ones stay for their retries. An agent-only problem still open after the month is handed over once more.
   const deletedAgentEvents = await pruneAcceptedAgentEvents(new Date(now.getTime() - monthMs));
-  // Feedback screenshots that only wait to be forwarded (the database then keeps just the Feishu image
-  // key). The forwarding sweep gives up after a week; anything older is removed, whether or not
-  // forwarding ever ran for it. Without the internal chat they are the screenshots themselves and stay.
-  const deletedScreenshots = screenshotsForwarded() ? await removeOlderThan(feedbackScreenshotsDir(), 8 * DAY_MS, now.getTime()) : 0;
   // Derived caches (proxied images, share cards and posters) are rebuilt on demand; enforce both 7d TTL and soft disk cap.
   const prunedCache = await pruneDerivedCache(
     [path.join(config.dataDir, "imgcache"), path.join(config.dataDir, "ogcache")],
@@ -184,7 +154,6 @@ export async function dailyRetention(now = new Date()) {
   });
   return {
     ...modules,
-    deletedLeases: leases.count,
     deletedAdminSessions,
     expiredFeedbackBans,
     expiredFeedbackState,
@@ -194,9 +163,7 @@ export async function dailyRetention(now = new Date()) {
     deletedIngestEvents,
     deletedStoryHeat,
     deletedGroupingDecisions,
-    compactedDeliveryPayloads,
     deletedAgentEvents,
-    deletedScreenshots,
     prunedCache,
     prunedMediaRevocations,
     prunedReceiptPayloads,

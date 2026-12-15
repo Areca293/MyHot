@@ -35,7 +35,7 @@ export const CAPABILITIES = {
   report: { label: "周报月报的总述与主题（日报由规则算出，不用模型）", env: "REPORT_MODEL", default: DEFAULTS.report ?? "default", purposes: ["report_weekly", "report_monthly", "report_lead", "report_daily"] },
   translate: { label: "中文翻译（精选全文和引用帖）", env: "TRANSLATE_MODEL", default: DEFAULTS.translate ?? "default", purposes: ["translate_body", "translate_quoted"] },
   translateCopy: { label: "双语短文案翻译（标题、摘要、理由、事件和报告导读）", env: "TRANSLATE_COPY_MODEL", default: DEFAULTS.translateCopy ?? DEFAULTS.translate ?? "default", purposes: ["translate_copy_en", "translate_copy_zh"] },
-  feedback: { label: "反馈筛选（读者反馈有没有内容，没有内容的不转发）", env: "FEEDBACK_MODEL", default: DEFAULTS.feedback ?? "default", purposes: ["judge_feedback"] },
+  feedback: { label: "反馈筛选（过滤无内容的读者反馈）", env: "FEEDBACK_MODEL", default: DEFAULTS.feedback ?? "default", purposes: ["judge_feedback"] },
 } satisfies Record<string, Capability>;
 
 export type CapabilityKey = keyof typeof CAPABILITIES;

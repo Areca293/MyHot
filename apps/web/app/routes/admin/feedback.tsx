@@ -44,9 +44,6 @@ function FeedbackCard({ f }: { f: AdminFeedbackRow }) {
         {f.from_source > 1 && <Badge tone="info" title={tr("同一来源（IP 与浏览器家族的不可逆标识）", "Same origin (an irreversible identifier derived from IP and browser family)")}>{tr("同来源", "Same origin")} {f.from_source} {tr("条", "submissions")}</Badge>}
         {f.banned && <Badge tone="bad">{tr("来源已封禁", "Origin blocked")}</Badge>}
         {f.email_banned && <Badge tone="bad">{tr("邮箱已临时封禁", "Email temporarily blocked")}</Badge>}
-        {!f.forwarded_at && f.status === "new" && (
-          <Badge tone="warn" title={f.forward_error && f.forward_error !== "pending" ? tr(`还没有转发到内部飞书群：${f.forward_error}`, `Awaiting forwarding to the internal Feishu group: ${f.forward_error}`) : tr("还没有转发到内部飞书群", "Awaiting forwarding to the internal Feishu group")}>{tr("未转发", "Not forwarded")}</Badge>
-        )}
       </div>
       <p className="mt-2.5 whitespace-pre-wrap text-ui-body-sm leading-relaxed text-ink">{f.content}</p>
       {f.screenshot === "local" && (
@@ -54,8 +51,7 @@ function FeedbackCard({ f }: { f: AdminFeedbackRow }) {
           <img src={`${base}/screenshot`} alt={tr("反馈截图", "Feedback screenshot")} loading="lazy" className="max-h-48 rounded-control ring-1 ring-line" />
         </a>
       )}
-      {f.screenshot === "feishu" && <p className="mt-2 text-ui-caption-lg text-ink-4">{tr("截图已随反馈转到内部飞书群。", "The screenshot was forwarded with the feedback.")}</p>}
-      {f.screenshot === "gone" && <p className="mt-2 text-ui-caption-lg text-ink-4">{tr("截图未能转到飞书，已删除。", "The screenshot was removed after forwarding failed.")}</p>}
+      {f.screenshot === "gone" && <p className="mt-2 text-ui-caption-lg text-ink-4">{tr("截图已删除。", "The screenshot was removed.")}</p>}
       <div className="mt-3 grid gap-2 sm:grid-cols-[180px_1fr_auto] sm:items-start">
         <div className="grid gap-2">
           <Select

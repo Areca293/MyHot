@@ -2,16 +2,17 @@
 // lead cover/LCP image are warmed once as fast WebP/JPEG (avoiding heavy synchronous body-wide AVIF
 // and ffmpeg encodes on the worker; AVIF variants and GIF videos generate on demand on first reader
 // hit via /api/img-proxy -> QUEUES.prepareMedia), and the share image renders before content pushes.
+import type { PgBoss } from "pg-boss";
 import { createHash } from "node:crypto";
 import { AVIF_MODE_SUFFIX } from "@aihot/contracts/site";
 import { logError } from "../lib/log-error.ts";
-import { convertAnimated, produceImage } from "../media/images.ts";
+import { convertAnimated, prepareGifVideo, produceImage } from "../media/images.ts";
 import { GIF_VIDEO_MODE } from "../media/imgproxy.ts";
 import { renderOg } from "../media/og.ts";
 import { loadItemDetail } from "../publication/detail.ts";
 import { toFeedItemSummary } from "../publication/items.ts";
 import { loadItemOgCard } from "../publication/og.ts";
-import { enqueue, QUEUES } from "./queue.ts";
+import { enqueue, QUEUES, work } from "./queue.ts";
 
 /** The (source, mode) pairs the proxy URLs in these public answers point at. AVIF variants are made on demand. */
 export function proxiedRenditions(answers: unknown[]): Array<{ url: string; mode: string }> {
@@ -69,4 +70,12 @@ export async function warmShareImage(articleId: string): Promise<boolean> {
     console.warn(JSON.stringify({ level: "warn", msg: "share image preparation failed", articleId, err: logError(error) }));
     return false;
   }
+}
+
+export async function registerMediaJobs(boss: PgBoss) {
+  await work(boss, QUEUES.prepareMedia, { localConcurrency: 1, pollingIntervalSeconds: 5 }, async (data) =>
+    "articleId" in data ? prepareArticleMedia(data.articleId)
+      : data.format === "mp4" ? await prepareGifVideo(data.url)
+      : data.format === "avif" ? { avifSaved: 0 }
+      : { animatedSaved: await convertAnimated(data.url, data.mode) });
 }

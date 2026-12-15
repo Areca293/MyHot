@@ -4,8 +4,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "../db.ts";
 import { formatAlert, formatRecovery, type Finding } from "../lib/alerts.ts";
 import { logError } from "../lib/log-error.ts";
-import { agentConfigured, wakeAgent, flushAgentEvents } from "../notify/agent.ts";
-import { sendAlert } from "../notify/feishu.ts";
+import { agentConfigured, wakeAgent, flushAgentEvents, sendAlert } from "../notify/agent.ts";
 import { readHeartbeat } from "./heartbeat.ts";
 
 // The process manager restarts a crashed worker within seconds and a deploy restarts it on purpose;

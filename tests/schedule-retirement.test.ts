@@ -342,13 +342,11 @@ test("EventLoopScheduler retries failed missed: once tasks once, catches up fail
   // Verify ops.recover hasWork predicate detects all object-shaped counters.
   const recover = ENGINE_SCHEDULES.find((s) => s.name === "ops.recover")!;
   assert.ok(recover.hasWork, "ops.recover defines hasWork");
-  assert.equal(recover.hasWork!({ runs: { jobs: 0, fetches: 0 }, receipts: 0, released: { released: 0, requeued: 0 }, jobs: 0, grouping: { enqueued: 0, published: 0 }, deliveries: { unknown: 0, failed: 0 } }), false);
+  assert.equal(recover.hasWork!({ runs: { jobs: 0, fetches: 0 }, receipts: 0, released: { released: 0, requeued: 0 }, jobs: 0, grouping: { enqueued: 0, published: 0 } }), false);
   assert.equal(recover.hasWork!({ runs: { jobs: 1, fetches: 0 } }), true);
   assert.equal(recover.hasWork!({ runs: { jobs: 0, fetches: 1 } }), true);
   assert.equal(recover.hasWork!({ released: { released: 1, requeued: 0 } }), true);
   assert.equal(recover.hasWork!({ released: { released: 0, requeued: 1 } }), true);
-  assert.equal(recover.hasWork!({ deliveries: { unknown: 1, failed: 0 } }), true);
-  assert.equal(recover.hasWork!({ deliveries: { unknown: 0, failed: 1 } }), true);
 
   await handle.stop(2_000);
 });

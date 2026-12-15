@@ -28,7 +28,7 @@ function fixture(name: string) {
     res.setHeader("content-type", "application/json");
     switch (path) {
       case "/api/site/stats": return res.end(JSON.stringify({ sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } }));
-      case "/api/site/contact": return res.end(JSON.stringify({ wechatQr: state.qr, feishuQr: null }));
+      case "/api/site/contact": return res.end(JSON.stringify({ wechatQr: state.qr }));
       case "/api/site/reports/daily":
         res.statusCode = state.archiveStatus;
         return res.end(JSON.stringify({ items: [] }));

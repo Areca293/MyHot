@@ -1,7 +1,7 @@
 // Publish durable, source-owned events to the shared hub. Its documented idempotency contract makes
 // uncertain HTTP results safe to retry with the same ID. Execution/claim/retry state belongs to the hub.
 import { createHash } from "node:crypto";
-import { config, credential, feishuInternalEnabled } from "../config.ts";
+import { config, credential } from "../config.ts";
 import { sql } from "../db.ts";
 import type { Finding } from "../lib/alerts.ts";
 
@@ -12,8 +12,61 @@ const subject = (key: string) => /^[A-Za-z0-9#._:/@-]{1,100}$/.test(key) ? key :
 const clip = (text: string, n: number) => text.slice(0, n);
 /** Where an alert points: the public health check. */
 const runsLink = () => new URL("/api/health", config.siteUrl).href;
-/** Whether an agent takes the alerts: events go to the hub, which wakes it. */
-export const agentConfigured = () => feishuInternalEnabled() && !!credential("integrations", "WEBHOOK_HUB_URL") && !!credential("integrations", "WEBHOOK_HUB_KEY");
+/** Whether an agent hub is configured to receive alerts and notifications. */
+export const agentConfigured = () => !!credential("integrations", "WEBHOOK_HUB_URL") && !!credential("integrations", "WEBHOOK_HUB_KEY");
+
+const ALERT_PIECE_BYTES = 18_000;
+const jsonBytes = (text: string) => Buffer.byteLength(JSON.stringify(text)) - 2;
+
+function splitAlertPieces(text: string): string[] {
+  const pieces: string[] = [];
+  let rest = text;
+  while (jsonBytes(rest) > ALERT_PIECE_BYTES) {
+    let end = 0;
+    let bytes = 0;
+    for (const ch of rest) {
+      bytes += jsonBytes(ch);
+      if (bytes > ALERT_PIECE_BYTES) break;
+      end += ch.length;
+    }
+    const line = rest.lastIndexOf("\n", end - 1);
+    if (line > 0) end = line + 1;
+    pieces.push(rest.slice(0, end));
+    rest = rest.slice(end);
+  }
+  pieces.push(rest);
+  return pieces;
+}
+
+/**
+ * Sends operational alerts and reports to the configured webhook hub's `/tell` endpoint.
+ * Without `WEBHOOK_HUB_URL` + `WEBHOOK_HUB_KEY`, logs the alert locally and returns `"disabled"`.
+ */
+export async function sendAlert(title: string, lines: string[], privateMessageId?: string): Promise<"sent" | "disabled" | "pending"> {
+  const text = `${config.environmentName === "production" ? "" : `【${config.environmentName}】`}${title}\n${lines.join("\n")}`;
+  const hub = credential("integrations", "WEBHOOK_HUB_URL");
+  const key = credential("integrations", "WEBHOOK_HUB_KEY");
+  if (!hub || !key) {
+    console.log(JSON.stringify({ level: "warn", msg: "alert (not sent: WEBHOOK_HUB_URL/WEBHOOK_HUB_KEY not configured)", title, lines }));
+    return "disabled";
+  }
+  const pieces = splitAlertPieces(text);
+  const id = privateMessageId ?? `alert-${Date.now()}-${hash(pieces.join("")).slice(0, 12)}`;
+  for (const [i, piece] of pieces.entries()) {
+    try {
+      const res = await fetch(new URL("/tell", hub), {
+        method: "POST", redirect: "error", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ key: `${id}-${i}`, text: piece }), signal: AbortSignal.timeout(15_000),
+      });
+      await res.body?.cancel();
+      if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    } catch (error) {
+      console.error(JSON.stringify({ level: "warn", msg: "alert not taken by the hub", taken: i, error: String(error) }));
+      return "pending";
+    }
+  }
+  return "sent";
+}
 
 /** Whether the hub has the event. */
 async function deliver(key: string, receipt: Receipt): Promise<boolean> {

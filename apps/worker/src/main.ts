@@ -14,12 +14,11 @@ import { registerContentJobs } from "@aihot/backend/jobs/content";
 import { registerSourceJobs } from "@aihot/backend/jobs/sources";
 import { flushSkippedOkCounts } from "@aihot/backend/sources/collect";
 import { registerEventJobs } from "@aihot/backend/jobs/events";
-import { registerNotifyJobs } from "@aihot/backend/jobs/notify";
+import { registerMediaJobs } from "@aihot/backend/jobs/media";
 import { registerPublicationJobs } from "@aihot/backend/jobs/publication";
 import { logError } from "@aihot/backend/lib/log-error";
 import { startSearchIndexMaintainer } from "@aihot/backend/publication/search-index";
 import { registerSchedules } from "./schedules.ts";
-import { ensureContentTargets } from "@aihot/backend/notify/deliver";
 import { startHeartbeat } from "@aihot/backend/operations/heartbeat";
 import { closeInterruptedRuns } from "@aihot/backend/jobs/runs";
 import { checkOpenRouterPrice } from "@aihot/backend/providers/openrouter";
@@ -36,7 +35,6 @@ if (openRouterConfigured() && openRouterKey()) {
   catch { console.warn(JSON.stringify({ level: "warn", event: "ai.openrouter_price_unverified" })); }
 }
 
-await ensureContentTargets();
 await closeInterruptedRuns();
 const boss = await getBoss({ supervise: true });
 const clearLocalCaches = () => dispatchLocalCacheInvalidation("all");
@@ -44,7 +42,7 @@ const stopCacheListener = await listenPublicCache(dispatchLocalCacheInvalidation
 await registerContentJobs(boss);
 if (collectionEnabled()) await registerSourceJobs(boss);
 await registerEventJobs(boss);
-await registerNotifyJobs(boss);
+await registerMediaJobs(boss);
 await registerPublicationJobs(boss);
 await workModuleQueues(boss);
 await registerSchedules(boss);
