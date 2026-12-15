@@ -1,4 +1,5 @@
 // Admin display helpers: local timestamps, relative ages, compact numbers.
+import { useAdminLocale, useAdminT } from "./locale";
 import { useLocalClock } from "../../lib/format";
 
 export function useAdminTime() {
@@ -10,32 +11,31 @@ export function useAdminTime() {
   };
 }
 
-export function ago(iso: string | Date | null | undefined, now = Date.now()): string {
-  if (!iso) return "从未";
-  const ms = now - new Date(iso).getTime();
-  if (!Number.isFinite(ms)) return "—";
-  const future = ms < 0;
-  const a = Math.abs(ms);
-  const text =
-    a < 60_000 ? `${Math.max(1, Math.round(a / 1000))} 秒`
-    : a < 3600_000 ? `${Math.round(a / 60_000)} 分钟`
-    : a < 86400_000 ? `${Math.round(a / 3600_000)} 小时`
-    : `${Math.round(a / 86400_000)} 天`;
-  return future ? `${text}后` : `${text}前`;
-}
-
-export function num(n: number | string | null | undefined, digits = 0): string {
-  if (n === null || n === undefined || n === "") return "—";
-  const v = Number(n);
-  if (!Number.isFinite(v)) return "—";
-  return v.toLocaleString("zh-CN", { maximumFractionDigits: digits, minimumFractionDigits: digits });
-}
-
-export function money(n: number | string | null | undefined, currency = "CNY"): string {
-  if (n === null || n === undefined) return "—";
-  const v = Number(n);
-  const sign = currency === "USD" ? "$" : "¥";
-  return `${sign}${v.toLocaleString("zh-CN", { maximumFractionDigits: v < 10 ? 3 : 2, minimumFractionDigits: 2 })}`;
+export function useAdminFormats() {
+  const locale = useAdminLocale() === "zh" ? "zh-CN" : "en-US";
+  const t = useAdminT();
+  const relative = new Intl.RelativeTimeFormat(locale);
+  const ago = (iso: string | Date | null | undefined, now = Date.now()) => {
+    if (!iso) return t("从未", "Never");
+    const seconds = (new Date(iso).getTime() - now) / 1000;
+    if (!Number.isFinite(seconds)) return "—";
+    const a = Math.abs(seconds);
+    if (a < 60) return relative.format(Math.round(seconds), "second");
+    if (a < 3600) return relative.format(Math.round(seconds / 60), "minute");
+    if (a < 86_400) return relative.format(Math.round(seconds / 3600), "hour");
+    return relative.format(Math.round(seconds / 86_400), "day");
+  };
+  const num = (n: number | string | null | undefined, digits = 0) => {
+    if (n === null || n === undefined || n === "" || !Number.isFinite(Number(n))) return "—";
+    return Number(n).toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits });
+  };
+  const money = (n: number | string | null | undefined, currency = "CNY") => {
+    if (n === null || n === undefined || !Number.isFinite(Number(n))) return "—";
+    return Number(n).toLocaleString(locale, {
+      style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: Math.abs(Number(n)) < 10 ? 3 : 2,
+    });
+  };
+  return { ago, num, money };
 }
 
 export function duration(from: string | null, to: string | null): string {

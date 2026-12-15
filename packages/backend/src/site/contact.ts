@@ -29,10 +29,15 @@ export async function loadContact(db: Db = sql): Promise<ContactSettings> {
   return { ...DEFAULTS, ...(row?.value ?? {}) };
 }
 
-/** Saves about-page contact QR paths into settings (`contact_qr`). */
-export async function saveContact(next: ContactSettings, actor: string): Promise<void> {
-  await sql`INSERT INTO settings (key, value, updated_by) VALUES ('contact_qr', ${sql.json({ ...next })}, ${actor})
-            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+/** Update one QR slot while the caller records the change in the same transaction. */
+export async function saveContact(db: Db, slot: keyof ContactSettings, value: string | null, actor: string) {
+  await db`INSERT INTO settings (key, value, updated_by) VALUES ('contact_qr', '{}'::jsonb, ${actor})
+    ON CONFLICT (key) DO NOTHING`;
+  const [row] = await db<{ value: Partial<ContactSettings> }[]>`SELECT value FROM settings WHERE key = 'contact_qr' FOR UPDATE`;
+  const before = { ...DEFAULTS, ...row?.value };
+  const after = { ...before, [slot]: value };
+  await db`UPDATE settings SET value = ${db.json(after)}, updated_by = ${actor}, updated_at = now() WHERE key = 'contact_qr'`;
+  return { before, after };
 }
 
 /** The maker's avatar at 400px through the image proxy, or null without a maker source or icon. */

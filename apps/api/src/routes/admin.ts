@@ -137,8 +137,8 @@ export function registerAdmin(app: FastifyInstance) {
   // Settings
   app.get("/api/admin/settings", adminHandler(async () => settingsOverview()));
   app.post("/api/admin/settings/contact-qr", { bodyLimit: 10 * 1024 * 1024 }, adminHandler(async (req, _reply, admin) => {
-    const b = body<{ slot: "wechatQr" | "feishuQr"; image: string }>(req);
-    return replaceContactQr({ slot: b.slot, data: decodeImage(b.image) }, actorOf(admin));
+    const b = z.object({ slot: z.enum(["wechatQr", "feishuQr"]), image: z.string().nullable() }).parse(req.body);
+    return replaceContactQr({ slot: b.slot, data: b.image === null ? null : decodeImage(b.image) }, actorOf(admin));
   }));
   app.post("/api/admin/notify-targets/:key", adminHandler(async (req, reply, admin) => {
     const b = body<{ enabled: boolean; reason: string }>(req);

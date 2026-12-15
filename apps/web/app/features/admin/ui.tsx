@@ -1,9 +1,10 @@
+import { useAdminT } from "./locale";
 // Shared admin building blocks: page frame, cards, stats, badges, tables, buttons, fields and a
 // reason dialog (manual changes always carry a reason for the audit log).
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { Presence } from "../../components/ui/Presence";
-import { ago, useAdminTime } from "./format";
+import { useAdminTime, useAdminFormats } from "./format";
 import { Link } from "../../lib/link";
 
 export function AdminPage({ title, subtitle, actions, children }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
@@ -81,6 +82,7 @@ export function healthTone(h: string | null | undefined): Tone {
 }
 
 export function Time({ at, title }: { at: string | null | undefined; title?: string }) {
+  const { ago } = useAdminFormats();
   const stamp = useAdminTime();
   if (!at) return <span className="text-ink-4">—</span>;
   return (
@@ -98,9 +100,10 @@ export interface Column<T> {
   align?: "right";
 }
 
-export function DataTable<T>({ rows, columns, rowKey, empty = "暂无数据", onRowClick, dense }: { rows: T[]; columns: Column<T>[]; rowKey: (r: T) => string | number; empty?: ReactNode; onRowClick?: (r: T) => void; dense?: boolean }) {
+export function DataTable<T>({ rows, columns, rowKey, empty, onRowClick, dense }: { rows: T[]; columns: Column<T>[]; rowKey: (r: T) => string | number; empty?: ReactNode; onRowClick?: (r: T) => void; dense?: boolean }) {
+  const tr = useAdminT();
   const scrollable = useContext(InScrollCard);
-  if (!rows.length) return <Empty>{empty}</Empty>;
+  if (!rows.length) return <Empty>{empty ?? tr("暂无数据", "No data")}</Empty>;
   return (
     <div className={scrollable ? "min-h-0 flex-1 overflow-auto" : "overflow-x-auto"} tabIndex={scrollable ? 0 : undefined}>
       <table className="w-full min-w-[640px] border-collapse text-left text-ui-label">
@@ -239,6 +242,7 @@ export function FilterChips({ param, options, resets = [] }: { param: string; op
 }
 
 export function Pager({ page, hasMore }: { page: number; hasMore: boolean }) {
+  const tr = useAdminT();
   const [sp] = useSearchParams();
   const to = (p: number) => {
     const next = new URLSearchParams(sp);
@@ -249,18 +253,19 @@ export function Pager({ page, hasMore }: { page: number; hasMore: boolean }) {
   if (page <= 1 && !hasMore) return null;
   return (
     <div className="mt-4 flex items-center justify-center gap-2 text-ui-label">
-      {page > 1 && <ButtonLink to={to(page - 1)} size="sm">上一页</ButtonLink>}
-      <span className="num px-2 text-ink-3">第 {page} 页</span>
-      {hasMore && <ButtonLink to={to(page + 1)} size="sm">下一页</ButtonLink>}
+      {page > 1 && <ButtonLink to={to(page - 1)} size="sm">{tr("上一页", "Previous page")}</ButtonLink>}
+      <span className="num px-2 text-ink-3">{tr("第", "Page ")} {page} {tr("页", " ")}</span>
+      {hasMore && <ButtonLink to={to(page + 1)} size="sm">{tr("下一页", "Next page")}</ButtonLink>}
     </div>
   );
 }
 
-export function Json({ value, collapsed = true, label = "原始数据" }: { value: unknown; collapsed?: boolean; label?: string }) {
+export function Json({ value, collapsed = true, label }: { value: unknown; collapsed?: boolean; label?: string }) {
+  const tr = useAdminT();
   const [open, setOpen] = useState(!collapsed);
   return (
     <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="group rounded-control bg-bg-sunk/70 ring-1 ring-line">
-      <summary className="cursor-pointer select-none px-3 py-1.5 text-ui-caption text-ink-3 hover:text-ink-2">{label}</summary>
+      <summary className="cursor-pointer select-none px-3 py-1.5 text-ui-caption text-ink-3 hover:text-ink-2">{label ?? tr("原始数据", "Raw data")}</summary>
       {open && <pre className="max-h-[420px] overflow-auto px-3 pb-3 font-mono text-ui-caption-md leading-relaxed text-ink-2">{JSON.stringify(value, null, 2)}</pre>}
     </details>
   );
@@ -274,7 +279,7 @@ export function ReasonDialog({
   open,
   title,
   description,
-  confirmLabel = "确认",
+  confirmLabel,
   danger,
   requireReason = true,
   reasonMode = requireReason ? "required" : "none",
@@ -295,6 +300,7 @@ export function ReasonDialog({
   onSubmit: (reason: string) => Promise<boolean | void> | boolean | void;
   busy?: boolean;
 }) {
+  const tr = useAdminT();
   const [reason, setReason] = useState("");
   const missingReason = reasonMode === "required" && !reason.trim();
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -330,15 +336,15 @@ export function ReasonDialog({
           {children && <div className="mt-4 space-y-3">{children}</div>}
           {reasonMode !== "none" && (
             <div className="mt-4">
-              <Field label={reasonMode === "optional" ? "原因（选填，写进审计记录）" : "原因（写进审计记录）"}>
-                <Textarea ref={ref} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="为什么做这个改动" rows={2} maxLength={reasonMode === "optional" ? 500 : undefined} />
+              <Field label={reasonMode === "optional" ? tr("原因（选填，写进审计记录）", "Reason (optional, recorded in audit log)") : tr("原因（写进审计记录）", "Reason (recorded in audit log)")}>
+                <Textarea ref={ref} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={tr("为什么做这个改动", "Why are you making this change?")} rows={2} maxLength={reasonMode === "optional" ? 500 : undefined} />
               </Field>
             </div>
           )}
           <div className="mt-5 flex justify-end gap-2">
-            <Button tone="ghost" onClick={onClose}>取消</Button>
+            <Button tone="ghost" onClick={onClose}>{tr("取消", "Cancel")}</Button>
             <Button type="submit" tone={danger ? "danger" : "primary"} busy={busy} disabled={missingReason}>
-              {confirmLabel}
+              {confirmLabel ?? tr("确认", "Confirm")}
             </Button>
           </div>
         </form>
