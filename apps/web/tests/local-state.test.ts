@@ -106,8 +106,8 @@ test("a bookmark taken out on the 收藏 page goes back as it was, in its place"
 
 test("feedback remembers the page the reader was on, in either language, never 我的 or feedback itself", async () => {
   const { state } = await reader();
-  for (const path of ["/en/daily", "/en/more", "/more?from=x", "/en/feedback", "/feedback"]) state.rememberPage(path);
-  assert.equal(state.lastPage(), "/en/daily");
+  for (const path of ["/zh/daily", "/zh/more", "/more?from=x", "/zh/feedback", "/feedback"]) state.rememberPage(path);
+  assert.equal(state.lastPage(), "/zh/daily");
 });
 
 test("failed bookmark writes and damaged existing data do not report a successful toggle", async () => {
@@ -127,7 +127,7 @@ test("the storage keys readers already have data under keep their names", async 
   const kept = {
     starred: "aihot-starred-items", read: "aihot-read-items", unreadOnly: "aihot-unread-only", theme: "aihot-theme", font: "aihot-font",
     changelogSeen: "aihot-changelog-seen-version", feedbackDraft: "aihot-feedback-draft-v1", recentSearches: "aihot-recent-searches",
-    englishHint: "aihot-english-hint-dismissed",
+    chineseHint: "aihot-chinese-hint-dismissed",
   } as const;
   for (const [role, key] of Object.entries(kept)) {
     assert.equal(state.KEYS[role as keyof typeof kept], key, `readers' ${role} data is stored under ${key}; renaming the key loses it`);

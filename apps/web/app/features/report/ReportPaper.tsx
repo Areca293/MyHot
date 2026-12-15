@@ -163,7 +163,7 @@ function Coverage({ c }: { c: ReportCitation }) {
 /** The mark of an entry an earlier daily covered: this one carries what is new. */
 function FollowUp({ day, className }: { day: string; className?: string }) {
   const t = useT();
-  return <Badge className={className} title={t(`${monthDay(day)}的日报报道过这件事，这里是新进展`, `The ${monthDay(day, undefined, "en")} issue covered this story; here's what's new`)}>{t("跟进", "Update")}</Badge>;
+  return <Badge className={className} title={t(`${monthDay(day, undefined, "zh")}的日报报道过这件事，这里是新进展`, `The ${monthDay(day, undefined, "en")} issue covered this story; here's what's new`)}>{t("跟进", "Update")}</Badge>;
 }
 
 /** One story: source, headline, at most four lines of summary, and the original at the foot. */

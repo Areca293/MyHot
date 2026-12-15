@@ -6,7 +6,7 @@ import { ITEM_COPY, SITE } from "@aihot/site";
 import { bodyToMarkdown } from "../content/markdown.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { sql } from "../db.ts";
-import { isChineseText, stripTagMarkup } from "../lib/text.ts";
+import { isChineseText, isNonEnglishBody, stripTagMarkup } from "../lib/text.ts";
 import { proxyBodyImages } from "../media/imgproxy.ts";
 import { escHtml, textToHtml } from "../content/sanitize.ts";
 import { collectImageUrls } from "../content/presentation.ts";
@@ -15,7 +15,7 @@ import { quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
 import { sha256 } from "../lib/ids.ts";
 import { xVideoFigure } from "../content/video.ts";
 import { isXVideoUrl } from "../lib/video-url.ts";
-import { exportTranslation, isChineseBody, ITEM_COLUMNS, ITEM_FROM, seatHolders, showsPost, storyIndexableCondition, thinPageCondition, toItemSummary, xView, type ItemRow } from "./items.ts";
+import { exportTranslation, hasNonEnglishOriginal, isChineseBody, ITEM_COLUMNS, ITEM_FROM, seatHolders, showsPost, storyIndexableCondition, thinPageCondition, toItemSummary, xView, type ItemRow } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 import { itemUrl, siteUrl } from "./links.ts";
 import { hasItemPage, isConfirmedWithdrawnItem, publicSourceName } from "./rules.ts";
@@ -23,6 +23,7 @@ import { matchTopicSlugs, tagTopics, topicLinks } from "./topics.ts";
 import { firstDaily } from "./reports.ts";
 import { loadStoryFollowups } from "./followups.ts";
 import { mentionsIn } from "./mentions.ts";
+import { chineseVersions } from "./reader-copy.ts";
 import { leadRowOf } from "./timeline.ts";
 
 interface DetailRow extends ItemRow {
@@ -135,13 +136,14 @@ function readingBody(
   complete: boolean,
   page: (html: string) => { html: string; outline: OutlineEntry[] },
   edition: Locale = "zh",
+  allowOriginal = true,
 ): Pick<SiteItemDetail, "body" | "outline" | "hasTranslation" | "bodyLanguage"> {
   const bodyLanguage = language === "original" && original ? "original" : zh?.html ? edition : "original";
-  const shown = bodyLanguage === edition ? zh!.html : original;
+  const shown = bodyLanguage === edition ? zh!.html : language === "original" || allowOriginal ? original : null;
   const sent = shown ? page(shown) : { html: shown, outline: [] };
   return {
-    body: { zh: bodyLanguage === "zh" ? sent.html : null, ...(edition === "en" ? { en: bodyLanguage === "en" ? sent.html : null } : {}),
-      original: bodyLanguage === "original" ? sent.html : null, zhKind: edition === "zh" ? zh?.kind ?? null : null, complete },
+    body: shown ? { zh: bodyLanguage === "zh" ? sent.html : null, ...(edition === "en" ? { en: bodyLanguage === "en" ? sent.html : null } : {}),
+      original: bodyLanguage === "original" ? sent.html : null, zhKind: edition === "zh" ? zh?.kind ?? null : null, complete } : null,
     outline: sent.outline,
     hasTranslation: zh?.kind === "translation" && !!zh.html && !!original,
     bodyLanguage,
@@ -209,6 +211,7 @@ export async function loadItemDetail(id: string, language: Locale | "original" =
   let x: SiteItemDetail["x"] = null;
   const english = edition === "en";
   const canReadBody = !english || row.licensed_fulltext;
+  const allowOriginal = !english || !hasNonEnglishOriginal(row);
   const englishBody = row.en_tr_html ? { html: row.en_tr_html, kind: "translation" as const } : null;
   let reading: Pick<SiteItemDetail, "body" | "outline" | "hasTranslation" | "bodyLanguage"> = { body: null, outline: [], hasTranslation: false, bodyLanguage: "original" };
   if (canReadBody && showsPost(row)) {
@@ -223,7 +226,7 @@ export async function loadItemDetail(id: string, language: Locale | "original" =
       const chinese = isChineseText(row.x_article?.text ?? "", row.language);
       const zh = chinese ? { html, kind: "original" as const } : row.tr_html ? { html: row.tr_html, kind: "translation" as const } : null;
       reading = readingBody(language, english ? englishBody : zh, html, english ? row.en_tr_complete ?? false : chinese || (row.tr_complete ?? false),
-        shown => withOutline(proxyBodyImages(shown + videoHtml)), edition);
+        shown => withOutline(proxyBodyImages(shown + videoHtml)), edition, allowOriginal);
     } else {
       const text = post?.text ?? String(row.x_post?.text ?? row.body_text ?? "");
       // A post's text is sent as written: its headings make the outline, without anchors. One written in
@@ -235,18 +238,19 @@ export async function loadItemDetail(id: string, language: Locale | "original" =
       const localized = english ? englishBody : chinese ? { html: own!, kind: "original" as const }
         : post?.translation ? { html: textToHtml(post.translation), kind: "translation" as const } : null;
       if (localized || own || videoHtml) reading = readingBody(language, localized, own ?? videoHtml, english ? row.en_tr_complete ?? false : true,
-        (html) => ({ html: proxyBodyImages(html === videoHtml ? html : html + videoHtml), outline: withOutline(html).outline }), edition);
+        (html) => ({ html: proxyBodyImages(html === videoHtml ? html : html + videoHtml), outline: withOutline(html).outline }), edition, allowOriginal);
     }
     if (post) {
       const { text: _text, translation: _translation, quoted, ...shown } = post;
       x = {
         ...shown,
-        quoted: quoted && {
+        quoted: quoted && (!english || language === "original" || !isNonEnglishBody(quoted.text)
+          || (row.quote_en && row.quote_en_hash === sha256(quoted.text))) ? {
           authorName: quoted.authorName, handle: quoted.handle, url: quoted.url,
-          html: textToHtml(quoted.text), translationHtml: english
+          html: english && language !== "original" && isNonEnglishBody(quoted.text) && row.quote_en ? textToHtml(row.quote_en) : textToHtml(quoted.text), translationHtml: english
             ? language !== "original" && row.quote_en && row.quote_en_hash === sha256(String(row.x_post?.quoted?.text ?? "")) ? textToHtml(row.quote_en) : null
             : quoted.translation ? textToHtml(quoted.translation) : null,
-        },
+        } : null,
       };
     }
   } else if (canReadBody && row.body_mode === "full" && (row.body_html || row.body_text)) {
@@ -256,7 +260,7 @@ export async function loadItemDetail(id: string, language: Locale | "original" =
     reading = readingBody(language, english ? englishBody : zh, original, english ? row.en_tr_complete ?? false : chinese || (row.tr_complete ?? false),
       (html) => withOutline(proxyBodyImages(html === original
         ? articleBodyWithImages(original, row.cover, row.media)
-        : withCover(html, row.cover, original))), edition);
+        : withCover(html, row.cover, original))), edition, allowOriginal);
   }
 
   const [holders, daily, mentions, lead] = await Promise.all([
@@ -284,7 +288,7 @@ export async function loadItemDetail(id: string, language: Locale | "original" =
     daily,
     indexable: row.indexable,
     googleNoindex: row.indexable && (row.thin || (!row.seo_manual && row.story_indexable)),
-    markdownAvailable: english && !canReadBody ? Boolean(summary.summary) && row.visibility === "public" : markdownAvailable(row),
+    markdownAvailable: english ? row.visibility === "public" && Boolean(summary.summary || reading.body || x?.quoted?.html) : markdownAvailable(row),
     group: effectiveGroup,
     ...(lead?.developments ? { developments: lead.developments } : {}),
     followups,
@@ -315,7 +319,7 @@ export function markdownAvailable(row: {
   return !!row.summary || (showsPost(row) && (!!row.x_post?.text || !!row.x_post?.media?.length || !!row.x_post?.quoted?.text)) || (row.body_mode === "full" && !!row.body_html);
 }
 
-export async function exportMarkdown(id: string, lang: Locale = "zh"): Promise<{ filename: string; body: string } | null> {
+export async function exportMarkdown(id: string, lang: Locale = "en"): Promise<{ filename: string; body: string } | null> {
   if (lang === "en") {
     const result = await loadItemDetail(id, "en");
     if (result.kind !== "found" || !result.item.markdownAvailable) return null;
@@ -335,13 +339,16 @@ export async function exportMarkdown(id: string, lang: Locale = "zh"): Promise<{
   }
   const row = (await loadRow(id, new Date(), false))?.row;
   if (!row || !markdownAvailable(row)) return null;
+  const translated = (await chineseVersions([id])).get(id);
+  if (translated && !translated.copy) return null;
+  if (translated?.copy) Object.assign(row, translated.copy);
   const lines: string[] = [];
   lines.push(`# ${row.title}`, "");
   if (row.original_title) lines.push(`> 原标题：${row.original_title}`, "");
   lines.push(`- 来源：${publicSourceName(row.source_name)}`);
   // Without a reliable date from the original, the time it was collected says so.
   lines.push(row.published_at ? `- 发布时间：${row.published_day ?? row.published_at.toISOString()}` : `- 收录时间：${row.discovered_at.toISOString()}`);
-  lines.push(`- ${SITE.name}：${itemUrl(row.id)}`);
+  lines.push(`- ${SITE.name}：${itemUrl(row.id, "zh")}`);
   lines.push(`- 原文：${row.url}`, "");
   if (row.summary) lines.push("## 摘要", "", row.summary, "");
   if (row.selected && row.seat && row.reason) lines.push(`## ${ITEM_COPY.reasonLabel}`, "", row.reason, "");

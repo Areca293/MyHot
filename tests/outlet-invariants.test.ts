@@ -38,9 +38,9 @@ test("indexing and sitemap require a readable source, while manual archive index
   await publishArticle(downgradedSignal);
   const future = await fixture("Not released yet");
   for (const id of [archive, signal, downgradedSignal]) await setSeoIndexed(id, { indexed: true, reason: "local indexing check" }, "test");
-  assert.equal((await app.inject(`/api/site/items/${archive}`)).statusCode, 200);
-  assert.equal((await app.inject(`/api/site/items/${signal}`)).statusCode, 404);
-  assert.equal((await app.inject(`/api/site/items/${downgradedSignal}`)).statusCode, 404);
+  assert.equal((await app.inject(`/api/site/zh/items/${archive}`)).statusCode, 200);
+  assert.equal((await app.inject(`/api/site/zh/items/${signal}`)).statusCode, 404);
+  assert.equal((await app.inject(`/api/site/zh/items/${downgradedSignal}`)).statusCode, 404);
   const [freshStored] = await sql`SELECT indexable FROM publications WHERE article_id = ${signal}`;
   assert.equal(freshStored, undefined, "fresh hot_signal sources never insert a publications row");
   const [downgradedStored] = await sql`SELECT indexable FROM publications WHERE article_id = ${downgradedSignal}`;
@@ -48,7 +48,7 @@ test("indexing and sitemap require a readable source, while manual archive index
   // Existing rows may carry an old indexability decision: the read layer must enforce live scope too.
   await sql`UPDATE publications SET indexable = true WHERE article_id = ${downgradedSignal}`;
   await sql`UPDATE publications SET visible_after = now() + interval '1 day' WHERE article_id = ${future}`;
-  const sitemap = await app.inject("/sitemaps/items.xml");
+  const sitemap = await app.inject("/sitemaps/zh-items.xml");
   assert.equal(sitemap.statusCode, 200);
   assert.ok(sitemap.body.includes(`/items/${archive}</loc>`), "a readable archive can be explicitly indexed outside the pool");
   assert.ok(!sitemap.body.includes(`/items/${signal}</loc>`), "a fresh hot_signal URL never enters the sitemap");
@@ -65,12 +65,12 @@ test("every search matches the source name readers see and excludes its internal
   await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/api/mcp`)));
   try {
     for (const [query, expected] of [[visible, true], [internal, false]] as const) {
-      for (const prefix of ["/api/site/pool?q=", "/api/v1/items?mode=all&q=", "/api/v1/agent/search?q="]) {
+      for (const prefix of ["/api/site/zh/pool?q=", "/api/v1/items?mode=all&lang=zh&q=", "/api/v1/agent/search?lang=zh&q="]) {
         const res = await app.inject(`${prefix}${encodeURIComponent(query)}`);
         assert.equal(res.statusCode, 200, prefix);
         assert.equal(res.body.includes(id), expected, `${prefix}${query}`);
       }
-      const result = await client.callTool({ name: MCP_TOOL_NAMES.search, arguments: { q: query } });
+      const result = await client.callTool({ name: MCP_TOOL_NAMES.search, arguments: { q: query, lang: "zh" } });
       assert.equal(result.isError, undefined);
       assert.equal(JSON.stringify(result.structuredContent).includes(id), expected, `MCP ${query}`);
     }

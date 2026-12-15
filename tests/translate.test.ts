@@ -62,7 +62,7 @@ const material = (price: string) =>
   });
 
 async function detail(id: string) {
-  const res = await app.inject({ method: "GET", url: `/api/site/items/${id}` });
+  const res = await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` });
   assert.equal(res.statusCode, 200);
   return JSON.parse(res.body) as { body: { zh: string | null; original: string | null; complete: boolean } };
 }
@@ -124,21 +124,21 @@ test("a presentation-only source update repairs original and translated bodies w
   const [before] = await sql`SELECT revision,content_hash,processing_state,grouping_status,timeline_at FROM articles WHERE id=${articleId}`;
   const [publication] = await sql`SELECT revision,selected,fact_id,story_id FROM publications WHERE article_id=${articleId}`;
   const calls = provider.hits();
-  const oldFeed = await app.inject({ method: "GET", url: "/feed/full.xml" });
+  const oldFeed = await app.inject({ method: "GET", url: "/zh/feed/full.xml" });
   const result = await upsertMaterial({ ...material, bodyHtml: afterHtml, media: [{ kind: "image", url: "https://example.com/chart.png" }] });
   assert.equal(result.revised, false);
   const body = (await detail(articleId)).body;
-  const original = JSON.parse((await app.inject({ method: "GET", url: `/api/site/items/${articleId}/original` })).body).body.original;
+  const original = JSON.parse((await app.inject({ method: "GET", url: `/api/site/zh/items/${articleId}/original` })).body).body.original;
   for (const html of [original, body.zh]) {
     assert.match(html ?? "", /chart\.png/);
     assert.match(html ?? "", /https:\/\/example.com\/docs/);
     assert.doesNotMatch(html ?? "", /https:\/\/example.com\/old/);
   }
-  const markdown = await app.inject({ method: "GET", url: `/items/${articleId}/markdown` });
+  const markdown = await app.inject({ method: "GET", url: `/zh/items/${articleId}/markdown` });
   assert.equal(markdown.statusCode, 200);
   assert.match(markdown.body, /chart\.png/);
   assert.match(markdown.body, /example.com\/docs/);
-  const feed = await app.inject({ method: "GET", url: "/feed/full.xml", headers: { "if-none-match": oldFeed.headers.etag! } });
+  const feed = await app.inject({ method: "GET", url: "/zh/feed/full.xml", headers: { "if-none-match": oldFeed.headers.etag! } });
   assert.equal(feed.statusCode, 200, "the unchanged semantic revision still changes the full-feed ETag");
   const feedItem = feed.body.split("<item>").find(item => item.includes(`<guid isPermaLink="false">${articleId}</guid>`));
   assert.match(feedItem ?? "", /chart\.png/);
@@ -272,7 +272,7 @@ test("the post a selected X post quotes is translated once and shown with the it
   assert.ok(run.quotes >= 1);
   const [q] = await sql<{ text_zh: string; origin: string }[]>`SELECT text_zh, origin FROM quote_translations WHERE tweet_id = ${tweetId}`;
   assert.deepEqual({ ...q }, { text_zh: "隆重推出 Sonnet 5.5。", origin: "model" });
-  const res = await app.inject({ method: "GET", url: `/api/site/items/${id}` });
+  const res = await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` });
   const item = JSON.parse(res.body) as { x: { quoted: { html: string; translationHtml: string | null } } };
   assert.deepEqual([item.x.quoted.html, item.x.quoted.translationHtml], [`<p>Introducing Claude Sonnet 5.5 ${T}</p>`, "<p>隆重推出 Sonnet 5.5。</p>"]);
   await translatePending({ limit: 1 });
@@ -480,16 +480,16 @@ test("a selected X long article is translated as its page shows it: the article,
   assert.equal(tr!.complete, true);
   assert.match(tr!.body_html, /价格是二十美元/, 'the long article itself is translated');
   assert.match(tr!.body_html, /<img [^>]*long-/, 'its pictures stay in place');
-  const page = (await app.inject({method:'GET',url:`/api/site/items/${long}`})).json();
+  const page = (await app.inject({method:'GET',url:`/api/site/zh/items/${long}`})).json();
   assert.equal(page.bodyLanguage, 'zh');
   assert.equal(page.hasTranslation, true);
   assert.match(page.body.zh, /价格是二十美元/);
-  const original = (await app.inject({method:'GET',url:`/api/site/items/${long}/original`})).json();
+  const original = (await app.inject({method:'GET',url:`/api/site/zh/items/${long}/original`})).json();
   assert.match(original.body.original, /The price is twenty dollars/);
   assert.ok(!original.body.original.includes('x.com/i/article'), 'the article stands for its link');
-  const md = (await app.inject({method:'GET',url:`/items/${long}/markdown`})).body;
+  const md = (await app.inject({method:'GET',url:`/zh/items/${long}/markdown`})).body;
   assert.match(md, /## 正文 · 中文译文[\s\S]*价格是二十美元[\s\S]*## 正文 · 原文[\s\S]*The price is twenty dollars/);
-  assert.ok((await app.inject({method:'GET',url:'/feed/full.xml'})).body.includes('价格是二十美元'), 'the full feed carries the complete translation');
+  assert.ok((await app.inject({method:'GET',url:'/zh/feed/full.xml'})).body.includes('价格是二十美元'), 'the full feed carries the complete translation');
 });
 
 test("a post quoting a long-article post gets the quoted words translated, not the article's translation", async () => {

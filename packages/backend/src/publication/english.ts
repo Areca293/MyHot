@@ -2,6 +2,7 @@ import { archiveStoryStatus, effectiveStoryLatestAt, getStoriesArchiveIndex, STO
 import { cached } from "../lib/cache.ts";
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
 import { storyOriginSummaries, storyTexts } from "./story-text.ts";
+import type { Locale } from "@aihot/contracts/i18n";
 import { localizePath } from "@aihot/contracts/reader-pages";
 // Reader overlays gather legacy translations by their exact source text before applying them.
 // Optional copy can wait independently. Reader-facing fields never fall back to Chinese.
@@ -532,17 +533,20 @@ export const v1PeriodIndex: Overlay<Awaited<ReturnType<typeof v1Periods>>> = (r,
 const LINK_KEYS = new Set(["aihot", "story", "api", "url", "link"]);
 
 /**
- * An English answer's links: the pages it links to at their English addresses, and its v1 addresses asked in English
- * too, so every next step an answer offers stays in English.
+ * Localize internal article, report and API links in a reader answer.
  */
-export function englishLinks<T>(value: T): T {
+export function editionLinks<T>(value: T, lang: Locale): T {
   const api = siteUrl("/api/v1/");
   const walk = (v: unknown, key: string): unknown => {
     if (typeof v === "string") {
       if (!LINK_KEYS.has(key)) return v;
-      if (v.startsWith(api)) return `${v}${v.includes("?") ? "&" : "?"}lang=en`;
+      if (v.startsWith(api)) {
+        const url = new URL(v);
+        if (lang === "zh") url.searchParams.set("lang", lang);
+        return url.href;
+      }
       const base = siteUrl("");
-      return v.startsWith(base + "/") ? base + localizePath(v.slice(base.length), "en") : v;
+      return v.startsWith(base + "/") ? base + localizePath(v.slice(base.length), lang) : v;
     }
     if (Array.isArray(v)) return v.map((x) => walk(x, key));
     if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, walk(x, key)]));
@@ -552,12 +556,12 @@ export function englishLinks<T>(value: T): T {
   return walk(value, "") as T;
 }
 
-/** An object's symbol-keyed marks (COMPOSED_OVERVIEW), kept across englishLinks. */
+/** An object's symbol-keyed marks (COMPOSED_OVERVIEW), kept across editionLinks. */
 const symbolsOf = (v: object) => Object.fromEntries(Object.getOwnPropertySymbols(v).map((k) => [k, (v as Record<symbol, unknown>)[k]]));
 
 /** A v1 answer in English: its texts, then its links. */
 export async function v1InEnglish<T>(value: T, overlay: Overlay<T>): Promise<T> {
-  return englishLinks(await inEnglish(value, overlay));
+  return editionLinks(await inEnglish(value, overlay), "en");
 }
 
 export function areTextsReady(texts: Iterable<string | null | undefined>, en: ReadonlyMap<string, string>): boolean {
@@ -595,7 +599,7 @@ interface EnStoryArchiveItem {
 
 /**
  * Filters indexable multi-source stories to those passing atomic English readiness (matching sitemap.ts
- * and /story/:publicId enIndexable) so /en/stories never shows untranslated Chinese titles or copy.
+ * and /story/:publicId enIndexable) so /stories never shows untranslated Chinese titles or copy.
  */
 async function readEnStoriesArchiveIndex(now: Date): Promise<EnStoryArchiveItem[]> {
   if (!ENGLISH) return [];
@@ -642,7 +646,7 @@ const enStoriesArchiveIndex = cached(() => readEnStoriesArchiveIndex(new Date())
   freshMs: 3 * 60_000, maxStaleMs: 5 * 60_000, listenHealthy: isCacheNotifyConnected,
 });
 
-/** Paginated archive of atomically EN-ready multi-source stories for /en/stories. */
+/** Paginated archive of atomically EN-ready multi-source stories for /stories. */
 export async function loadStoriesArchiveEn(page: number, now?: Date): Promise<StoriesArchiveResponse | null> {
   if (!Number.isInteger(page) || page < 1) return null;
   const ready = now ? await readEnStoriesArchiveIndex(now) : await enStoriesArchiveIndex.get();

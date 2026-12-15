@@ -70,11 +70,11 @@ test("issue numbers count the whole series across the navigation's 400-issue lim
   await t.test("the index, detail, navigation, latest page and month answers give the same number", async () => {
     const key = daily[404]!;
     const expected = baseline.daily + 405;
-    const index = await get("/api/site/reports/daily");
-    const detail = await get(`/api/site/reports/daily/${key}`);
-    const navigation = await get(`/api/site/reports/daily/navigation/${key}`);
-    const latest = await get("/api/site/reports/daily/latest-page");
-    const month = await get(`/api/site/reports/daily/months/${key.slice(0, 7)}`);
+    const index = await get("/api/site/zh/reports/daily");
+    const detail = await get(`/api/site/zh/reports/daily/${key}`);
+    const navigation = await get(`/api/site/zh/reports/daily/navigation/${key}`);
+    const latest = await get("/api/site/zh/reports/daily/latest-page");
+    const month = await get(`/api/site/zh/reports/daily/months/${key.slice(0, 7)}`);
     for (const result of [index, detail, navigation, latest, month]) assert.equal(result.status, 200);
     for (const entry of [index.body.items[0], detail.body, navigation.body.items[0], latest.body.report, latest.body.index[0], month.body.items[0]]) {
       assert.equal(entry.key, key);

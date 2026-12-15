@@ -1,5 +1,4 @@
-// Site links in the page's language: on an English page a link to a page that has an English edition goes to its
-// /en address (lib/i18n.ts localizePath). Web code takes Link, NavLink and useNavigate from here, not from
+// Chinese reader links stay under /zh (lib/i18n.ts localizePath). Web code takes Link, NavLink and useNavigate from here, not from
 // react-router (architecture test "site links keep the page's language").
 import { useCallback } from "react";
 import {
@@ -10,7 +9,7 @@ import { localizePath, useLocale, type Locale } from "./i18n.ts";
 
 /** `to` in the page's language; a path object keeps its search and hash. */
 export function localizeTo(to: To, locale: Locale): To {
-  if (locale !== "en") return to;
+  if (locale !== "zh") return to;
   if (typeof to === "string") return localizePath(to, locale);
   if (!to.pathname) return to;
   return { ...to, pathname: localizePath(to.pathname, locale) };

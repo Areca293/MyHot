@@ -99,7 +99,7 @@ function noContent(body: string, f: Fixture) {
 
 async function summaryDetail(f: Fixture) {
   for (const suffix of ["", "/original"]) {
-    const response = await get(`/api/site/items/${f.id}${suffix}`);
+    const response = await get(`/api/site/zh/items/${f.id}${suffix}`);
     const detail = response.json();
     assert.equal(detail.id, f.id);
     assert.equal(detail.summary, f.summary);
@@ -113,7 +113,7 @@ async function summaryDetail(f: Fixture) {
 }
 
 async function summaryMarkdown(f: Fixture) {
-  const response = await get(`/items/${f.id}/markdown`, f.summary ? 200 : 404, f.summary ? /text\/markdown/ : /text\/plain/);
+  const response = await get(`/zh/items/${f.id}/markdown`, f.summary ? 200 : 404, f.summary ? /text\/markdown/ : /text\/plain/);
   noContent(response.body, f);
   if (f.summary) {
     assert.ok(response.body.includes(f.summary));
@@ -123,7 +123,7 @@ async function summaryMarkdown(f: Fixture) {
 
 async function summaryLists(f: Fixture) {
   // The group's report list carries titles and sources only, no summaries.
-  for (const [path, summary] of [[`/api/site/timeline?tag=${f.key}`, true], [`/api/site/pool?tag=${f.key}`, true], [`/api/site/groups/${f.fact}/reports`, false]] as const) {
+  for (const [path, summary] of [[`/api/site/zh/timeline?tag=${f.key}`, true], [`/api/site/zh/pool?tag=${f.key}`, true], [`/api/site/zh/groups/${f.fact}/reports`, false]] as const) {
     const response = await get(path);
     assert.ok(response.body.includes(f.id), `${path} 确实包含目标条目`);
     if (summary) assert.ok(response.body.includes(f.summary!), `${path} 保留摘要`);
@@ -172,13 +172,13 @@ test("R03: every list projection retains the item without unlicensed X content",
 
 test("R04: revoking only site fulltext keeps editorial summaries after republishing", hidesPosts, async () => {
   const f = await fixture({ full: true });
-  assert.ok((await get(`/api/site/items/${f.id}/original`)).body.includes(f.main));
-  assert.ok((await feedItem("/feed/full.xml", f)).includes(f.zh));
+  assert.ok((await get(`/api/site/zh/items/${f.id}/original`)).body.includes(f.main));
+  assert.ok((await feedItem("/zh/feed/full.xml", f)).includes(f.zh));
   await revoke(f, { site_fulltext: false });
   await summaryDetail(f);
   await summaryMarkdown(f);
   await summaryLists(f);
-  const feed = await feedItem("/feed/full.xml", f);
+  const feed = await feedItem("/zh/feed/full.xml", f);
   noContent(feed, f);
   assert.ok(!feed.includes("content:encoded"));
 });
@@ -186,10 +186,10 @@ test("R04: revoking only site fulltext keeps editorial summaries after republish
 test("R05: revoking only syndication preserves licensed site reading and Markdown", async () => {
   const f = await fixture({ full: true });
   await revoke(f, { syndicate_fulltext: false });
-  assert.ok((await get(`/api/site/items/${f.id}`)).body.includes(f.zh));
-  assert.ok((await get(`/api/site/items/${f.id}/original`)).body.includes(f.main));
-  assert.ok((await get(`/items/${f.id}/markdown`, 200, /text\/markdown/)).body.includes(f.main));
-  const feed = await feedItem("/feed/full.xml", f);
+  assert.ok((await get(`/api/site/zh/items/${f.id}`)).body.includes(f.zh));
+  assert.ok((await get(`/api/site/zh/items/${f.id}/original`)).body.includes(f.main));
+  assert.ok((await get(`/zh/items/${f.id}/markdown`, 200, /text\/markdown/)).body.includes(f.main));
+  const feed = await feedItem("/zh/feed/full.xml", f);
   noContent(feed, f);
   assert.ok(!feed.includes("content:encoded"));
 });
@@ -199,8 +199,8 @@ for (const kind of ["x_search", "rss"] as const) {
     test(`R06/R07: ${kind} licence matrix site=${full}, syndicate=${syndicate}`, kind === "x_search" && !full ? hidesPosts : {}, async () => {
       const f = await fixture({ kind, full, syndicate });
       if (full) {
-        const normal = (await get(`/api/site/items/${f.id}`)).json();
-        const original = (await get(`/api/site/items/${f.id}/original`)).json();
+        const normal = (await get(`/api/site/zh/items/${f.id}`)).json();
+        const original = (await get(`/api/site/zh/items/${f.id}/original`)).json();
         assert.equal(normal.bodyLanguage, "zh");
         assert.equal(normal.hasTranslation, true);
         assert.ok(normal.body.zh.includes(f.zh));
@@ -217,18 +217,18 @@ for (const kind of ["x_search", "rss"] as const) {
           assert.ok(normal.x.media[1].poster.includes(f.media));
           assert.equal(normal.x.media[1].kind, "video");
         }
-        const md = (await get(`/items/${f.id}/markdown`, 200, /text\/markdown/)).body;
+        const md = (await get(`/zh/items/${f.id}/markdown`, 200, /text\/markdown/)).body;
         for (const marker of kind === "x_search" ? [f.main, f.zh, f.quoted, f.quotedZh] : [f.main, f.zh]) assert.ok(md.includes(marker));
       } else {
         await summaryDetail(f);
         await summaryMarkdown(f);
       }
-      const fullFeed = await feedItem("/feed/full.xml", f);
+      const fullFeed = await feedItem("/zh/feed/full.xml", f);
       assert.equal(fullFeed.includes("content:encoded"), full && syndicate);
       if (full && syndicate) assert.ok(fullFeed.includes(f.zh));
       else noContent(fullFeed, f);
-      for (const path of ["/feed.xml", "/feed/all.xml"]) noContent(await feedItem(path, f), f);
-      const v1 = await get(`/api/v1/items?mode=selected&q=${f.key}`);
+      for (const path of ["/zh/feed.xml", "/zh/feed/all.xml"]) noContent(await feedItem(path, f), f);
+      const v1 = await get(`/api/v1/items?mode=selected&q=${f.key}&lang=zh`);
       assert.ok(v1.body.includes(f.id));
       noContent(v1.body, f);
     });
@@ -253,12 +253,12 @@ for (const bodyStatus of ["unconfirmed", "none"] as const) {
 for (const translation of ["missing", "stale", "same"] as const) {
   test(`R09: ${translation} translations retain existing licensed behavior and never bypass revocation`, hidesPosts, async () => {
     const f = await fixture({ full: true, translation });
-    const detail = (await get(`/api/site/items/${f.id}`)).json();
+    const detail = (await get(`/api/site/zh/items/${f.id}`)).json();
     assert.equal(detail.hasTranslation, false);
     assert.equal(detail.body.zh, null);
     assert.ok(detail.body.original.includes(f.main));
     if (translation === "same") assert.equal(detail.x.quoted.translationHtml, null);
-    const md = (await get(`/items/${f.id}/markdown`, 200, /text\/markdown/)).body;
+    const md = (await get(`/zh/items/${f.id}/markdown`, 200, /text\/markdown/)).body;
     if (translation === "missing" || translation === "stale") assert.ok(!md.includes(f.zh));
     await revoke(f, { site_fulltext: false });
     await summaryDetail(f);
@@ -270,7 +270,7 @@ test("R10: summary-only and withdrawn visibility retain stricter detail and expo
   const f = await fixture({ full: true });
   await sql`UPDATE publications SET visibility = 'summary-only' WHERE article_id = ${f.id}`;
   for (const suffix of ["", "/original"]) {
-    const response = await get(`/api/site/items/${f.id}${suffix}`);
+    const response = await get(`/api/site/zh/items/${f.id}${suffix}`);
     const detail = response.json();
     assert.equal(detail.readingMode, "summary-only");
     assert.equal(detail.markdownAvailable, false);
@@ -278,22 +278,22 @@ test("R10: summary-only and withdrawn visibility retain stricter detail and expo
     assert.equal(detail.x, null);
     noContent(response.body, f);
   }
-  await get(`/items/${f.id}/markdown`, 404, /text\/plain/);
+  await get(`/zh/items/${f.id}/markdown`, 404, /text\/plain/);
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${f.id}`;
-  for (const path of [`/api/site/items/${f.id}`, `/api/site/items/${f.id}/original`]) {
+  for (const path of [`/api/site/zh/items/${f.id}`, `/api/site/zh/items/${f.id}/original`]) {
     const res = await get(path, 410, /application\/problem\+json/);
     assert.equal(res.json().error, "gone");
     assert.equal(res.json().code, "withdrawn");
   }
-  await get(`/items/${f.id}/markdown`, 404, /text\/plain/);
+  await get(`/zh/items/${f.id}/markdown`, 404, /text\/plain/);
 });
 for (const mode of ["hot_signal", "isolated"] as const) {
   test(`R10: ${mode} sources keep detail and Markdown unavailable (fresh 404 without publications row; downgraded editorial retracts)`, async () => {
     const fresh = await fixture({ full: true, mode });
-    for (const path of [`/api/site/items/${fresh.id}`, `/api/site/items/${fresh.id}/original`]) {
+    for (const path of [`/api/site/zh/items/${fresh.id}`, `/api/site/zh/items/${fresh.id}/original`]) {
       await get(path, 404, /application\/problem\+json/);
     }
-    await get(`/items/${fresh.id}/markdown`, 404, /text\/plain/);
+    await get(`/zh/items/${fresh.id}/markdown`, 404, /text\/plain/);
 
     // A previously published editorial source downgraded to isolated/hot_signal updates its existing row cleanly.
     const downgraded = await fixture({ full: true, mode: "editorial" });
@@ -303,9 +303,9 @@ for (const mode of ["hot_signal", "isolated"] as const) {
     assert.equal(pub!.eligible, false);
     assert.equal(pub!.visibility, mode === "isolated" ? "withdrawn" : "public");
     const detailStatus = mode === "isolated" ? 410 : 404;
-    for (const path of [`/api/site/items/${downgraded.id}`, `/api/site/items/${downgraded.id}/original`]) {
+    for (const path of [`/api/site/zh/items/${downgraded.id}`, `/api/site/zh/items/${downgraded.id}/original`]) {
       await get(path, detailStatus, /application\/problem\+json/);
     }
-    await get(`/items/${downgraded.id}/markdown`, 404, /text\/plain/);
+    await get(`/zh/items/${downgraded.id}/markdown`, 404, /text\/plain/);
   });
 }

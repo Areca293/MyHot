@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 // Share images (1200×630 PNG) for pages, items, reports, topics and events. Only public content
 // gets a card; anything else is a real 404. On a site with an English edition every card is also
-// drawn in English under /og/en/…, for the English pages: the language is in the path, as a CDN may
+// drawn in Chinese under /og/zh/… for the Chinese pages: the language is in the path, as a CDN may
 // keep one copy of an image whatever its query.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ENGLISH, READER_LANGUAGES, WAITING_ENGLISH_SECONDS, needsEnglish } from "@aihot/contracts/english";
@@ -172,7 +172,7 @@ export function registerOg(app: FastifyInstance) {
 }
 
 function registerIn(app: FastifyInstance, lang: Locale) {
-  const og = lang === "en" ? "/og/en" : "/og";
+  const og = lang === "zh" ? "/og/zh" : "/og";
   const en = lang === "en";
   const pages = PAGES[lang];
 

@@ -13,7 +13,7 @@ import { usePageTransition } from "./components/shell/transitions";
 import { useDisclosureMotion } from "./lib/disclosure";
 import { SearchOverlay } from "./features/search/SearchOverlay";
 import { BackToTop, NavigationProgress, refreshAsked } from "./components/shell/Chrome";
-import { EnglishHint } from "./components/shell/EnglishHint";
+import { ChineseHint } from "./components/shell/ChineseHint";
 import { buttonClass } from "./components/ui/Controls";
 import { rememberPage, APPEARANCE_BOOT_SCRIPT, THEME_COLOR, useAppearanceSync } from "./lib/local-state";
 import { documentRead } from "./lib/api.server";
@@ -60,7 +60,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const locale = useLocale();
   const t = useT();
   return (
-    <html lang={locale === "en" ? "en" : SITE.locale} suppressHydrationWarning>
+    <html lang={locale === "zh" ? "zh-CN" : "en"} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         {documentRelease && <meta name="aihot-release" content={documentRelease} />}
@@ -125,7 +125,7 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
       {interactive && <SearchOverlay />}
       {interactive && isStandaloneDisplay() && <Suspense fallback={null}><PullToRefresh /></Suspense>}
       <BackToTop />
-      <EnglishHint />
+      <ChineseHint />
     </div>
   );
 }

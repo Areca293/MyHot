@@ -75,7 +75,7 @@ function description(data: TopicPage, parts: Part[], locale: Locale): string {
     : enHeadlines.join("; ");
   if (news && topic.latest) {
     text = t(
-      `${monthDay(beijingDate(topic.latest.at))}更新：${news}。${topic.definition}`,
+      `${monthDay(beijingDate(topic.latest.at), undefined, "zh")}更新：${news}。${topic.definition}`,
       `Updated ${monthDay(beijingDate(topic.latest.at), Date.now(), "en")}: ${news}. ${text}`,
     );
   } else if (locale === "en" && news) {
@@ -183,7 +183,7 @@ export default function TopicRoute() {
           {topic.latest && (
             <span>
               {t(
-                <><time dateTime={topic.latest.at} className="num">{clock.monthDayTime(topic.latest.at)}</time> 更新</>,
+                <><time dateTime={topic.latest.at} className="num">{clock.monthDayTime(topic.latest.at, "zh")}</time> 更新</>,
                 <>Updated <time dateTime={topic.latest.at} className="num">{clock.monthDayTime(topic.latest.at, "en")}</time></>,
               )}
             </span>

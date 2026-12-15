@@ -24,7 +24,7 @@ const article = itemDetail({
 
 const api = fakeApi((url) => {
   const path = url.pathname;
-  if (path === "/api/site/items/fit") return article;
+  if (path === "/api/site/zh/items/fit") return article;
   if (path === "/api/admin/me") return { name: "Fixture admin", csrf: "fixture", dev: false };
   if (path === "/api/admin/runs") return {
     checkedAt: at as AdminRuns["checkedAt"], processes: [], queues: [], failedJobs: [], timeline: [],
@@ -32,16 +32,16 @@ const api = fakeApi((url) => {
     grouping: { waiting: 0, needsAttention: 0, items: [] }, lagging: [], receipts: { counts: {}, issues: [] },
     deliveries: [], errors: [], retrying: { count: 0, next: null }, ingest: [],
   } satisfies AdminRuns;
-  if (path === "/api/site/topics") return { groups: [], topics: [] };
-  if (path === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
-  if (path === "/api/site/timeline") return { filters: { channel: "all", category: null, tag: null }, cards: [groupCard], nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": Array(1).fill(Date.parse(at)) } };
-  if (path === "/api/site/groups/f1/reports") {
+  if (path === "/api/site/zh/topics") return { groups: [], topics: [] };
+  if (path === "/api/site/zh/hot") return { computedAt: at, windowHours: 48, entries: [] };
+  if (path === "/api/site/zh/timeline") return { filters: { channel: "all", category: null, tag: null }, cards: [groupCard], nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": Array(1).fill(Date.parse(at)) } };
+  if (path === "/api/site/zh/groups/f1/reports") {
     return { factId: "f1", reports: [
       { id: "rep-1", title: "代表文章", source: { name: "Fixture" }, timelineAt: at, originalUrl: "https://example.org/1" },
       { id: "other-2", title: longTitle, source: { name: "Fixture" }, timelineAt: at, originalUrl: "https://example.org/2" },
     ] };
   }
-  const match = /^\/api\/site\/reports\/(daily|weekly|monthly)\/latest-page$/.exec(path);
+  const match = /^\/api\/site\/zh\/reports\/(daily|weekly|monthly)\/latest-page$/.exec(path);
   if (match) {
     const kind = match[1] as ReportKind;
     const report: ReportDetail = {
@@ -66,14 +66,14 @@ after(async () => { await chrome?.close(); await safari?.close(); await web?.sto
 /** Each page with what widened it: a report's long lead, and the home list with its reading group open. */
 const PAGES: Array<{ path: string; ready: (page: Page, width: number) => Promise<void> }> = [
   ...["daily", "weekly", "monthly"].map((kind) => ({
-    path: `/${kind}`,
+    path: `/zh/${kind}`,
     ready: async (page: Page) => {
       await expect(page.getByRole("heading", { name: "今日头条", exact: true })).toBeVisible();
       await expect(page.getByRole("link", { name: "周报", exact: true }).filter({ visible: true })).toBeVisible();
     },
   })),
   {
-    path: "/items/fit",
+    path: "/zh/items/fit",
     ready: async (page: Page) => {
       await expect(page.getByText("固定推荐理由", { exact: true }).filter({ visible: true })).toBeVisible();
       await expect(page.getByRole("link", { name: "固定主题" }).filter({ visible: true })).toBeVisible();
@@ -85,7 +85,7 @@ const PAGES: Array<{ path: string; ready: (page: Page, width: number) => Promise
     },
   },
   {
-    path: "/",
+    path: "/zh",
     ready: async (page: Page, width: number) => {
       // Desktop opens the group in place; phones open it in a sheet.
       if (width < 700) return expect(page.getByRole("link", { name: "代表文章", exact: true })).toBeVisible();
@@ -140,7 +140,7 @@ for (const engine of ["Chromium", "WebKit"] as const) test(`${engine}: the sideb
   const context = await (engine === "Chromium" ? chrome : safari).newContext({ viewport: { width: 950, height: 620 }, hasTouch: true, reducedMotion: "reduce" });
   try {
     const page = await context.newPage();
-    await visit(page, web.origin + "/");
+    await visit(page, web.origin + "/zh");
     await expect(page.getByRole("link", { name: "代表文章", exact: true })).toBeVisible();
     const sidebar = page.locator("aside").filter({ has: page.getByRole("button", { name: "更多", exact: true }) });
     assert.equal(await sidebar.evaluate((el) => getComputedStyle(el).overflowY), "auto", "the sidebar scrolls in this window");
@@ -181,7 +181,7 @@ test("an article timestamp follows the browser's system timezone across midnight
     const context = await chrome.newContext({ timezoneId });
     try {
       const page = await context.newPage();
-      await visit(page, web.origin + "/items/fit");
+      await visit(page, web.origin + "/zh/items/fit");
       const time = page.locator(`article time[datetime="${at}"]`).filter({ visible: true });
       await expect(time).toHaveText(timestamp);
       await expect(time).toHaveAttribute("datetime", at);
@@ -189,7 +189,7 @@ test("an article timestamp follows the browser's system timezone across midnight
         await context.addCookies([{ name: "aihot_admin", value: "fixture", url: web.origin }]);
         await visit(page, web.origin + "/admin/runs");
         const row = page.getByRole("row").filter({ hasText: "reports.compose" });
-        await expect(row.getByText("等待资料", { exact: true })).toBeVisible();
+        await expect(row.getByText("Waiting for input", { exact: true })).toBeVisible();
         await expect(row.locator("time")).toHaveAttribute("title", timestamp);
       }
     } finally { await context.close(); }

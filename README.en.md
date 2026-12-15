@@ -134,7 +134,7 @@ Once the site is up, `/agent` lets you copy how to connect over MCP, RSS or the 
 
 The site serves the Chinese edition at `/` and the English edition at `/en` (the legacy `/zh` path permanently 301-redirects to `/`). Choose **More → Language** on desktop or in the mobile tab bar to switch editions.
 
-The English-first editorial pipeline writes English copy directly from original materials and translates Chinese copy in the background; both editions gate pagination on language readiness independently and share the same local saved items. `/feed.xml` and `/llms.txt` serve Chinese, while `/en/feed.xml` and `/en/llms.txt` serve English. Reader API and MCP endpoints accept `lang=en`; selected-items sync keeps its existing behavior.
+The English-first editorial pipeline writes English copy directly from original materials and translates Chinese copy in the background; both editions gate pagination on language readiness independently and share the same local saved items. The English edition is at `/`, including RSS and `llms.txt`. The Chinese edition is at `/zh`. Legacy `/en` links redirect permanently to the corresponding English pages. Reader API and MCP default to English and accept `lang=zh` for Chinese. The back office also defaults to English and offers a Chinese language switch.
 
 ## Make it your field
 

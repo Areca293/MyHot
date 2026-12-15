@@ -1,20 +1,19 @@
 import { useLocation } from "react-router";
-import { SITE } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
 import { counterpart, useLocale, useT, zh, type Locale } from "../../lib/i18n";
-import { dismissEnglishHint } from "./EnglishHint";
+import { dismissChineseHint } from "./ChineseHint";
 
 /** Each language named in itself. */
 const OPTIONS: Array<{ key: Locale; label: string; lang: string }> = [
-  { key: "zh", label: zh("中文"), lang: SITE.locale },
   { key: "en", label: "English", lang: "en" },
+  { key: "zh", label: zh("中文"), lang: "zh-CN" },
 ];
 
 /**
  * The page in the other language (更多 menu, 我的), on a site with an English edition. The address decides the
  * language (lib/i18n.ts), so each option is a link to this page at the other address, its query and anchor kept; a
  * page with no English edition leads to the English home. Plain links: the whole page changes language at once.
- * Choosing 中文 also says no to the English hint (EnglishHint) in this browser.
+ * Choosing English also says no to the Chinese hint (ChineseHint) in this browser.
  */
 export function LanguageSwitch({ className = "", compact = false, page }: { className?: string; compact?: boolean; page?: string }) {
   const t = useT();
@@ -24,9 +23,10 @@ export function LanguageSwitch({ className = "", compact = false, page }: { clas
   const index = OPTIONS.findIndex((o) => o.key === locale);
   const href = (to: Locale) => {
     // A shared, queryless page supplies its canonical path for the rendered links.
-    if (page) return counterpart(page, to) ?? "/en";
+    const fallback = to === "zh" ? "/zh" : "/";
+    if (page) return counterpart(page, to) ?? fallback;
     const path = counterpart(pathname, to);
-    return path ? `${path}${search}${hash}` : "/en";
+    return path ? `${path}${search}${hash}` : fallback;
   };
   return (
     <nav aria-label={t("语言", "Language")} className={`relative grid ${compact ? "h-7" : "h-[34px]"} grid-cols-2 rounded-full border border-line bg-bg-sunk p-[3px] ${className}`}>
@@ -42,8 +42,8 @@ export function LanguageSwitch({ className = "", compact = false, page }: { clas
           lang={o.lang}
           hrefLang={o.lang}
           onClick={(e) => {
-            // Choosing 中文 also says no to the English hint. The language already shown stays put: no reload.
-            if (o.key === "zh") dismissEnglishHint();
+            // Choosing English also says no to the Chinese hint. The language already shown stays put: no reload.
+            dismissChineseHint();
             if (o.key === locale) e.preventDefault();
           }}
           aria-current={o.key === locale ? "page" : undefined}

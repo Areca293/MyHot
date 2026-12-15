@@ -79,7 +79,7 @@ test("article detail and Markdown preserve a source date without a clock time", 
   const detail = await loadItemDetail(id);
   assert.equal(detail.kind, "found");
   assert.equal(detail.item.publishedDay, day);
-  assert.ok((await exportMarkdown(id))!.body.split("\n").includes(`- 发布时间：${day}`));
+  assert.ok((await exportMarkdown(id, "zh"))!.body.split("\n").includes(`- 发布时间：${day}`));
 });
 
 test("source tier and event ownership are separate; mentions of an entity do not establish authority", () => {

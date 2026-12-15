@@ -1,5 +1,5 @@
-// DB-backed tests for the multi-source stories archive (/api/site/stories, /api/site/en/stories),
-// sitemap registration (/stories & /en/stories in pages.xml / en-pages.xml), and /en/llms.txt HTTP serving.
+// DB-backed tests for the multi-source stories archive (/api/site/stories, /api/site/stories),
+// sitemap registration (/stories & /stories in pages.xml / en-pages.xml), and /llms.txt HTTP serving.
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -104,8 +104,8 @@ after(async () => {
   await closeDb();
 });
 
-test("stories archive lists multi-source stories newest first, filters /en/stories atomically, and handles pagination edge cases", async () => {
-  const zhRes = await app.inject("/api/site/stories?page=1");
+test("stories archive lists multi-source stories newest first, filters /stories atomically, and handles pagination edge cases", async () => {
+  const zhRes = await app.inject("/api/site/zh/stories?page=1");
   assert.equal(zhRes.statusCode, 200);
   assert.match(String(zhRes.headers["cache-control"] ?? ""), /s-maxage=300/);
   const zh = zhRes.json() as StoriesArchiveResponse;
@@ -139,22 +139,22 @@ test("stories archive lists multi-source stories newest first, filters /en/stori
   assert.ok(readyEntry.topics.some((t) => t.slug === "agent"));
 
   // Past-end redirects 307 to last page; invalid page returns 404
-  const pastRes = await app.inject("/api/site/stories?page=999");
+  const pastRes = await app.inject("/api/site/zh/stories?page=999");
   assert.equal(pastRes.statusCode, 307);
-  assert.equal(pastRes.headers.location, `/api/site/stories?page=${zh.pageCount}`);
-  assert.equal((await app.inject("/api/site/stories?page=0")).statusCode, 404);
-  assert.equal((await app.inject("/api/site/stories?page=abc")).statusCode, 404);
+  assert.equal(pastRes.headers.location, `/api/site/zh/stories?page=${zh.pageCount}`);
+  assert.equal((await app.inject("/api/site/zh/stories?page=0")).statusCode, 404);
+  assert.equal((await app.inject("/api/site/zh/stories?page=abc")).statusCode, 404);
 
   if (ENGLISH) {
-    const enRes = await app.inject("/api/site/en/stories?page=1");
+    const enRes = await app.inject("/api/site/stories?page=1");
     assert.equal(enRes.statusCode, 200);
     assert.match(String(enRes.headers["cache-control"] ?? ""), /s-maxage=300/);
     const en = enRes.json() as StoriesArchiveResponse;
     const enIds = en.entries.map((e) => e.publicId);
-    assert.ok(enIds.includes(STORY_EN_READY), "atomically EN-ready story appears on /en/stories");
-    assert.ok(!enIds.includes(STORY_EN_PARTIAL), "partially translated story must stay out of /en/stories");
-    assert.ok(!enIds.includes(STORY_ZH_ONLY), "untranslated ZH story must stay out of /en/stories");
-    assert.ok(!enIds.includes(STORY_SINGLE), "single-source story stays out of /en/stories");
+    assert.ok(enIds.includes(STORY_EN_READY), "atomically EN-ready story appears on /stories");
+    assert.ok(!enIds.includes(STORY_EN_PARTIAL), "partially translated story must stay out of /stories");
+    assert.ok(!enIds.includes(STORY_ZH_ONLY), "untranslated ZH story must stay out of /stories");
+    assert.ok(!enIds.includes(STORY_SINGLE), "single-source story stays out of /stories");
     for (const entry of en.entries) {
       assert.equal(needsEnglish(entry.title), false, `EN stories title must never contain CJK: "${entry.title}"`);
       if (entry.summary) assert.equal(needsEnglish(entry.summary), false, `EN stories summary must never contain CJK: "${entry.summary}"`);
@@ -162,22 +162,22 @@ test("stories archive lists multi-source stories newest first, filters /en/stori
   }
 });
 
-test("pages.xml and en-pages.xml register /stories and /en/stories with accurate lastmod, and /en/llms.txt serves 200+304", async () => {
-  const pagesXml = (await app.inject("/sitemaps/pages.xml")).body;
-  assert.match(pagesXml, /<url>\s*<loc>[^<]*\/stories<\/loc>\s*<lastmod>[^<]+<\/lastmod>/, "pages.xml must list /stories with <lastmod>");
+test("zh-pages.xml and en-pages.xml register /stories and /stories with accurate lastmod, and /llms.txt serves 200+304", async () => {
+  const pagesXml = (await app.inject("/sitemaps/zh-pages.xml")).body;
+  assert.match(pagesXml, /<url>\s*<loc>[^<]*\/stories<\/loc>\s*<lastmod>[^<]+<\/lastmod>/, "zh-pages.xml must list /stories with <lastmod>");
 
   if (ENGLISH) {
-    const enPagesXml = (await app.inject("/sitemaps/en-pages.xml")).body;
-    assert.match(enPagesXml, /<url>\s*<loc>[^<]*\/en\/stories<\/loc>\s*<lastmod>[^<]+<\/lastmod>/, "en-pages.xml must list /en/stories with <lastmod>");
+    const enPagesXml = (await app.inject("/sitemaps/pages.xml")).body;
+    assert.match(enPagesXml, /<url>\s*<loc>[^<]*\/stories<\/loc>\s*<lastmod>[^<]+<\/lastmod>/, "pages.xml must list /stories with <lastmod>");
 
-    const llmsEn = await app.inject("/en/llms.txt");
+    const llmsEn = await app.inject("/llms.txt");
     assert.equal(llmsEn.statusCode, 200);
     assert.match(String(llmsEn.headers["content-type"] ?? ""), /^text\/plain;/);
-    assert.ok(llmsEn.body.includes("/en/stories"));
-    assert.ok(llmsEn.body.includes("/sitemaps/en-news.xml"));
+    assert.ok(llmsEn.body.includes("/stories"));
+    assert.ok(llmsEn.body.includes("/sitemaps/news.xml"));
     const etag = String(llmsEn.headers.etag ?? "");
-    assert.ok(etag, "/en/llms.txt must emit an ETag");
-    const notMod = await app.inject({ method: "GET", url: "/en/llms.txt", headers: { "if-none-match": etag } });
+    assert.ok(etag, "/llms.txt must emit an ETag");
+    const notMod = await app.inject({ method: "GET", url: "/llms.txt", headers: { "if-none-match": etag } });
     assert.equal(notMod.statusCode, 304);
   }
 });

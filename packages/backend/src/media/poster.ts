@@ -19,8 +19,8 @@ export interface Poster {
   source: string;
   date: string;
   score: number | null;
-  /** Set only on an English poster (its QR code opens the English page), which is set as English (englishText). */
-  lang?: "en";
+  /** Edition of the QR destination and poster labels. */
+  lang?: "en" | "zh";
 }
 
 const INK = "#0e191b";
@@ -41,8 +41,9 @@ export interface PosterText {
 
 /** What a poster shows: as og.ts cardText, an English poster is set as English once its title and summary are. */
 export function posterText(p: Poster): PosterText {
-  const words = WORDS[p.lang ?? "zh"];
-  const text = p.lang === "en" && !needsEnglish(p.title) && !needsEnglish(p.summary) ? englishText(p) : chineseText(p, words);
+  const lang = p.lang ?? "en";
+  const words = WORDS[lang];
+  const text = lang === "en" && !needsEnglish(p.title) && !needsEnglish(p.summary) ? englishText(p) : chineseText(p, words);
   return {
     ...text, score: p.score !== null ? words.score(Math.round(p.score)) : null, scan: words.scan, read: words.read,
     footer: `${SITE.name} · ${words.tagline}`, date: p.date, host: SITE_HOST,
@@ -138,7 +139,7 @@ async function tree(p: Poster): Promise<Node> {
 
 export function posterEtag(p: Poster): string {
   const hash = createHash("sha256").update(POSTER_TEMPLATE_VERSION).update(FALLBACK_FONTS.join());
-  if (p.lang === "en") hash.update(ENGLISH_LAYOUT_VERSION);
+  if ((p.lang ?? "en") === "en") hash.update(ENGLISH_LAYOUT_VERSION);
   return hash.update(JSON.stringify(p)).digest("hex").slice(0, 24);
 }
 

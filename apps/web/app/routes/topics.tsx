@@ -62,7 +62,7 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
         "@id": `${url("/topics")}#collection`,
         url: url("/topics"),
         name: t(withSubject("主题"), `${SITE.subject} Topics`),
-        inLanguage: locale === "en" ? "en" : SITE.locale,
+        inLanguage: locale === "zh" ? "zh-CN" : "en",
         isPartOf: { "@id": `${url("/")}#website` },
         mainEntity: {
           "@type": "ItemList",

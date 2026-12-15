@@ -35,13 +35,13 @@ test("SSR fetch timeouts keep the upstream path and stack before the existing 50
   t.mock.method(console, "error", (line: string) => lines.push(line));
   const error = new DOMException("The operation was aborted due to timeout", "TimeoutError");
   t.mock.method(globalThis, "fetch", async () => { throw error; });
-  await assert.rejects(loadOr404("/api/site/timeline?q=query-only-secret-9386&aihot_actor=query-only-secret-9386"), (thrown) => {
+  await assert.rejects(loadOr404("/api/site/zh/timeline?q=query-only-secret-9386&aihot_actor=query-only-secret-9386"), (thrown) => {
     assert.deepEqual(thrown, data({ message: "unavailable" }, { status: 503 }));
     return true;
   });
   assert.equal(lines.length, 1);
   const record = JSON.parse(lines[0]!);
-  assert.equal(record.path, "/api/site/timeline");
+  assert.equal(record.path, "/api/site/zh/timeline");
   assert.equal(record.method, "GET");
   assert.equal(record.err.name, "TimeoutError");
   assert.equal(record.err.stack, error.stack);
@@ -52,13 +52,13 @@ test("SSR keeps ordinary upstream misses and caller cancellations quiet", async 
   const lines: string[] = [];
   t.mock.method(console, "error", (line: string) => lines.push(line));
   const fetched = t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 404 }));
-  await assert.rejects(loadOr404("/api/site/items/missing"), (error) => {
+  await assert.rejects(loadOr404("/api/site/zh/items/missing"), (error) => {
     assert.deepEqual(error, data({ message: "not_found" }, { status: 404 }));
     return true;
   });
   const controller = new AbortController();
   controller.abort();
   fetched.mock.mockImplementation(async () => { throw controller.signal.reason; });
-  await assert.rejects(apiGet("/api/site/timeline", { signal: controller.signal }));
+  await assert.rejects(apiGet("/api/site/zh/timeline", { signal: controller.signal }));
   assert.deepEqual(lines, []);
 });

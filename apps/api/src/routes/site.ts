@@ -1,7 +1,7 @@
-import { isChineseOriginItem } from "@aihot/backend/publication/items";
+import { hasNonEnglishOriginal } from "@aihot/backend/publication/items";
 // First-party site API (/api/site/*). Not public, not versioned, never called /api/v2.
 // Reads through the same public read layer as v1; no cookies are read or set. A site with an English edition
-// also answers what readers read in English, under /api/site/en/* (publication/english.ts).
+// serves the Chinese edition under /api/site/zh and keeps the previous English API address as an alias.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ENGLISH, readingApi, READER_LANGUAGES, WAITING_ENGLISH_SECONDS } from "@aihot/contracts/english";
 import { inLanguage, type Locale } from "@aihot/contracts/i18n";
@@ -74,6 +74,7 @@ export function registerSite(app: FastifyInstance) {
   registerFeedback(app);
 
   for (const lang of READER_LANGUAGES) registerReading(app, lang, readingApi("", lang));
+  if (ENGLISH) registerReading(app, "en", "/api/site/en");
 
   // Markdown export: attachment, 404 when there is nothing to export (same predicate as the button).
   for (const lang of READER_LANGUAGES) app.get(inLanguage("/items/:id/markdown", lang), siteHandler(async (req, reply) => {
@@ -132,10 +133,12 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
   app.get(`${base}/items/:id`, siteHandler(async (req, reply) => {
     const id = (req.params as { id: string }).id;
     if (!ARTICLE_ID_PATTERN.test(id)) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "item not found" });
-    const result = await loadItemDetail(id, looseQuery(req).body === "original" ? "original" : lang, undefined, lang);
+    const available = await itemLanguages(id);
+    const original = looseQuery(req).body === "original" || !available[lang];
+    const result = await loadItemDetail(id, original ? "original" : lang, undefined, lang);
     if (result.kind === "gone") return sendProblem(req, reply, { status: 410, code: "withdrawn", detail: "item withdrawn", cacheControl: "public, max-age=60, s-maxage=3600", extensions: { error: "gone" } });
     if (result.kind === "not_found") return sendProblem(req, reply, { status: 404, code: "not_found", detail: "item not found", cacheControl: "public, max-age=60" });
-    const thinEnglish = isChineseOriginItem(result.row) && !result.row.en_tr_complete;
+    const thinEnglish = hasNonEnglishOriginal(result.row) && !result.row.en_tr_complete;
     if (ENGLISH) {
       result.item.enIndexable = result.item.indexable && !thinEnglish && await english.allEnglishReady(english.itemAtomicTexts(result.item));
     }
@@ -146,7 +149,6 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
       ? "public, max-age=300, s-maxage=3600, must-revalidate"
       : "public, max-age=60, s-maxage=300, must-revalidate";
     if (en && thinEnglish) result.item.thinEnglish = true;
-    const available = await itemLanguages(id);
     const item = !available[lang] ? null : en ? await english.inEnglish(result.item, english.itemDetail) : (await inChineseItems([result.item]))[0];
     if (!item?.title) {
       const other = en ? "zh" : "en";
@@ -165,9 +167,9 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
       }
       if (result.kind === "not_found") return sendProblem(req, reply, { status: 404, code: "not_found", detail: "item not found", cacheControl: "public, max-age=60" });
       if (ENGLISH) {
-        result.item.enIndexable = result.item.indexable && (!isChineseOriginItem(result.row) || !!result.row.en_tr_complete) && await english.allEnglishReady(english.itemAtomicTexts(result.item));
+        result.item.enIndexable = result.item.indexable && (!hasNonEnglishOriginal(result.row) || !!result.row.en_tr_complete) && await english.allEnglishReady(english.itemAtomicTexts(result.item));
       }
-      const awaitingEn = ENGLISH !== null && result.item.indexable && !isChineseOriginItem(result.row) && !result.item.enIndexable;
+      const awaitingEn = ENGLISH !== null && result.item.indexable && !hasNonEnglishOriginal(result.row) && !result.item.enIndexable;
       if (awaitingEn) reply.header("X-Accel-Expires", waitingEnglishDeadline());
       const ageMs = Date.now() - Date.parse(result.item.timelineAt ?? result.item.publishedAt ?? "");
       const cacheControl = awaitingEn ? `public, max-age=${WAITING_ENGLISH_SECONDS}, s-maxage=${WAITING_ENGLISH_SECONDS}, must-revalidate` : Number.isFinite(ageMs) && ageMs >= 24 * 3600_000

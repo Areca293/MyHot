@@ -21,17 +21,17 @@ export function siteUrl(): string {
 const HOME_TITLE = SITE.homeTitle;
 const SITE_DESCRIPTION = SITE.description;
 
-/** A site path's full address on a page in this language: an English page's links to English editions carry /en. */
+/** A site path's full address on a page in this language: Chinese reader URLs carry /zh. */
 const address = (path: string, locale: Locale) => `${siteUrl()}${localizePath(path, locale)}`;
 
 /** The page's language as structured data writes it. */
-const inLanguage = (locale: Locale) => (locale === "en" ? "en" : SITE.locale);
+const inLanguage = (locale: Locale) => (locale === "zh" ? "zh-CN" : "en");
 
 /** The site's home in this language, as the WebSite node pages say they are part of. */
 const websiteRef = (locale: Locale) => ({ "@id": `${address("/", locale)}#website` });
 
 export interface PageMetaInput {
-  /** The page's language: an English page's address carries /en and its defaults are the site's English. */
+  /** The page's language: the address determines which edition to use. */
   locale: Locale;
   title?: string | null;
   /** Use `title` verbatim as the document title (no " · <site>" suffix). */
@@ -135,13 +135,13 @@ export function pageMeta(input: PageMetaInput): MetaDescriptor[] {
     { property: "og:image", content: image },
     { property: "og:image:width", content: "1200" },
     { property: "og:image:height", content: "630" },
-    { property: "og:locale", content: input.locale === "en" ? "en_US" : SITE.locale.replace("-", "_") },
+    { property: "og:locale", content: input.locale === "en" ? "en_US" : "zh_CN" },
     { name: "twitter:card", content: "summary_large_image" },
     { name: "twitter:title", content: input.title ?? home },
     { name: "twitter:description", content: description },
     { name: "twitter:image", content: image },
   ];
-  const markdownHref = input.locale === "en" ? input.markdownEn : input.markdown;
+  const markdownHref = input.locale === "en" ? input.markdownEn ?? input.markdown : input.markdown;
   if (markdownHref) tags.push({ tagName: "link", rel: "alternate", type: "text/markdown", href: `${base}${markdownHref}` });
   // An English page whose own title is still Chinese (its words not translated yet) stays out of search until they are.
   const noindex = input.noindex || waitingForTitle(input.locale, input.title);
@@ -151,10 +151,11 @@ export function pageMeta(input: PageMetaInput): MetaDescriptor[] {
     // (never when this page is noindex/googleNoindex, and never when the English counterpart is not indexable).
     if (ENGLISH && !input.googleNoindex && input.enIndexable !== false && hasEnglish(input.path.split(/[?#]/)[0]!)) {
       const zh = address(input.path, "zh");
+      const en = address(input.path, "en");
       tags.push(
-        { tagName: "link", rel: "alternate", hrefLang: SITE.locale, href: zh },
-        { tagName: "link", rel: "alternate", hrefLang: "en", href: address(input.path, "en") },
-        { tagName: "link", rel: "alternate", hrefLang: "x-default", href: zh },
+        { tagName: "link", rel: "alternate", hrefLang: "zh-Hans", href: zh },
+        { tagName: "link", rel: "alternate", hrefLang: "en", href: en },
+        { tagName: "link", rel: "alternate", hrefLang: "x-default", href: en },
       );
     }
     // Search results and Discover may show an indexable page's picture large, as they do for news sites.
@@ -256,8 +257,7 @@ export function siteLd(locale: Locale) {
   const base = siteUrl();
   const t = translator(locale);
   const english = locale === "en" ? ENGLISH : null;
-  // The site's address as the Chinese home has always given it (no trailing slash); the English home is /en.
-  const home = locale === "en" ? address("/", locale) : base;
+  const home = locale === "en" ? base : address("/", locale);
   const alternateNames = (SITE as { alternateNames?: readonly string[] }).alternateNames;
   return [
     organizationLd(),
@@ -496,7 +496,7 @@ export function storyArticleLd(story: StoryDetail, locale: Locale) {
   });
 }
 
-/** A browseable multi-source stories archive page (`/stories` / `/en/stories`): CollectionPage with ItemList. */
+/** A browseable multi-source stories archive page (`/stories` / `/zh/stories`): CollectionPage with ItemList. */
 export function storiesArchiveLd(input: {
   locale: Locale;
   path: string;

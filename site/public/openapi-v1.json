@@ -3264,14 +3264,14 @@
         "name": "lang",
         "in": "query",
         "required": false,
-        "description": "Edition language: zh (Chinese, default) or en (English, on sites with an English edition). Returns titles, summaries and site links in that language.",
+        "description": "Edition language: en (English, default) or zh (Chinese). Returns titles, summaries and site links in that language.",
         "schema": {
           "type": "string",
           "enum": [
-            "zh",
-            "en"
+            "en",
+            "zh"
           ],
-          "default": "zh"
+          "default": "en"
         }
       }
     },

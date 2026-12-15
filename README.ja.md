@@ -124,7 +124,7 @@ docker compose up -d --build
 
 <http://localhost:3000> を開いてください。1〜2 分でコンテンツが表示され始め、最初の取り込みの処理には 30 分ほどかかります。管理画面は `/admin`（`init-env` が表示したパスワードまたは `.env` の `ADMIN_PASSWORD` でログイン）にあり、`industry/sources.json` や `packages/backend/src/admin/` のバックエンド関数からも管理できます。
 
-MyHOT は中国語版（`/`）と英語版（`/en`）のバイリンガル表示に対応しています（旧 `/zh` は `/` へ 301 リダイレクト）。デスクトップやモバイルのタブバーの「その他 → 言語」から切り替えられ、英語版には `/en/feed.xml`、`/en/llms.txt` および公開 API の `lang=en` が用意されています。
+MyHOT の英語版は `/`、中国語版は `/zh` です。旧 `/en` のリンクは対応する英語版へ 301 リダイレクトされます。中国語版の RSS と `llms.txt` にも `/zh` が付きます。公開 API と MCP の既定言語は英語で、中国語版は `lang=zh` で取得できます。管理画面でも英語と中国語を切り替えられます。
 
 オプションで[3 段階の無料モデルルーティング](docs/ai-routing.md)（Fortytwo / OpenRouter → Gemini / Cloudflare 翻訳 → Groq）と[Twitter/X デュアルプロバイダー収集](docs/twitter-sources.md)（Weir・Bright Data、デフォルト無効）も利用できます。有効化する前に各ガイドで無料枠と課金保護を確認してください。
 

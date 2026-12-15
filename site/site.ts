@@ -52,7 +52,7 @@ export const SITE = {
   /** 网站开始收录的年份（结构化数据的时间范围，选填）。 */
   since: null as string | null,
   /** 界面语言（HTML lang、og:locale）。 */
-  locale: "zh-CN",
+  locale: "en",
   /** 默认域名，只在没设置 SITE_URL 时使用。 */
   defaultUrl: "http://localhost:3000",
   /** 标准图标（favicon.ico、icon.png、icon-192.png、apple-icon.png、logo.svg）以外也放在网站根目录的图标，site/brand/ 里的文件名（选填）；manifest.webmanifest 或外站引用了它们时用。 */
@@ -377,9 +377,9 @@ export const ENGLISH = {
   },
   reasonLabel: "Why it matters",
   editionWhen: {
-    daily: `Daily at ${EDITION_TIMES.daily} (UTC+8)`,
-    weekly: `Mondays at ${EDITION_TIMES.weekly} (UTC+8)`,
-    monthly: `On the first of each month at ${EDITION_TIMES.monthly} (UTC+8)`,
+    daily: "Daily at 00:00 UTC",
+    weekly: "Mondays at 02:00 UTC",
+    monthly: "On the first of each month at 02:30 UTC",
   },
   seoTitles: {
     hot: "Trending AI Stories",

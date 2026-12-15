@@ -33,13 +33,13 @@ test("pageMeta advertises only an explicitly supplied Markdown representation", 
   const markdown = (tag: object) => "type" in tag && tag.type === "text/markdown";
   assert.ok(pageMeta({ locale: "zh", path: "/fixture", markdown: "/fixture.md" }).some((tag) => JSON.stringify(tag) === JSON.stringify(alternate)));
   assert.ok(!pageMeta({ locale: "zh", path: "/fixture" }).some(markdown));
-  // The Markdown versions are the Chinese pages'; an English page does not offer them.
-  assert.ok(!pageMeta({ locale: "en", path: "/hot", markdown: "/hot.md" }).some(markdown));
+  assert.ok(!pageMeta({ locale: "en", path: "/hot" }).some(markdown));
+  assert.ok(pageMeta({ locale: "en", path: "/hot", markdownEn: "/hot.md" }).some(markdown));
 });
 
 test("a published page names its own address and language", () => {
   const locale = ENGLISH ? "en" : "zh";
-  const url = siteUrl() + (ENGLISH ? "/en/hot" : "/hot");
+  const url = siteUrl() + (ENGLISH ? "/hot" : "/hot");
   const tags = pageMeta({ locale, path: "/hot" });
   const find = (key: string, value: string) => tags.find((tag) => (tag as Record<string, unknown>)[key] === value) as Record<string, string> | undefined;
   assert.equal(find("rel", "canonical")?.href, url);
@@ -57,7 +57,7 @@ test("a page in both languages names both for search engines; an English page st
     assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/hot" })), [], "a site without an English edition names no other language");
     return;
   }
-  const both = [`${SITE.locale} ${siteUrl()}/hot`, `en ${siteUrl()}/en/hot`, `x-default ${siteUrl()}/hot`];
+  const both = [`zh-Hans ${siteUrl()}/zh/hot`, `en ${siteUrl()}/hot`, `x-default ${siteUrl()}/hot`];
   for (const locale of ["zh", "en"] as const) assert.deepEqual(alternates(pageMeta({ locale, path: "/hot", title: "Trending" })), both, locale);
   assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/unpublished-policy" })), [], "a page with no English edition names none");
   assert.deepEqual(alternates(pageMeta({ locale: "zh", path: "/hot", noindex: true })), [], "a page out of search names none");

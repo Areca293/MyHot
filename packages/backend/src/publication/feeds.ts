@@ -1,7 +1,7 @@
 // RSS feeds. GUID = article id (isPermaLink=false), <link> = the site's page, pubDate = source
 // publication time (none when it is unknown). Summary feeds never carry content:encoded; full feeds
 // inline bodies only for sources that explicitly allow redistribution. Titles come from the site's
-// name and categories. On a site with an English edition every feed is also at /en/feed…, in English and
+// name and categories. Chinese feeds are available under /zh/feed…, with
 // linking to the English pages: an article enters it once its title and summary are in English, an issue once
 // its headline and lead are (with the entries already in English); a full feed carries the original text there
 // (a body written in Chinese, none).
@@ -17,7 +17,7 @@ import { filterCover, filterMediaItems, LONGEST_CACHE_SECONDS, proxyBodyImages, 
 import { withCover, type Cover } from "../content/cover.ts";
 import { feedIssues, type FeedIssue } from "./reports.ts";
 import { textToHtml } from "../content/sanitize.ts";
-import { isChineseText } from "../lib/text.ts";
+import { isNonEnglishBody } from "../lib/text.ts";
 import * as english from "./english.ts";
 import { quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
 import { PUBLIC_ITEM_COLUMNS, publicCategoryCondition, exportTranslation, xView, type ItemRow } from "./items.ts";
@@ -26,7 +26,7 @@ import { browsedCondition, seatedCondition } from "./scope.ts";
 import { inChineseItems, readerReady } from "./reader-copy.ts";
 import { siteUrl } from "./links.ts";
 
-/** A feed's language: Chinese at /feed…, English at /en/feed… (on a site with an English edition). */
+/** A feed's language: English at /feed… and Chinese at /zh/feed…. */
 export type FeedLanguage = Locale;
 
 const ITEMS_KEPT = 50;
@@ -39,7 +39,7 @@ const FEEDS = {
     title: L(`${SITE.name} — 精选`, `${SITE.name} — Top Picks`),
     description: L(
       `最新 ${ITEMS_KEPT} 条 ${SITE.name} 精选摘要，附站内阅读与原文链接；想在阅读器里直接看全文，可改订 /feed/full.xml。`,
-      `The latest ${ITEMS_KEPT} ${SITE.name} top picks in English, with links to read them on the site and at the source; for full text in your reader, subscribe to /en/feed/full.xml instead.`,
+      `The latest ${ITEMS_KEPT} ${SITE.name} top picks in English, with links to read them on the site and at the source; for full text in your reader, subscribe to /feed/full.xml instead.`,
     ),
   },
   "selected-full": {
@@ -47,7 +47,7 @@ const FEEDS = {
     title: L(`${SITE.name} — 精选全文`, `${SITE.name} — Top Picks, Full Text`),
     description: L(
       `最新 ${ITEMS_KEPT} 条 ${SITE.name} 精选；允许转载的来源会直接附上全文，其余提供摘要与阅读链接。`,
-      `The latest ${ITEMS_KEPT} ${SITE.name} top picks in English; sources that allow republishing come with their original full text (not those written in Chinese), the rest with a summary and links.`,
+      `The latest ${ITEMS_KEPT} ${SITE.name} top picks in English; sources that allow republishing include the English full text when available. Other items carry a summary and links.`,
     ),
   },
   "all": {
@@ -85,7 +85,7 @@ const FEEDS = {
 };
 
 /** A category feed inherits the metadata of the feed it narrows. */
-export function feedMeta(id: ItemFeedKind | ReportKind, lang: FeedLanguage = "zh") {
+export function feedMeta(id: ItemFeedKind | ReportKind, lang: FeedLanguage = "en") {
   const meta = FEEDS[id];
   return {
     path: inLanguage(meta.path, lang), homePath: inLanguage(meta.homePath, lang),
@@ -115,7 +115,7 @@ function channel(meta: { title: string; description: string; homePath: string; s
     <language>${lang === "en" ? "en" : "zh-CN"}</language>
     <atom:link href="${escapeXml(siteUrl(meta.selfPath))}" rel="self" type="application/rss+xml" />
     <ttl>${meta.ttl}</ttl>
-    <generator>${escapeXml(`${SITE.name} (${siteUrl("/agent")})`)}</generator>
+    <generator>${escapeXml(`${SITE.name} (${siteUrl("/agent", lang)})`)}</generator>
 ${items.join("\n")}
   </channel>
 </rss>
@@ -140,14 +140,18 @@ function fullContent(r: FeedRow, aihot: string, lang: FeedLanguage): string | nu
   const en = lang === "en";
   let html: string | null = null;
   const x = r.channel === "x" ? xView({ x_post: r.x_post ?? null, x_article: r.x_article ?? null, zh_text: r.zh_text ?? null, quoted_zh: r.quoted_zh ?? null, stripped_images: r.stripped_images ?? undefined }) : null;
-  if (x) {
+  if (en && r.tr_complete && r.tr_html) {
+    html = r.tr_html;
+  } else if (en && isNonEnglishBody(r.x_article?.text || x?.text || r.body_text || "", r.language)) {
+    return null;
+  } else if (x) {
     // A long X Article as its page shows it (after what the post says besides its link), in Chinese when
     // its translation is complete, as an article's body is.
     const article = r.x_article?.html;
     html = article
       ? (en ? null : exportTranslation({ language: r.language, body_text: r.x_article?.text ?? "", tr_html: r.tr_html, tr_complete: r.tr_complete })) ?? xArticleBody(String(r.x_post?.text ?? ""), article)
       : textToHtml(en ? x.text : x.translation ?? x.text);
-    if (x.quoted?.text && !(en && isChineseText(x.quoted.text))) {
+    if (x.quoted?.text && !(en && isNonEnglishBody(x.quoted.text))) {
       const quoted = en ? x.quoted.text : x.quoted.translation ?? x.quoted.text;
       html += `<blockquote><p>${en ? "Quoting" : "引用"} @${escapeXml(x.quoted.handle)}${en ? ":" : "："}</p>${textToHtml(quoted)}${x.quoted.url ? `<p><a href="${escapeXml(x.quoted.url)}">${escapeXml(x.quoted.url)}</a></p>` : ""}</blockquote>`;
     }
@@ -163,8 +167,6 @@ function fullContent(r: FeedRow, aihot: string, lang: FeedLanguage): string | nu
   }
   if (!html) return null;
   html = stripBodyImages(html, r.stripped_images);
-  // In English, a body written in Chinese is not carried: judged by its words, as a declared language can be wrong.
-  if (en && isChineseText(html.replace(/<[^>]+>/g, " "))) return null;
   const credit = en
     ? `<p>— Collected by ${escapeXml(SITE.name)}; the full page and more ${escapeXml(SITE.subject)} news at <a href="${aihot}">${aihot}</a></p>`
     : `<p>—— 本文由 ${escapeXml(SITE.name)} 聚合整理，完整版与${escapeXml(subjectAfter("更多", "动态"))}见 <a href="${aihot}">${aihot}</a></p>`;
@@ -194,7 +196,7 @@ function itemXml(r: FeedRow, includeContent: boolean, lang: FeedLanguage): strin
 
 /**
  * An English feed's articles as the English pages show them: selected items carry title and summary
- * atomically; unselected `/en/feed/all.xml` items pre-translate headlines in the background and omit
+ * atomically; unselected `/feed/all.xml` items pre-translate headlines in the background and omit
  * untranslated Chinese summaries rather than blocking the headline or mixing languages.
  */
 const feedRows: english.Overlay<FeedRow[]> = (rows, c) => rows.map((r) => {
@@ -207,7 +209,7 @@ export type ItemFeedKind = "selected" | "selected-full" | "all";
 // Items are the newest by their original publish time (the pubDate shown): 50 per feed; a category
 // feed holds only its last 7 days (by original publish time).
 
-export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKey | null, { now = new Date(), lang = "zh" }: { now?: Date; lang?: FeedLanguage } = {}): Promise<string> {
+export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKey | null, { now = new Date(), lang = "en" }: { now?: Date; lang?: FeedLanguage } = {}): Promise<string> {
   const includeContent = kind === "selected-full";
   const scope = kind === "all"
     ? sql`${browsedCondition(now)} AND coalesce(p.published_at, p.discovered_at) > ${now}::timestamptz - interval '7 days'
@@ -225,7 +227,8 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
         a.body_text, a.body_html, a.cover, tr.body_html AS tr_html, tr.complete AS tr_complete` : sql``}
     FROM page JOIN publications p ON p.article_id = page.article_id JOIN sources s ON s.id = p.source_id
     ${includeContent ? sql`LEFT JOIN articles a ON a.id = p.article_id AND p.syndicate
-      LEFT JOIN translations tr ON tr.article_id = p.article_id AND tr.lang = 'zh' AND tr.revision >= a.revision
+      LEFT JOIN translations tr ON tr.article_id = p.article_id AND tr.lang = ${lang} AND tr.revision >= a.revision
+        AND (${lang === "zh"} OR (s.site_fulltext AND NOT p.suppress_original))
       LEFT JOIN quote_translations qt ON p.channel = 'x' AND qt.tweet_id = ${quotedTweetIdSql()}` : sql``}
     ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC`;
   const named = rows.map((r) => ({ ...r, source_name: publicSourceName(r.source_name) }));
@@ -239,7 +242,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
       ? {
         title: includeContent ? `${SITE.name} — ${label}, Full Text` : `${SITE.name} — ${label}`,
         description: includeContent
-          ? `${SITE.name} top picks in ${label}, in English: sources that allow republishing come with their original full text (not those written in Chinese), the rest with a summary and links.`
+          ? `${SITE.name} top picks in ${label}, in English: sources that allow republishing include the English full text when available. Other items carry a summary and links.`
           : `${SITE.name} top picks in ${label}, in English, for following just what you care about.`,
         homePath: inLanguage("/", "en"), selfPath, ttl: m.pollHintMinutes,
       }
@@ -248,7 +251,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
         description: includeContent
           ? `${SITE.name}「${label}」分类精选：允许转载的来源直接附上全文，其余提供摘要与阅读链接。`
           : `${SITE.name}「${label}」分类精选摘要，方便只订阅自己关心的方向。`,
-        homePath: "/", selfPath, ttl: m.pollHintMinutes,
+        homePath: "/zh", selfPath, ttl: m.pollHintMinutes,
       };
   }
   const items = shown.map((r) => itemXml(r, includeContent, lang));
@@ -274,7 +277,7 @@ function issueXml(kind: ReportKind, r: FeedIssue, lang: FeedLanguage): string {
 }
 
 /** The daily, weekly or monthly feed: one item per issue, newest first. */
-export async function reportFeed(kind: ReportKind, lang: FeedLanguage = "zh"): Promise<string> {
+export async function reportFeed(kind: ReportKind, lang: FeedLanguage = "en"): Promise<string> {
   const m = feedMeta(kind, lang);
   const meta = { title: m.title, description: m.description, homePath: m.homePath, selfPath: m.path, ttl: m.pollHintMinutes };
   let issues = await feedIssues(kind, ISSUES_KEPT[kind], lang);

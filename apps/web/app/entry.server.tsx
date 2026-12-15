@@ -49,9 +49,9 @@ export const streamTimeout = 5_000;
 const missingArticle = new Map<string, string>();
 
 export default function handleRequest(request: Request, responseStatusCode: number, responseHeaders: Headers, routerContext: EntryContext): Response | Promise<Response> {
-  const article = /^\/(en\/)?items\/[^/]+(?:\/original)?\/?$/.exec(new URL(request.url).pathname);
+  const article = /^\/(zh\/)?items\/[^/]+(?:\/original)?\/?$/.exec(new URL(request.url).pathname);
   if (responseStatusCode === 404 && article) {
-    const en = Boolean(article[1]);
+    const en = !article[1];
     const lang = en ? "en" : "zh";
     responseHeaders.set("Content-Type", "text/html; charset=utf-8");
     const cached = missingArticle.get(lang);
@@ -66,7 +66,7 @@ export default function handleRequest(request: Request, responseStatusCode: numb
       </head>
       <body><main>
         <h1>{title}</h1><p>{t("可以检查链接，或去看看最新动态。", "Check the link or browse the latest articles.")}</p>
-        <a href={en ? "/en" : "/"}>{t("首页", "Home")}</a><a href={en ? "/en/all" : "/all"}>{t("全部动态", "All news")}</a>
+        <a href={en ? "/" : "/zh"}>{t("首页", "Home")}</a><a href={en ? "/all" : "/zh/all"}>{t("全部动态", "All news")}</a>
       </main></body>
     </html>;
     const html = "<!doctype html>" + renderToStaticMarkup(page);

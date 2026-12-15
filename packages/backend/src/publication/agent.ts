@@ -2,7 +2,7 @@
 // ability. Agents only fetch these addresses and relay what comes back, so which data answers a
 // question, how it reads and what to tell the user are decided here, on the server. Programs keep
 // reading the v1 JSON, whose fields do not change. On a site with an English edition each answer is also
-// in English (lang=en): its data comes in English from publication/english.ts (v1InEnglish, "text"), its
+// in English by default: its data comes in English from publication/english.ts (v1InEnglish, "text"), its
 // words are written here, and every address it offers asks in English again.
 import { ACCESS, EDITION_WHEN, ITEM_COPY, POLICY, SITE, subjectAfter } from "@aihot/site";
 import { CATEGORIES } from "@aihot/industry/taxonomy";
@@ -24,10 +24,10 @@ import { v1Items, type V1ItemsResult } from "./v1.ts";
 export type Via = "http" | "mcp";
 export type AgentWindow = "24h" | "7d";
 
-/** An Agent address; in English it asks for the English answer. */
-const agentUrl = (path = "", lang: Locale = "zh") => {
+/** An Agent address in the selected edition. */
+const agentUrl = (path = "", lang: Locale = "en") => {
   const url = siteUrl(`/api/v1/agent${path}`);
-  return lang === "en" ? `${url}${url.includes("?") ? "&" : "?"}lang=en` : url;
+  return lang === "zh" && !/[?&]lang=/.test(url) ? `${url}${url.includes("?") ? "&" : "?"}lang=zh` : url;
 };
 const WINDOW: Record<AgentWindow, { zh: string; en: string }> = {
   "24h": { zh: "过去 24 小时", en: "the past 24 hours" },
@@ -39,13 +39,13 @@ export const NO_INTERNALS = "不要展示接口地址、参数、User-Agent 这�
 const NO_INTERNALS_EN = "Don't show technical details such as addresses, parameters or the User-Agent.";
 const noInternals = (lang: Locale) => (lang === "en" ? NO_INTERNALS_EN : NO_INTERNALS);
 /** What an MCP answer tells the agent to pass next; in English, lang "en" with it, so the next answer is English too. */
-const nextArgs = (args: string, lang: Locale) => (lang === "en" ? `${args}, lang="en"` : args);
+const nextArgs = (args: string, lang: Locale) => (lang === "zh" ? `${args}, lang="zh"` : args);
 /** Times in English answers: the Beijing clock, named. */
 const BEIJING_EN = "Beijing time (UTC+8)";
 const REASON_EN = ENGLISH?.reasonLabel ?? ITEM_COPY.reasonLabel;
 
 /** Heading and notes, the external data fenced off as data, then how to present it. */
-export function answer(head: string[], data: string[] | null, hints: string[], lang: Locale = "zh"): string {
+export function answer(head: string[], data: string[] | null, hints: string[], lang: Locale = "en"): string {
   const en = lang === "en";
   const out = [...head];
   if (data) {
@@ -100,7 +100,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 export const AGENT_ITEM_LIMIT = { max: 30, default: 10 } as const;
 export interface LatestQuery { window: AgentWindow; mode: "selected" | "all"; category: PublicApiCategoryKey | null; limit: number }
 
-export function latestAnswer(res: V1ItemsResult, q: LatestQuery, lang: Locale = "zh"): string {
+export function latestAnswer(res: V1ItemsResult, q: LatestQuery, lang: Locale = "en"): string {
   const t = translator(lang);
   const window = WINDOW[q.window][lang];
   const scope = q.mode === "selected" ? t("精选", "Top Picks") : t("全部公开动态", "All public news");
@@ -126,7 +126,7 @@ export async function searchItems(q: string, window: AgentWindow, cat: PublicApi
   return { res: await load(query("all")), expanded: true };
 }
 
-export function searchAnswer(found: { res: V1ItemsResult; expanded: boolean }, q: { q: string; window: AgentWindow; category: PublicApiCategoryKey | null }, lang: Locale = "zh"): string {
+export function searchAnswer(found: { res: V1ItemsResult; expanded: boolean }, q: { q: string; window: AgentWindow; category: PublicApiCategoryKey | null }, lang: Locale = "en"): string {
   const t = translator(lang);
   const window = WINDOW[q.window][lang];
   const title = [t(`${SITE.name} 搜索「${q.q}」`, `${SITE.name} search: “${q.q}”`), category(q.category, lang), window].filter(Boolean).join(" · ");
@@ -154,7 +154,7 @@ export function searchAnswer(found: { res: V1ItemsResult; expanded: boolean }, q
 
 type HotTopics = Awaited<ReturnType<typeof v1HotTopics>>;
 
-export function hotAnswer(res: HotTopics, limit: number, via: Via, lang: Locale = "zh"): string {
+export function hotAnswer(res: HotTopics, limit: number, via: Via, lang: Locale = "en"): string {
   const t = translator(lang);
   const items = res.items.slice(0, limit);
   if (!items.length) {
@@ -189,7 +189,7 @@ export function hotAnswer(res: HotTopics, limit: number, via: Via, lang: Locale 
 
 type Story = NonNullable<Awaited<ReturnType<typeof v1Story>>>["story"];
 
-export function storyAnswer(s: Story, limit: number, via: Via, lang: Locale = "zh"): string {
+export function storyAnswer(s: Story, limit: number, via: Via, lang: Locale = "en"): string {
   const t = translator(lang);
   const reports = s.reports.slice(0, limit);
   const neighbours = [...s.storyline, ...s.related];
@@ -241,7 +241,7 @@ function noteLines(note: DailyNote | undefined, lang: Locale): string[] {
   ];
 }
 
-export function dailyAnswer(r: DailyReport, via: Via, notes: Map<string, DailyNote> = new Map(), leadItemId?: string | null, lang: Locale = "zh"): string {
+export function dailyAnswer(r: DailyReport, via: Via, notes: Map<string, DailyNote> = new Map(), leadItemId?: string | null, lang: Locale = "en"): string {
   const t = translator(lang);
   const data: string[] = [];
   const itemKey = (it: { id?: string | null; links: V1ReportLinks }) => it.id ?? it.links.aihot ?? it.links.original;
@@ -298,7 +298,7 @@ export type PeriodReport = Pick<V1PeriodReport, "week" | "month" | "periodStart"
   sections: Array<{ label: string; summary: string | null; items: Array<Pick<V1PeriodItem, "title" | "summary" | "source" | "links" | "publishedAt">> }>;
 };
 
-export function periodAnswer(r: PeriodReport, kind: "weekly" | "monthly", via: Via, lang: Locale = "zh"): string {
+export function periodAnswer(r: PeriodReport, kind: "weekly" | "monthly", via: Via, lang: Locale = "en"): string {
   const t = translator(lang);
   const name = t(REPORT_NAMES[kind], REPORT_NAMES_EN[kind]);
   const unit = t(kind === "weekly" ? "周" : "月", kind === "weekly" ? "week" : "month");
@@ -348,7 +348,7 @@ function publicCategoryName(key: PublicApiCategoryKey, lang: Locale): string {
  * The page an agent reads to learn everything it can ask (GET /api/v1/agent). New abilities are added
  * here as new addresses; installed agents find them without an update.
  */
-export function agentGuide(lang: Locale = "zh"): string {
+export function agentGuide(lang: Locale = "en"): string {
   const t = translator(lang);
   const en = lang === "en";
   const u = (path: string) => agentUrl(path, lang);
@@ -370,12 +370,12 @@ export function agentGuide(lang: Locale = "zh"): string {
     t(`# ${SITE.name} 使用说明（给 Agent）`, `# ${SITE.name} guide for agents`),
     "",
     t(
-      `${SITE.name}（${siteUrl("")}）是${subjectAfter("中文", "资讯站")}：编辑精选、全部公开动态、热点事件、日报、周报、月报`
+      `${SITE.name}（${siteUrl("/", "zh")}）是${subjectAfter("中文", "资讯站")}：编辑精选、全部公开动态、热点事件、日报、周报、月报`
       + (abilities.length ? `，以及 ${abilities.map((a) => a.title).join("、")}` : "")
       + `。下面的地址都是匿名只读的 GET，不需要 API Key；返回整理好的中文 Markdown，末尾的「回答提示」说明怎么讲给用户。这份说明由 ${SITE.name} 维护，新能力会先加在这里，以它为准。`,
-      `${SITE.name} (${siteUrl("/en")}) is a ${SITE.subject} news site: editors' Top Picks, all public news, trending stories and the Daily, Weekly and Monthly.`
+      `${SITE.name} (${siteUrl("/")}) is a ${SITE.subject} news site: editors' Top Picks, all public news, trending stories and the Daily, Weekly and Monthly.`
       + ` Every address below is an anonymous, read-only GET with no API key, answering in Markdown; the “How to answer” section at its end says how to present it.`
-      + ` With lang=en, answers include articles ready in English, and links open their English editions.`
+      + ` Responses are in English by default. Request lang=zh for the Chinese edition.`
       + ` ${SITE.name} maintains this guide and adds new abilities here first.`,
     ),
     "",
@@ -434,16 +434,16 @@ export function agentGuide(lang: Locale = "zh"): string {
     t(
       "- "
       + (ACCESS.ratePerMinute ? `同一 IP 每分钟超过约 ${ACCESS.ratePerMinute} 次会收到 429，按 Retry-After 等待；` : "")
-      + `5xx 或超时等几秒再试一次，仍失败就告诉用户 ${SITE.name} 暂时不可用，并附 ${siteUrl("")} 。`,
+      + `5xx 或超时等几秒再试一次，仍失败就告诉用户 ${SITE.name} 暂时不可用，并附 ${siteUrl("/", "zh")} 。`,
       "- "
       + (ACCESS.ratePerMinute ? `More than about ${ACCESS.ratePerMinute} requests a minute from one IP get a 429: wait as Retry-After says. ` : "")
-      + `On a 5xx or a timeout, wait a few seconds and try once more; if it still fails, tell the user ${SITE.name} is unavailable for now and give ${siteUrl("/en")}.`,
+      + `On a 5xx or a timeout, wait a few seconds and try once more; if it still fails, tell the user ${SITE.name} is unavailable for now and give ${siteUrl("/")}.`,
     ),
     t(
       `- 要写程序做定时同步、推送或维护本地副本，不用这些地址，改用 JSON 接口：${siteUrl("/openapi-v1.json")} `
       + (ACCESS.userAgent ? `（User-Agent 用 ${ACCESS.userAgent}）` : "")
       + "。",
-      `- To write a program for scheduled syncs, pushes or a local copy, don't use these addresses: use the JSON API (${siteUrl("/openapi-v1.json")}; its news endpoints take lang=en for English, the selected-items sync does not)`
+      `- To write a program for scheduled syncs, pushes or a local copy, don't use these addresses: use the JSON API (${siteUrl("/openapi-v1.json")}; use lang=zh on news endpoints for Chinese. Selected-item sync uses a fixed wire format)`
       + (ACCESS.userAgent ? ` and send the User-Agent ${ACCESS.userAgent}` : "")
       + ".",
     ),
@@ -451,8 +451,8 @@ export function agentGuide(lang: Locale = "zh"): string {
     t("## 使用规则", "## Usage"),
     "",
     t(
-      `${POLICY.terms.license?.agent ?? ""}完整规则见 ${siteUrl("/terms")} ${SITE.contactEmail ? `，授权联系 ${SITE.contactEmail} ` : ""}。`,
-      `${ENGLISH?.termsNotes ? `Anonymous access is a technical arrangement, not a license for every use: ${ENGLISH.termsNotes.api}. ` : ""}The full terms (in Chinese) are at ${siteUrl("/terms")}${SITE.contactEmail ? `; for permission, write to ${SITE.contactEmail}` : ""}.`,
+      `${POLICY.terms.license?.agent ?? ""}完整规则见 ${siteUrl("/terms", "zh")} ${SITE.contactEmail ? `，授权联系 ${SITE.contactEmail} ` : ""}。`,
+      `${ENGLISH?.termsNotes ? `Anonymous access is a technical arrangement, not a license for every use: ${ENGLISH.termsNotes.api}. ` : ""}The full terms are at ${siteUrl("/terms")}${SITE.contactEmail ? `; for permission, write to ${SITE.contactEmail}` : ""}.`,
     ),
   ];
   return `${lines.join("\n")}\n`;

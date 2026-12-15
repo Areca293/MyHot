@@ -61,7 +61,7 @@ export async function prepareArticleMedia(articleId: string): Promise<{ renditio
  */
 export async function warmShareImage(articleId: string): Promise<boolean> {
   try {
-    const card = await loadItemOgCard(articleId);
+    const card = await loadItemOgCard(articleId, "en") ?? await loadItemOgCard(articleId, "zh");
     if (!card) return false;
     await renderOg(card);
     return true;

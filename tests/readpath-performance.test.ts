@@ -106,13 +106,13 @@ test('v1 search allows terms to match direct text and body, retaining time curso
 
 test('RSS summary excludes bodies; full RSS includes only licensed items', async () => {
   await sql`UPDATE publications SET selected = true, syndicate = true WHERE article_id = ${id(1)}`;
-  const summary = await itemFeed('selected', null, { now });
-  const full = await itemFeed('selected-full', null, { now });
+  const summary = await itemFeed('selected', null, { now, lang: "zh" });
+  const full = await itemFeed('selected-full', null, { now, lang: "zh" });
   assert.ok(summary.includes(`<guid isPermaLink="false">${id(1)}</guid>`));
   assert.ok(!summary.includes('<content:encoded>'));
   assert.ok(full.includes('licensed body'));
   await sql`UPDATE publications SET syndicate = false WHERE article_id = ${id(1)}`;
-  const revoked = await itemFeed('selected-full', null, { now });
+  const revoked = await itemFeed('selected-full', null, { now, lang: "zh" });
   // Restrict the assertion to this item's XML: unrelated fixtures may legitimately syndicate.
   const item = revoked.split('<item>').find((i) => i.includes(`<guid isPermaLink="false">${id(1)}</guid>`))!;
   assert.ok(!item.includes('<content:encoded>'));
@@ -128,15 +128,15 @@ test('report directories skip a withdrawn lead for the next citation, including 
     VALUES ('daily', ${key}, ${now}, ${now}, ${sql.json(content)}, ${now})`;
   const entry = (await listReports('daily')).find((r) => r.key === key)!;
   assert.deepEqual([entry.title, entry.count], ['Historical fallback', 3]);
-  const full = (await app.inject({ method: 'GET', url: '/api/site/reports/daily' })).json().items;
-  const navigation = (await app.inject({ method: 'GET', url: `/api/site/reports/daily/navigation/${key}` })).json().items;
+  const full = (await app.inject({ method: 'GET', url: '/api/site/zh/reports/daily' })).json().items;
+  const navigation = (await app.inject({ method: 'GET', url: `/api/site/zh/reports/daily/navigation/${key}` })).json().items;
   assert.deepEqual(navigation.map((e: { key: string }) => e.key), full.map((e: { key: string }) => e.key), 'all keys preserve issue numbers and calendar marks');
-  const month = (await app.inject({ method: 'GET', url: `/api/site/reports/daily/months/${key.slice(0, 7)}` })).json().items;
+  const month = (await app.inject({ method: 'GET', url: `/api/site/zh/reports/daily/months/${key.slice(0, 7)}` })).json().items;
   assert.equal(month.find((e: { key: string }) => e.key === key).title, 'Historical fallback');
 });
 
 test('unchanged pool and timeline revalidate with 304 while a content change returns a new body', async () => {
-  for (const path of [`/api/site/pool?tag=${T}`, `/api/site/timeline?tag=${T}`]) {
+  for (const path of [`/api/site/zh/pool?tag=${T}`, `/api/site/zh/timeline?tag=${T}`]) {
     const first = await app.inject({ method: 'GET', url: path });
     assert.equal(first.statusCode, 200, path);
     const same = await app.inject({ method: 'GET', url: path, headers: { 'if-none-match': String(first.headers.etag) } });

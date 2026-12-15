@@ -123,7 +123,7 @@ docker compose up -d --build
 
 打开 <http://localhost:3000>。一两分钟后开始有内容，第一次导入的资料大约半小时处理完。后台在 `/admin`（用 `init-env` 打印或 `.env` 里的 `ADMIN_PASSWORD` 登录），也可以通过 `industry/sources.json` 与 `packages/backend/src/admin/` 下的后端函数批量管理。
 
-MyHOT 支持中英双语阅读：中文版在 `/`，英文版在 `/en`（旧 `/zh` 路径 301 重定向到 `/`），可在桌面或手机底栏「更多 → 语言」切换。英文版支持 `/en/feed.xml`、`/en/llms.txt` 及公开接口 `?lang=en` 参数。
+MyHOT 的英文主站在 `/`，中文版在 `/zh`。可在桌面或手机的「更多 → 语言」切换。旧 `/en` 链接永久重定向到对应的英文地址。RSS 和 `llms.txt` 同样使用 `/zh` 区分中文版。公开阅读 API 和 MCP 默认英文，传 `lang=zh` 获取中文。管理后台默认英文，可用「EN｜中文」切换。
 
 MyHOT 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试 Fortytwo 的免费 DeepSeek 与 OpenRouter 免费模型池，然后使用 Gemini 或仅供翻译的 Cloudflare，最后由 Groq 接续。启用 Fortytwo 前按接入指南核对账户、允许发送的公开文本和控制台费用。 [Fortytwo 配置与核账](docs/fortytwo.md) · [OpenRouter 免费路线](docs/openrouter.md)
 

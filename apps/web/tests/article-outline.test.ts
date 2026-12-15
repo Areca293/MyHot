@@ -12,14 +12,14 @@ test("a short laptop window keeps several outline entries and can reach the last
     id: "outline-short", title: "目录可达检查", reason: "固定推荐理由。".repeat(12), tags: ["标签甲", "标签乙", "标签丙"], outline,
     body: { zh: outline.map((o) => `<h2 id="${o.id}">${o.text}</h2><p>${"固定正文。".repeat(100)}</p>`).join(""), original: null, zhKind: "original", complete: true },
   });
-  const api = fakeApi((url) => (url.pathname === "/api/site/items/outline-short" ? item : undefined));
+  const api = fakeApi((url) => (url.pathname === "/api/site/zh/items/outline-short" ? item : undefined));
   const browser = await chromium.launch({ channel: "chromium" });
   let web: WebServer | undefined;
   try {
     web = await startWebServer(api);
     for (const height of [657, 560]) {
       const page = await browser.newPage({ viewport: { width: 1366, height }, reducedMotion: "reduce" });
-      await page.goto(web.origin + "/items/outline-short");
+      await page.goto(web.origin + "/zh/items/outline-short");
       const nav = page.getByRole("navigation", { name: "本文目录" });
       await expect(nav).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
@@ -43,11 +43,11 @@ test("outline keyboard scrolling stays inside its boundary in WebKit", async () 
   const item = itemDetail({ id: "outline-keys", title: "键盘目录检查", outline,
     body: { zh: outline.map(o => `<h2 id="${o.id}">${o.text}</h2><p>${"固定正文。".repeat(100)}</p>`).join(""), original: null, zhKind: "original", complete: true },
   });
-  const web = await startWebServer(fakeApi(url => url.pathname === "/api/site/items/outline-keys" ? item : undefined));
+  const web = await startWebServer(fakeApi(url => url.pathname === "/api/site/zh/items/outline-keys" ? item : undefined));
   const browser = await webkit.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: "reduce" });
-    await visit(page, web.origin + "/items/outline-keys");
+    await visit(page, web.origin + "/zh/items/outline-keys");
     const nav = page.getByRole("navigation", { name: "本文目录" });
     await expect(nav).toBeVisible();
     for (const [boundary, keys] of [["end", ["End", "PageDown", "ArrowDown", "Space"]], ["start", ["Home", "PageUp", "ArrowUp", "Shift+Space"]]] as const) {
@@ -81,7 +81,7 @@ test("back to top resets scrolled article rails and outline", async () => {
     id: "back-to-top-rails", title: "回顶联动检查", reason: "固定推荐理由。".repeat(12), tags: ["标签甲", "标签乙", "标签丙", "标签丁"], outline,
     body: { zh: outline.map((o) => `<h2 id="${o.id}">${o.text}</h2><p>${"固定正文。".repeat(100)}</p>`).join(""), original: null, zhKind: "original", complete: true },
   });
-  const web = await startWebServer(fakeApi((url) => (url.pathname === "/api/site/items/back-to-top-rails" ? item : undefined)));
+  const web = await startWebServer(fakeApi((url) => (url.pathname === "/api/site/zh/items/back-to-top-rails" ? item : undefined)));
   const cases = [
     { name: "chromium side", engine: chromium, launch: { channel: "chromium" as const }, viewport: { width: 1280, height: 560 }, expectedRails: 1 },
     { name: "chromium 2xl", engine: chromium, launch: { channel: "chromium" as const }, viewport: { width: 1600, height: 420 }, expectedRails: 2 },
@@ -92,7 +92,7 @@ test("back to top resets scrolled article rails and outline", async () => {
       const browser = await c.engine.launch(c.launch);
       try {
         const page = await browser.newPage({ viewport: c.viewport });
-        await visit(page, web.origin + "/items/back-to-top-rails");
+        await visit(page, web.origin + "/zh/items/back-to-top-rails");
         const nav = page.getByRole("navigation", { name: "本文目录" });
         // Wait for the outline to become interactive before scrolling the article.
         await expect(nav).toHaveAttribute("tabindex", "0");

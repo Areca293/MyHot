@@ -61,10 +61,10 @@ test('discovery dates follow page content and publication scope', async () => {
   for (const loc of ['/', '/all', '/hot', '/agent', '/changelog']) {
     assert.equal(entries.find(e => e.loc === loc)?.lastmod, undefined, `${loc} must not borrow the news clock`);
   }
-  assert.equal(entries.find(e => e.loc === '/daily/2026-10-01')?.lastmod?.toISOString(), '2026-10-04T00:00:00.000Z');
-  assert.ok(entries.some(e => e.loc === '/items/dates-visible'));
-  assert.ok(!entries.some(e => e.loc === '/items/dates-future'));
-  assert.ok(!entries.some(e => e.loc === '/items/dates-signal'));
+  assert.equal(entries.find(e => e.loc === '/zh/daily/2026-10-01')?.lastmod?.toISOString(), '2026-10-04T00:00:00.000Z');
+  assert.ok(entries.some(e => e.loc === '/zh/items/dates-visible'));
+  assert.ok(!entries.some(e => e.loc === '/zh/items/dates-future'));
+  assert.ok(!entries.some(e => e.loc === '/zh/items/dates-signal'));
 });
 
 test('stories spanning multiple sources are listed and notified; single-source stories are neither', async () => {
@@ -86,16 +86,16 @@ test('stories spanning multiple sources are listed and notified; single-source s
   const several = await add(['story-two-a', 'story-two-b']);
   const at = new Date('2026-10-09');
   const all = await loadDiscoveryEntries(at);
-  assert.ok(!all.some(e => e.loc === `/story/${single}`), 'its page is noindex: no engine is asked to fetch it');
-  assert.ok(!all.some(e => e.loc === `/story/${sameSource}`), 'single-source clusters are noindex: no engine is asked to fetch them');
-  assert.ok(all.some(e => e.loc === `/story/${several}`));
+  assert.ok(!all.some(e => e.loc === `/zh/story/${single}`), 'its page is noindex: no engine is asked to fetch it');
+  assert.ok(!all.some(e => e.loc === `/zh/story/${sameSource}`), 'single-source clusters are noindex: no engine is asked to fetch them');
+  assert.ok(all.some(e => e.loc === `/zh/story/${several}`));
   const listed = await loadDiscoveryEntries(at, { urls: 100 });
   const [report] = await sql<{ at: Date }[]>`SELECT discovered_at AS at FROM publications WHERE article_id = 'story-two-a'`;
-  assert.equal(listed.find(e => e.loc === `/story/${several}`)?.lastmod?.toISOString(), report!.at.toISOString(),
+  assert.equal(listed.find(e => e.loc === `/zh/story/${several}`)?.lastmod?.toISOString(), report!.at.toISOString(),
     'dated by what the page shows: neither a hot signal on latest_at nor a digest that lost its evidence');
-  assert.ok(!listed.some(e => e.loc === `/story/${single}`));
-  assert.ok(!listed.some(e => e.loc === `/story/${sameSource}`));
-  assert.ok(listed.some(e => e.loc === `/story/${several}`));
+  assert.ok(!listed.some(e => e.loc === `/zh/story/${single}`));
+  assert.ok(!listed.some(e => e.loc === `/zh/story/${sameSource}`));
+  assert.ok(listed.some(e => e.loc === `/zh/story/${several}`));
 });
 
 test('dry runs leave changes pending, corrections and disappeared URLs are submitted again', async () => {
@@ -111,21 +111,21 @@ test('dry runs leave changes pending, corrections and disappeared URLs are submi
   assert.equal((await sql`SELECT 1 FROM discovery_push_state WHERE key='indexnow.watermark'`).length, 0);
   const batches = capture();
   assert.equal((await submitIndexNow()).status, 'sent');
-  assert.ok(batches[0]!.some(url => url.endsWith(`/story/${publicId}`)));
+  assert.ok(batches[0]!.some(url => url.endsWith(`/zh/story/${publicId}`)));
   assert.equal((await submitIndexNow()).status, 'empty');
   await sql`UPDATE stories SET digest='已核实的新进展',digest_updated_at=now(),updated_at=now() WHERE id=${story!.id}`;
   await sql`UPDATE reports SET content='{"headline":"更正"}',revision=revision+1,updated_at=now() WHERE key='2026-10-01'`;
   await sql`INSERT INTO translations (article_id,revision,body_text,created_at) VALUES ('changed-story-item',1,'新的译文',now())`;
   await submitIndexNow();
-  assert.ok(batches[1]!.some(url => url.endsWith(`/story/${publicId}`)), 'an existing story is updated');
-  assert.ok(batches[1]!.some(url => url.endsWith('/items/changed-story-item')), 'a translation changes the public article');
-  assert.ok(batches[1]!.some(url => url.endsWith('/daily/2026-10-01')), 'a corrected report is resubmitted');
+  assert.ok(batches[1]!.some(url => url.endsWith(`/zh/story/${publicId}`)), 'an existing story is updated');
+  assert.ok(batches[1]!.some(url => url.endsWith('/zh/items/changed-story-item')), 'a translation changes the public article');
+  assert.ok(batches[1]!.some(url => url.endsWith('/zh/daily/2026-10-01')), 'a corrected report is resubmitted');
   const [target] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title) VALUES (${randomUUID()},'存续事件') RETURNING id`;
   await sql`UPDATE stories SET merged_into=${target!.id},updated_at=now() WHERE id=${story!.id}`;
   await sql`UPDATE publications SET visibility='withdrawn',indexable=false,updated_at=now() WHERE article_id='changed-story-item'`;
   await submitIndexNow();
-  assert.ok(batches[2]!.some(url => url.endsWith(`/story/${publicId}`)), 'an old merge URL needs a recrawl');
-  assert.ok(batches[2]!.some(url => url.endsWith('/items/changed-story-item')), 'a withdrawn URL needs a recrawl');
+  assert.ok(batches[2]!.some(url => url.endsWith(`/zh/story/${publicId}`)), 'an old merge URL needs a recrawl');
+  assert.ok(batches[2]!.some(url => url.endsWith('/zh/items/changed-story-item')), 'a withdrawn URL needs a recrawl');
   assert.equal((await submitIndexNow()).status, 'empty');
 });
 
@@ -140,7 +140,7 @@ test('batches over the service limit make progress even when every change has th
   assert.equal(second.more, false);
   assert.ok(second.urls > 0);
   const submitted = new Set(batches.flat());
-  assert.equal([...submitted].filter(url => new URL(url).pathname.startsWith('/bulk/')).length, 10_005);
+  assert.equal([...submitted].filter(url => new URL(url).pathname.startsWith('/zh/bulk/')).length, 10_005);
   assert.equal((await submitIndexNow()).status, 'empty');
   entries = entries.slice(1);
   await submitIndexNow();
@@ -178,7 +178,7 @@ test('IndexNow keeps legacy acknowledgements on failure and moves them on the ne
   assert.equal((await sql`SELECT 1 FROM settings WHERE key='indexnow.watermark'`).length, 1);
   const batches = capture();
   assert.equal((await submitIndexNow()).status, 'sent');
-  assert.deepEqual(batches.flat().map(url => new URL(url).pathname), ['/fresh-url']);
+  assert.deepEqual(batches.flat().map(url => new URL(url).pathname), ['/zh/fresh-url']);
   assert.equal((await sql`SELECT 1 FROM settings WHERE key='indexnow.watermark'`).length, 0);
   await sql`INSERT INTO settings (key,value) VALUES ('indexnow.watermark','{}')`;
   assert.equal((await submitIndexNow()).status, 'empty');

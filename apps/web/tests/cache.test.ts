@@ -17,9 +17,9 @@ let contactQr = "/qr.png";
 const apiCookies: Array<string | undefined> = [];
 const api = fakeApi(async (url, res, req) => {
   apiCookies.push(req.headers.cookie);
-  if (/^\/api\/site(?:\/en)?\/items\/long-lived(?:\/original)?$/.test(url.pathname)) return { id: "long-lived", title: url.pathname };
-  // The English edition's answers (/api/site/en/…) as the Chinese ones here.
-  if (url.pathname.startsWith("/api/site/en/")) url.pathname = url.pathname.replace("/api/site/en/", "/api/site/");
+  if (/^\/api\/site(?:\/zh)?\/items\/long-lived(?:\/original)?$/.test(url.pathname)) return { id: "long-lived", title: url.pathname };
+  // Share list fixtures between editions.
+  if (url.pathname.startsWith("/api/site/zh/")) url.pathname = url.pathname.replace("/api/site/zh/", "/api/site/");
   if (url.pathname === "/api/site/timeline") {
     const filters = { channel: "all", category: url.searchParams.get("category"), tag: null };
     res.setHeader("X-Accel-Expires", `@${deadline}`);
@@ -92,7 +92,7 @@ test("HTML and navigation share freshness; cookies do not personalize public res
   const html = await fetch(`${origin}/`);
   assert.equal(html.status, 200);
   assert.equal(html.headers.get("X-Accel-Expires"), `@${deadline}`);
-  assert.match(await html.text(), /精选/);
+  assert.match(await html.text(), /Top Picks/);
   // The api's deadline also fixes the result's own expiry, so reads seconds apart compare byte for byte.
   const plain = await fetch(`${origin}/_.data`);
   const signedIn = await fetch(`${origin}/_.data?_routes=root`, { headers: { cookie: "admin_session=private; reader=returning" } });
@@ -182,7 +182,7 @@ test("browser freshness shares the selected deadline and never renews an expired
 // is an entry of its own at the edge, gone only when it expires. Check every language the site serves.
 test("filtered and later list pages stay in shared caches a minute at most", async () => {
   const pathnames = ["/?tag=x", "/?category=ai-models", "/_.data?tag=x", "/all?page=2", "/all.data?page=2"];
-  if (ENGLISH) pathnames.push("/en?tag=x", "/en.data?tag=x", "/en/all?page=2", "/en/all.data?page=2");
+  if (ENGLISH) pathnames.push("/zh?tag=x", "/zh.data?tag=x", "/zh/all?page=2", "/zh/all.data?page=2");
   const savedDeadline = deadline;
   try {
     deadline = Math.floor(Date.now() / 1000) + 3600;
@@ -201,10 +201,10 @@ test("filtered and later list pages stay in shared caches a minute at most", asy
 
 test("article editions read the chosen text and share the same browser and edge lifetimes", async () => {
   const item = "/items/long-lived";
-  const editions: Array<[string, string]> = [[item, item], [item + "/original", item + "/original"]];
-  if (ENGLISH) editions.push(["/en" + item, "/en" + item], ["/en" + item + "/original", "/en" + item]);
+  const zh = "/zh" + item;
+  const editions = [[item + ".data", item], [item + ".data?body=original", item], [zh + ".data", zh], [zh + "/original.data", zh + "/original"]];
   for (const [page, source] of editions) {
-    const res = await fetch(origin + page + ".data");
+    const res = await fetch(origin + page);
     assert.equal(res.status, 200, page);
     const cc = res.headers.get("Cache-Control")!;
     assert.equal(Number(cc.match(/(?:^|,)\s*max-age=(\d+)/)![1]), 300, page);
@@ -237,12 +237,12 @@ test("an unchanged shared page answers revalidation with an empty 304; a changed
     assert.equal(stale.status, 200, pathname);
     assert.equal(Number(stale.headers.get("Content-Length")), Buffer.byteLength(await stale.text()), pathname);
   }
-  const before = await fetch(`${origin}/about`);
+  const before = await fetch(`${origin}/zh/about`);
   const tag = before.headers.get("ETag")!;
   await before.text();
   contactQr = "/qr-new.png";
   try {
-    const changed = await fetch(`${origin}/about`, { headers: { "If-None-Match": tag } });
+    const changed = await fetch(`${origin}/zh/about`, { headers: { "If-None-Match": tag } });
     assert.equal(changed.status, 200);
     assert.notEqual(changed.headers.get("ETag"), tag);
     assert.match(await changed.text(), /qr-new\.png/);
@@ -255,7 +255,7 @@ test("an unchanged shared page answers revalidation with an empty 304; a changed
     assert.equal(missing.headers.get("ETag"), null, `${pathname}: only shared successful pages carry a fingerprint`);
     const body = await missing.text();
     if (pathname === "/items/missing") {
-      assert.match(body, /文章不存在/);
+      assert.match(body, /Article not found/);
       assert.doesNotMatch(body, /<script|modulepreload|stylesheet|api\/site\/track/i);
     }
   }

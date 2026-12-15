@@ -60,10 +60,10 @@ test('a previously unseen, undated tail cannot become selected news, heat, a rep
   await highScore(a!.id);
   assert.equal((await groupArticle(a!.id)).verdict,'historical');
   assert.equal((await sql`SELECT selected FROM publications WHERE article_id=${a!.id}`)[0]!.selected,false);
-  for(const url of ['/api/v1/items?mode=selected','/api/site/timeline','/feed.xml','/api/v1/agent/latest']){
+  for(const url of ['/api/v1/items?mode=selected&lang=zh','/api/site/zh/timeline','/zh/feed.xml','/api/v1/agent/latest?lang=zh']){
     const res=await app.inject({method:'GET',url});assert.equal(res.statusCode,200,url);assert.ok(!res.body.includes(a!.id),url);
   }
-  assert.equal((await app.inject({method:'GET',url:`/api/site/items/${a!.id}`})).statusCode,200,'the material remains readable');
+  assert.equal((await app.inject({method:'GET',url:`/api/site/zh/items/${a!.id}`})).statusCode,200,'the material remains readable');
   const edition=await dailyEdition('2026-10-04',new Date(Date.now()-86400000),new Date(Date.now()+1000));
   assert.ok(!edition.entries.some(e=>e.entry.itemId===a!.id));
   assert.equal((await selectedContent(a!.id)).status,'skipped');

@@ -1,7 +1,7 @@
 import { type RouteConfig, type RouteConfigEntry, index, layout, route } from "@react-router/dev/routes";
 import type { ModulePage } from "@aihot/contracts/modules";
 import { MODULES } from "@aihot/site/modules";
-import { englishPages, READER_PAGES } from "@aihot/contracts/reader-pages";
+import { registeredPages, READER_PAGES } from "@aihot/contracts/reader-pages";
 
 /** A module's route module, from the app directory. */
 const file = (module: string, path: string) => `../../../modules/${module}/${path}`;
@@ -15,18 +15,17 @@ const modulePages: RouteConfigEntry[] = MODULES.flatMap((m) =>
 const adminPages: RouteConfigEntry[] = MODULES.flatMap((m) => (m.pages ?? []).flatMap((p) => ("layout" in p || !p.admin ? [] : [page(m.name, p)])));
 
 /**
- * The pages with an English edition again under /en, using the same route modules. The address
- * decides the language. A layout keeps its English children.
+ * The Chinese pages under /zh use the same route modules. A layout keeps its public children.
  */
-function inEnglish(entries: RouteConfigEntry[]): RouteConfigEntry[] {
-  const english = new Set(englishPages());
+function inChinese(entries: RouteConfigEntry[]): RouteConfigEntry[] {
+  const chinese = new Set(registeredPages());
   const visit = (list: RouteConfigEntry[]): RouteConfigEntry[] => list.flatMap((e): RouteConfigEntry[] => {
     if (e.path === undefined && !e.index && e.children) {
       const children = visit(e.children);
-      return children.length ? [{ ...e, id: `en-${e.id ?? e.file}`, children }] : [];
+      return children.length ? [{ ...e, id: `zh-${e.id ?? e.file}`, children }] : [];
     }
-    if (!english.has(e.index ? "/" : `/${e.path}`)) return [];
-    return [{ ...e, index: undefined, path: e.index ? "en" : `en/${e.path}`, id: `en-${e.id ?? e.file}` }];
+    if (!chinese.has(e.index ? "/" : `/${e.path}`)) return [];
+    return [{ ...e, index: undefined, path: e.index ? "zh" : `zh/${e.path}`, id: `zh-${e.id ?? e.file}` }];
   });
   return visit(entries);
 }
@@ -38,7 +37,7 @@ const PAGES: RouteConfigEntry[] = [
 
 export default [
   ...PAGES,
-  ...inEnglish(PAGES),
+  ...inChinese(PAGES),
   // The modules' admin pages (ModulePage.admin), for the admins a site module names, in their own back-office shell.
   ...(adminPages.length ? [layout("routes/admin/module-layout.tsx", { id: "module-admin-layout" }, adminPages)] : []),
   route("admin/login", "routes/admin-login.tsx"),

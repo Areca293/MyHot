@@ -42,7 +42,7 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
   // A search result answers "what is hot today" with the three events the page leads with, dated by the ranking.
   const lead = hot?.computedAt && entries.length
     ? t(
-        `${subjectAfter(monthDay(beijingDate(hot.computedAt)), "热点")}：${entries.slice(0, 3).map((e) => e.story.title).join("；")}。`,
+        `${subjectAfter(monthDay(beijingDate(hot.computedAt), undefined, "zh"), "热点")}：${entries.slice(0, 3).map((e) => e.story.title).join("；")}。`,
         `Trending in ${SITE.subject} on ${monthDay(beijingDate(hot.computedAt), undefined, "en")}: ${entries.slice(0, 3).map((e) => e.story.title).join("; ")}.`,
       )
     : "";
@@ -322,14 +322,14 @@ export default function HotPage() {
             {hot.computedAt && (
               <span className="lg:hidden">
                 {" · "}
-                {t(<><span className="num">{clock.monthDayTime(hot.computedAt)}</span> 更新</>, <>Updated <span className="num">{clock.monthDayTime(hot.computedAt, "en")}</span></>)}
+                {t(<><span className="num">{clock.monthDayTime(hot.computedAt, "zh")}</span> 更新</>, <>Updated <span className="num">{clock.monthDayTime(hot.computedAt, "en")}</span></>)}
               </span>
             )}
           </p>
         </div>
         {hot.computedAt && (
           <p className="hidden text-ui-caption text-ink-4 lg:block">
-            {t(<><span className="num">{clock.monthDayTime(hot.computedAt)}</span> 更新 · 按讨论热度排序</>, <>Updated <span className="num">{clock.monthDayTime(hot.computedAt, "en")}</span> · Ranked by heat</>)}
+            {t(<><span className="num">{clock.monthDayTime(hot.computedAt, "zh")}</span> 更新 · 按讨论热度排序</>, <>Updated <span className="num">{clock.monthDayTime(hot.computedAt, "en")}</span> · Ranked by heat</>)}
           </p>
         )}
       </header>
