@@ -9,7 +9,6 @@ import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { useAdminTime, pct, useAdminFormats } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Empty, Field, FilterChips, ReasonDialog, Select } from "../../features/admin/ui";
-import { Link } from "../../lib/link";
 import { Operators } from "../../features/admin/operators";
 
 
@@ -24,7 +23,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   return { ...models, operators };
 }
 
-export const meta: Route.MetaFunction = () => [{ title: `Models and evaluation · ${SITE.name} Admin` }];
+export const meta: Route.MetaFunction = () => [{ title: `Models and usage · ${SITE.name} Admin` }];
 
 const SOURCE_LABEL = { admin: L("后台切换", "Admin override"), env: L("环境变量", "Environment variable"), default: L("代码默认", "Code default") } as const;
 
@@ -180,8 +179,8 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
 
   return (
     <AdminPage
-      title={tr("模型与评测", "Models and evaluation")}
-      subtitle={tr("每项能力当前用哪个模型、来自哪里（后台切换 > 环境变量 > 代码默认），以及近期的成功率、耗时与费用。切换只影响之后的新任务，已有结果不重算；换精选模型前先看 SelectBench 同批对比。", "Review routes, overrides, reliability, latency and costs. Model changes apply to new tasks. Use SelectBench to compare selection models on the same samples.")}
+      title={tr("模型与用量", "Models and usage")}
+      subtitle={tr("每项能力当前用哪个模型、来自哪里（后台切换 > 环境变量 > 代码默认），以及近期的成功率、耗时与费用。切换只影响之后的新任务，已有结果不重算。", "Review routes, overrides, reliability, latency and costs. Model changes apply to new tasks.")}
       actions={<FilterChips param="days" options={[{ value: "1", label: tr("24 小时", "24 hours") }, { value: "", label: tr("7 天", "7 days") }, { value: "30", label: tr("30 天", "30 days") }]} />}
     >
       <div className="grid grid-cols-1 gap-5">
@@ -275,7 +274,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
         })}
       </div>
 
-      <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
+      <div className="mt-5">
         <Card title={tr("切换记录", "Model changes")} pad={false}>
           {m.history.length ? (
             <DataTable
@@ -292,23 +291,6 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
             />
           ) : (
             <Empty>{tr("还没有在后台切换过模型", "No admin model changes yet")}</Empty>
-          )}
-        </Card>
-        <Card title={tr("同批样本对比（SelectBench）", "Same-sample comparisons (SelectBench)")} right={<Link to="/admin/selectbench" className="text-accent">{tr("全部运行", "All runs")}</Link>} pad={false}>
-          {m.benches.length ? (
-            <DataTable
-              dense
-              rows={m.benches}
-              rowKey={(b) => b.id}
-              columns={[
-                { key: "l", label: tr("运行", "Run"), render: (b) => <Link to={`/admin/selectbench/${b.id}`} className="text-ink hover:text-accent">{b.label}</Link> },
-                { key: "m", label: tr("模型", "Models"), render: (b) => <span className="font-mono text-ui-caption-md text-ink-3">{b.models.join(tr("、", ", "))}</span> },
-                { key: "n", label: tr("样本", "Samples"), align: "right", render: (b) => num(b.sample_size) },
-                { key: "at", label: tr("时间", "Time"), render: (b) => <span className="num whitespace-nowrap">{stamp(b.created_at)}</span> },
-              ]}
-            />
-          ) : (
-            <Empty>{tr("还没有导入对比运行", "No comparison runs imported yet")}</Empty>
           )}
         </Card>
       </div>

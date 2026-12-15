@@ -281,7 +281,7 @@ const checkAnalysisRunning = () => shutdownSignal.signal.throwIfAborted();
 const subjectOf = (a: AnalyzeInputArticle) => `article:${a.id}@${a.revision}`;
 const tagged = (attemptTag: string | undefined, step: string) => [attemptTag, step].filter(Boolean).join(":") || undefined;
 
-/** The production prefilter step, exposed separately so SelectBench can preserve partial receipt evidence. */
+/** The production prefilter step, exposed separately so evaluation scripts can preserve partial receipt evidence. */
 export async function runSelectionPrefilter(
   a: AnalyzeInputArticle,
   opts: StepOpts = {},

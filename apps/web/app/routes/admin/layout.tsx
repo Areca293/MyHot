@@ -48,8 +48,7 @@ const nav = (t: Translate): Array<{ group: string; items: AdminNavEntry[] }> => 
     group: t("系统", "System"),
     items: [
       { to: "/admin/runs", label: t("运行", "Runs"), count: "runs", tone: "bad" },
-      { to: "/admin/models", label: t("模型与评测", "Models and evaluation") },
-      { to: "/admin/selectbench", label: "SelectBench" },
+      { to: "/admin/models", label: t("模型与用量", "Models and usage") },
       { to: "/admin/settings", label: t("设置", "Settings") },
       { to: "/admin/audit", label: t("审计记录", "Audit log") },
     ],
