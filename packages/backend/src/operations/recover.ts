@@ -23,13 +23,12 @@ async function release(id: number, error: string, actor: string, note: string | 
     const receipt = await releaseUnknownReceipt(tx, id, error, { autoReleased });
     if (!receipt) {
       if (autoReleased) return null;
-      const [row] = await tx<{ status: string; service: string; awaiting: boolean }[]>`
-        SELECT status, service, ${awaitingRelease()} AS awaiting
+      const [row] = await tx<{ status: string; awaiting: boolean }[]>`
+        SELECT status, ${awaitingRelease()} AS awaiting
         FROM receipts WHERE id = ${id}`;
       if (!row) return null;
       if (row.status !== "unknown") throw new Conflict("只有结果未知的回执需要人工核对");
       if (!row.awaiting) throw new Conflict("备用模型已接管此请求，原回执仅用于核账。", "superseded_by_fallback");
-      if (row.service === "openrouter") throw new Conflict("请先完成 OpenRouter 账单核验，再放行此回执。", "openrouter_review_required");
       throw new Conflict("回执状态已改变，请刷新后重试");
     }
     const requeued = await resumeAfterRelease(receipt, tx);

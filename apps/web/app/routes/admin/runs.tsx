@@ -236,7 +236,7 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         open={!!receipt}
         reasonMode="optional"
         title={tr(`核对回执 #${receipt?.id ?? ""}`, `Reconcile receipt #${receipt?.id ?? ""}`)}
-        description={tr("核对供应商是否计费。暂时无法核对但已获准恢复时，选择计费未知。OpenRouter 回执须先完成账单核验。放行后会再次调用，可能重复计费。", "Check whether the operator charged the request. OpenRouter requires a billing review before release. If recovery is approved and billing cannot be verified, select Unknown. Releasing can result in another charge.")}
+        description={tr("记录是否计费后可直接放行。放行后会再次调用，可能重复计费。", "Record the billing status to release immediately. Releasing triggers a new call and may incur another charge.")}
         confirmLabel={tr("记录并放行", "Record and release")}
         busy={pending === "release"}
         onClose={() => setReceipt(null)}

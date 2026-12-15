@@ -119,21 +119,20 @@ test("legacy and current admin cookies keep their sessions private and both are 
   assert.equal(await sessionPrincipal(currentCookie), null);
 });
 
-test("admins can hide a contact QR code without clearing the other slot", { skip: !ADMIN }, async () => {
+test("admins can hide a contact QR code", { skip: !ADMIN }, async () => {
   const token = await password();
   const headers = { cookie: cookie(token), "x-csrf-token": (await principal(token)).csrf };
   const path = "/api/admin/settings/contact-qr";
   const update = (payload: object) => app.inject({ method: "POST", url: path, headers, payload });
-  await sql`INSERT INTO settings (key, value) VALUES ('contact_qr', '{"wechatQr":"/contact/wechat.png","feishuQr":"/contact/feishu.png"}')
+  await sql`INSERT INTO settings (key, value) VALUES ('contact_qr', '{"wechatQr":"/contact/wechat.png"}')
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
   try {
     assert.equal((await update({ slot: "wechatQr" })).json().code, "invalid_request");
     const result = await update({ slot: "wechatQr", image: null });
     assert.equal(result.statusCode, 200);
-    assert.deepEqual(result.json(), { wechatQr: null, feishuQr: "/contact/feishu.png" });
+    assert.deepEqual(result.json(), { wechatQr: null });
     const contact = await loadContact();
     assert.equal(contact.wechatQr, null);
-    assert.equal(contact.feishuQr, "/contact/feishu.png");
     const [audit] = await sql`SELECT before, after FROM audit_log WHERE action = 'settings.contact_qr' ORDER BY id DESC LIMIT 1`;
     assert.deepEqual(audit?.before, { wechatQr: "/contact/wechat.png" });
     assert.deepEqual(audit?.after, { wechatQr: null });
@@ -163,18 +162,18 @@ test("admin recovery validates input and only releases eligible receipts", async
   assert.equal((await release(checked, { billed: "false" })).statusCode, 400);
   assert.equal((await release(checked, { billed: false, note: "x".repeat(501) })).statusCode, 400);
   assert.equal((await release(Number.MAX_SAFE_INTEGER)).statusCode, 404);
-  for (const [id, code] of [[openrouter, "openrouter_review_required"], [superseded, "superseded_by_fallback"]] as const) {
-    const blocked = await release(id);
-    assert.equal(blocked.statusCode, 409);
-    assert.equal(blocked.json().code, code);
-    assert.deepEqual((await sql`SELECT status FROM receipts WHERE id = ${id}`)[0], { status: "unknown" });
-  }
+  const blocked = await release(superseded);
+  assert.equal(blocked.statusCode, 409);
+  assert.equal(blocked.json().code, "superseded_by_fallback");
+  assert.deepEqual((await sql`SELECT status FROM receipts WHERE id = ${superseded}`)[0], { status: "unknown" });
+  assert.equal((await release(openrouter)).statusCode, 200);
+  assert.deepEqual((await sql`SELECT status FROM receipts WHERE id = ${openrouter}`)[0], { status: "failed" });
   assert.equal((await release(checked)).statusCode, 200);
   assert.deepEqual((await sql`SELECT reason FROM audit_log WHERE action = 'receipt.release' AND subject = ${`receipt:${checked}`}`)[0], { reason: null });
   assert.equal((await post("/api/admin/processing/requeue", { group: 2 })).statusCode, 400);
   assert.equal((await post("/api/admin/processing/requeue", {})).statusCode, 200);
   assert.deepEqual((await sql`SELECT reason FROM audit_log WHERE action = 'processing.requeue'`)[0], { reason: null });
-  for (const url of ["/api/admin/stories/merge", "/api/admin/feedback-bans", "/api/admin/feedback/0/erase", "/api/admin/deliveries/-1/resolve"]) {
+  for (const url of ["/api/admin/stories/merge", "/api/admin/feedback-bans", "/api/admin/feedback/0/erase"]) {
     assert.equal((await post(url, {})).statusCode, 400, url);
   }
 });

@@ -12,7 +12,6 @@ const PROBLEMS: Record<string, ReturnType<typeof L>> = {
   invalid_request: L("请检查填写内容后重试。", "Check the submitted values and try again."),
   not_found: L("找不到这条记录。", "This record could not be found."),
   conflict: L("状态已变化，请刷新后重试。", "This action conflicts with the current state. Reload and try again."),
-  openrouter_review_required: L("请先完成 OpenRouter 账单核验。", "Complete the OpenRouter billing review before releasing the receipt."),
   superseded_by_fallback: L("备用模型已接管此请求，原回执仅用于核账。", "A fallback model took over. This receipt is available for billing review only."),
   internal_error: L("操作失败，请稍后再试。", "The operation failed. Try again shortly."),
 };
