@@ -344,40 +344,7 @@ export interface AdminReceiptIssue {
   updated_at: Timestamp;
 }
 
-type TwitterProviderName = "weir" | "brightdata";
-type TwitterQuotaPeriod = { used: number; held: number; requests: number; posts: number; successes: number; failures: number };
-
-export interface AdminTwitter {
-  enabled: boolean;
-  router: {
-    current: TwitterProviderName | null;
-    last: Timestamp;
-    result: string;
-    switches: Array<{ from: TwitterProviderName | null; to: TwitterProviderName | null; at: Timestamp }>;
-  } | null;
-  snapshot: { status: string; id: string | null; nextPoll: number | null } | null;
-  providers: Array<{
-    name: TwitterProviderName;
-    configuration: string | null;
-    modelAllowed: boolean;
-    circuit: { failures: number; until: number; reason: string; at: Timestamp } | null;
-    usageSource: string;
-    quota: {
-      unit: string;
-      daily: TwitterQuotaPeriod;
-      monthly: TwitterQuotaPeriod;
-      dailyCap: number;
-      monthlyCap: number;
-      remaining: number;
-      resetsAt: Timestamp | null;
-      periodStartedAt: Timestamp;
-      official: { free: number; remaining: number; reserved: number; syncedAt: Timestamp; resetsAt: Timestamp } | null;
-    };
-  }>;
-}
-
 export interface AdminRuns {
-  twitter?: AdminTwitter;
   checkedAt: Timestamp;
   processes: Array<{ role: string; pid: number; host: string; release: string; startedAt: Timestamp; at: Timestamp; alive: boolean }>;
   jobs: Array<{ job: string; started_at: Timestamp; finished_at: Timestamp | null; status: string; error: string | null; failed_24h: number; runs_24h: number }>;

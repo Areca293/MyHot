@@ -10,7 +10,7 @@ import { adminGet } from "../../lib/admin.server";
 import { pct, useAdminFormats } from "../../features/admin/format";
 import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, ButtonLink, Card, DataTable, Dot, FilterChips, healthTone, Input, Pager, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
-import { FetchRing, SourceFunnel, SourceScatter, SourceWindowPicker, sourcePath } from "../../features/admin/source-quality";
+import { FetchRing, SourceFunnel, SourceWindowPicker, sourcePath } from "../../features/admin/source-quality";
 import { useAdminAction } from "../../features/admin/action";
 import { Link, useNavigate } from "../../lib/link";
 
@@ -76,7 +76,6 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
           <option value="dormant">{tr("14 天无新内容", "No new items for 14 days")}</option>
         </Select>
       </div>
-      <SourceScatter rows={rows} />
       <Card pad={false}>
         <div className="flex flex-col gap-3 border-b border-line p-3 lg:flex-row lg:items-center lg:justify-between">
           <Form method="get" className="flex w-full max-w-md gap-2" preventScrollReset>

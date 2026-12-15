@@ -5,7 +5,7 @@ import { SITE } from "@aihot/site";
 import { useFetcher } from "react-router";
 import { useEffect } from "react";
 import type { Route } from "./+types/runs";
-import type { AdminReceiptIssue, AdminRuns, AdminTwitter } from "@aihot/contracts/admin";
+import type { AdminReceiptIssue, AdminRuns } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { useAdminTime, duration, useAdminFormats } from "../../features/admin/format";
@@ -57,8 +57,6 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         <Stat label={tr("失败的定时任务", "Failed scheduled jobs")} value={num(failing.length)} tone={failing.length ? "bad" : "ok"} hint={tr("最近一次运行失败", "Most recent run failed")} />
         <Stat label={tr("回执结果未知", "Unknown receipt outcomes")} value={num(r.receipts.issues.filter((x) => x.status === "unknown").length)} tone={r.receipts.issues.some((x) => x.status === "unknown") ? "bad" : "ok"} hint={tr(`7 天 ${num(Object.values(r.receipts.counts).reduce((a, b) => a + b, 0))} 次付费请求`, `${num(Object.values(r.receipts.counts).reduce((a, b) => a + b, 0))} paid calls in 7 days`)} />
       </div>
-
-      {r.twitter && (r.twitter.enabled || r.twitter.router || r.twitter.snapshot) && <TwitterStatus status={r.twitter} />}
 
       {r.grouping.waiting > 0 && (
         <Card className="mb-5" title={tr("等待去重确认的精选", "Top picks awaiting duplicate checks")} right={<span>{num(r.grouping.waiting)} {tr("条等待 ·", " waiting ·")} {num(r.grouping.needsAttention)} {tr("条超过 10 分钟", " waiting over 10 minutes")}</span>} pad={false} scrollable>
@@ -261,42 +259,5 @@ export default function RunsAdmin({ loaderData }: Route.ComponentProps) {
         onSubmit={async (reason) => (await run("POST", "/api/admin/processing/requeue", { group: requeue || null, reason }, { label: "requeue", success: tr("已重新排队", "Queued again") })) !== null}
       />
     </AdminPage>
-  );
-}
-
-
-const TWITTER_PROVIDER_LABEL = { weir: "Weir", brightdata: "Bright Data" };
-const TWITTER_STATUS_LABEL: Record<string, Text> = {
-  ok: L("已采集", "Collected"), submitted: L("已提交", "Submitted"), pending: L("采集中", "Collecting"), "poll-deferred": L("暂停查询", "Polling paused"),
-  unavailable: L("全部线路暂停", "All routes paused"), "target-reached": L("达到当日目标", "Daily target reached"), paging: L("继续翻页", "Continue paging"), capped: L("达到翻页上限", "Page limit reached"),
-  "missing-key": L("缺少密钥", "Credentials missing"), disabled: L("已停用", "Disabled"), "data-permission-required": L("待确认使用权限", "Usage rights unverified"),
-  "billing-protection-required": L("待确认账单保护", "Billing protection unverified"), "verified-posts-dataset-required": L("请配置已验证的帖子 Dataset", "Configure a verified posts dataset"),
-  "invalid-base-url": L("无效服务地址", "Invalid service URL"), "rate-limit": L("限流", "Rate limited"), quota: L("额度限制", "Quota limit"), authentication: L("鉴权失败", "Authentication failed"),
-  permission: L("权限不足", "Insufficient permissions"), configuration: L("配置错误", "Configuration error"), server: L("服务异常", "Service error"), timeout: L("超时", "Timed out"),
-  "invalid-response": L("响应异常", "Unexpected response"), omitted: L("未参与路由", "Outside active routes"), "acknowledgement-unknown": L("提交结果待核对", "Submission awaiting review"),
-  running: L("采集任务进行中", "Collection in progress"), waiting: L("等待提交", "Waiting to submit"), discovered: L("已发现帖子链接", "Post URLs found"),
-};
-const twitterTime = (time?: number | null) => time ? new Date(time).toISOString() : null;
-
-function TwitterStatus({ status }: { status: AdminTwitter }) {
-  const tr = useAdminT();
-  const twitterLabel = (label: string) => tr(TWITTER_STATUS_LABEL[label] ?? label);
-  const { router, snapshot, providers } = status;
-  return (
-    <Card title={tr("Twitter/X 采集", "X collection")} className="mb-5" pad={false} scrollable>
-      <p className="px-4 py-3 text-ui-label text-ink-3">
-        {!status.enabled ? tr("采集已停用", "Collection disabled") : router?.current ? TWITTER_PROVIDER_LABEL[router.current] : tr("无活跃线路", "No active route")}
-        {router && <> · {twitterLabel(router.result)} · <Time at={router.last} /></>}
-        {snapshot && <> · {twitterLabel(snapshot.status)}{snapshot.nextPoll && <> {tr("· 下次查询", "· Next poll")} <Time at={twitterTime(snapshot.nextPoll)} /></>}</>}
-      </p>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line px-4 py-2 text-ui-caption">
-        {providers.filter(row => row.configuration !== "missing-key" && row.configuration !== "disabled").map(row => {
-          const circuit = row.circuit && row.circuit.until > Date.now() ? row.circuit : null;
-          return <span key={row.name}>{TWITTER_PROVIDER_LABEL[row.name]} · {row.configuration
-            ? twitterLabel(row.configuration) : circuit ? twitterLabel(circuit.reason) : tr("可用", "Available")}</span>;
-        })}
-        <Link to="/admin/models#operators" className="text-accent hover:underline">{tr("查看额度与线路记录", "View quotas and route history")}</Link>
-      </div>
-    </Card>
   );
 }
