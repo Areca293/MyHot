@@ -153,7 +153,7 @@ When you're done, run npm run typecheck, npm test and node scripts/smoke.ts, and
 | `industry/prompts/` | 精選の基準と執筆の要件。**あなたの分野の知見はここに入れます** |
 | `industry/selection.ts` | 精選のしきい値 |
 | `site/models.ts` | 各ステップがデフォルトで使うモデル（任意。設定しなければ、すべてのステップで `.env` のモデルを使います） |
-| `site/brand/`, `site/pages/`, `site/public/`, `site/changelog.json` | アイコンとロゴ、利用規約とプライバシーに関する通知、`robots.txt` などサイトのルートから配信されるファイル、変更履歴 |
+| `site/brand/`, `site/pages/`, `site/public/` | アイコンとロゴ、利用規約とプライバシーに関する通知、`robots.txt` などサイトのルートから配信されるファイル |
 | `modules/` | フレームワークになく、あなたのサイトだけが必要とする機能をモジュールとして置きます。[アーキテクチャ](docs/architecture.md#模块)の「模块」を参照してください |
 
 いちばん時間をかける価値があるのは、採点の評価基準（`industry/prompts/selection-score.md`）としきい値です。自分でラベル付けした 100〜200 件の項目を用意して `scripts/eval-selection.ts` にかけ、どれだけ正確に選べるかを確認し、戻って調整してください。やり方は[精選とキャリブレーション](docs/selection.md)にあります。

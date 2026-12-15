@@ -20,7 +20,6 @@ import { notifyPublicCache } from "../lib/cache-notify.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import * as english from "../publication/english.ts";
 import { copyKey, HAN, needsEnglish, originalShown, usableCopy, wantedIn, type Wanted, type WantedText } from "../publication/english.ts";
-import { loadChangelog } from "../site/meta.ts";
 import { serverModules } from "../modules.ts";
 import { latestHotRanking } from "../publication/hot.ts";
 import { listReports, loadReport, type ReportKind } from "../publication/reports.ts";
@@ -474,7 +473,6 @@ export async function translateEnglish(opts: { budgetMs?: number; yieldToAnalysi
     hot,
     latestIssues,
     topics,
-    () => english.textsIn(loadChangelog("en"), english.changelog),
     moduleTexts,
   ];
   try {

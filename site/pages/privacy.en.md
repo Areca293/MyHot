@@ -15,7 +15,7 @@ Overview
 
 ## 1. Data in your browser
 
-Your saved items, reading history, appearance settings, last ten search terms, changelog status and feedback drafts stay in the current browser. Scroll positions, list positions and expanded sections are stored for the current tab and are cleared when you close it. The site does not send this information to the server. Clearing browser data removes it, and it does not sync across devices. The Saved page lets you export and import your saved items, reading history and appearance settings.
+Your saved items, reading history, appearance settings, last ten search terms and feedback drafts stay in the current browser. Scroll positions, list positions and expanded sections are stored for the current tab and are cleared when you close it. The site does not send this information to the server. Clearing browser data removes it, and it does not sync across devices. The Saved page lets you export and import your saved items, reading history and appearance settings.
 
 ## 2. Feedback
 

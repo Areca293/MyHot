@@ -157,7 +157,7 @@ Nearly everything to change is in the [`site/`](site/) and [`industry/`](industr
 | `industry/prompts/` | The selection standard and the writing requirements. **Your field's know-how goes here** |
 | `industry/selection.ts` | Selection thresholds |
 | `site/models.ts` | Which model each step uses by default (optional: otherwise every step uses the one in `.env`) |
-| `site/brand/`, `site/pages/`, `site/public/`, `site/changelog.json` | Icons and logo, terms of use and privacy notice, files served from the site root such as `robots.txt`, the changelog |
+| `site/brand/`, `site/pages/`, `site/public/` | Icons and logo, terms of use and privacy notice, files served from the site root such as `robots.txt` |
 | `modules/` | Features the framework doesn't have and only your site needs, as modules; see “模块” in [Architecture](docs/architecture.md#模块) |
 
 What is most worth your time is the scoring rubric (`industry/prompts/selection-score.md`) and the thresholds: take one or two hundred items you labelled yourself, run them through `scripts/eval-selection.ts`, see how accurately it selects, and go back and adjust. How to do it is in [Selection and calibration](docs/selection.md).

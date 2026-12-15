@@ -5,7 +5,7 @@ import { NAV, SITE, subjectAfter, withSubject } from "@aihot/site";
 import { webModules } from "../../site-modules";
 import { L, hasEnglish, type Locale, type Phrase, type Text } from "../../lib/i18n";
 import {
-  IconBolt, IconBookmark, IconDoc, IconFlame, IconGrid, IconHeart, IconList, IconMessage, IconPlug, IconSparkles, IconUser,
+  IconBolt, IconBookmark, IconDoc, IconFlame, IconGrid, IconHeart, IconList, IconMessage, IconPlug, IconUser,
 } from "../icons";
 
 export interface NavItem {
@@ -16,8 +16,6 @@ export interface NavItem {
   end?: boolean;
   /** Other pages the entry stands for: they and the pages under them light it too. */
   covers?: string[];
-  /** Shows the unread dot while the changelog has news. */
-  changelog?: boolean;
   /** Keep crawlers from wasting budget on utility/disallowed entries (e.g. /starred, /feedback). */
   nofollow?: boolean;
 }
@@ -43,7 +41,6 @@ const SECTIONS: Section[] = [
     items: [
       { to: "/agent", label: L("Agent 接入", "For Agents"), icon: IconPlug },
       { to: "/about", label: L("关于", "About"), icon: IconHeart },
-      { to: "/changelog", label: L("更新日志", "Changelog"), icon: IconSparkles, changelog: true },
       { to: "/feedback", label: L("反馈", "Feedback"), icon: IconMessage, nofollow: true },
     ],
   },
@@ -135,14 +132,13 @@ export interface Tab {
   icon: (p: { size?: number }) => ReactNode;
   /** As NavItem.covers. */
   covers?: string[];
-  changelog?: boolean;
 }
 
 const ENGINE_TABS: Tab[] = [
   { key: "featured", to: "/", label: L("精选", "Top Picks"), icon: IconBolt },
   { key: "hot", to: "/hot", label: L("热点", "Trending"), icon: IconFlame },
   { key: "daily", to: "/daily", label: L("日报", "Daily"), icon: IconDoc, covers: ["/weekly", "/monthly"] },
-  { key: "me", to: "/more", label: L("我的", "More"), icon: IconUser, changelog: true },
+  { key: "me", to: "/more", label: L("我的", "More"), icon: IconUser },
 ];
 
 /** The tab bar: the engine's, the modules' before 我的. */

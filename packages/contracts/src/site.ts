@@ -395,31 +395,6 @@ export interface StoryDetail {
   mentions: MentionTarget[];
 }
 
-/** Site-wide facts for the web shell: the changelog red-dot anchor. */
-export interface SiteMeta {
-  changelogVersion: string;
-}
-
-/** One entry of the site's changelog (site/changelog.json), newest first. */
-export interface ChangelogRelease {
-  /** Stable canonical release id (e.g. "2026-11-15-1757"). */
-  id?: string;
-  date: string;
-  time: string;
-  kind: "更新" | "优化" | "公告" | "下线";
-  title: string;
-  body: string[];
-  /** A notice readers must act on: drawn in the warning red so it cannot be skimmed past. */
-  urgent?: true;
-  /** A major release's long form, drawn by the site's own drawing when it ships one; its shape is the site's. */
-  feature?: unknown;
-}
-
-export interface ChangelogResponse {
-  latestVersion: string;
-  releases: ChangelogRelease[];
-}
-
 /**
  * The about page's contact codes (uploaded in the admin or shipped with the site; null when there is
  * none) and the maker's avatar through the image proxy.

@@ -14,7 +14,7 @@ import { startWebServer } from "./web-server.ts";
 function fixture(name: string) {
   const calls: string[] = [];
   const streams = new Set<ServerResponse>();
-  const state = { qr: "/" + name + ".png", changelogStatus: 200 };
+  const state = { qr: "/" + name + ".png", archiveStatus: 200 };
   const server = createServer((req, res) => {
     const path = req.url!;
     calls.push(path);
@@ -29,10 +29,9 @@ function fixture(name: string) {
     switch (path) {
       case "/api/site/stats": return res.end(JSON.stringify({ sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } }));
       case "/api/site/contact": return res.end(JSON.stringify({ wechatQr: state.qr, feishuQr: null }));
-      case "/api/site/changelog":
-        res.statusCode = state.changelogStatus;
-        return res.end(JSON.stringify({ latestVersion: name, releases: [] }));
-      case "/api/site/meta": return res.end(JSON.stringify({ changelogVersion: name }));
+      case "/api/site/reports/daily":
+        res.statusCode = state.archiveStatus;
+        return res.end(JSON.stringify({ items: [] }));
       case "/api/admin/me":
       case "/api/v1/probe": return res.end(JSON.stringify({ name }));
       default: res.statusCode = 404; res.end("{}");
@@ -74,8 +73,8 @@ test("SSR, proxy and cache invalidations stay available when the preferred API s
   assert.ok(primary.calls.includes("/api/site/contact"));
   assert.deepEqual(await (await fetch(web.origin + "/api/v1/probe")).json(), { name: "primary" });
   for (const [upstream, page] of [[500, 503], [404, 404]]) {
-    primary.state.changelogStatus = upstream;
-    const res = await fetch(web.origin + "/changelog");
+    primary.state.archiveStatus = upstream;
+    const res = await fetch(web.origin + "/daily/archive");
     assert.equal(res.status, page);
     await res.text();
   }
@@ -217,9 +216,9 @@ test("read failover, authenticated reads and at-most-once read counts", async (t
     now += 5_000;
     t.mock.method(globalThis, "fetch", async (url: string) => {
       if (url.startsWith(primary)) throw refused;
-      return Response.json({ latestVersion: "from-sibling", releases: [] });
+      return Response.json({ items: [{ key: "2026-10-15", title: "from-sibling", issueNumber: 1, itemCount: 1, generatedAt: "2026-10-15T00:00:00Z" }] });
     });
-    const page = await inject((req, res) => server.emit("request", req, res), { url: "/changelog" });
+    const page = await inject((req, res) => server.emit("request", req, res), { url: "/daily/archive" });
     assert.equal(page.statusCode, 200);
     assert.match(page.body, /from-sibling/);
     assert.equal((await proxy("POST", "after loader failover")).statusCode, 200);

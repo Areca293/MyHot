@@ -528,7 +528,6 @@ test("committed digest writes, clears and receipt releases wake the next English
     };
     mock.module("@aihot/backend/db", {namedExports: {...db, sql}});
     mock.module("@aihot/contracts/english", {namedExports: {...edition, ENGLISH: {glossary: {}}}});
-    mock.module("@aihot/backend/site/meta", {namedExports: {loadChangelog: () => ({releases: []})}});
     mock.module("@aihot/backend/publication/topics", {namedExports: {
       ...await import("@aihot/backend/publication/topics"), listTopicSummaries: () => ({groups: [], topics: []}),
     }});

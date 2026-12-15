@@ -7,7 +7,7 @@ import { localizePath } from "@aihot/contracts/reader-pages";
 // Reader overlays gather legacy translations by their exact source text before applying them.
 // Optional copy can wait independently. Reader-facing fields never fall back to Chinese.
 import type {
-  ChangelogResponse, FeedItemSummary, GroupReportsResponse, HotEntryView, HotParticipant, HotResponse, HotStripEntry, ItemAvailability,
+  FeedItemSummary, GroupReportsResponse, HotEntryView, HotParticipant, HotResponse, HotStripEntry, ItemAvailability,
   PoolResponse, SearchSuggestions, SiteItemDetail, SiteStats, SourceRef, StoriesArchiveResponse, StoryArchiveEntry, StoryDetail, StoryFollowupsResponse, StoryReportView, TimelineResponse,
   TopicGroup, TopicLink, TopicPage, TopicSummary, TopicsResponse,
 } from "@aihot/contracts/site";
@@ -146,18 +146,6 @@ export function everyText<T>(opts: { keep?: readonly string[]; names?: readonly 
   };
   return (value, c) => walk(value, c, "") as T;
 }
-
-/** The entry kind is a filter value. The optional illustrated feature carries the site's own text. */
-const featureCopy = everyText<unknown>();
-export const changelog: Overlay<ChangelogResponse> = (data, c) => ({
-  ...data,
-  releases: data.releases.map(r => ({
-    ...r,
-    title: c.one("headline", r.title),
-    body: r.body.map(line => line.startsWith("- ") ? "- " + c.one("text", line.slice(2)) : c.one("text", line)),
-    ...(r.feature ? { feature: featureCopy(r.feature, c) } : {}),
-  })),
-});
 
 /** The answer in English. Only for sites with an English edition: the routes exist only there. */
 export async function inEnglish<T>(value: T, overlay: Overlay<T>): Promise<T> {

@@ -190,18 +190,14 @@ function Maker({ maker, contact }: { maker: NonNullable<typeof ABOUT.maker>; con
           <p className="text-ink-3">
             {t(
               <>
-                它一直在改，改了什么都写在
-                <Link viewTransition to="/changelog" className="text-accent hover:underline">
-                  更新日志
-                </Link>
-                里；有想法、遇到问题，去
+                有想法、遇到问题，去
                 <Link viewTransition to="/feedback" className="text-accent hover:underline">
                   反馈页
                 </Link>
                 告诉我。
               </>,
               <>
-                You can follow what’s changed in the <Link viewTransition to="/changelog" className="text-accent hover:underline">changelog</Link>. Have an idea or hit a problem? Tell me on the{" "}
+                Have an idea or hit a problem? Tell me on the{" "}
                 <Link viewTransition to="/feedback" className="text-accent hover:underline">
                   feedback page
                 </Link>
