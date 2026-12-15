@@ -10,6 +10,7 @@ import { adminSql as sql } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { loadContact, saveContact, type ContactSettings } from "../site/contact.ts";
 import { audit } from "../audit.ts";
+import { envProviderBudgets, syncEnvBudgets } from "../providers/budgets.ts";
 
 const MAX_QR_BYTES = 2 * 1024 * 1024;
 
@@ -47,11 +48,42 @@ export async function settingsOverview(): Promise<BeforeJson<AdminSettings>> {
 const RETIRED_BUDGET_SERVICES = ["dajiala"];
 
 export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
-  return sql<BeforeJson<AdminBudget>[]>`
+  const configured = await syncEnvBudgets(sql);
+  const activeServices = configured.map((b) => b.service);
+  const rows = await sql<BeforeJson<AdminBudget>[]>`
     SELECT b.service, b.per_minute, b.per_hour, b.per_day, b.note, b.updated_at,
-           (SELECT count(*)::int FROM receipt_attempts a WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > now() - interval '1 day') AS used_day,
-           (SELECT count(*)::int FROM receipt_attempts a WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > now() - interval '1 hour') AS used_hour
-    FROM budgets b WHERE b.service <> ALL(${RETIRED_BUDGET_SERVICES}::text[]) ORDER BY b.service`;
+           (SELECT count(*)::int FROM receipt_attempts a
+            WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > now() - interval '1 minute'
+              AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
+              AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
+              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent') AS used_minute,
+           (SELECT count(*)::int FROM receipt_attempts a
+            WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > now() - interval '1 hour'
+              AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
+              AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
+              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent') AS used_hour,
+           (SELECT count(*)::int FROM receipt_attempts a
+            WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > now() - interval '1 day'
+              AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
+              AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
+              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent') AS used_day
+    FROM budgets b
+    WHERE b.service <> ALL(${RETIRED_BUDGET_SERVICES}::text[])
+      AND (${activeServices.length === 0} OR b.service = ANY(${activeServices}::text[]))
+    ORDER BY b.service`;
+  if (!activeServices.length) return rows;
+  const order = new Map(activeServices.map((service, index) => [service, index]));
+  return rows.sort((a, b) => (order.get(a.service) ?? 999) - (order.get(b.service) ?? 999));
+}
+
+export async function syncBudgetsFromEnv(actor: string) {
+  const targets = envProviderBudgets();
+  const before = targets.length
+    ? await sql`SELECT service, per_minute, per_hour, per_day FROM budgets WHERE service = ANY(${targets.map((t) => t.service)}::text[])`
+    : [];
+  await syncEnvBudgets(sql, { force: true });
+  await audit(actor, "budget.sync_env", "budget:env", "Synced paid request limits from .env", before, targets);
+  return { synced: targets.length, budgets: await listBudgets() };
 }
 
 export async function updateBudget(service: string, input: { perMinute: number; perHour: number; perDay: number; reason: string }, actor: string) {

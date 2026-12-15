@@ -14,7 +14,7 @@ import { detachFromFact, mergeStories } from "@aihot/backend/events/corrections"
 import { banFeedbackEmail, banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@aihot/backend/admin/feedback";
 import { requeueFailedArticles, runsOverview } from "@aihot/backend/admin/runs";
 import { releaseReceipt } from "@aihot/backend/operations/recover";
-import { replaceContactQr, settingsOverview, updateBudget } from "@aihot/backend/admin/settings";
+import { replaceContactQr, settingsOverview, syncBudgetsFromEnv, updateBudget } from "@aihot/backend/admin/settings";
 import { batchSourceUpdate, createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource, type SourceListFilters } from "@aihot/backend/admin/sources";
 import { cachedByKey } from "@aihot/backend/lib/cache";
 import { clampedInt, sendProblem } from "../http/respond.ts";
@@ -137,6 +137,7 @@ export function registerAdmin(app: FastifyInstance) {
     const b = z.object({ slot: z.enum(["wechatQr"]), image: z.string().nullable() }).parse(req.body);
     return replaceContactQr({ slot: b.slot, data: b.image === null ? null : decodeImage(b.image) }, actorOf(admin));
   }));
+  app.post("/api/admin/budgets/sync-env", adminHandler(async (_req, _reply, admin) => syncBudgetsFromEnv(actorOf(admin))));
   app.put("/api/admin/budgets/:service", adminHandler(async (req, _reply, admin) => updateBudget(param(req, "service"), body(req) as never, actorOf(admin))));
 
 

@@ -326,6 +326,8 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
       SELECT started_at FROM receipt_attempts
       WHERE service = ${service} AND origin = 'live' AND started_at > now() - interval '1 day'
         AND (error IS NULL OR error NOT LIKE 'connect failed:%')
+        AND NOT coalesce(usage ? 'cloudflare_unsent', false)
+        AND usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
       ORDER BY started_at DESC
       LIMIT ${budget.per_day}
     ) recent`;

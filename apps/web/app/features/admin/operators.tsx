@@ -27,23 +27,36 @@ function Costs({ usage }: { usage: AdminProviderUsage }) {
   const amounts = Object.entries(usage.spendByCurrency);
   if (!amounts.length) return <>—</>;
   return <>{amounts.map(([currency, amount]) => (
-    <span key={currency} className="block whitespace-nowrap">{money(amount.actual, currency)} {tr("实付 · ≈", "Billed · ≈")}{money(amount.estimate, currency)} {tr("估算", "estimate")}</span>
+    <span key={currency} className="block [overflow-wrap:anywhere]">{money(amount.actual, currency)} {tr("实付 · ≈", "Billed · ≈")}{money(amount.estimate, currency)} {tr("估算", "estimate")}</span>
   ))}</>;
 }
+
+const QUOTA_LABELS: Record<string, Text> = {
+  rpm: L("每分钟请求 (RPM)", "Requests / min (RPM)"),
+  rph: L("每小时请求 (RPH)", "Requests / hour (RPH)"),
+  hourlyInput: L("小时未缓存输入 Token", "Hourly uncached input"),
+  hourlyOutput: L("小时输出 Token", "Hourly output"),
+  dailyInput: L("24 小时未缓存输入 Token", "24h uncached input"),
+  dailyOutput: L("24 小时输出 Token", "24h output"),
+  "Neurons / UTC day": L("当日 Neurons（UTC）", "Neurons / UTC day"),
+  "UTC day": L("UTC 当日", "UTC day"),
+  Month: L("本月", "Month"),
+};
 
 function QuotaBar({ q, now }: { q: AdminProviderQuota; now: number | null }) {
   const { num } = useAdminFormats();
   const tr = useAdminT();
+  const label = QUOTA_LABELS[q.name] ? tr(QUOTA_LABELS[q.name]!) : q.name;
   const used = Math.min(1, q.used / q.limit);
   const held = Math.min(1 - used, q.held / q.limit);
   const reset = q.resetAt && now ? Math.ceil((Date.parse(q.resetAt) - now) / 60_000) : null;
   const resetLabel = reset === null ? "" : reset <= 0 ? tr("正在重置", "Resetting") : reset < 60 ? tr(`${reset} 分钟后重置`, `Resets in ${reset} min`) : tr(`${Math.ceil(reset / 60)} 小时后重置`, `Resets in ${Math.ceil(reset / 60)} h`);
   return <div className="space-y-1">
-    <div className="flex flex-wrap justify-between gap-x-2 text-ui-caption">
-      <span>{q.name} {q.source === "official" && <span className="text-ink-3">{tr("官方", "Official")}</span>}</span>
-      <span className="num text-ink-3">{num(q.used)}{q.held > 0 ? tr(` + ${num(q.held)} 在途`, ` + ${num(q.held)} in flight`) : ""} / {num(q.limit)}</span>
+    <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-ui-caption">
+      <span className="min-w-0 [overflow-wrap:anywhere]">{label} {q.source === "official" && <span className="text-ink-3">{tr("官方", "Official")}</span>}</span>
+      <span className="num shrink-0 text-ink-3">{num(q.used)}{q.held > 0 ? tr(` + ${num(q.held)} 在途`, ` + ${num(q.held)} in flight`) : ""} / {num(q.limit)}</span>
     </div>
-    <div className="relative flex h-2 overflow-hidden rounded-full bg-bg-sunk" role="meter" aria-label={q.name}
+    <div className="relative flex h-2 overflow-hidden rounded-full bg-bg-sunk" role="meter" aria-label={label}
       aria-valuemin={0} aria-valuemax={q.limit} aria-valuenow={Math.min(q.limit, q.used + q.held)}
       aria-valuetext={`${num(q.used)} / ${num(q.limit)}`}>
       <span className={used + held >= .9 ? "bg-hot" : used + held >= .7 ? "bg-amber" : "bg-accent"} style={{ width: `${used * 100}%` }} />
@@ -171,8 +184,8 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
   return <section id="operators" className="space-y-4 scroll-mt-4" aria-labelledby="operators-heading">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="operators-heading" className="text-ui-title font-semibold">{tr("运营商用量与余额", "Operator usage and balances")}</h2>
-      <div className="flex items-center gap-2">
-        <Select aria-label={tr("运营商健康状态", "Operator health")} value={filter} onChange={event => setFilter(event.target.value)}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select aria-label={tr("运营商健康状态", "Operator health")} className="w-full max-w-full sm:!w-auto" value={filter} onChange={event => setFilter(event.target.value)}>
           <option value="all">{tr("全部状态", "All statuses")}</option><option value="ready">{tr("可用", "Available")}</option><option value="attention">{tr("需要关注", "Needs attention")}</option>
         </Select>
         <Button busy={pending === "balances"} disabled={!ready} onClick={() => void sync()}>{tr("同步官方余额", "Sync official balances")}</Button>

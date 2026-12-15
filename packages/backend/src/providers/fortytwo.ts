@@ -34,6 +34,10 @@ function limits() {
   }
 }
 
+export function fortytwoLimits() {
+  return limits();
+}
+
 const setting = (account: string, scope: string) => `model.fortytwo.${scope}.${account}`;
 type Price = { verifiedAt: number };
 type Cooldown = { reason: string; until: number; strikes: number; cap?: number; recoverAt?: number };
@@ -133,9 +137,9 @@ function activeCap(cooldown: Cooldown | undefined, now: number) {
   return cooldown?.cap && (cooldown.recoverAt ?? 0) > now ? cooldown.cap : 4;
 }
 
-async function usageWindow(db: Db, account: string, exact: string) {
+async function usageWindow(db: Db, account: string | null, exact: string) {
   const clock = db`${exact}::text::timestamptz`;
-  const [row] = await db<Array<Quota & { reserved: number; inFlight: number; minuteReset: Date | null }>>`
+  const [row] = await db<Array<Quota & { reserved: number; inFlight: number; minuteReset: Date | null; hourReset: Date | null; dayReset: Date | null }>>`
     WITH recent AS (
       SELECT started_at, coalesce(finished_at, started_at) AS settled_at, status, usage,
         coalesce((usage->>'uncached_input_tokens')::bigint, (usage->>'estimated_prompt_tokens')::bigint, 0) AS input,
@@ -143,7 +147,8 @@ async function usageWindow(db: Db, account: string, exact: string) {
       FROM receipt_attempts
       WHERE service = 'fortytwo' AND model = ${FORTYTWO_MODEL} AND origin = 'live'
         AND started_at > ${clock} - interval '24 hours' - make_interval(secs => ${LEASE_SECONDS})
-        AND usage->>'fortytwo_account' = ${account} AND NOT coalesce(usage->>'fortytwo_state' IN ('refused', 'unsent'), false)
+        AND (${account}::text IS NULL OR usage->>'fortytwo_account' = ${account})
+        AND NOT coalesce(usage->>'fortytwo_state' IN ('refused', 'unsent'), false)
     )
     SELECT count(*) FILTER (WHERE started_at > ${clock} - interval '1 minute')::int AS rpm,
            count(*) FILTER (WHERE started_at > ${clock} - interval '1 hour')::int AS rph,
@@ -153,7 +158,9 @@ async function usageWindow(db: Db, account: string, exact: string) {
            coalesce(sum(output) FILTER (WHERE settled_at > ${clock} - interval '24 hours'), 0)::float8 AS "dailyOutput",
            count(*) FILTER (WHERE NOT (usage ? 'uncached_input_tokens'))::int AS reserved,
            count(*) FILTER (WHERE status = 'pending' AND started_at > ${clock} - make_interval(secs => ${LEASE_SECONDS}))::int AS "inFlight",
-           min(started_at) FILTER (WHERE started_at > ${clock} - interval '1 minute') + interval '1 minute' AS "minuteReset"
+           min(started_at) FILTER (WHERE started_at > ${clock} - interval '1 minute') + interval '1 minute' AS "minuteReset",
+           min(started_at) FILTER (WHERE started_at > ${clock} - interval '1 hour') + interval '1 hour' AS "hourReset",
+           min(started_at) FILTER (WHERE started_at > ${clock} - interval '24 hours') + interval '24 hours' AS "dayReset"
     FROM recent`;
   return row!;
 }
@@ -354,18 +361,14 @@ export async function reconcileFortytwo(account: string, entries: Array<{ id: nu
 
 export async function fortytwoOverview(db: Db = sql) {
   const account = fortytwoAccount();
-  if (!account) {
-    if (!fortytwoEnabled() && !fortytwoKey()) return null;
-    return { model: FORTYTWO_MODEL, blocked: fortytwoBlockReason(), billing: null, priceVerifiedAt: null, priceCurrent: false,
-      pendingBilling: 0, used: { ...quota(() => 0), minuteReset: null, reserved: 0, inFlight: 0 }, limits: null,
-      remaining: null, concurrency: 0, cooldowns: [] };
-  }
+  if (!account && !fortytwoEnabled() && !fortytwoKey()) return null;
   const { now, exact } = await modelQuotaClock(db);
   const [used, price, cooldown, pending] = await Promise.all([
-    usageWindow(db, account, exact), get<Price>(db, setting(account, "pricing")),
-    cooldowns(db, account, now.getTime()),
+    usageWindow(db, account, exact),
+    account ? get<Price>(db, setting(account, "pricing")) : Promise.resolve(undefined),
+    account ? cooldowns(db, account, now.getTime()) : Promise.resolve({ active: [], cap: 0 }),
     db<{ count: number }[]>`SELECT count(*)::int AS count FROM receipt_attempts WHERE service = 'fortytwo' AND origin = 'live'
-      AND usage->>'fortytwo_account' = ${account} AND cost IS NULL AND usage->>'fortytwo_state' IN ('policy_zero','unverified','transport_loss','dispatched')`,
+      AND (${account}::text IS NULL OR usage->>'fortytwo_account' = ${account}) AND cost IS NULL AND usage->>'fortytwo_state' IN ('policy_zero','unverified','transport_loss','dispatched')`,
   ]);
   let caps;
   let blocked = fortytwoBlockReason();

@@ -23,6 +23,7 @@ import { startHeartbeat } from "@aihot/backend/operations/heartbeat";
 import { closeInterruptedRuns } from "@aihot/backend/jobs/runs";
 import { checkOpenRouterPrice } from "@aihot/backend/providers/openrouter";
 import { openRouterConfigured, openRouterKey } from "@aihot/backend/providers/openrouter-policy";
+import { syncEnvBudgets } from "@aihot/backend/providers/budgets";
 
 setDbSessionTimeouts({ statementTimeoutMs: 120_000, idleInTransactionTimeoutMs: 60_000 });
 setHotImageCacheLimit(0);
@@ -35,6 +36,7 @@ if (openRouterConfigured() && openRouterKey()) {
   catch { console.warn(JSON.stringify({ level: "warn", event: "ai.openrouter_price_unverified" })); }
 }
 
+await syncEnvBudgets();
 await closeInterruptedRuns();
 const boss = await getBoss({ supervise: true });
 const clearLocalCaches = () => dispatchLocalCacheInvalidation("all");

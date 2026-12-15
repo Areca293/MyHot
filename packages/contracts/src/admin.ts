@@ -408,6 +408,7 @@ export interface AdminBudget {
   per_day: number;
   note: string | null;
   updated_at: Timestamp;
+  used_minute: number;
   used_day: number;
   used_hour: number;
 }
@@ -520,7 +521,7 @@ export interface AdminModels {
   days: number;
   fortytwo: {
     model: string; blocked: string | null; billing: string | null; priceVerifiedAt: string | null; priceCurrent: boolean;
-    pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number; minuteReset: Timestamp | null }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
+    pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number; minuteReset: Timestamp | null; hourReset: Timestamp | null; dayReset: Timestamp | null }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
     remaining: FortytwoQuota | null; concurrency: number; cooldowns: Array<{ reason: string; until: string }>; circuitUntil: string | null;
     failovers: Array<{ purpose: string; provider: string; model: string; reason: string; calls: number }>;
   } | null;

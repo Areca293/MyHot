@@ -41,6 +41,10 @@ function readLimits(name: string): Limits {
   return { ...hard, softRpm: soft("softRpm", hard.rpm, softRpm), softTpm: soft("softTpm", hard.tpm, softTpm), softRpd: soft("softRpd", hard.rpd, softRpd) };
 }
 
+export function readModelQuotaLimits(name: string): Limits {
+  return readLimits(name);
+}
+
 const overrideSoft = (value: number | undefined) => value === undefined || value > 0;
 const sharedEnv = (model: ManagedModel) => ({ fortytwo: "FORTYTWO_LIMITS", gemini: "GEMINI_PROJECT_LIMITS", groq: "GROQ_ORG_LIMITS", openrouter: "OPENROUTER_LIMITS" })[model.service];
 const coolKey = (model: ManagedModel, shared = false) => `model.quota.${model.service}${shared ? "" : ":" + encodeURIComponent(model.model)}`;
