@@ -13,7 +13,7 @@ import { cachedByKey } from "../lib/cache.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeRow } from "./representative.ts";
 import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
 import {
-  ITEM_COLUMNS, ITEM_FROM, categoryCondition, channelCondition, tagCondition, toFeedItemSummary,
+  FEED_ITEM_COLUMNS, ITEM_FROM, categoryCondition, channelCondition, tagCondition, toFeedItemSummary,
   type ItemRow,
 } from "./items.ts";
 import { publicSourceName } from "./rules.ts";
@@ -241,7 +241,7 @@ async function assembleRows(page: Grouped[], q: TimelineQuery, now: Date): Promi
   // Recheck scope when hydrating: a withdrawal may commit after the narrow representative read.
   const shown = planned.flatMap((p) => [p.id, ...p.developments.map((d) => d.id)]);
   const rows = new Map(shown.length ? (await sql<ItemRow[]>`
-    SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${shown}::text[])
+    SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${shown}::text[])
       AND ${selectedCondition(now)} ${filterSql(q)}`).map((row) => [row.id, row]) : []);
   const cards: TimelineCard[] = planned.flatMap(({ id, key, anchorAt, group, developments }) => {
     const row = rows.get(id);

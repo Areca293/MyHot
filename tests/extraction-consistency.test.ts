@@ -19,6 +19,7 @@ import { fetchJsonList } from "@aihot/backend/sources/json-list";
 import { serverErrorRetryDelaysMs } from "@aihot/backend/providers/socialdata";
 import { loadItemDetail } from "@aihot/backend/publication/detail";
 import { loadPool } from "@aihot/backend/publication/pool";
+import { loadTimeline } from "@aihot/backend/publication/timeline";
 import { publishArticle } from "@aihot/backend/publication/publish";
 import { prepareArticleMedia } from "@aihot/backend/jobs/media";
 import { ENGLISH } from "@aihot/contracts/english";
@@ -228,7 +229,7 @@ test("licensed originals show both inline and attached images while warming the 
   const [stored] = await sql`SELECT revision, body_text FROM articles WHERE id = ${articleId}`;
   assert.ok(stored!.body_text.includes(original));
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, title_zh, summary_zh, selected)
-    VALUES (${articleId}, ${stored!.revision}, 'rule', 'pass', '编辑标题', '编辑摘要', false)`;
+    VALUES (${articleId}, ${stored!.revision}, 'rule', 'pass', '编辑标题', '编辑摘要', true)`;
   await publishArticle(articleId);
   assert.ok((await sql`SELECT 1 FROM pgboss.job WHERE name = ${QUEUES.prepareMedia} AND data->>'articleId' = ${articleId}`).length);
   const local = await loadItemDetail(articleId, "original");
@@ -244,13 +245,21 @@ test("licensed originals show both inline and attached images while warming the 
   assert.ok(!picturesFetched.has("/feed-attachment.png"), "extra body images are fetched on demand");
 
   const card = async () => (await loadPool({ channel: "all", category: null, tag: null, q: "编辑标题", now: new Date() })).items.find(item => item.id === articleId);
+  const timelineCard = async () => (await loadTimeline({ channel: "all", category: null, tag: null, now: new Date() })).cards.find(entry => entry.item.id === articleId)?.item;
   const urls = (media: MediaView[] | undefined) => media?.map(image => new URL(image.url, base).searchParams.get("u"));
   const feedCard = await card();
   assert.ok(feedCard);
   assert.deepEqual(urls(feedCard.media), [`${base}/inline-original.png`]);
+  assert.deepEqual(urls((await timelineCard())?.media), [`${base}/inline-original.png`]);
   // Older RSS entries may have saved their pictures only inside the original HTML.
   await sql`UPDATE articles SET media='[]'::jsonb WHERE id = ${articleId}`;
   assert.deepEqual(urls((await card())?.media), [`${base}/inline-original.png`]);
+  assert.deepEqual(urls((await timelineCard())?.media), [`${base}/inline-original.png`]);
+  // Video posters in original article bodies keep their video kind so cards render a play preview.
+  await sql`UPDATE articles SET cover = NULL, body_html = ${`<p>${original}</p><video src="${base}/demo.mp4" poster="${base}/inline-original.png" controls></video>`} WHERE id = ${articleId}`;
+  const videoCard = await timelineCard();
+  assert.equal(videoCard?.media?.[0]?.kind, "video");
+  assert.deepEqual(urls(videoCard?.media), [`${base}/inline-original.png`]);
 
   if (ENGLISH) {
     const app = await buildApp();
@@ -269,6 +278,7 @@ test("licensed originals show both inline and attached images while warming the 
   assert.equal(withheld.kind, "found");
   assert.equal(withheld.item.body, null);
   assert.equal((await card())?.media, undefined);
+  assert.equal((await timelineCard())?.media, undefined);
 });
 
 test("an authorised stored plain-text original opens without a translation or HTML attachment", async () => {
