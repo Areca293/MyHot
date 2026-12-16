@@ -121,10 +121,10 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
           >
             {tr("预览当前配置", "Preview current configuration")}
           </Button>
-          <Button busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: tr("已加入采集队列", "Fetch queued") })}>
+          <Button tone="accent" busy={pending === "fetch"} onClick={() => run("POST", `${base}/fetch`, undefined, { label: "fetch", success: tr("已加入采集队列", "Fetch queued") })}>
             {tr("立即采集", "Fetch now")}
           </Button>
-          <Button tone={s.enabled ? "danger" : "primary"} onClick={() => setDialog("toggle")}>
+          <Button tone={s.enabled ? "warn" : "ok"} onClick={() => setDialog("toggle")}>
             {s.enabled ? tr("暂停", "Pause") : tr("恢复", "Resume")}
           </Button>
         </>
@@ -252,18 +252,20 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
 
           <Card title={tr("最近条目", "Latest items")} pad={false}>
             <DataTable
+              initialLimit={10}
               rows={items}
               rowKey={(r) => r.id}
               empty={tr("还没有采集到内容", "No items collected yet")}
               columns={[
                 {
                   key: "t",
+                  role: "primary",
                   label: tr("标题", "Title"),
                   render: (r) => (
-                    <Link to={`/admin/content/${r.id}`} className="line-clamp-2 text-ink hover:text-accent [overflow-wrap:anywhere]">{r.title_zh || r.title}</Link>
+                    <Link to={`/admin/content/${r.id}`} className="line-clamp-2 text-ink hover:text-accent break-words">{r.title_zh || r.title}</Link>
                   ),
                 },
-                { key: "s", label: tr("状态", "Status"), render: (r) => <span className="flex flex-wrap gap-1">{r.selected && <Badge tone="accent">{tr("精选", "Top pick")}</Badge>}{r.visibility && r.visibility !== "public" && <Badge tone="warn">{tr(VISIBILITY_LABEL[r.visibility]!)}</Badge>}<Badge>{r.processing_state}</Badge></span> },
+                { key: "s", role: "status", label: tr("状态", "Status"), render: (r) => <span className="flex flex-wrap gap-1">{r.selected && <Badge tone="accent">{tr("精选", "Top pick")}</Badge>}{r.visibility && r.visibility !== "public" && <Badge tone="warn">{tr(VISIBILITY_LABEL[r.visibility]!)}</Badge>}<Badge>{r.processing_state}</Badge></span> },
                 { key: "d", label: tr("发现", "Discovered"), render: (r) => <Time at={r.discovered_at} /> },
               ]}
             />
@@ -285,13 +287,15 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
           <Card title={tr("采集记录", "Fetch history")} pad={false}>
             <DataTable
               dense
+              initialLimit={10}
               rows={runs}
               rowKey={(r) => r.id}
               empty={tr("还没有采集记录", "No fetches yet")}
               columns={[
-                { key: "at", label: tr("时间", "Time"), render: (r) => <span className="num whitespace-nowrap">{stamp(r.started_at)}</span> },
+                { key: "at", role: "primary", label: tr("时间", "Time"), render: (r) => <span className="num whitespace-nowrap">{stamp(r.started_at)}</span> },
                 {
                   key: "st",
+                  role: "status",
                   label: tr("结果", "Result"),
                   render: (r) => (
                     <span className="inline-flex flex-wrap gap-1">

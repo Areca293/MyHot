@@ -39,17 +39,19 @@ export default function Content({ loaderData }: Route.ComponentProps) {
             columns={[
               {
                 key: "t",
+                role: "primary",
                 label: tr("标题", "Title"),
                 render: (r) => (
                   <div className="min-w-0">
-                    <Link to={`/admin/content/${r.id}`} className="font-medium text-ink hover:text-accent [overflow-wrap:anywhere]" onClick={(e) => e.stopPropagation()}>{r.title}</Link>
-                    <div className="font-mono text-ui-caption-md text-ink-4 [overflow-wrap:anywhere]">{r.id}</div>
+                    <Link to={`/admin/content/${r.id}`} className="font-medium text-ink hover:text-accent break-words" onClick={(e) => e.stopPropagation()}>{r.title}</Link>
+                    <div className="font-mono text-ui-caption-md text-ink-4 break-all">{r.id}</div>
                   </div>
                 ),
               },
-              { key: "src", label: tr("信源", "Source"), render: (r) => <span className="[overflow-wrap:anywhere]">{r.source}</span> },
+              { key: "src", label: tr("信源", "Source"), render: (r) => <span className="break-words">{r.source}</span> },
               {
                 key: "st",
+                role: "status",
                 label: tr("状态", "Status"),
                 render: (r) => (
                   <span className="flex flex-wrap gap-1">

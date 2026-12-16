@@ -82,10 +82,10 @@ function CloudflareUsage({ usage }: { usage: NonNullable<AdminModels["cloudflare
       </dl>
       {!!usage.recent.length && <details className="mt-4">
         <summary className="cursor-pointer text-ui-body-sm">{tr("近期请求 · 最近", "Latest requests · last")} {usage.recent.length} {tr("次", " requests")}</summary>
-        <DataTable dense rows={usage.recent} rowKey={u => String(u.id)} columns={[
-          { key: "at", label: tr("请求时间", "Request time"), render: u => stamp(u.at) },
-          { key: "purpose", label: tr("用途", "Purpose"), render: u => u.purpose },
-          { key: "status", label: tr("结果", "Outcome"), render: u => tr(ATTEMPT_STATUS[u.status] ?? u.status) },
+        <DataTable dense initialLimit={8} rows={usage.recent} rowKey={u => String(u.id)} columns={[
+          { key: "at", label: tr("请求时间", "Request time"), render: u => <span className="num whitespace-nowrap">{stamp(u.at)}</span> },
+          { key: "purpose", role: "primary", label: tr("用途", "Purpose"), render: u => u.purpose },
+          { key: "status", role: "status", label: tr("结果", "Outcome"), render: u => <Badge tone={u.status === "received" ? "ok" : u.status === "failed" ? "bad" : "muted"}>{tr(ATTEMPT_STATUS[u.status] ?? u.status)}</Badge> },
           { key: "latency", label: tr("耗时", "Duration"), align: "right", render: u => secs(u.latency) },
           { key: "count", label: tr("输入条数 / 译成", "Input / translated"), align: "right", render: u => `${num(u.batch)} / ${num(u.translated)}` },
         ]} />
@@ -127,27 +127,12 @@ function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> 
       </p>
       {usage.circuitUntil && <p className="mb-2 text-ui-body-sm">{tr("健康熔断 ·", "Health circuit ·")} {stamp(usage.circuitUntil)} {tr("后复查", " until recheck")}</p>}
       {usage.cooldowns.map(cooldown => <p key={cooldown.reason} className="mb-2 text-ui-body-sm">{tr(FORTYTWO_REASONS[cooldown.reason] ?? cooldown.reason)} · {stamp(cooldown.until)} {tr("后复查", " until recheck")}</p>)}
-      <div className="sm:hidden">
-        <p className="mb-1 text-ui-caption text-ink-3">{tr("用量含预留 · 软 / 硬限额余量", "Use includes reservations · soft / hard remaining")}</p>
-        <dl className="divide-y divide-line">
-          {(Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>).map(key => (
-            <div key={key} className="flex items-baseline justify-between gap-2 py-2 text-ui-caption">
-              <dt>{tr(FORTYTWO_METRICS[key])}</dt>
-              <dd className="num shrink-0 text-right">{num(usage.used[key])}<br />
-                <span className="text-ink-3">{num(softRemaining(key))} / {num(usage.remaining?.[key])}</span>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-      <div className="hidden sm:block">
-        <DataTable dense rows={Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>} rowKey={key => key} columns={[
-          { key: "window", label: tr("本地额度窗口", "Local quota window"), render: key => tr(FORTYTWO_METRICS[key]) },
-          { key: "used", label: tr("已用含预留", "Used including reservations"), align: "right", render: key => num(usage.used[key]) },
-          { key: "cap", label: tr("软 / 硬上限", "Soft / hard limit"), align: "right", render: key => `${num(usage.limits?.soft[key])} / ${num(usage.limits?.hard[key])}` },
-          { key: "remaining", label: tr("软 / 硬限额余量", "Soft / hard remaining"), align: "right", render: key => `${num(softRemaining(key))} / ${num(usage.remaining?.[key])}` },
-        ]} />
-      </div>
+      <DataTable dense rows={Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>} rowKey={key => key} columns={[
+        { key: "window", role: "primary", label: tr("本地额度窗口", "Local quota window"), render: key => tr(FORTYTWO_METRICS[key]) },
+        { key: "used", label: tr("已用含预留", "Used including reservations"), align: "right", render: key => num(usage.used[key]) },
+        { key: "cap", label: tr("软 / 硬上限", "Soft / hard limit"), align: "right", render: key => `${num(usage.limits?.soft[key])} / ${num(usage.limits?.hard[key])}` },
+        { key: "remaining", label: tr("软 / 硬限额余量", "Soft / hard remaining"), align: "right", render: key => `${num(softRemaining(key))} / ${num(usage.remaining?.[key])}` },
+      ]} />
       <p className="mt-3 text-ui-body-sm text-ink-3">{tr("并发", "Concurrency")} {num(usage.used.inFlight)} / {num(usage.concurrency)} {tr("· 计量未结算", "· Unsettled usage")} {num(usage.used.reserved)} {tr("次 · 账单待核对", " calls · invoice reviews")} {num(usage.pendingBilling)} {tr("次", " calls")}</p>
       {!!usage.failovers.length && <details className="mt-4">
         <summary className="cursor-pointer text-ui-body-sm">{tr("Fortytwo 切换记录", "Fortytwo route changes")}</summary>
@@ -209,6 +194,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
               right={
                 <Button
                   size="sm"
+                  tone="accent"
                   onClick={() => {
                     setTarget(c);
                     setChoice(c.current.model);
@@ -225,9 +211,9 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                   rows={c.usage}
                   rowKey={(u) => `${u.purpose}|${u.service}|${u.model}|${u.promptVersion}`}
                   columns={[
-                    { key: "m", label: tr("模型", "Model"), render: (u) => <span className="font-mono text-ui-caption [overflow-wrap:anywhere]">{u.model}{(u.fortytwo || (m.cloudflare && u.translation)) && <small className="block text-ink-3">{u.service}</small>}</span> },
-                    { key: "v", label: tr("提示版本", "Prompt version"), render: (u) => <span className="font-mono text-ui-caption-md text-ink-3 [overflow-wrap:anywhere]">{u.promptVersion ?? "—"}</span> },
-                    { key: "p", label: tr("用途", "Purpose"), render: (u) => <span className="font-mono text-ui-caption-md text-ink-3 [overflow-wrap:anywhere]">{u.purpose}</span> },
+                    { key: "m", role: "primary", label: tr("模型", "Model"), render: (u) => <span className="font-mono text-ui-caption break-words">{u.model}{(u.fortytwo || (m.cloudflare && u.translation)) && <small className="block text-ink-3">{u.service}</small>}</span> },
+                    { key: "v", label: tr("提示版本", "Prompt version"), render: (u) => <span className="font-mono text-ui-caption-md text-ink-3">{u.promptVersion ?? "—"}</span> },
+                    { key: "p", label: tr("用途", "Purpose"), render: (u) => <span className="font-mono text-ui-caption-md text-ink-3">{u.purpose}</span> },
                     { key: "c", label: tr("调用", "Calls"), align: "right", render: (u) => num(u.calls) },
                     {
                       key: "ok",
@@ -278,13 +264,14 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
           {m.history.length ? (
             <DataTable
               dense
+              initialLimit={10}
               rows={m.history}
               rowKey={(h) => String(h.id)}
               columns={[
                 { key: "at", label: tr("时间", "Time"), render: (h) => <span className="num whitespace-nowrap">{stamp(h.at)}</span> },
-                { key: "c", label: tr("能力", "Capability"), render: (h) => labelOf(h.subject) },
-                { key: "m", label: tr("变化", "Change"), render: (h) => <span className="font-mono text-ui-caption">{h.before?.model ?? "—"} → {h.after?.model ?? "—"}</span> },
-                { key: "r", label: tr("原因", "Reason"), render: (h) => <span className="text-ink-3">{h.reason}</span> },
+                { key: "c", role: "primary", label: tr("能力", "Capability"), render: (h) => labelOf(h.subject) },
+                { key: "m", role: "block", label: tr("变化", "Change"), render: (h) => <span className="font-mono text-ui-caption break-words">{h.before?.model ?? "—"} → {h.after?.model ?? "—"}</span> },
+                { key: "r", role: "block", label: tr("原因", "Reason"), render: (h) => (h.reason ? <span className="text-ink-3">{h.reason}</span> : null) },
                 { key: "a", label: tr("操作人", "Actor"), render: (h) => h.actor },
               ]}
             />

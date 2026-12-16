@@ -134,6 +134,7 @@ export default function SettingsAdmin({ loaderData: s }: Route.ComponentProps) {
         right={
           <Button
             size="sm"
+            tone="accent"
             busy={pending === "sync-env"}
             onClick={() => void run("POST", "/api/admin/budgets/sync-env", {}, { label: "sync-env", success: tr("已按 .env 同步上限", "Synced limits from .env") })}
           >

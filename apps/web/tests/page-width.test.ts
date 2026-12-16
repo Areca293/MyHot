@@ -36,7 +36,10 @@ const api = fakeApi((url) => {
     timeline: [{ id: 1, job: "reports.compose", started_at: ts, finished_at: ts, status: "ok", error: null }],
     jobs: [{ job: "reports.compose", started_at: ts, finished_at: ts, status: "skipped", error: null, failed_24h: 0, runs_24h: 1 }],
     grouping: { waiting: 1, needsAttention: 1, items: [{ articleId: "art-1", title: longTitle, since: ts, failed: false, recovery: "manual", receiptId: 42, error: "Provider rate limit exceeded while grouping" }] },
-    lagging: [{ id: "openai-blog", name: "OpenAI Engineering Blog", kind: "rss", health: "failing", fail_count: 3, last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 30, last_error: "HTTP 502 Bad Gateway from upstream CDN" }],
+    lagging: [
+      { id: "openai-blog", name: "OpenAI Engineering Blog", kind: "rss", health: "failing", fail_count: 3, last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 30, last_error: "HTTP 502 Bad Gateway from upstream CDN" },
+      { id: "demis-hassabis", name: "Demis Hassabis", kind: "rss", health: "ok", fail_count: 0, last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 60, last_error: null },
+    ],
     receipts: { counts: { received: 120, unknown: 1 }, issues: [{ id: 99, service: "openrouter", model: "baidu/ernie-5.5-flash-preview:free", purpose: "analyze_article", subject: "art-1", status: "unknown", attempts: 1, error: "socket hang up before response body", created_at: ts, updated_at: ts }] },
     errors: [{ error: "Provider timeout after 120s", n: 3, last: ts, example: "art-1" }],
     retrying: { count: 2, next: ts },
@@ -48,15 +51,15 @@ const api = fakeApi((url) => {
     summary: { sources: 10, fetches: 100, success: 0.95, ingested: 40, selected: 8, stories: 5 },
     useLabels: { deals: "Deals" },
     rows: [{
-      id: "openai-official-engineering-blog", name: "OpenAI Official Engineering Blog", kind: "rss", enabled: true, health: "failing", fail_count: 3,
-      last_error: "HTTP 503 Service Temporarily Unavailable", last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 15,
+      id: "rss-princeton-citp", name: "Princeton Center for Information Technology Policy", kind: "rss", enabled: true, health: "degraded", fail_count: 1,
+      last_error: null, last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 45,
       tier: "T1", selection_class: null, first_party: true, participation_mode: "editorial", uses: ["deals"],
       icon_url: null, updated_at: ts,
       metrics: {
         fetches: { total: 13, ok: 10, notModified: 2, failed: 1, providerFailed: 0, budget: 0, found: 20, created: 12, detailAttempts: 5, detailFailures: 1, averageMs: 420 },
         funnel: { ingested: 12, prefilterPassed: 10, prefilterBlocked: 2, pool: 8, selected: 4, skipped: 2, pending: 0 },
         contribution: { discoveries: 12, duplicateDiscoveries: 1, stories: 3 },
-        rates: { success: 0.9, prefilterPass: 0.83, selected: 0.33, exclusive: 0.67 },
+        rates: { success: 0.98, prefilterPass: 0.83, selected: 0.33, exclusive: 0.67 },
         qualityScore: 88, qualityTier: "A",
       },
     }],
@@ -285,12 +288,16 @@ test("an article timestamp follows the browser's system timezone across midnight
   }
 });
 
-test("admin pages never require horizontal scrolling across narrow viewports in Chinese and English", { skip: !ADMIN }, async () => {
+test("admin pages never require horizontal scrolling or fixed-height card clipping across viewports in Chinese and English", { skip: !ADMIN }, async () => {
   const adminPages = ["/admin/sources", "/admin/runs", "/admin/models", "/admin/settings", "/admin/audit", "/admin/content?q=test", "/admin/feedback"];
   const overflowContainers = () => [...document.body.querySelectorAll("*")].flatMap((el) => {
     const s = getComputedStyle(el);
     if (el.clientWidth === 0 || (s.overflowX !== "auto" && s.overflowX !== "scroll")) return [];
     return el.scrollWidth > el.clientWidth + 2 ? [`<${el.tagName.toLowerCase()}> scrolls ${el.scrollWidth}px inside ${el.clientWidth}px`] : [];
+  });
+  const fixedHeightCards = () => [...document.querySelectorAll("main section")].flatMap((el) => {
+    const s = getComputedStyle(el);
+    return s.maxHeight !== "none" ? [`<section> has fixed maxHeight ${s.maxHeight}`] : [];
   });
   for (const locale of ["zh", "en"] as const) {
     for (const width of [320, 393, 669, 941, 1280]) {
@@ -306,6 +313,7 @@ test("admin pages never require horizontal scrolling across narrow viewports in 
           await expect(page.locator("main h1")).toBeVisible();
           assert.deepEqual(await page.evaluate(pastEdge, width), [], `${path} (${locale}) pastEdge at ${width}px`);
           assert.deepEqual(await page.evaluate(overflowContainers), [], `${path} (${locale}) horizontal scroll container at ${width}px`);
+          assert.deepEqual(await page.evaluate(fixedHeightCards), [], `${path} (${locale}) fixed-height card at ${width}px`);
         }
       } finally { await context.close(); }
     }

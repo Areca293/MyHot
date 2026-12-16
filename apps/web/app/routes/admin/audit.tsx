@@ -40,11 +40,11 @@ export default function Audit({ loaderData }: Route.ComponentProps) {
           empty={tr("没有记录", "No records")}
           columns={[
             { key: "t", label: tr("时间", "Time"), render: (r) => <span className="num whitespace-nowrap">{stamp(r.created_at, true)}</span> },
-            { key: "a", label: tr("操作", "Action"), render: (r) => <span className="font-mono text-ui-caption-lg text-ink">{r.action}</span> },
+            { key: "a", role: "primary", label: tr("操作", "Action"), render: (r) => <span className="font-mono text-ui-caption-lg text-ink">{r.action}</span> },
             { key: "s", label: tr("对象", "Object"), render: (r) => subjectLink(r.subject) },
             { key: "who", label: tr("操作人", "Actor"), render: (r) => r.actor },
-            { key: "r", label: tr("原因", "Reason"), render: (r) => <span className="text-ink-2">{r.reason}</span> },
-            { key: "d", label: tr("变化", "Changes"), render: (r) => (r.before || r.after ? <Json value={{ before: r.before, after: r.after }} label={tr("前后", "Before and after")} /> : null) },
+            { key: "r", role: "block", label: tr("原因", "Reason"), render: (r) => (r.reason ? <span className="text-ink-2 break-words">{r.reason}</span> : null) },
+            { key: "d", role: "block", label: tr("变化", "Changes"), render: (r) => (r.before || r.after ? <Json value={{ before: r.before, after: r.after }} label={tr("前后", "Before and after")} /> : null) },
           ]}
         />
       </Card>
