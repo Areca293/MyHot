@@ -212,7 +212,7 @@ test("an obsolete extraction failure cannot penalize a newer complete report", a
 });
 
 
-test("licensed originals show both inline and attached images while warming the lead outside Top Picks", async () => {
+test("licensed originals show inline and attached images and warm the lead", async () => {
   const licensed = `${sourceId}-licensed`;
   await sql`INSERT INTO sources (id, name, kind, site_fulltext) VALUES (${licensed}, 'Licensed publisher', 'rss', true)`;
   reset(); hold.release.open();
@@ -230,7 +230,7 @@ test("licensed originals show both inline and attached images while warming the 
   assert.ok(stored!.body_text.includes(original));
   await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, title_zh, summary_zh, selected)
     VALUES (${articleId}, ${stored!.revision}, 'rule', 'pass', '编辑标题', '编辑摘要', true)`;
-  await publishArticle(articleId);
+  await publishArticle(articleId, { releasedAt: new Date(Date.now() - 3_600_000) });
   assert.ok((await sql`SELECT 1 FROM pgboss.job WHERE name = ${QUEUES.prepareMedia} AND data->>'articleId' = ${articleId}`).length);
   const local = await loadItemDetail(articleId, "original");
   assert.equal(local.kind, "found");
