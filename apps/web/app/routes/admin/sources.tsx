@@ -84,13 +84,15 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
         </Select>
       </div>
       <Card pad={false}>
-        <div className="flex flex-col gap-3 border-b border-line p-3 lg:flex-row lg:items-center lg:justify-between">
-          <Form method="get" className="flex w-full max-w-md gap-2" preventScrollReset>
-            {["kind", "health", "mode", "use", "window", "sort", "dir", "preset"].map((k) => sp.get(k) && <input key={k} type="hidden" name={k} value={sp.get(k)!} />)}
-            <Input name="q" defaultValue={sp.get("q") ?? ""} placeholder={tr("名称、ID 或地址", "Name, ID or URL")} aria-label={tr("搜索信源", "Search sources")} />
-          </Form>
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div className="space-y-2.5 border-b border-line p-3.5">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <Form method="get" className="w-full sm:max-w-sm" preventScrollReset>
+              {["kind", "health", "mode", "use", "window", "sort", "dir", "preset"].map((k) => sp.get(k) && <input key={k} type="hidden" name={k} value={sp.get(k)!} />)}
+              <Input name="q" defaultValue={sp.get("q") ?? ""} placeholder={tr("名称、ID 或地址", "Name, ID or URL")} aria-label={tr("搜索信源", "Search sources")} />
+            </Form>
             <FilterChips param="health" options={[{ value: "", label: tr("全部", "All") }, { value: "failing", label: tr("失败", "Failing") }, { value: "degraded", label: tr("不稳定", "Unstable") }, { value: "paused", label: tr("暂停", "Paused") }]} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <Select aria-label={tr("类型", "Type")} className="w-full max-w-full sm:!w-auto" value={sp.get("kind") ?? ""} onChange={(e) => pick("kind", e.target.value)}>
               <option value="">{tr("全部类型", "All types")}</option>
               {Object.entries(KIND_LABEL).map(([k, v]) => (
@@ -106,7 +108,11 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
               <option value="ingested">{tr("入库", "Ingested")}</option><option value="selected">{tr("精选", "Top picks")}</option><option value="exclusive">{tr("独家首发率", "Exclusive first reports")}</option>
               <option value="stories">{tr("热点数", "Trending stories")}</option>
             </Select>
-            {sp.get("sort") && <Button tone="ghost" onClick={() => pick("dir", sp.get("dir") === "asc" ? "desc" : "asc")}>{sp.get("dir") === "asc" ? tr("升序", "Ascending") : tr("降序", "Descending")}</Button>}
+            {sp.get("sort") && (
+              <Button tone="secondary" onClick={() => pick("dir", sp.get("dir") === "asc" ? "desc" : "asc")}>
+                {sp.get("dir") === "asc" ? tr("↑ 升序", "↑ Ascending") : tr("↓ 降序", "↓ Descending")}
+              </Button>
+            )}
             {Object.keys(useLabels).length > 0 && (
               <Select aria-label={tr("用途", "Purpose")} className="w-full max-w-full sm:!w-auto" value={sp.get("use") ?? ""} onChange={(e) => pick("use", e.target.value)}>
                 <option value="">{tr("全部用途", "All purposes")}</option>
@@ -223,7 +229,7 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
                       : <Badge tone={r.metrics.qualityTier === "S" || r.metrics.qualityTier === "A" ? "ok" : "muted"} title={tr(`评分 ${r.metrics.qualityScore}`, `Score ${r.metrics.qualityScore}`)}>{tr("质量", "Quality")} {r.metrics.qualityTier}</Badge>}
                     {r.metrics.rates.exclusive !== null && r.metrics.rates.exclusive < .3 && <Badge tone="warn">{tr("高重复", "High duplication")}</Badge>}
                   </div>
-                  <div className="w-full shrink-0 md:w-72">
+                  <div className="w-full shrink-0 md:w-[360px]">
                     <SourceFunnel metrics={r.metrics} showLabels />
                   </div>
                 </div>
