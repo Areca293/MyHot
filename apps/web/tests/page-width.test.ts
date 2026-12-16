@@ -88,7 +88,8 @@ const api = fakeApi((url) => {
       current: { model: "fortytwo-deepseek-free", source: "default" },
       fallback: { model: "openrouter-ernie-free", primaryPaused: false, backupPaused: false, nextProbeAt: null },
       usage: [{
-        purpose: "score_article", service: "fortytwo", model: "deepseek/deepseek-v4.1-flash-1017:free", promptVersion: "sel-2026-12-01.1",
+        purpose: "prefilter_batch", service: "fortytwo", model: "deepseek/deepseek-v4.1-flash-1017:free",
+        promptVersion: "prefilter@20eab36cc7+b45f2b6869100cf04cc0931e8747f08cfd34a79be02da9d950d8b954599fbe9f",
         calls: 120, ok: 118, failed: 2, unknown: 0, p50: 1400, p95: 4200, tokensIn: 240000, tokensCached: 60000, tokensOut: 32000,
         fortytwo: { cachedInputTokens: 60000, uncachedInputTokens: 180000, reasoningTokens: 12000, totalTokens: 272000, billedCalls: 0 },
         actualCost: 0, currency: "USD", estimate: null,
