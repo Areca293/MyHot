@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router";
 import { Presence } from "../../components/ui/Presence";
 import { useAdminTime, useAdminFormats } from "./format";
 import { Link } from "../../lib/link";
+import { scrollBehavior } from "../../lib/motion";
 
 export function AdminPage({ title, subtitle, actions, children }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
@@ -135,7 +136,7 @@ export function DataTable<T>({
         if (!anchor) return;
         const rect = anchor.getBoundingClientRect();
         if (rect.top < 16 || rect.top > window.innerHeight * 0.7) {
-          anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+          anchor.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
         }
       });
     } else {
