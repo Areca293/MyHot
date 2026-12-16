@@ -326,6 +326,8 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
       SELECT started_at FROM receipt_attempts
       WHERE service = ${service} AND origin = 'live' AND started_at > now() - interval '1 day'
         AND (error IS NULL OR error NOT LIKE 'connect failed:%')
+        AND NOT coalesce(usage ? 'cloudflare_unsent', false)
+        AND usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
       ORDER BY started_at DESC
       LIMIT ${budget.per_day}
     ) recent`;
@@ -546,12 +548,8 @@ export function awaitingRelease(receipt: ReturnType<typeof sql> = sql`receipts`)
 export async function releaseUnknownReceipt(db: Db, id: number, error: string, opts: { autoReleased?: boolean } = {}): Promise<{ subject: string | null; purpose: string } | null> {
   const [released] = await db<{ subject: string | null; purpose: string }[]>`
     UPDATE receipts SET status = 'failed', error = ${error}, updated_at = now()
-    WHERE id = ${id} AND status = 'unknown' AND request->>'fallbackReceiptId' IS NULL AND (
-      service <> 'openrouter' OR EXISTS (
-        SELECT 1 FROM receipt_attempts a WHERE a.receipt_id = receipts.id AND a.attempt = receipts.attempts
-          AND (a.usage->>'openrouterReviewedAt' IS NOT NULL OR a.usage#>>'{openrouter,status}' IN ('free', 'rejected'))
-      )
-    ) RETURNING subject, purpose`;
+    WHERE id = ${id} AND status = 'unknown' AND request->>'fallbackReceiptId' IS NULL
+    RETURNING subject, purpose`;
   if (released) {
     await db`UPDATE receipt_attempts SET status = 'failed', error = ${error}, auto_released = ${opts.autoReleased === true}
              WHERE receipt_id = ${id} AND status = 'unknown'`;

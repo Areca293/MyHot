@@ -1,9 +1,7 @@
 import { useAdminT } from "./locale";
-import { useSearchParams } from "react-router";
-import { SOURCE_WINDOWS, type AdminSourceMetrics, type AdminSourceRow, type AdminSourceTrend, type SourceWindow } from "@aihot/contracts/admin";
-import { Link } from "../../lib/link";
+import { SOURCE_WINDOWS, type AdminSourceMetrics, type AdminSourceTrend, type SourceWindow } from "@aihot/contracts/admin";
 import { pct, useAdminFormats } from "./format";
-import { Card, Empty, FilterChips } from "./ui";
+import { Card, FilterChips } from "./ui";
 
 const teal = "#27858a";
 const rose = "#bd5572";
@@ -32,54 +30,38 @@ export function FetchRing({ metrics }: { metrics: AdminSourceMetrics }) {
 
 const bands = [teal, blue, amber, rose];
 
-export function SourceFunnel({ metrics: { funnel: f } }: { metrics: AdminSourceMetrics }) {
+export function SourceFunnel({ metrics: { funnel: f }, showLabels = false }: { metrics: AdminSourceMetrics; showLabels?: boolean }) {
   const { num } = useAdminFormats();
   const tr = useAdminT();
   const values = [f.ingested, f.prefilterPassed, f.pool, f.selected];
-  const labels = [tr("入库", "Ingested"), tr("预筛通过", "Passed screening"), tr("入池", "Eligible"), tr("精选", "Selected")];
-  return <div className="grid min-w-32 grid-cols-4 gap-1" title={values.map((value, i) => `${labels[i]} ${value}`).join(" · ")}>
-    {values.map((value, index) => <div key={index} className="num text-ui-caption text-ink-3">
-      <span className="sr-only">{labels[index]} </span>{num(value)}
-      <div className="mt-1 h-1.5 rounded-full bg-bg-sunk">
-        <div className="h-full rounded-full" style={{ backgroundColor: bands[index], width: `${100 * value / Math.max(1, ...values)}%` }} />
-      </div>
-    </div>)}
-  </div>;
-}
-
-export function SourceScatter({ rows }: { rows: AdminSourceRow[] }) {
-  const tr = useAdminT();
-  const [params] = useSearchParams();
-  const signal = params.get("mode") === "hot_signal";
-  const dots = rows.filter(row => row.metrics.rates.success !== null &&
-    (signal ? row.participation_mode === "hot_signal" : row.participation_mode === "editorial" && row.metrics.funnel.ingested > 0));
-  const top = signal ? Math.max(1, ...dots.map(row => row.metrics.contribution.stories))
-    : Math.max(.05, ...dots.map(row => row.metrics.rates.selected ?? 0));
-  return <details className="mb-4 rounded-card border border-line bg-surface px-4 py-3">
-    <summary className="cursor-pointer font-medium">{tr("信源质量四象限", "Source quality by reliability and yield")}</summary>
-    {!dots.length ? <Empty>{tr("这个时间窗内，当前页没有抓取和产出样本。", "No fetches or results for this page in the selected window.")}</Empty> :
-      <svg viewBox="0 0 600 230" role="img" aria-label={tr("按单源抓取成功率和产出分布的信源", "Sources by per-source fetch success and yield")} className="mx-auto mt-3 block w-full max-w-3xl text-ink-3">
-        <rect x="54" y="13" width="528" height="174" fill="currentColor" opacity=".07" rx="3" />
-        <path d="M54 100H582 M476 13V187" fill="none" stroke="currentColor" opacity=".42" strokeDasharray="4 4" />
-        <text x="54" y="207" fill="currentColor" className="text-ui-caption-sm">0%</text>
-        <text x="465" y="207" fill="currentColor" className="text-ui-caption-sm">80%</text>
-        <text x="550" y="207" fill="currentColor" className="text-ui-caption-sm">100%</text>
-        <text x="243" y="225" fill="currentColor" className="text-ui-caption-sm">{tr("单源成功率", "Fetch success per source")}</text>
-        <text x="3" y="22" fill="currentColor" className="text-ui-caption-sm">{signal ? tr(`${top} 个热点`, `${top} trending stories`) : pct(top, 0)}</text>
-        {dots.map(row => {
-          const m = row.metrics;
-          const output = signal ? m.contribution.stories : (m.rates.selected ?? 0);
-          const fill = row.health === "failing" ? rose : row.tier === "T1" ? teal : row.health === "degraded" ? amber : blue;
-          return <Link key={row.id} to={sourcePath(row.id, params.get("window") as SourceWindow | null)}
-            aria-label={tr(`${row.name}，入库 ${m.funnel.ingested}，精选 ${m.funnel.selected}`, `${row.name}, ingested ${m.funnel.ingested}, selected ${m.funnel.selected}`)}>
-            <circle cx={54 + (m.rates.success ?? 0) * 528} cy={187 - output / top * 174}
-              r={Math.min(11, 3.5 + Math.log1p(m.funnel.ingested))} fill={fill} fillOpacity=".75" stroke="var(--color-bg)" strokeWidth="1">
-              <title>{row.name} {tr("· 成功", "· Success ")} {pct(m.rates.success)} · {signal ? tr(`热点 ${output}`, `Trending stories ${output}`) : tr(`精选率 ${pct(output)}`, `Selection rate ${pct(output)}`)} {tr("· 入库", "· Ingested")} {m.funnel.ingested} {tr("/ 预筛", "/ Screened")} {m.funnel.prefilterPassed} {tr("/ 入池", "/ Eligible")} {m.funnel.pool} {tr("/ 精选", "/ Selected")} {m.funnel.selected}</title>
-            </circle>
-          </Link>;
-        })}
-      </svg>}
-  </details>;
+  const fullLabels = [tr("入库", "Ingested"), tr("预筛通过", "Passed screening"), tr("入池", "Eligible"), tr("精选", "Selected")];
+  const shortLabels = [tr("入库", "Ingest"), tr("预筛", "Screen"), tr("入池", "Pool"), tr("精选", "Pick")];
+  const peak = Math.max(1, ...values);
+  return (
+    <div
+      className={`grid w-full min-w-0 grid-cols-4 ${showLabels ? "gap-2.5" : "gap-1 sm:min-w-28"}`}
+      title={values.map((value, i) => `${fullLabels[i]} ${value}`).join(" · ")}
+    >
+      {values.map((value, index) => (
+        <div key={index} className="min-w-0">
+          {showLabels ? (
+            <div className="flex items-baseline justify-between gap-1 text-ui-caption-md leading-tight">
+              <span className="truncate text-ink-4">{shortLabels[index]}</span>
+              <span className="num shrink-0 font-medium text-ink-2">{num(value)}</span>
+            </div>
+          ) : (
+            <div className="num text-ui-caption text-ink-3">
+              <span className="sr-only">{fullLabels[index]} </span>
+              {num(value)}
+            </div>
+          )}
+          <div className="mt-1 h-1.5 rounded-full bg-bg-sunk">
+            <div className="h-full rounded-full" style={{ backgroundColor: bands[index], width: `${(100 * value) / peak}%` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function sourcePath(id: string, window: SourceWindow | null) {

@@ -23,6 +23,8 @@ const item = feedItem({id:'navigation-fixture',title:'性能检查文章'});
 const sourceIcon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='teal'/%3E%3C/svg%3E";
 const mediaCard = { ...item, title: "Illustrated release",
   media: [{ url: sourceIcon, kind: "image" as const, width: 16, height: 16, alt: "Chart", poster: null }] };
+const videoCard = { ...item, id: "video-release", title: "Video release",
+  media: [{ url: sourceIcon, kind: "video" as const, width: 16, height: 16, alt: "Demo video", poster: sourceIcon }] };
 const detail = itemDetail({id:item.id,title:item.title,originalTitle:'Fixture article'});
 const codeSource='import json\n\nwith open("data.json") as file:\n    data = json.load(file)\n\nfor record in data:\n    print(record["title"])\n';
 const readerBody=Array.from({length:30},(_,i)=>`<p>阅读段落 ${i}：先阅读文章，再查看后面的代码和图片。正文保持可读，图片和代码在需要时增强。</p>`).join('')
@@ -41,6 +43,17 @@ let chrome:Browser;
 let safari:Browser;
 const api=fakeApi((url,res,req)=>{
   const p=url.pathname;
+  if ((p === "/api/site/zh/timeline" || p === "/api/site/timeline") && url.searchParams.get("tag") === "media-card") {
+    return {
+      filters: { channel: "all", category: null, tag: "media-card" },
+      cards: [
+        { key: mediaCard.id, anchorAt: at, item: mediaCard, group: null },
+        { key: videoCard.id, anchorAt: at, item: videoCard, group: null },
+        { key: "text-only", anchorAt: at, item: { ...item, id: "text-only", title: "Text-only release" }, group: null },
+      ],
+      nextCursor: null, hot: null, dayCountAnchors: { "2026-10-04": [Date.parse(at), Date.parse(at), Date.parse(at)] },
+    };
+  }
   if ((p === "/api/site/zh/pool" || p === "/api/site/pool") && url.searchParams.get("q") === "media-card") {
     return { filters: { channel: "all", category: null, tag: null, q: "media-card", tab: "time" },
       items: [mediaCard, { ...item, id: "text-only", title: "Text-only release" }],
@@ -353,6 +366,12 @@ test("news cards display and open original thumbnails on desktop and phone", asy
     await card.getByRole("button", { name: /Chart/ }).click();
     await expect(page.getByRole("dialog", { name: prefix ? "图片" : "Image" })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`${prefix}/all\\?q=media-card$`));
+
+    await visit(page, `${web.origin}${prefix || ""}/?tag=media-card`);
+    const topCard = page.getByRole("article").filter({ hasText: "Illustrated release" });
+    await expect(topCard.getByRole("img", { name: "Chart" })).toBeInViewport();
+    await expect(page.getByRole("article").filter({ hasText: "Video release" }).getByRole("img", { name: "Demo video" })).toBeInViewport();
+    await expect(page.getByRole("article").filter({ hasText: "Text-only release" }).getByRole("img", { name: "Chart" })).toHaveCount(0);
   }
 });
 

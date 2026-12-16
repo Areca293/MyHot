@@ -30,7 +30,6 @@ const now = Date.now();
 const old = new Date(now - 8 * 86400_000);
 process.env.COLLECT_ENABLED = "true";
 process.env.MODEL_CALLS_ENABLED = "false";
-process.env.FEISHU_INTERNAL_ENABLED = "false";
 before(async () => { await getBoss(); });
 after(async () => { await stopBoss(); await closeDb(); });
 async function source(id: string, mode = "editorial", created = old) {
@@ -375,8 +374,8 @@ test("collection failures stay reported on their own, also when the source is pa
 test("a source follow-up closed as not to be fixed leaves the digest until it is restored or goes away", async () => {
   const blocked = await source("blocked", "editorial", new Date(now));
   const KEY = `sources.failing.${blocked}`;
-  const enabled = process.env.FEISHU_INTERNAL_ENABLED;
-  process.env.FEISHU_INTERNAL_ENABLED = "false";
+  const savedHub = process.env.WEBHOOK_HUB_URL;
+  delete process.env.WEBHOOK_HUB_URL;
   const log = console.log;
   const digest = async () => {
     const lines: string[] = [];
@@ -414,8 +413,8 @@ test("a source follow-up closed as not to be fixed leaves the digest until it is
   } finally {
     console.log = log;
     await sql`UPDATE sources SET health = 'ok', fail_count = 0 WHERE id = ${blocked}`;
-    if (enabled === undefined) delete process.env.FEISHU_INTERNAL_ENABLED;
-    else process.env.FEISHU_INTERNAL_ENABLED = enabled;
+    if (savedHub === undefined) delete process.env.WEBHOOK_HUB_URL;
+    else process.env.WEBHOOK_HUB_URL = savedHub;
   }
 });
 

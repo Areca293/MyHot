@@ -64,11 +64,40 @@ function addImageUrl(urls: string[], seen: Set<string>, raw: unknown): void {
   urls.push(url);
 }
 
-export function firstDisplayableImageUrl(snap: PresentationSnapshot) {
+export function firstDisplayableCardMedia(snap: PresentationSnapshot): { kind: "image" | "video"; url: string } | undefined {
   const cover = snap.cover?.url;
   if (typeof cover === "string" && /^https?:\/\//i.test(cover.trim())
-    && !isNonArticleImage(cover.trim()) && !isXVideoUrl(cover.trim())) return cover.trim();
-  return collectImageUrls(snap).find(url => !url.startsWith("data:"));
+    && !isNonArticleImage(cover.trim()) && !isXVideoUrl(cover.trim())) return { kind: "image", url: cover.trim() };
+  const htmlImages: string[] = [];
+  const htmlVideos: string[] = [];
+  const seen = new Set<string>();
+  for (const html of [snap.html, snap.xArticleHtml]) {
+    if (!html) continue;
+    const $ = cheerio.load(html, null, false);
+    $("img[src]").each((_i, el) => addImageUrl(htmlImages, seen, $(el).attr("src")));
+    $("video[poster]").each((_i, el) => addImageUrl(htmlVideos, seen, $(el).attr("poster")));
+  }
+  const img = htmlImages.find(url => !url.startsWith("data:"));
+  if (img) return { kind: "image", url: img };
+  const vid = htmlVideos.find(url => !url.startsWith("data:"));
+  if (vid) return { kind: "video", url: vid };
+  const mediaImages: string[] = [];
+  const mediaVideos: string[] = [];
+  for (const list of [snap.xPost?.media, snap.xPost?.quoted?.media, snap.media]) {
+    if (!Array.isArray(list)) continue;
+    for (const m of list) {
+      if (!m || typeof m !== "object") continue;
+      if (m.kind === "video") addImageUrl(mediaVideos, seen, m.poster);
+      else {
+        addImageUrl(mediaImages, seen, m.url);
+        addImageUrl(mediaImages, seen, m.poster);
+      }
+    }
+  }
+  const mediaImg = mediaImages.find(url => !url.startsWith("data:"));
+  if (mediaImg) return { kind: "image", url: mediaImg };
+  const mediaVid = mediaVideos.find(url => !url.startsWith("data:"));
+  return mediaVid ? { kind: "video", url: mediaVid } : undefined;
 }
 
 /** Distinct displayable image URLs across cover, media arrays, X post/quoted media and body HTML. */

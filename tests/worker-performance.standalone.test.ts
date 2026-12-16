@@ -28,15 +28,13 @@ import { sanitizeBody, trimTrailingChrome } from "@aihot/backend/content/sanitiz
 const source = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
 test("worker configures the database, image cache and four requests per origin before startup", () => {
-  const main = source("apps/worker/src/main.ts").split("await ensureContentTargets()")[0]!;
+  const main = source("apps/worker/src/main.ts").split("await closeInterruptedRuns()")[0]!;
   assert.match(main, /setDbSessionTimeouts\(\{ statementTimeoutMs: 120_000, idleInTransactionTimeoutMs: 60_000 \}\)/);
   assert.match(main, /setHotImageCacheLimit\(0\)/);
   assert.match(main, /setOriginConcurrencyLimit\(4\)/);
 });
 
-test("public share cards are warmed before the first push and ranking comparisons include all displayed fields while ignoring decay drift", () => {
-  const notify = source("packages/backend/src/jobs/notify.ts");
-  assert.match(notify, /if \(!attempt\) await warmShareImage\(articleId\);[^]*?const outcome = await pushSelected\(articleId\)/);
+test("ranking comparisons include all displayed fields while ignoring decay drift", () => {
   const base: HotEntry = {
     rank: 1, storyId: 1, storyPublicId: "p1", title: "Story A", heat: 12.4, trend: "flat", trendPct: 2.1,
     badges: ["new"], participantCount: 4, sourceCount: 3, signalCount: 1, reportCount: 4,
@@ -528,7 +526,6 @@ test("committed digest writes, clears and receipt releases wake the next English
     };
     mock.module("@aihot/backend/db", {namedExports: {...db, sql}});
     mock.module("@aihot/contracts/english", {namedExports: {...edition, ENGLISH: {glossary: {}}}});
-    mock.module("@aihot/backend/site/meta", {namedExports: {loadChangelog: () => ({releases: []})}});
     mock.module("@aihot/backend/publication/topics", {namedExports: {
       ...await import("@aihot/backend/publication/topics"), listTopicSummaries: () => ({groups: [], topics: []}),
     }});

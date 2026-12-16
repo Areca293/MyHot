@@ -272,7 +272,7 @@ export interface AdminPublication {
   updated_at: Timestamp;
 }
 
-/** An item's whole chain: source → discoveries → revisions → judgements → publication → grouping → deliveries. */
+/** An item's whole chain: source → discoveries → revisions → judgements → publication → grouping. */
 export interface AdminContentChain {
   article: {
     id: string; source_id: string; url: string; identity_key: string; title: string; author: string | null; language: string | null;
@@ -292,7 +292,6 @@ export interface AdminContentChain {
   ledger: Array<{ seq: number; op: string; changed_at: Timestamp }>;
   membership: Array<{ fact_id: number; role: string; manual: boolean; fact_public_id: string; fact_title: string; story_id: number | null; story_public_id: string | null; story_title: string | null }>;
   decisions: Array<{ verdict: string; fact_id: number | null; story_id: number | null; receipt_id: number | null; candidates: unknown; created_at: Timestamp }>;
-  deliveries: Array<{ target_key: string; dedupe_key: string; status: string; attempts: number; response: string | null; created_at: Timestamp; sent_at: Timestamp | null }>;
   history: AdminAuditEntry[];
 }
 
@@ -303,8 +302,8 @@ export interface AdminFeedbackRow {
   content: string;
   email: string | null;
   page_url: string | null;
-  /** local (viewable here until forwarded), feishu (in the internal chat), gone (could not be forwarded), or null. */
-  screenshot: "local" | "feishu" | "gone" | null;
+  /** local (stored on server), gone (removed), or null. */
+  screenshot: "local" | "gone" | null;
   source_hash: string;
   status: string;
   /** bug, suggestion, question or other; null until handled. */
@@ -312,8 +311,6 @@ export interface AdminFeedbackRow {
   /** For a suggestion, the idea it asks for (the name its pool entry goes by). */
   idea: string | null;
   note: string | null;
-  forwarded_at: Timestamp | null;
-  forward_error: string | null;
   created_at: Timestamp;
   updated_at: Timestamp;
   banned: boolean;
@@ -347,52 +344,7 @@ export interface AdminReceiptIssue {
   updated_at: Timestamp;
 }
 
-export interface AdminDeliveryIssue {
-  id: number;
-  target_key: string;
-  subject_kind: string;
-  subject_id: string;
-  status: string;
-  attempts: number;
-  response: string | null;
-  created_at: Timestamp;
-  updated_at: Timestamp;
-}
-
-type TwitterProviderName = "weir" | "brightdata";
-type TwitterQuotaPeriod = { used: number; held: number; requests: number; posts: number; successes: number; failures: number };
-
-export interface AdminTwitter {
-  enabled: boolean;
-  router: {
-    current: TwitterProviderName | null;
-    last: Timestamp;
-    result: string;
-    switches: Array<{ from: TwitterProviderName | null; to: TwitterProviderName | null; at: Timestamp }>;
-  } | null;
-  snapshot: { status: string; id: string | null; nextPoll: number | null } | null;
-  providers: Array<{
-    name: TwitterProviderName;
-    configuration: string | null;
-    modelAllowed: boolean;
-    circuit: { failures: number; until: number; reason: string; at: Timestamp } | null;
-    usageSource: string;
-    quota: {
-      unit: string;
-      daily: TwitterQuotaPeriod;
-      monthly: TwitterQuotaPeriod;
-      dailyCap: number;
-      monthlyCap: number;
-      remaining: number;
-      resetsAt: Timestamp | null;
-      periodStartedAt: Timestamp;
-      official: { free: number; remaining: number; reserved: number; syncedAt: Timestamp; resetsAt: Timestamp } | null;
-    };
-  }>;
-}
-
 export interface AdminRuns {
-  twitter?: AdminTwitter;
   checkedAt: Timestamp;
   processes: Array<{ role: string; pid: number; host: string; release: string; startedAt: Timestamp; at: Timestamp; alive: boolean }>;
   jobs: Array<{ job: string; started_at: Timestamp; finished_at: Timestamp | null; status: string; error: string | null; failed_24h: number; runs_24h: number }>;
@@ -409,26 +361,12 @@ export interface AdminRuns {
     next_fetch_at: Timestamp | null; interval_minutes: number; last_error: string | null;
   }>;
   receipts: { counts: Record<string, number>; issues: AdminReceiptIssue[] };
-  deliveries: AdminDeliveryIssue[];
   errors: Array<{ error: string; n: number; last: Timestamp; example: string }>;
   retrying: { count: number; next: Timestamp | null };
   ingest: Array<{ client: string; kind: string; status: string; error: string | null; summary: unknown; created_at: Timestamp }>;
 }
 
 // Settings
-
-export interface AdminNotifyTarget {
-  key: string;
-  purpose: string;
-  kind: string;
-  enabled: boolean;
-  enabled_at: Timestamp | null;
-  config_ref: string | null;
-  note: string | null;
-  updated_at: Timestamp;
-  deliveries_7d: number;
-  last_sent_at: Timestamp | null;
-}
 
 export interface AdminBudget {
   service: string;
@@ -437,13 +375,13 @@ export interface AdminBudget {
   per_day: number;
   note: string | null;
   updated_at: Timestamp;
+  used_minute: number;
   used_day: number;
   used_hour: number;
 }
 
 export interface AdminSettings {
-  contact: { wechatQr: string | null; feishuQr: string | null };
-  targets: AdminNotifyTarget[];
+  contact: { wechatQr: string | null };
   budgets: AdminBudget[];
 }
 
@@ -550,7 +488,7 @@ export interface AdminModels {
   days: number;
   fortytwo: {
     model: string; blocked: string | null; billing: string | null; priceVerifiedAt: string | null; priceCurrent: boolean;
-    pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number; minuteReset: Timestamp | null }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
+    pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number; minuteReset: Timestamp | null; hourReset: Timestamp | null; dayReset: Timestamp | null }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
     remaining: FortytwoQuota | null; concurrency: number; cooldowns: Array<{ reason: string; until: string }>; circuitUntil: string | null;
     failovers: Array<{ purpose: string; provider: string; model: string; reason: string; calls: number }>;
   } | null;
@@ -565,36 +503,4 @@ export interface AdminModels {
   capabilities: Array<{ key: string; label: string; env: string; defaultModel: string; vision: boolean; current: { model: string; source: "admin" | "env" | "default"; invalid?: string }; fallback: { model: string; primaryPaused: boolean; backupPaused: boolean; nextProbeAt: string | null } | null; usage: AdminModelUsage[] }>;
   choices: Array<{ key: string; service: string; vision: boolean }>;
   history: Array<{ id: number; at: Timestamp; actor: string; subject: string; reason: string | null; before: { model: string; source: string } | null; after: { model: string; source: string } | null }>;
-  benches: Array<{ id: string; label: string; sample_size: number; prompt_version: string | null; models: string[]; created_at: Timestamp }>;
-}
-
-export interface AdminSelectBenchRun {
-  id: string;
-  label: string;
-  split: string | null;
-  sample_size: number;
-  prompt_version: string | null;
-  models: string[];
-  summary: Record<string, Record<string, number>>;
-  created_at: Timestamp;
-}
-
-export interface AdminSelectBenchRuns {
-  runs: Array<AdminSelectBenchRun & { imported_by: string | null; cases: number }>;
-}
-
-export interface AdminSelectBenchDecision {
-  decision: "select" | "reject" | null;
-  score: number | null;
-  relevance: string | null;
-  category: string | null;
-  reason: string | null;
-  error: string | null;
-  receiptId: number | null;
-}
-
-export interface AdminSelectBenchCases {
-  run: AdminSelectBenchRun;
-  rows: Array<{ case_id: string; title: string; stratum: string | null; gold: "select" | "reject" | "either"; by_model: Record<string, AdminSelectBenchDecision> }>;
-  strata: Array<{ stratum: string | null; n: number }>;
 }

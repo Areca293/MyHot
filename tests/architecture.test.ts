@@ -175,7 +175,7 @@ test("public routes read content only through the public read layer", () => {
 const OWNERS: Record<string, string> = {
   publications: "publication/", selected_ledger: "publication/", selected_state: "publication/", pool_search: "publication/",
   receipts: "providers/receipts.ts", receipt_attempts: "providers/receipts.ts", embeddings: "providers/embeddings.ts",
-  deliveries: "notify/", discovery_push_state: "operations/discovery-push-state.ts",
+  discovery_push_state: "operations/discovery-push-state.ts",
   facts: "events/", fact_articles: "events/", stories: "events/", story_signals: "events/", story_aliases: "events/", story_links: "events/",
   story_digests: "events/", grouping_decisions: "events/", grouping_overrides: "events/", hot_rankings: "events/hot.ts", story_heat_hourly: "events/hot.ts",
   reports: "reports/", report_revisions: "reports/",
@@ -183,7 +183,6 @@ const OWNERS: Record<string, string> = {
   english_copy: "editorial/english.ts", quote_translations: "editorial/translate.ts", translation_attempts: "editorial/translate.ts",
   quote_translations_en: "editorial/translate.ts", translation_attempts_en: "editorial/translate.ts",
   admin_sessions: "admin/auth.ts", admin_users: "admin/auth.ts", editorial_overrides: "admin/content.ts",
-  selectbench_runs: "admin/selectbench.ts", selectbench_results: "admin/selectbench.ts",
   audit_log: "audit.ts",
   feedback_submission_state: "operations/feedback.ts",
   media_revocations: "media/revocations.ts", media_displays: "media/revocations.ts",
@@ -306,8 +305,6 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   admin_users: "core",
   // Automatically pruned or payload-compacted by daily retention (operations/retention.ts) / refresh.
   articles: "bounded",
-  deliveries: "bounded",
-  delivery_leases: "bounded",
   embeddings: "bounded",
   feedback_bans: "bounded",
   feedback_submission_state: "bounded",
@@ -334,7 +331,6 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   feedback: "core",
   grouping_overrides: "core",
   media_displays: "core",
-  notify_targets: "core",
   pool_search: "core",
   publications: "core",
   quote_translations: "core",
@@ -342,8 +338,6 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   receipt_attempts: "core",
   report_revisions: "core",
   reports: "core",
-  selectbench_results: "core",
-  selectbench_runs: "core",
   selected_ledger: "core",
   selected_state: "core",
   service_prices: "core",
@@ -541,13 +535,13 @@ const DEPLOYMENT = [COMPOSE, "deploy/Caddyfile"].filter((file) => existsSync(pat
 const tracked = (pattern: string) => execFileSync("git", ["ls-files", "--", pattern], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(Boolean);
 
 test("dynamic feature valves are read only through backend/config.ts, and schedules evaluate collectionEnabled lazily", () => {
-  const valves = ["COLLECT_ENABLED", "MODEL_CALLS_ENABLED", "FEISHU_INTERNAL_ENABLED"] as const;
+  const valves = ["COLLECT_ENABLED", "MODEL_CALLS_ENABLED"] as const;
   const copies = production().flatMap(({ file, text }) => {
     if (file === `${BACKEND}/config.ts`) return [];
     const reads = envReads([{ text }]);
     return valves.filter((v) => reads.has(v)).map((v) => `${file} reads ${v}`);
   });
-  assert.deepEqual(copies, [], "请使用 backend/config.ts 的 collectionEnabled() / modelCallsEnabled() / feishuInternalEnabled()");
+  assert.deepEqual(copies, [], "请使用 backend/config.ts 的 collectionEnabled() / modelCallsEnabled()");
   const schedules = readFileSync(path.join(ROOT, "apps/worker/src/schedules.ts"), "utf8");
   assert.deepEqual(
     topLevelCalls(schedules, "collectionEnabled"),
@@ -610,7 +604,6 @@ const convertsBeijingTime = (line: string) =>
 const CONVERTS_BEIJING_TIME: Record<string, string> = {
   "packages/contracts/src/time.ts": "the conversions themselves",
   "packages/backend/src/editorial/analyze.ts": "the score input keeps the form its prompt was tuned on (whole seconds without .000)",
-  "site/changelog/FeatureRelease.tsx": "a changelog entry's Beijing date and time with its zone, to the minute, in dateTime",
   "clients/watchdog/watchdog.mjs": "installed as one file away from the repository, so it cannot import time.ts",
   "clients/mp-watch/articles.ts": "installed away from the repository with only its module's contracts, so it cannot import time.ts",
 };

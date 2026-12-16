@@ -27,23 +27,32 @@ function Costs({ usage }: { usage: AdminProviderUsage }) {
   const amounts = Object.entries(usage.spendByCurrency);
   if (!amounts.length) return <>—</>;
   return <>{amounts.map(([currency, amount]) => (
-    <span key={currency} className="block whitespace-nowrap">{money(amount.actual, currency)} {tr("实付 · ≈", "Billed · ≈")}{money(amount.estimate, currency)} {tr("估算", "estimate")}</span>
+    <span key={currency} className="block [overflow-wrap:anywhere]">{money(amount.actual, currency)} {tr("实付 · ≈", "Billed · ≈")}{money(amount.estimate, currency)} {tr("估算", "estimate")}</span>
   ))}</>;
 }
+
+const QUOTA_LABELS: Record<string, Text> = {
+  dailyInput: L("24 小时未缓存输入 Token", "24h uncached input"),
+  dailyOutput: L("24 小时输出 Token", "24h output"),
+  "Neurons / UTC day": L("当日 Neurons（UTC）", "Neurons / UTC day"),
+  "UTC day": L("UTC 当日", "UTC day"),
+  Month: L("本月", "Month"),
+};
 
 function QuotaBar({ q, now }: { q: AdminProviderQuota; now: number | null }) {
   const { num } = useAdminFormats();
   const tr = useAdminT();
+  const label = QUOTA_LABELS[q.name] ? tr(QUOTA_LABELS[q.name]!) : q.name;
   const used = Math.min(1, q.used / q.limit);
   const held = Math.min(1 - used, q.held / q.limit);
   const reset = q.resetAt && now ? Math.ceil((Date.parse(q.resetAt) - now) / 60_000) : null;
   const resetLabel = reset === null ? "" : reset <= 0 ? tr("正在重置", "Resetting") : reset < 60 ? tr(`${reset} 分钟后重置`, `Resets in ${reset} min`) : tr(`${Math.ceil(reset / 60)} 小时后重置`, `Resets in ${Math.ceil(reset / 60)} h`);
   return <div className="space-y-1">
-    <div className="flex flex-wrap justify-between gap-x-2 text-ui-caption">
-      <span>{q.name} {q.source === "official" && <span className="text-ink-3">{tr("官方", "Official")}</span>}</span>
-      <span className="num text-ink-3">{num(q.used)}{q.held > 0 ? tr(` + ${num(q.held)} 在途`, ` + ${num(q.held)} in flight`) : ""} / {num(q.limit)}</span>
+    <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-ui-caption">
+      <span className="min-w-0 break-words">{label} {q.source === "official" && <span className="text-ink-3">{tr("官方", "Official")}</span>}</span>
+      <span className="num shrink-0 text-ink-3">{num(q.used)}{q.held > 0 ? tr(` + ${num(q.held)} 在途`, ` + ${num(q.held)} in flight`) : ""} / {num(q.limit)}</span>
     </div>
-    <div className="relative flex h-2 overflow-hidden rounded-full bg-bg-sunk" role="meter" aria-label={q.name}
+    <div className="relative flex h-2 overflow-hidden rounded-full bg-bg-sunk" role="meter" aria-label={label}
       aria-valuemin={0} aria-valuemax={q.limit} aria-valuenow={Math.min(q.limit, q.used + q.held)}
       aria-valuetext={`${num(q.used)} / ${num(q.limit)}`}>
       <span className={used + held >= .9 ? "bg-hot" : used + held >= .7 ? "bg-amber" : "bg-accent"} style={{ width: `${used * 100}%` }} />
@@ -171,8 +180,8 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
   return <section id="operators" className="space-y-4 scroll-mt-4" aria-labelledby="operators-heading">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="operators-heading" className="text-ui-title font-semibold">{tr("运营商用量与余额", "Operator usage and balances")}</h2>
-      <div className="flex items-center gap-2">
-        <Select aria-label={tr("运营商健康状态", "Operator health")} value={filter} onChange={event => setFilter(event.target.value)}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select aria-label={tr("运营商健康状态", "Operator health")} className="w-full max-w-full sm:!w-auto" value={filter} onChange={event => setFilter(event.target.value)}>
           <option value="all">{tr("全部状态", "All statuses")}</option><option value="ready">{tr("可用", "Available")}</option><option value="attention">{tr("需要关注", "Needs attention")}</option>
         </Select>
         <Button busy={pending === "balances"} disabled={!ready} onClick={() => void sync()}>{tr("同步官方余额", "Sync official balances")}</Button>
@@ -184,9 +193,9 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
       <Stat label={tr("实付与估算", "Billed and estimated")} value={<Costs usage={totals} />} />
       <Stat label={tr("Cloudflare 按公开单价折算", "Cloudflare at list price")} value={money(totals.neurons * .011 / 1000, "USD")} />
     </div>
-    <div className="grid gap-3 lg:grid-cols-2">
-      {visible.map(provider => <Card key={provider.id} title={tr(NAMES[provider.id])}
-        right={provider.syncCapability === "official" ? <Button busy={pending === provider.id} onClick={() => void sync(provider.id)}>{tr("同步", "Sync")}</Button> : undefined}>
+    <div className={visible.length > 1 ? "columns-1 gap-3 lg:columns-2" : "space-y-3"}>
+      {visible.map(provider => <div key={provider.id} className="mb-3 break-inside-avoid p-px"><Card title={tr(NAMES[provider.id])}
+        right={provider.syncCapability === "official" ? <Button size="sm" tone="accent" busy={pending === provider.id} onClick={() => void sync(provider.id)}>{tr("同步", "Sync")}</Button> : undefined}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {provider.tier !== null && <Badge>{tr("第", "Tier ")} {provider.tier} {tr("梯队", " ")}</Badge>}
           <Badge tone={provider.billingModel === "token" ? "warn" : "muted"}>{tr(BILLING[provider.billingModel])}</Badge>
@@ -200,14 +209,14 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
             {provider.quotas.map(q => <QuotaBar key={`${q.source}:${q.name}`} q={q} now={now} />)}
           </div>}
           {provider.billingModel === "token" && <div className="mt-4 space-y-2 border-t border-line pt-3 text-ui-caption">
-            {provider.tariff.map(tariff => <p key={`${tariff.model}:${tariff.currency}`}>
-              {tariff.model || tr("默认", "Default")} {tr("· 每百万 Token 输入", "· Per million tokens: input")} {money(tariff.input, tariff.currency)} {tr("/ 缓存", "/ cache")} {money(tariff.cached, tariff.currency)} {tr("/ 输出", "/ output")} {money(tariff.output, tariff.currency)}
-              <Button tone="ghost" onClick={() => setPrice(tariff)}>{tr("编辑", "Edit")}</Button>
-            </p>)}
-            <Button tone="ghost" onClick={() => setPrice(blankPrice)}>{provider.tariff.length ? tr("添加单价", "Add prices") : tr("编辑单价", "Edit prices")}</Button>
+            {provider.tariff.map(tariff => <div key={`${tariff.model}:${tariff.currency}`} className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 break-words">{tariff.model || tr("默认", "Default")} {tr("· 每百万 Token 输入", "· Per million tokens: input")} {money(tariff.input, tariff.currency)} {tr("/ 缓存", "/ cache")} {money(tariff.cached, tariff.currency)} {tr("/ 输出", "/ output")} {money(tariff.output, tariff.currency)}</span>
+              <Button size="sm" tone="secondary" onClick={() => setPrice(tariff)}>{tr("编辑", "Edit")}</Button>
+            </div>)}
+            <Button size="sm" tone="secondary" onClick={() => setPrice(blankPrice)}>{provider.tariff.length ? tr("添加单价", "Add prices") : tr("编辑单价", "Edit prices")}</Button>
           </div>}
         </>}
-      </Card>)}
+      </Card></div>)}
     </div>
     {!visible.length && <Empty>{tr("当前筛选没有运营商。", "No operators match this filter.")}</Empty>}
     <Button tone="ghost" aria-expanded={showUnconfigured} onClick={() => setParams(current => {
@@ -216,20 +225,20 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
       return next;
     }, { preventScrollReset: true })}>{showUnconfigured ? tr("隐藏未配置运营商", "Hide unconfigured operators") : tr("显示未配置运营商", "Show unconfigured operators")}</Button>
     <UsageChart overview={overview} />
-    <Card title={tr("按处理环节", "Usage by stage")} pad={false} scrollable>
-      <DataTable dense rows={overview.byPurpose} rowKey={row => row.purpose} columns={[
-        { key: "purpose", label: tr("环节", "Stage"), render: row => row.purpose },
+    <Card title={tr("按处理环节", "Usage by stage")} pad={false}>
+      <DataTable dense initialLimit={12} rows={overview.byPurpose} rowKey={row => row.purpose} columns={[
+        { key: "purpose", role: "primary", label: tr("环节", "Stage"), render: row => <span className="font-mono text-ui-caption">{row.purpose}</span> },
         { key: "calls", label: tr("请求", "Requests"), render: row => <div className="min-w-20"><span className="num">{num(row.calls)}</span><div className="h-1 rounded-full bg-accent" style={{ width: `${100 * row.calls / maxPurpose}%` }} /></div> },
         { key: "tokens", label: tr("未缓存 / 缓存 / 输出", "Uncached / cached / output"), render: row => `${num(row.tokensFresh)} / ${num(row.tokensCached)} / ${num(row.tokensOut)}` },
         { key: "cost", label: tr("费用", "Cost"), render: row => <Costs usage={row} /> },
       ]} />
     </Card>
-    <Card title={tr("限流、故障与切换", "Rate limits, incidents and failovers")} pad={false} scrollable>
-      <DataTable dense rows={overview.recentEvents} rowKey={row => `${row.at}:${row.provider}:${row.model}:${row.detail}`} columns={[
-        { key: "at", label: tr("时间", "Time"), render: row => stamp(row.at) },
-        { key: "provider", label: tr("运营商", "Operator"), render: row => tr(NAMES[row.provider]) },
-        { key: "kind", label: tr("类型", "Type"), render: row => row.kind },
-        { key: "detail", label: tr("详情", "Details"), render: row => row.detail },
+    <Card title={tr("限流、故障与切换", "Rate limits, incidents and failovers")} pad={false}>
+      <DataTable dense initialLimit={10} rows={overview.recentEvents} rowKey={row => `${row.at}:${row.provider}:${row.model}:${row.detail}`} columns={[
+        { key: "at", label: tr("时间", "Time"), render: row => <span className="num whitespace-nowrap">{stamp(row.at)}</span> },
+        { key: "provider", role: "primary", label: tr("运营商", "Operator"), render: row => tr(NAMES[row.provider]) },
+        { key: "kind", role: "status", label: tr("类型", "Type"), render: row => <Badge tone={row.kind === "rate_limit" ? "warn" : row.kind === "fallback" ? "info" : "bad"}>{row.kind}</Badge> },
+        { key: "detail", role: "block", label: tr("详情", "Details"), render: row => (row.detail ? <span className="break-words">{row.detail}</span> : null) },
       ]} />
     </Card>
     <ReasonDialog open={price !== null} title={tr("编辑直连模型单价", "Edit direct model pricing")} confirmLabel={tr("保存单价", "Save prices")} reasonMode="none" busy={pending === "tariff"}

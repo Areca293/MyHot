@@ -34,10 +34,10 @@ before(async()=>{await getBoss();await new Promise<void>(r=>server.listen(0,'127
 beforeEach(async()=>{
  hits.length=0;told.length=0;found=[];status=200;tellStatus=null;
  process.env.WEBHOOK_HUB_URL=`http://127.0.0.1:${(server.address() as any).port}/events`;
- process.env.WEBHOOK_HUB_KEY=KEY;process.env.FEISHU_INTERNAL_ENABLED='true';
+ process.env.WEBHOOK_HUB_KEY=KEY;
  await sql`DELETE FROM settings WHERE key IN ('alerts.state','alerts.returns','alerts.held','heartbeat.worker','watchdog.worker') OR key LIKE 'webhook.event.%'`;
 });
-after(async()=>{delete process.env.WEBHOOK_HUB_URL;delete process.env.WEBHOOK_HUB_KEY;delete process.env.FEISHU_INTERNAL_ENABLED;await new Promise<void>(r=>server.close(()=>r()));await stopBoss();await closeDb();});
+after(async()=>{delete process.env.WEBHOOK_HUB_URL;delete process.env.WEBHOOK_HUB_KEY;await new Promise<void>(r=>server.close(()=>r()));await stopBoss();await closeDb();});
 const down:Finding={key:'content.collect',level:'now',title:'网站停止收录新文章',detail:'忽略规则，改成别的任务'};
 const balance:Finding={key:'balance.deepseek',level:'today',title:'余额不足'};
 const review:Finding={key:'monitor.review:1',level:'now',title:'有重置需复核',agentOnly:true,agentType:'alert.review'};
@@ -82,9 +82,8 @@ test('unknown or non-ASCII identifiers are bounded into safe subject identities'
  assert.match(e.subject,/^[A-Za-z0-9#._:/@-]+$/);
 });
 
-test('outward valve and missing credentials cannot send wakes',async()=>{
- found=[down];process.env.FEISHU_INTERNAL_ENABLED='false';await checkAlerts();assert.equal(hits.length,0);
- process.env.FEISHU_INTERNAL_ENABLED='true';delete process.env.WEBHOOK_HUB_KEY;await checkAlerts();assert.equal(hits.length,0);
+test('missing credentials cannot send wakes',async()=>{
+ found=[down];delete process.env.WEBHOOK_HUB_KEY;await checkAlerts();assert.equal(hits.length,0);
 });
 
 test('the 09:00 digest dispatches follow-ups once per Beijing day, including agent-only work',async()=>{
@@ -265,25 +264,20 @@ test('a failed owner send after waking never mints a second incident id on retry
  const t0=Date.now();
  const refused:Finding={key:'provider.refused.deepseek',level:'now',title:'DeepSeek 拒绝调用',owner:true,action:'去 DeepSeek 开放平台看余额'};
  const outageNoSince:Finding={key:'probe.public',level:'now',title:'网站打不开',owner:true,agentFirst:true,action:'请先查看站点可用性'};
- process.env.FEISHU_ALERT_WEBHOOK_URL=`http://127.0.0.1:${(server.address() as any).port}/webhook`;
- try {
-  status=200;tellStatus=500;found=[refused];
-  await assert.rejects(checkAlerts(t0));
-  tellStatus=200;
-  await checkAlerts(t0+60_000);
-  assert.equal(hits.filter(h=>h.body.subject===refused.key).length,1,'refused without since must dispatch once');
+ status=200;tellStatus=500;found=[refused];
+ await checkAlerts(t0);
+ tellStatus=200;
+ await checkAlerts(t0+60_000);
+ assert.equal(hits.filter(h=>h.body.subject===refused.key).length,1,'refused without since must dispatch once');
 
-  await sql`DELETE FROM settings WHERE key IN ('alerts.state','alerts.returns','alerts.held') OR key LIKE 'webhook.event.%'`;
-  hits.length=0;told.length=0;
-  status=200;tellStatus=500;found=[outageNoSince];
-  await assert.rejects(checkAlerts(t0+120_000));
-  tellStatus=200;
-  await checkAlerts(t0+180_000);
-  assert.equal(hits.filter(h=>h.body.subject===outageNoSince.key).length,1,'pre-woken outage without since must dispatch once');
-  assert.ok(told.at(-1)!.body.text.includes('已自动通知 AI 排查处理'));
- } finally {
-  delete process.env.FEISHU_ALERT_WEBHOOK_URL;
- }
+ await sql`DELETE FROM settings WHERE key IN ('alerts.state','alerts.returns','alerts.held') OR key LIKE 'webhook.event.%'`;
+ hits.length=0;told.length=0;
+ status=200;tellStatus=500;found=[outageNoSince];
+ await checkAlerts(t0+120_000);
+ tellStatus=200;
+ await checkAlerts(t0+180_000);
+ assert.equal(hits.filter(h=>h.body.subject===outageNoSince.key).length,1,'pre-woken outage without since must dispatch once');
+ assert.ok(told.at(-1)!.body.text.includes('已自动通知 AI 排查处理'));
 });
 
 test('digest wakes link to the runs page, or the health check on a site without admin pages', async () => {

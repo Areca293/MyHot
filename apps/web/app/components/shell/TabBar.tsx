@@ -5,7 +5,6 @@ import { tabs, type TabKey } from "./nav";
 import { noteScreen, rememberedTab, useScreen } from "./screens";
 import { markBack } from "./transitions";
 import { scrollBehavior } from "../../lib/motion";
-import { useChangelogDot } from "./Sidebar";
 import { refreshAsked } from "./Chrome";
 import { pagePath, useLocale, useT } from "../../lib/i18n";
 
@@ -17,13 +16,12 @@ const serverTab = () => null;
  * as the bar's back button does); on that screen it scrolls to the top, and at the top it reloads the
  * page's data. Articles bring their own toolbar instead.
  */
-export function TabBar({ changelogVersion }: { changelogVersion: string | null }) {
+export function TabBar() {
   const screen = useScreen();
   const { pathname: address, key } = useLocation();
   // Tabs name the pages' paths; a Chinese page's address carries /zh in front.
   const pathname = pagePath(address);
   const revalidator = useRevalidator();
-  const dot = useChangelogDot(changelogVersion);
   const last = useRef<TabKey | undefined>(undefined);
   const restored = useSyncExternalStore(subscribe, () => rememberedTab(key), serverTab);
   const locale = useLocale();
@@ -68,7 +66,6 @@ export function TabBar({ changelogVersion }: { changelogVersion: string | null }
             >
               <Icon size={23} />
               <span>{t(tab.label)}</span>
-              {dot && tab.changelog && <span className="absolute left-[calc(50%+9px)] top-[7px] size-1.5 rounded-full bg-hot" aria-label={t("有新的更新", "New updates")} />}
             </IntentLink>
           );
         })}

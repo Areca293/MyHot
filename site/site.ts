@@ -179,7 +179,6 @@ export const ABOUT = {
     avatarSourceId?: string | null;
     greeting: string[];
     wechat?: ContactCard;
-    feishu?: ContactCard;
   },
   /** 页面底部的版权与下架说明，中间接“反馈页”的链接。 */
   copyright: [`${SITE.name} 是聚合摘要和阅读索引，原文版权归各来源所有。如果你是来源方，希望更正、下架或调整展示方式，可以通过`, "联系我们。"] as [string, string],
@@ -266,7 +265,6 @@ export const CARDS: Record<string, { kicker: string; title: string; subtitle: st
   about: { kicker: "关于", title: `关于 ${SITE.name}`, subtitle: SITE.description },
   terms: { kicker: "使用规则", title: `${SITE.name} 使用规则`, subtitle: "网页、API、RSS 与 MCP 的使用范围。" },
   privacy: { kicker: "隐私说明", title: `${SITE.name} 隐私说明`, subtitle: "访问日志、浏览器本地数据与反馈资料的处理方式。" },
-  changelog: { kicker: "更新日志", title: `${SITE.name} 更新日志`, subtitle: "功能更新、优化、公告与下线记录。" },
   feedback: { kicker: "反馈", title: "告诉我们哪里可以更好", subtitle: "内容、功能、接入，或来源方的更正与下架请求。" },
   agent: { kicker: "Agent 接入", title: `把 ${SITE.name} 接进你的 Agent`, subtitle: "MCP、RSS、API 三种方式，匿名只读，无需 API Key。" },
 };
@@ -435,7 +433,6 @@ export const ENGLISH = {
     about: { kicker: "About", title: "About MyHOT", subtitle: "How MyHOT collects and curates AI news." },
     terms: { kicker: "Terms of Use", title: "MyHOT Terms of Use", subtitle: "Using the website, RSS, public API and MCP." },
     privacy: { kicker: "Privacy", title: "MyHOT Privacy Notice", subtitle: "Browser data, feedback and access logs." },
-    changelog: { kicker: "Changelog", title: "MyHOT Changelog", subtitle: "Updates, announcements and retirements." },
     feedback: { kicker: "Feedback", title: "Send feedback to MyHOT", subtitle: "Report an issue or request a correction." },
     agent: { kicker: "For Agents", title: "Connect MyHOT to your agent", subtitle: "Read news through MCP, RSS or the public API." },
   },

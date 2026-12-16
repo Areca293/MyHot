@@ -48,8 +48,7 @@ const nav = (t: Translate): Array<{ group: string; items: AdminNavEntry[] }> => 
     group: t("系统", "System"),
     items: [
       { to: "/admin/runs", label: t("运行", "Runs"), count: "runs", tone: "bad" },
-      { to: "/admin/models", label: t("模型与评测", "Models and evaluation") },
-      { to: "/admin/selectbench", label: "SelectBench" },
+      { to: "/admin/models", label: t("模型与用量", "Models and usage") },
       { to: "/admin/settings", label: t("设置", "Settings") },
       { to: "/admin/audit", label: t("审计记录", "Audit log") },
     ],
@@ -128,17 +127,17 @@ function AdminShell({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="sticky top-0 z-40 border-b border-line bg-bg/85 backdrop-blur lg:hidden">
-          <div className="flex items-center gap-2 px-4 pt-3">
-            <LogoMark className="size-5" />
+          <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+            <LogoMark className="size-5 shrink-0" />
             <span className="text-ui-body-sm font-semibold text-ink">{t("后台", "Admin")}</span>
             {me.dev && <span className="rounded-mark bg-amber/15 px-1.5 text-ui-caption-sm font-medium text-amber">{t("开发", "Dev")}</span>}
             <AdminLanguageSwitch className="ml-auto" />
           </div>
-          <nav className="scrollbar-none flex gap-1 overflow-x-auto px-3 py-2">
+          <nav className="flex flex-wrap gap-1 px-3 py-2">
             {flat.map((i) => {
               const active = location.pathname === i.to || location.pathname.startsWith(`${i.to}/`);
               return (
-                <NavLink key={i.to} to={i.to} className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-ui-label ${active ? "bg-ink text-bg" : "text-ink-3"}`}>
+                <NavLink key={i.to} to={i.to} className={`rounded-full px-2.5 py-1 text-ui-caption-lg leading-tight ${active ? "bg-ink text-bg" : "text-ink-3 hover:text-ink"}`}>
                   {i.label}
                   <NavCount counts={counts} countsKey={countsKey} name={i.count} className="num ml-1 text-ui-caption-sm opacity-70" />
                 </NavLink>

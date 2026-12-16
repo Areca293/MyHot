@@ -32,10 +32,6 @@ test("housekeeping expires operational history, 3d collection receipts, and >30d
   await sql`INSERT INTO receipts (logical_key,service,purpose,status,response,received_at) VALUES
     ('cold','jina','source_listing','received','{"body":"cold"}',${ago(4)}),
     ('warm','jina','source_listing','received','{"body":"warm"}',${ago(3)})`;
-  await sql`INSERT INTO notify_targets (key,purpose,kind) VALUES ('archive','content','log')`;
-  await sql`INSERT INTO deliveries (target_key,subject_kind,subject_id,dedupe_key,status,payload,updated_at) VALUES
-    ('archive','item','one','cold','skipped','{"body":"cold"}',${ago(61)}),
-    ('archive','item','two','warm','skipped','{"body":"warm"}',${ago(60)})`;
 
   // Expired hot_signal payloads (>30d) compact while keeping row identity, dedup/capture markers, story_signals,
   // downgraded-editorial articles (with a passing analysis), recent signals, and editorial rows intact.
@@ -56,15 +52,12 @@ test("housekeeping expires operational history, 3d collection receipts, and >30d
   assert.equal(first.deletedStoryHeat, 1);
   assert.equal(first.prunedReceiptPayloads, 1);
   assert.equal(first.prunedHotSignalPayloads, 2);
-  assert.equal(first.compactedDeliveryPayloads, 1);
   assert.deepEqual((await sql`SELECT job FROM job_runs ORDER BY job`).map(r => r.job), ["d","e","f"]);
   // Quiet source keeps running (1), its last real ok/failed outcome (3) even when followed by skipped (8), while older skipped (7) is pruned.
   assert.deepEqual((await sql`SELECT detail FROM fetch_runs ORDER BY id`).map(r => r.detail.n), [1,3,8,5,6]);
   assert.deepEqual((await sql`SELECT client FROM ingest_events`).map(r => r.client), ["keep"]);
   assert.deepEqual((await sql`SELECT hour FROM story_heat_hourly`).map(r => r.hour), [ago(30)]);
   assert.deepEqual((await sql`SELECT response FROM receipts ORDER BY logical_key`).map(r => r.response),
-    [{ _archived: true }, { body: "warm" }]);
-  assert.deepEqual((await sql`SELECT payload FROM deliveries ORDER BY dedupe_key`).map(r => r.payload),
     [{ _archived: true }, { body: "warm" }]);
 
   const articles = new Map((await sql<{ id: string; title: string; url: string; identity_key: string; body_text: string | null; body_html: string | null; x_post: unknown; raw: unknown }[]>`
@@ -119,7 +112,7 @@ test("housekeeping expires operational history, 3d collection receipts, and >30d
 
   const again = await dailyRetention(now);
   for (const key of ["deletedJobRuns", "deletedFetchRuns", "deletedIngestEvents", "deletedStoryHeat",
-    "deletedGroupingDecisions", "prunedReceiptPayloads", "prunedHotSignalPayloads", "compactedDeliveryPayloads"] as const) assert.equal(again[key], 0, key);
+    "deletedGroupingDecisions", "prunedReceiptPayloads", "prunedHotSignalPayloads"] as const) assert.equal(again[key], 0, key);
 });
 
 test("pruneDerivedCache removes expired files and evicts oldest cache groups above the disk byte cap", async () => {

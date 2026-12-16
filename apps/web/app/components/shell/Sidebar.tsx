@@ -1,11 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useLocation } from "react-router";
 import { IntentLink } from "../ui/IntentLink";
 import { useContainedScroll } from "../ui/Page";
 import { SITE } from "@aihot/site";
 import { LogoMark, Wordmark } from "@aihot/site/brand/Logo.tsx";
-import { useHydrated } from "../../lib/hydration";
-import { getReadIds, setChangelogSeen, useChangelogSeen } from "../../lib/local-state";
 import { activeSidebarItem, rail, railIsActive, sidebar, type NavItem } from "./nav";
 import { useScreen } from "./screens";
 import { MoreMenu } from "./MoreMenu";
@@ -14,23 +12,7 @@ import { IconGithub } from "../icons";
 import { Link } from "../../lib/link";
 import { pagePath, useLocale, useT } from "../../lib/i18n";
 
-/**
- * True while the changelog has an entry newer than the one this reader last opened. A first visit (nothing read in
- * this browser yet) counts from now: everything is new to a first-time reader, so the dot would only say "unread"
- * about the site itself; it lights for the updates that come after. A returning reader who never opened the
- * changelog still sees it.
- */
-export function useChangelogDot(latestVersion: string | null): boolean {
-  const seen = useChangelogSeen();
-  const mounted = useHydrated();
-  useEffect(() => {
-    if (mounted && latestVersion && !seen && getReadIds().length === 0) setChangelogSeen(latestVersion);
-  }, [mounted, latestVersion, seen]);
-  if (!mounted || !latestVersion) return false;
-  return seen ? seen < latestVersion : getReadIds().length > 0;
-}
-
-function SideLink({ item, dot, active }: { item: NavItem; dot: boolean; active: boolean }) {
+function SideLink({ item, active }: { item: NavItem; active: boolean }) {
   const t = useT();
   const Icon = item.icon;
   return (
@@ -46,7 +28,6 @@ function SideLink({ item, dot, active }: { item: NavItem; dot: boolean; active: 
         <Icon size={17} />
       </span>
       <span className="min-w-0 truncate">{t(item.label)}</span>
-      {dot && item.changelog && <span className="ml-auto size-1.5 shrink-0 rounded-full bg-hot" aria-label={t("有新的更新", "New updates")} />}
     </IntentLink>
   );
 }
@@ -56,7 +37,7 @@ function SideLink({ item, dot, active }: { item: NavItem; dot: boolean; active: 
  * page too little room beside the full sidebar, so the phone's tabs stand down the left side instead and
  * the rest of the sidebar sits under 我的, as on phones.
  */
-function Rail({ dot }: { dot: boolean }) {
+function Rail() {
   const pathname = pagePath(useLocation().pathname);
   const locale = useLocale();
   const t = useT();
@@ -84,7 +65,6 @@ function Rail({ dot }: { dot: boolean }) {
                 <Icon size={20} />
               </span>
               <span className="max-w-full truncate">{t(tab.label)}</span>
-              {dot && tab.changelog && <span className="absolute right-2 top-2 size-1.5 rounded-full bg-hot" aria-label={t("有新的更新", "New updates")} />}
             </IntentLink>
           );
         })}
@@ -93,8 +73,7 @@ function Rail({ dot }: { dot: boolean }) {
   );
 }
 
-export function Sidebar({ changelogVersion }: { changelogVersion: string | null }) {
-  const dot = useChangelogDot(changelogVersion);
+export function Sidebar() {
   const pathname = pagePath(useLocation().pathname);
   const locale = useLocale();
   const t = useT();
@@ -105,7 +84,7 @@ export function Sidebar({ changelogVersion }: { changelogVersion: string | null 
   // only a few rows, so the whole column scrolls instead.
   return (
     <>
-      <Rail dot={dot} />
+      <Rail />
       <aside ref={columnRef} className={`scrollbar-thin sticky top-0 z-30 hidden h-dvh w-[180px] shrink-0 flex-col border-r border-line bg-sidebar px-3 pb-[max(14px,env(safe-area-inset-bottom))] pt-6 wide:flex short:overflow-y-auto ${columnOverscroll}`}>
         <Link to="/" className="mb-4 flex h-[50px] shrink-0 items-center justify-center text-ink" aria-label={t(`${SITE.name} 首页`, `${SITE.name} home`)}>
           <Wordmark size={30} />
@@ -123,7 +102,7 @@ export function Sidebar({ changelogVersion }: { changelogVersion: string | null 
                 )}
                 <div className="flex flex-col gap-1">
                   {section.items.map((item) => (
-                    <SideLink key={item.to} item={item} dot={dot} active={item.to === lit?.to} />
+                    <SideLink key={item.to} item={item} active={item.to === lit?.to} />
                   ))}
                 </div>
               </div>

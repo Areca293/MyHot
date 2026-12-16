@@ -36,10 +36,11 @@ const api = createServer(async (req, res) => {
     contactHits++;
     const wechatQr = contactQr;
     if (contactGate) await contactGate;
-    return void res.end(JSON.stringify({ wechatQr, feishuQr: "/qr.png" }));
+    return void res.end(JSON.stringify({ wechatQr }));
   }
-  if (url.pathname === "/api/site/changelog") return void res.end(JSON.stringify({ latestVersion: sentinelVersion, releases: [] }));
-  if (url.pathname === "/api/site/meta") return void res.end(JSON.stringify({ changelogVersion: "fixture" }));
+  if (url.pathname === "/api/site/reports/daily") {
+    return void res.end(JSON.stringify({ items: [{ key: "2026-10-15", title: sentinelVersion, issueNumber: 1, itemCount: 1, generatedAt: "2026-10-15T00:00:00Z" }] }));
+  }
   res.statusCode = 404;
   res.end(JSON.stringify({ code: "not_found" }));
 });
@@ -48,7 +49,7 @@ const api = createServer(async (req, res) => {
 async function invalidateAndWait(version: string) {
   sentinelVersion = version;
   for (const client of sseClients) client.write("data: all\n\n");
-  await pollFor(async () => (await rawGet("/changelog")).body.includes(version), `web cache observed ${version}`);
+  await pollFor(async () => (await rawGet("/daily/archive")).body.includes(version), `web cache observed ${version}`);
 }
 
 function rawGet(path: string, headers: Record<string, string> = {}): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> {
@@ -128,7 +129,7 @@ test("SSR cache coalesces concurrent requests, serves pre-compressed br and 304 
 
   // Mid-flight invalidation: a render racing with invalidation returns private, no-store to the leader,
   // while waiting followers re-render fresh content instead of receiving the pre-invalidation snapshot.
-  assert.ok((await rawGet("/changelog")).body.includes(sentinelVersion));
+  assert.ok((await rawGet("/daily/archive")).body.includes(sentinelVersion));
   await invalidateAndWait("cold-cache-race");
   const hitsBeforeRace = contactHits;
   const raceGate = Promise.withResolvers<void>();

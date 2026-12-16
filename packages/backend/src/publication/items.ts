@@ -7,7 +7,7 @@ import { POLICY, SITE } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
 import { isChineseText, isNonEnglishBody } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, quotedTweetIdSql, withXArticle } from "../content/posts.ts";
-import { firstDisplayableImageUrl } from "../content/presentation.ts";
+import { firstDisplayableCardMedia } from "../content/presentation.ts";
 import type { Cover } from "../content/cover.ts";
 import type { MediaItem } from "../content/materials.ts";
 import { filterMediaItems, proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
@@ -333,12 +333,16 @@ export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
 function originalCardMedia(row: ItemRow): MediaView[] {
   if (row.visibility !== "public" || row.body_mode !== "full" || row.suppress_original) return [];
   const { cover, media, body_html, x_article_html } = row;
-  // Use one lead image. Some article bodies also carry publisher banners and inline placeholders.
-  const url = firstDisplayableImageUrl({ cover, html: body_html, xArticleHtml: x_article_html })
-    ?? firstDisplayableImageUrl({ media });
-  if (!url) return [];
-  const recorded = cover?.url === url ? cover : media?.find(m => m.kind === "image" && m.url === url);
-  const view = mediaView({ ...recorded, kind: "image", url }, "thumb", true);
+  // Use one lead image or video poster. Some article bodies also carry publisher banners and inline placeholders.
+  const lead = firstDisplayableCardMedia({ cover, html: body_html, xArticleHtml: x_article_html, media });
+  if (!lead) return [];
+  const recorded = cover?.url === lead.url ? cover
+    : media?.find(m => (lead.kind === "video" ? m.kind === "video" && m.poster === lead.url : m.kind === "image" && m.url === lead.url));
+  const view = mediaView(
+    lead.kind === "video" ? { ...recorded, kind: "video", url: lead.url, poster: lead.url } : { ...recorded, kind: "image", url: lead.url },
+    "thumb",
+    true,
+  );
   return view ? [view] : [];
 }
 

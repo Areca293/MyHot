@@ -79,7 +79,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
           <span>·</span>
           <Link className="hover:text-accent" to={`/admin/sources/${encodeURIComponent(a.source_id)}`}>{a.source_name}</Link>
           <span>·</span>
-          <a className="max-w-[420px] truncate hover:text-accent" href={a.url} target="_blank" rel="noreferrer">{a.url}</a>
+          <a className="max-w-full truncate hover:text-accent sm:max-w-[420px]" href={a.url} target="_blank" rel="noreferrer">{a.url}</a>
           {p?.visibility !== "withdrawn" && p && (
             <>
               <span>·</span>
@@ -108,7 +108,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
       </div>
       {a.processing_error && <div className="mb-5 rounded-card bg-hot-soft px-4 py-3 text-ui-label text-hot ring-1 ring-hot/20">{a.processing_error}</div>}
 
-      <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
         <Card title={tr("处理链路", "Processing history")}>
           <ol className="pt-1">
             <Step title={tr("信源", "Source")} meta={`${tr(KIND_LABEL[a.source_kind] ?? a.source_kind)} · ${String(a.tier).replace("_", ".")} · ${tr(MODE_LABEL[a.participation_mode] ?? a.participation_mode)}`}>
@@ -220,7 +220,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                 <span className="text-ink-4">{tr("没有进入过精选同步流", "No entries in the selected-items sync log")}</span>
               )}
             </Step>
-            <Step title={tr("事件归组", "Story grouping")} tone={story ? "accent" : "muted"} meta={a.grouped_at ? tr(`归组于 ${stamp(a.grouped_at, true)}`, `Grouped ${stamp(a.grouped_at, true)}`) : tr("未归组", "Ungrouped")}>
+            <Step title={tr("事件归组", "Story grouping")} last tone={story ? "accent" : "muted"} meta={a.grouped_at ? tr(`归组于 ${stamp(a.grouped_at, true)}`, `Grouped ${stamp(a.grouped_at, true)}`) : tr("未归组", "Ungrouped")}>
               {c.membership.map((m) => (
                 <div key={m.fact_id} className="mb-2">
                   <div>
@@ -251,25 +251,10 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                 {story?.story_id && <Button size="sm" onClick={() => setDialog("merge")}>{tr("把这个事件并入…", "Merge this story into…")}</Button>}
               </div>
             </Step>
-            <Step title={tr("投递", "Deliveries")} last meta={tr(`${c.deliveries.length} 条`, `${c.deliveries.length} entries`)} tone={c.deliveries.some((d) => d.status === "unknown") ? "bad" : c.deliveries.length ? "accent" : "muted"}>
-              {c.deliveries.length ? (
-                <ul className="space-y-1">
-                  {c.deliveries.map((d, i) => (
-                    <li key={i} className="flex flex-wrap gap-2">
-                      <span>{d.target_key}</span>
-                      <Badge tone={d.status === "sent" ? "ok" : d.status === "unknown" ? "bad" : "muted"}>{d.status}</Badge>
-                      <span className="num text-ink-4">{stamp(d.created_at)}{d.sent_at ? ` → ${stamp(d.sent_at)}` : ""}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="text-ink-4">{tr("没有推送记录", "No deliveries")}</span>
-              )}
-            </Step>
           </ol>
         </Card>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <Card title={tr("原始信息", "Source material")}>
             <KV
               items={[

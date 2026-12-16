@@ -46,7 +46,6 @@ export function fakeApi(route: (url: URL, res: ServerResponse, req: IncomingMess
     const body = await route(url, res, req);
     if (res.writableEnded) return;
     if (body !== undefined) return res.end(JSON.stringify(body));
-    if (url.pathname === "/api/site/meta") return res.end(JSON.stringify({ changelogVersion: "fixture" }));
     if (url.pathname === "/api/site/track" || url.pathname === "/api/internal/bot-reads") { res.statusCode = 204; return res.end(); }
     if (url.pathname === "/api/health") return res.end("{}");
     res.statusCode = 404;

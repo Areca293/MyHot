@@ -1,4 +1,4 @@
-// Shared canvas plumbing for interactive drawings (About page river, changelog figures): theme-aware RGB palette
+// Shared canvas plumbing for interactive drawings (About page river): theme-aware RGB palette
 // resolved from CSS tokens, easing helpers, HiDPI sizing, viewport/tab-aware animation loop and pointer tracking.
 import { watchAppearance } from "./local-state";
 import { reducedMotion } from "./motion";

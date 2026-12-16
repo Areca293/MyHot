@@ -26,7 +26,6 @@ const originalFetch = globalThis.fetch;
 const env = {
   DB_BACKUP_STORE_SECRET_ID: "test-backup-id", DB_BACKUP_STORE_SECRET_KEY: "test-backup-key",
   DB_BACKUP_STORE_BUCKET: "test-bucket", DB_BACKUP_STORE_REGION: "test-region", DB_BACKUP_STORE_DOMAIN: "backup.invalid",
-  FEISHU_INTERNAL_ENABLED: "false",
 };
 const originalEnv = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
 Object.assign(process.env, env);
@@ -76,13 +75,12 @@ async function extractSavedFiles() {
   return { destination, data };
 }
 
-test("a real paired restore opens a feedback screenshot when forwarding is disabled and uploads are absent", async () => {
+test("a real paired restore opens a local feedback screenshot when uploads are absent", async () => {
   const content = `Fictional backup feedback ${T}`;
   const { id } = await submitFeedback({ content, screenshot: { mime: "image/png", data: PNG }, ip: "203.0.113.220", userAgent: `test-${T}` });
-  const [before] = await sql`SELECT screenshot_key, forward_error FROM feedback WHERE id = ${id}`;
+  const [before] = await sql`SELECT screenshot_key FROM feedback WHERE id = ${id}`;
   assert.match(before!.screenshot_key, /^local:/);
-  assert.equal(before!.forward_error, "pending");
-  const externalKey = `feishu:synthetic-${T}`;
+  const externalKey = `gone:synthetic-${T}`;
   const [external] = await sql<{ id: number }[]>`INSERT INTO feedback (content, source_hash, screenshot_key) VALUES ('Fictional external reference', ${`external:${T}`}, ${externalKey}) RETURNING id`;
   const summary = await runBackup(NOW);
   assert.equal(summary.uploaded, true);

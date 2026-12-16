@@ -10,12 +10,11 @@ import { REPORT_NAMES, REPORT_NAMES_EN, reportDateLabel, reportDateLabelEn, type
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { hasEnglish } from "@aihot/contracts/reader-pages";
 import { inLanguage, localeOf, pagePath } from "@aihot/contracts/i18n";
-import { addDays, BEIJING_TIMEZONE, beijingMidnight, isValidDate, monthRange } from "@aihot/contracts/time";
+import { addDays, BEIJING_TIMEZONE, beijingMidnight, monthRange } from "@aihot/contracts/time";
 import { ABOUT, ACCESS, AGENT, POLICY, SITE, withSubject } from "@aihot/site";
 import { config, REPO_ROOT } from "../config.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
-import { loadChangelog } from "../site/meta.ts";
 import { readerReady } from "./reader-copy.ts";
 import { latestHotRanking } from "./hot.ts";
 import { eventPageCondition, hasNonEnglishOriginal, ITEM_FROM, thinPageCondition } from "./items.ts";
@@ -125,11 +124,6 @@ function monthBounds(month: string): { start: Date; endExcl: Date } {
   return { start: beijingMidnight(r.start), endExcl: beijingMidnight(addDays(r.end, 1)) };
 }
 
-function latestChangelogDate(): Date | null {
-  const first = loadChangelog().releases[0]?.date;
-  return first && isValidDate(first) ? beijingMidnight(first) : null;
-}
-
 /** Turns raw item rows into Chinese discovery entries annotated with atomic English readiness. */
 async function itemRowsToEntries(
   rows: ItemDiscoveryRow[],
@@ -222,7 +216,6 @@ async function loadCoreEntries(at: Date, forSitemap: boolean, live = false): Pro
   ]);
   const indexableTopics = topics.filter((t) => t.indexable);
   const hotLastmod = forSitemap && hotRanking?.computedAt ? new Date(hotRanking.computedAt) : undefined;
-  const changelogLastmod = forSitemap ? latestChangelogDate() : undefined;
 
   // The terms and the privacy notice are in Chinese only; omit file-mtime <lastmod> because deploy packaging resets mtimes.
   entries.push(
@@ -238,7 +231,6 @@ async function loadCoreEntries(at: Date, forSitemap: boolean, live = false): Pro
     { loc: "/about", revision: forSitemap ? undefined : sha256(stableJson(ABOUT)) },
     { loc: "/terms", revision: forSitemap ? undefined : sha256(stableJson([POLICY.terms, await readFile(path.join(REPO_ROOT, "site/pages/terms.md"), "utf8")])) },
     { loc: "/privacy", revision: forSitemap ? undefined : sha256(stableJson([POLICY.privacy, await readFile(path.join(REPO_ROOT, "site/pages/privacy.md"), "utf8")])) },
-    { loc: "/changelog", lastmod: changelogLastmod, revision: forSitemap ? undefined : sha256(stableJson(loadChangelog())) },
   );
 
   // Resolve visible report front texts for news.xml (recent reports) and atomic English readiness (all reports when EN enabled).

@@ -168,10 +168,9 @@ function QrCard({ src, kind, title, note }: { src: string; kind: string; title: 
  */
 function Maker({ maker, contact }: { maker: NonNullable<typeof ABOUT.maker>; contact: SiteContact | null }) {
   const t = useT();
-  // The WeChat and Feishu codes are for readers in China: English pages leave them out.
+  // The WeChat code is for readers in China: English pages leave it out.
   const codes = t([
     contact?.wechatQr && maker.wechat ? <QrCard key="wechat" src={contact.wechatQr} kind={maker.wechat.kind} title={maker.wechat.title} note={maker.wechat.note} /> : null,
-    contact?.feishuQr && maker.feishu ? <QrCard key="feishu" src={contact.feishuQr} kind={maker.feishu.kind} title={maker.feishu.title} note={maker.feishu.note} /> : null,
   ], []).filter(Boolean);
   return (
     <section aria-labelledby="maker" className="mt-20 grid gap-10 xl:mt-28 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-16">
@@ -190,18 +189,14 @@ function Maker({ maker, contact }: { maker: NonNullable<typeof ABOUT.maker>; con
           <p className="text-ink-3">
             {t(
               <>
-                它一直在改，改了什么都写在
-                <Link viewTransition to="/changelog" className="text-accent hover:underline">
-                  更新日志
-                </Link>
-                里；有想法、遇到问题，去
+                有想法、遇到问题，去
                 <Link viewTransition to="/feedback" className="text-accent hover:underline">
                   反馈页
                 </Link>
                 告诉我。
               </>,
               <>
-                You can follow what’s changed in the <Link viewTransition to="/changelog" className="text-accent hover:underline">changelog</Link>. Have an idea or hit a problem? Tell me on the{" "}
+                Have an idea or hit a problem? Tell me on the{" "}
                 <Link viewTransition to="/feedback" className="text-accent hover:underline">
                   feedback page
                 </Link>

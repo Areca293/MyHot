@@ -17,7 +17,6 @@ import { loadTimeline } from "@aihot/backend/publication/timeline";
 import { loadStoryFollowups } from "@aihot/backend/publication/followups";
 import { loadGroupReports, MAX_ALSO_FACTS } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
-import { loadChangelog, siteMeta } from "@aihot/backend/site/meta";
 import { loadContact, loadMakerAvatar } from "@aihot/backend/site/contact";
 import { loadSiteStats } from "@aihot/backend/site/stats";
 import { itemAvailability } from "@aihot/backend/publication/availability";
@@ -61,10 +60,6 @@ function parseFilters(q: Record<string, string>): TimelineFilters {
 
 
 export function registerSite(app: FastifyInstance) {
-  app.get("/api/site/meta", siteHandler(async (req, reply) => {
-    return sendJsonWithEtag(req, reply, siteMeta(), { etagPrefix: "meta", cacheControl: "public, max-age=60, s-maxage=60" });
-  }));
-
   app.get("/api/site/contact", siteHandler(async (req, reply) => {
     const [contact, makerAvatar] = await Promise.all([loadContact(), loadMakerAvatar()]);
     const body: SiteContact = { ...contact, makerAvatar };
@@ -101,9 +96,6 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
   const shown = <T>(data: T, overlay: english.Overlay<T>): T | Promise<T> => (en ? english.inEnglish(data, overlay) : data);
   const send = async <T>(req: FastifyRequest, reply: FastifyReply, data: T, overlay: english.Overlay<T>, opts: { etagPrefix: string; cacheControl: string }) =>
     sendJsonWithEtag(req, reply, await shown(data, overlay), { ...opts, etagPrefix: en ? `en-${opts.etagPrefix}` : opts.etagPrefix });
-
-  app.get(`${base}/changelog`, siteHandler(async (req, reply) =>
-    send(req, reply, loadChangelog(lang), english.changelog, { etagPrefix: "changelog", cacheControl: "public, max-age=300, s-maxage=300" })));
 
   app.get(`${base}/timeline`, siteHandler(async (req, reply) => {
     const q = looseQuery(req);

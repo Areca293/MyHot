@@ -1,7 +1,6 @@
 import {
-  isRouteErrorResponse, Links, Meta, Outlet, Scripts, ScrollRestoration, useLoaderData, useLocation, useNavigation, useRevalidator, useRouteError, useRouteLoaderData, type ShouldRevalidateFunction,
+  isRouteErrorResponse, Links, Meta, Outlet, Scripts, ScrollRestoration, useLocation, useNavigation, useRevalidator, useRouteError, useRouteLoaderData, type ShouldRevalidateFunction,
 } from "react-router";
-import { latestVersion } from "./lib/changelog-version.server";
 import { SITE } from "@aihot/site";
 import { LogoMark } from "@aihot/site/brand/Logo.tsx";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
@@ -49,7 +48,7 @@ export function loader({ request, context }: Route.LoaderArgs) {
     const headers = m.root?.documentHeaders?.(request);
     if (headers) context.set(documentRead, { ...context.get(documentRead), ...headers });
   }
-  return { changelogVersion: latestVersion, release: process.env.AIHOT_RELEASE ?? null };
+  return { release: process.env.AIHOT_RELEASE ?? null };
 }
 
 export const shouldRevalidate: ShouldRevalidateFunction = () => false;
@@ -97,7 +96,7 @@ export function meta({ error, location }: Route.MetaArgs) {
 }
 
 /** Sidebar, main column and phone tab bar around a page (or an error). */
-function SiteShell({ changelogVersion, children }: { changelogVersion: string | null; children: ReactNode }) {
+function SiteShell({ children }: { children: ReactNode }) {
   const navigation = useNavigation();
   const revalidator = useRevalidator();
   const asked = revalidator.state === "loading" && refreshAsked.current;
@@ -112,7 +111,7 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-control focus:bg-surface focus:px-3 focus:py-2">
         {t("跳到正文", "Skip to content")}
       </a>
-      <Sidebar changelogVersion={changelogVersion} />
+      <Sidebar />
       {/* Phone shell (≤ 699px): each page's top bar (PhoneBar), one centred column, the tab bar below.
           Desktop: the page fills the main area up to the list width (--page-max-wide), centred beyond it. */}
       <main id="main" className="min-w-0 flex-1 pb-[calc(72px+env(safe-area-inset-bottom))] lg:px-5 lg:pb-[72px] lg:pt-6 wide:px-7">
@@ -121,7 +120,7 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
           {children}
         </div>
       </main>
-      <TabBar changelogVersion={changelogVersion} />
+      <TabBar />
       {interactive && <SearchOverlay />}
       {interactive && isStandaloneDisplay() && <Suspense fallback={null}><PullToRefresh /></Suspense>}
       <BackToTop />
@@ -131,7 +130,6 @@ function SiteShell({ changelogVersion, children }: { changelogVersion: string | 
 }
 
 export default function App() {
-  const meta = useLoaderData<typeof loader>();
   useHydratedFlag();
   useAppearanceSync();
   const { pathname, search } = useLocation();
@@ -148,7 +146,7 @@ export default function App() {
   if (pathname === "/admin" || pathname.startsWith("/admin/")) return <Outlet />;
   return (
     <>
-      <SiteShell changelogVersion={meta.changelogVersion}>
+      <SiteShell>
         <Outlet />
       </SiteShell>
       {webModules().map((m) => m.root?.Bottom && <m.root.Bottom key={m.name} />)}
@@ -159,7 +157,6 @@ export default function App() {
 export function ErrorBoundary() {
   useAppearanceSync();
   const error = useRouteError();
-  const site = useRouteLoaderData<typeof loader>("root");
   const { pathname, search, hash } = useLocation();
   const t = useT();
   const status = isRouteErrorResponse(error) ? error.status : 500;
@@ -204,7 +201,7 @@ export function ErrorBoundary() {
   // The modules' parts after the page stay: a gray page's 404 is where someone on the preview list signs in.
   return (
     <>
-      <SiteShell changelogVersion={site?.changelogVersion ?? null}>{body}</SiteShell>
+      <SiteShell>{body}</SiteShell>
       {webModules().map((m) => m.root?.Bottom && <m.root.Bottom key={m.name} />)}
     </>
   );

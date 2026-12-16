@@ -93,6 +93,10 @@ Web 的 `/internal/metrics` 只接受回环直连。API 的 `/api/internal/metri
 
 `node scripts/smoke.ts --base http://127.0.0.1:3000` 在本机直连时额外检查匿名请求的 Brotli、ETag 和 304，并打印 40 次请求的 p95。其他主机地址可按需加 `--performance`，应直接指向 Web 服务，避免代理重新编码影响结果。
 
+#### 后台清理：移除 SelectBench、飞书与钉钉集成
+
+升级时会执行迁移 `0328` 至 `0334`，删除 SelectBench 评测记录表（`selectbench_results`、`selectbench_runs`）、内容推送投递与目标表（`deliveries`、`notify_targets`、`delivery_leases`）以及反馈表上的飞书转发状态列（`feedback.forwarded_at`、`feedback.forward_error`）。已有飞书/钉钉推送历史和 SelectBench 评测数据会被删除；`.env` 中不再读取所有 `FEISHU_*` 和 `DINGTALK_*` 变量，告警通知仅通过选填的 `WEBHOOK_HUB_URL` + `WEBHOOK_HUB_KEY` 发送。
+
 #### 后台品牌与运营商用量
 
 升级 Web、API 和 Worker 后，后台使用新的 MyHOT 会话 Cookie，旧的有效会话可继续使用到期。运营商面板从回执和额度账本读取用量，官方余额单独显示。OpenRouter 和 Cloudflare 的只读令牌均为选填，配置方式见 [OpenRouter](openrouter.md#dashboard-设置) 和 [Cloudflare](cloudflare-translation.md#配置与启动)。

@@ -14,16 +14,15 @@
 // an incident the agent judged not a fault (holdAlert) is not told before its hold ends. The agent is not
 // woken for what is the owner's alone (owner "only" or "private"). While the channel to the agent fails, the owner hears everything again.
 // The shared hub owns serial execution and retry; accepted events are never dispatched again here.
-// Delivery goes through sendAlert (alert webhook or ops chat, internal-chat fallback; off unless FEISHU_INTERNAL_ENABLED).
+// Delivery goes through sendAlert (webhook hub /tell; silent when WEBHOOK_HUB_URL/WEBHOOK_HUB_KEY are unset).
 import { collectionEnabled, modelCallsEnabled } from "../config.ts";
 import { randomUUID } from "node:crypto";
 import { addDays, beijingAt, beijingDate, beijingDay, beijingStamp, isValidDate } from "@aihot/contracts/time";
 import { ALERTS, EDITION_TIMES } from "@aihot/site";
 import { audit } from "../audit.ts";
 import { sql } from "../db.ts";
-import { agentConfigured, agentTransportFindings, flushAgentEvents, handoffs, wakeAgent, wakeDigest } from "../notify/agent.ts";
+import { agentConfigured, agentTransportFindings, flushAgentEvents, handoffs, sendAlert, wakeAgent, wakeDigest } from "../notify/agent.ts";
 import { duration, formatAlert, formatRecovery, formatReturn, type Finding, type FollowUp, type Level } from "../lib/alerts.ts";
-import { sendAlert } from "../notify/feishu.ts";
 import { stepsOnService } from "../editorial/models.ts";
 import { backupConfigured, lastBackupStatus } from "./backup.ts";
 import { GROUPING_WARN_AFTER_MS, waitingSelectedNews } from "./grouping.ts";
@@ -73,7 +72,6 @@ const INCIDENT_CHECKS: Check[] = [
   // Money, and things only the owner can do
   providerFindings,
   providerBalanceFindings,
-  refusedDeliveries,
   backupAge,
   upstreamFindings,
   moduleAlerts,
@@ -284,28 +282,6 @@ async function contentProcessing(now: number, open: AlertState): Promise<Finding
   }];
 }
 
-// Content-group pushes the group's webhook refused (a removed bot, a changed address); nothing resends them.
-async function refusedDeliveries(now: number, open: AlertState): Promise<Finding[]> {
-  const incident = open["deliveries.failed"];
-  const since = new Date((incident ? Date.parse(incident.since) : now) - 86400_000);
-  const [refused] = await sql<{ n: number; target: string | null; response: string | null }[]>`
-    SELECT count(*)::int AS n, max(t.note) AS target, left(max(d.response), 200) AS response FROM deliveries d JOIN notify_targets t ON t.key = d.target_key
-    WHERE d.updated_at > ${since}
-      AND (d.status = 'failed' OR (${!!incident} AND (d.status = 'unknown' OR (d.status IN ('pending','sending') AND d.attempts > 0))))
-      AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'delivery.drop'
-        AND a.subject = 'delivery:' || d.id AND a.created_at >= d.updated_at)`;
-  if (!refused!.n) return [];
-  return [{
-    key: "deliveries.failed",
-    level: "today",
-    title: `${refused!.target ?? "内容群"}有推送没发出去`,
-    impact: `${refused!.n} 条通知尚未确认送达${refused!.target ?? "内容群"}`,
-    heals: "不会自动重发",
-    action: "转给 AI 处理；如果推送机器人被移出了群，需要你把它加回去",
-    detail: refused!.response ?? "",
-  }];
-}
-
 async function backupAge(now: number): Promise<Finding[]> {
   if (!backupConfigured()) return [];
   const last = await lastBackupStatus();
@@ -429,19 +405,16 @@ async function missedHotStories(now: number): Promise<FollowUp[]> {
   }];
 }
 
-/** Paid requests and content-group pushes whose outcome is not known yet. */
+/** Paid requests whose outcome is not known yet. */
 async function unknownOutcomes(): Promise<FollowUp[]> {
   const out: FollowUp[] = [];
 
-  const [r] = await sql<{ receipts: number; services: string | null; deliveries: number; targets: string | null }[]>`
+  const [r] = await sql<{ receipts: number; services: string | null }[]>`
     SELECT (SELECT count(*)::int FROM receipts WHERE ${awaitingRelease()}) AS receipts,
-           (SELECT string_agg(DISTINCT service || '/' || purpose, '、') FROM receipts WHERE ${awaitingRelease()}) AS services,
-           (SELECT count(*)::int FROM deliveries WHERE status = 'unknown') AS deliveries,
-           (SELECT string_agg(DISTINCT t.note, '、') FROM deliveries d JOIN notify_targets t ON t.key = d.target_key WHERE d.status = 'unknown') AS targets`;
+           (SELECT string_agg(DISTINCT service || '/' || purpose, '、') FROM receipts WHERE ${awaitingRelease()}) AS services`;
   if (r!.receipts > 0) {
     out.push({ key: "receipts.unknown", level: "later", title: `${r!.receipts} 个付费请求的结果尚未确认`, detail: `${r!.services}；仍挡住内容发布的请求需核对计费或按已有授权放行` });
   }
-  if (r!.deliveries > 0) out.push({ key: "deliveries.unknown", level: "later", title: `${r!.deliveries} 条内容群推送不确定是否送达`, detail: `核对${r!.targets ?? "内容群"}里有没有发出，再标记或补发` });
   return out;
 }
 
@@ -824,13 +797,9 @@ export async function checkAlerts(now = Date.now()) {
       await tellPrivate(key, open, msg, true);
       continue;
     }
-    const [dropped] = key === "deliveries.failed" ? await sql`SELECT count(*)::int AS n FROM deliveries d
-      WHERE d.status IN ('failed','skipped') AND d.updated_at>${new Date(Date.parse(open.since)-86400_000)}
-        AND EXISTS(SELECT 1 FROM audit_log a WHERE a.action='delivery.drop' AND a.subject='delivery:' || d.id AND a.created_at>=d.updated_at)` : [];
-    if (dropped?.n) await sendAlert(`已结束跟进：${open.title}`, [`${dropped.n} 条旧通知已决定不再补发，未确认送达`]);
-    else await sendAlert(msg.title, msg.lines);
+    await sendAlert(msg.title, msg.lines);
     await sql`UPDATE settings SET value = value - ${key}::text, updated_at = now() WHERE key = 'alerts.state'`;
-    sent.push(`${key}:${dropped?.n ? "closed" : "recovered"}`);
+    sent.push(`${key}:recovered`);
     delete state[key];
   }
   await sql`INSERT INTO settings (key, value, updated_by) VALUES ('alerts.state', ${sql.json(state as never)}, 'alerts')

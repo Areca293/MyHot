@@ -1,10 +1,7 @@
 import { type ReactNode } from "react";
-import { useRouteLoaderData } from "react-router";
 import { POLICY, SITE } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
 import type { Route } from "./+types/more";
-import type { loader as rootLoader } from "../root";
-import { useChangelogDot } from "../components/shell/Sidebar";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { topicsInNav } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
@@ -17,7 +14,7 @@ import { FontSelect } from "../components/shell/FontSelect";
 import { ThemeSwitch } from "../components/shell/ThemeSwitch";
 import { LanguageSwitch } from "../components/shell/LanguageSwitch";
 import { Filings } from "../components/shell/Filings";
-import { IconBookmark, IconChevronRight, IconGlobe, IconGrid, IconHeart, IconMessage, IconMoon, IconPlug, IconSparkles } from "../components/icons";
+import { IconBookmark, IconChevronRight, IconGlobe, IconGrid, IconHeart, IconMessage, IconMoon, IconPlug } from "../components/icons";
 import { Link } from "../lib/link";
 import { feedPath, hasEnglish, L, localeOf, translator, useLocale, useT, type Locale, type Text } from "../lib/i18n";
 
@@ -61,7 +58,7 @@ function Group({ title, children }: { title?: string; children: ReactNode }) {
   );
 }
 
-function RowLink({ row, dot = false }: { row: Row; dot?: boolean }) {
+function RowLink({ row }: { row: Row }) {
   const t = useT();
   const locale = useLocale();
   if (!shown(row, locale)) return null;
@@ -71,7 +68,6 @@ function RowLink({ row, dot = false }: { row: Row; dot?: boolean }) {
         <span className="text-ink-3">{row.icon}</span>
         <span className="flex flex-1 items-center gap-2">
           {t(row.label)}
-          {dot && <span className="size-[7px] rounded-full bg-hot" aria-label={t("有新的更新", "New updates")} />}
         </span>
         {row.detail && <span className="text-ui-body-sm font-normal text-ink-4">{row.detail}</span>}
         <IconChevronRight size={16} className="text-ink-4" />
@@ -83,8 +79,6 @@ function RowLink({ row, dot = false }: { row: Row; dot?: boolean }) {
 export default function MorePage() {
   const t = useT();
   const locale = useLocale();
-  const root = useRouteLoaderData<typeof rootLoader>("root");
-  const changelogDot = useChangelogDot(root?.changelogVersion ?? null);
   const starred = useStarred();
   // The count is this browser's: shown once the page runs here, never in the shared server copy.
   const here = useHydrated();
@@ -126,7 +120,6 @@ export default function MorePage() {
         </Group>
         <Group title={t("关于", "About")}>
           <RowLink row={{ to: "/about", label: L(`关于 ${SITE.name}`, `About ${SITE.name}`), icon: <IconHeart size={20} /> }} />
-          <RowLink row={{ to: "/changelog", label: L("更新日志", "Changelog"), icon: <IconSparkles size={20} /> }} dot={changelogDot} />
           <RowLink row={{ to: "/feedback", label: L("反馈", "Feedback"), icon: <IconMessage size={20} />, nofollow: true }} />
         </Group>
       </div>

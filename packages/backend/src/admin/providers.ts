@@ -136,9 +136,8 @@ export async function providersOverview(days: number, includeUnconfigured: boole
     if (id === "fortytwo" && fortytwo) {
       health = fortytwo.blocked ?? fortytwo.cooldowns[0]?.reason ?? null;
       if (fortytwo.limits) {
-        for (const metric of ["rpm", "rph", "hourlyInput", "hourlyOutput", "dailyInput", "dailyOutput"] as const) {
-          quotas.push(quota(metric, fortytwo.used[metric], fortytwo.limits.hard[metric], fortytwo.limits.soft[metric],
-            metric === "rpm" ? fortytwo.used.minuteReset : null));
+        for (const metric of ["dailyInput", "dailyOutput"] as const) {
+          quotas.push(quota(metric, fortytwo.used[metric], fortytwo.limits.hard[metric], fortytwo.limits.soft[metric], fortytwo.used.dayReset));
         }
       }
     }

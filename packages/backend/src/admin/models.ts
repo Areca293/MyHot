@@ -1,8 +1,7 @@
 import { adminReads } from "./parallel.ts";
-// Admin "模型与评测": the model each capability uses and where that choice comes from,
-// the prompt versions in use, quality / latency / cost of the last days per model, the switch history
-// and the SelectBench runs that compare models on the same batch. A switch is audited and applies to
-// new work only.
+// Admin "模型与用量": the model each capability uses and where that choice comes from,
+// the prompt versions in use, quality / latency / cost of the last days per model, and the switch history.
+// A switch is audited and applies to new work only.
 import type { AdminModels, BeforeJson } from "@aihot/contracts/admin";
 import { adminSql as sql } from "../db.ts";
 import { capabilities, capabilityAcceptsModel, fallbackModelFor, modelSources, setModelOverride } from "../editorial/models.ts";
@@ -49,7 +48,7 @@ interface UsageRow {
 
 export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>> {
   const since = new Date(Date.now() - days * 86400_000);
-  const [sources, circuits, usage, prices, history, benches, cloudflare, cacheHits, recent, fortytwo, fortytwoFailovers] = await adminReads([
+  const [sources, circuits, usage, prices, history, cloudflare, cacheHits, recent, fortytwo, fortytwoFailovers] = await adminReads([
     () => modelSources(),
     () => modelCircuits(),
     () => sql<UsageRow[]>`
@@ -83,10 +82,6 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       SELECT service, model, currency, input_per_mtok, cached_per_mtok, output_per_mtok FROM service_prices`,
     () => sql<BeforeJson<AdminModels["history"][number]>[]>`
       SELECT id::int AS id, created_at AS at, actor, subject, reason, before, after FROM audit_log WHERE action = 'models.switch' ORDER BY created_at DESC LIMIT 30`,
-    () => sql<{ id: string; label: string; sample_size: number; prompt_version: string | null; models: string[]; summary: unknown; created_at: Date }[]>`
-      SELECT id, label, sample_size, prompt_version, models,
-             (SELECT coalesce(jsonb_object_agg(key, value - 'sweep'), '{}'::jsonb) FROM jsonb_each(r.summary)) AS summary,
-             created_at FROM selectbench_runs r ORDER BY created_at DESC LIMIT 8`,
     () => cloudflareOverview(undefined, sql),
     () => translationCacheHits(since, sql),
     () => sql<BeforeJson<NonNullable<AdminModels["cloudflare"]>["recent"][number]>[]>`
@@ -164,7 +159,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
   });
   const choices = Object.values(MODELS).filter(m => managedRouting() || !Object.hasOwn(MANAGED_MODELS, m.key)).map((m) => ({ key: m.key, service: m.service, vision: !!m.vision }));
   const openUntil = activeCircuitUntil(circuits[modelCircuitKey(FORTYTWO_ROLE)], now);
-  return { days, capabilities: steps, choices, history, benches, cloudflare: cloudflare ? { ...cloudflare, cacheHits, recent } : null,
+  return { days, capabilities: steps, choices, history, cloudflare: cloudflare ? { ...cloudflare, cacheHits, recent } : null,
     fortytwo: fortytwo ? { ...fortytwo, circuitUntil: openUntil ? new Date(openUntil).toISOString() : null, failovers: fortytwoFailovers } : null };
 }
 

@@ -9,7 +9,6 @@ import { adminGet } from "../../lib/admin.server";
 import { useAdminAction } from "../../features/admin/action";
 import { useAdminTime, pct, useAdminFormats } from "../../features/admin/format";
 import { AdminPage, Badge, Button, Card, DataTable, Empty, Field, FilterChips, ReasonDialog, Select } from "../../features/admin/ui";
-import { Link } from "../../lib/link";
 import { Operators } from "../../features/admin/operators";
 
 
@@ -24,7 +23,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   return { ...models, operators };
 }
 
-export const meta: Route.MetaFunction = () => [{ title: `Models and evaluation · ${SITE.name} Admin` }];
+export const meta: Route.MetaFunction = () => [{ title: `Models and usage · ${SITE.name} Admin` }];
 
 const SOURCE_LABEL = { admin: L("后台切换", "Admin override"), env: L("环境变量", "Environment variable"), default: L("代码默认", "Code default") } as const;
 
@@ -83,10 +82,10 @@ function CloudflareUsage({ usage }: { usage: NonNullable<AdminModels["cloudflare
       </dl>
       {!!usage.recent.length && <details className="mt-4">
         <summary className="cursor-pointer text-ui-body-sm">{tr("近期请求 · 最近", "Latest requests · last")} {usage.recent.length} {tr("次", " requests")}</summary>
-        <DataTable dense rows={usage.recent} rowKey={u => String(u.id)} columns={[
-          { key: "at", label: tr("请求时间", "Request time"), render: u => stamp(u.at) },
-          { key: "purpose", label: tr("用途", "Purpose"), render: u => u.purpose },
-          { key: "status", label: tr("结果", "Outcome"), render: u => tr(ATTEMPT_STATUS[u.status] ?? u.status) },
+        <DataTable dense initialLimit={8} rows={usage.recent} rowKey={u => String(u.id)} columns={[
+          { key: "at", label: tr("请求时间", "Request time"), render: u => <span className="num whitespace-nowrap">{stamp(u.at)}</span> },
+          { key: "purpose", role: "primary", label: tr("用途", "Purpose"), render: u => u.purpose },
+          { key: "status", role: "status", label: tr("结果", "Outcome"), render: u => <Badge tone={u.status === "received" ? "ok" : u.status === "failed" ? "bad" : "muted"}>{tr(ATTEMPT_STATUS[u.status] ?? u.status)}</Badge> },
           { key: "latency", label: tr("耗时", "Duration"), align: "right", render: u => secs(u.latency) },
           { key: "count", label: tr("输入条数 / 译成", "Input / translated"), align: "right", render: u => `${num(u.batch)} / ${num(u.translated)}` },
         ]} />
@@ -96,9 +95,8 @@ function CloudflareUsage({ usage }: { usage: NonNullable<AdminModels["cloudflare
 }
 
 const FORTYTWO_METRICS = {
-  rpm: L("请求 · 滚动 1 分钟", "Requests · rolling minute"), rph: L("请求 · 滚动 1 小时", "Requests · rolling hour"),
-  hourlyInput: L("未缓存输入 · 滚动 1 小时", "Uncached input · rolling hour"), hourlyOutput: L("输出 · 滚动 1 小时", "Output · rolling hour"),
-  dailyInput: L("未缓存输入 · 本地近 24 小时", "Uncached input · local 24 hours"), dailyOutput: L("输出 · 本地近 24 小时", "Output · local 24 hours"),
+  dailyInput: L("未缓存输入 · 本地近 24 小时", "Uncached input · local 24 hours"),
+  dailyOutput: L("输出 · 本地近 24 小时", "Output · local 24 hours"),
 } as const;
 
 const FORTYTWO_REASONS: Record<string, Text> = {
@@ -129,27 +127,12 @@ function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> 
       </p>
       {usage.circuitUntil && <p className="mb-2 text-ui-body-sm">{tr("健康熔断 ·", "Health circuit ·")} {stamp(usage.circuitUntil)} {tr("后复查", " until recheck")}</p>}
       {usage.cooldowns.map(cooldown => <p key={cooldown.reason} className="mb-2 text-ui-body-sm">{tr(FORTYTWO_REASONS[cooldown.reason] ?? cooldown.reason)} · {stamp(cooldown.until)} {tr("后复查", " until recheck")}</p>)}
-      <div className="sm:hidden">
-        <p className="mb-1 text-ui-caption text-ink-3">{tr("用量含预留 · 软 / 硬限额余量", "Use includes reservations · soft / hard remaining")}</p>
-        <dl className="divide-y divide-line">
-          {(Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>).map(key => (
-            <div key={key} className="flex items-baseline justify-between gap-2 py-2 text-ui-caption">
-              <dt>{tr(FORTYTWO_METRICS[key])}</dt>
-              <dd className="num shrink-0 text-right">{num(usage.used[key])}<br />
-                <span className="text-ink-3">{num(softRemaining(key))} / {num(usage.remaining?.[key])}</span>
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-      <div className="hidden sm:block">
-        <DataTable dense rows={Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>} rowKey={key => key} columns={[
-          { key: "window", label: tr("本地额度窗口", "Local quota window"), render: key => tr(FORTYTWO_METRICS[key]) },
-          { key: "used", label: tr("已用含预留", "Used including reservations"), align: "right", render: key => num(usage.used[key]) },
-          { key: "cap", label: tr("软 / 硬上限", "Soft / hard limit"), align: "right", render: key => `${num(usage.limits?.soft[key])} / ${num(usage.limits?.hard[key])}` },
-          { key: "remaining", label: tr("软 / 硬限额余量", "Soft / hard remaining"), align: "right", render: key => `${num(softRemaining(key))} / ${num(usage.remaining?.[key])}` },
-        ]} />
-      </div>
+      <DataTable dense rows={Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>} rowKey={key => key} columns={[
+        { key: "window", role: "primary", label: tr("本地额度窗口", "Local quota window"), render: key => tr(FORTYTWO_METRICS[key]) },
+        { key: "used", label: tr("已用含预留", "Used including reservations"), align: "right", render: key => num(usage.used[key]) },
+        { key: "cap", label: tr("软 / 硬上限", "Soft / hard limit"), align: "right", render: key => `${num(usage.limits?.soft[key])} / ${num(usage.limits?.hard[key])}` },
+        { key: "remaining", label: tr("软 / 硬限额余量", "Soft / hard remaining"), align: "right", render: key => `${num(softRemaining(key))} / ${num(usage.remaining?.[key])}` },
+      ]} />
       <p className="mt-3 text-ui-body-sm text-ink-3">{tr("并发", "Concurrency")} {num(usage.used.inFlight)} / {num(usage.concurrency)} {tr("· 计量未结算", "· Unsettled usage")} {num(usage.used.reserved)} {tr("次 · 账单待核对", " calls · invoice reviews")} {num(usage.pendingBilling)} {tr("次", " calls")}</p>
       {!!usage.failovers.length && <details className="mt-4">
         <summary className="cursor-pointer text-ui-body-sm">{tr("Fortytwo 切换记录", "Fortytwo route changes")}</summary>
@@ -180,8 +163,8 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
 
   return (
     <AdminPage
-      title={tr("模型与评测", "Models and evaluation")}
-      subtitle={tr("每项能力当前用哪个模型、来自哪里（后台切换 > 环境变量 > 代码默认），以及近期的成功率、耗时与费用。切换只影响之后的新任务，已有结果不重算；换精选模型前先看 SelectBench 同批对比。", "Review routes, overrides, reliability, latency and costs. Model changes apply to new tasks. Use SelectBench to compare selection models on the same samples.")}
+      title={tr("模型与用量", "Models and usage")}
+      subtitle={tr("每项能力当前用哪个模型、来自哪里（后台切换 > 环境变量 > 代码默认），以及近期的成功率、耗时与费用。切换只影响之后的新任务，已有结果不重算。", "Review routes, overrides, reliability, latency and costs. Model changes apply to new tasks.")}
       actions={<FilterChips param="days" options={[{ value: "1", label: tr("24 小时", "24 hours") }, { value: "", label: tr("7 天", "7 days") }, { value: "30", label: tr("30 天", "30 days") }]} />}
     >
       <div className="grid grid-cols-1 gap-5">
@@ -211,6 +194,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
               right={
                 <Button
                   size="sm"
+                  tone="accent"
                   onClick={() => {
                     setTarget(c);
                     setChoice(c.current.model);
@@ -227,42 +211,42 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                   rows={c.usage}
                   rowKey={(u) => `${u.purpose}|${u.service}|${u.model}|${u.promptVersion}`}
                   columns={[
-                    { key: "m", label: tr("模型", "Model"), render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption">{u.model}{(u.fortytwo || (m.cloudflare && u.translation)) && <small className="block text-ink-3">{u.service}</small>}</span> },
-                    { key: "v", label: tr("提示版本", "Prompt version"), render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption-md text-ink-3">{u.promptVersion ?? "—"}</span> },
-                    { key: "p", label: tr("用途", "Purpose"), render: (u) => <span className="whitespace-nowrap font-mono text-ui-caption-md text-ink-3">{u.purpose}</span> },
-                    { key: "c", label: tr("调用", "Calls"), align: "right", render: (u) => num(u.calls) },
+                    { key: "m", role: "primary", label: tr("模型", "Model"), render: (u) => <span title={u.model ?? undefined} className="block font-mono text-ui-caption break-words @5xl:max-w-[190px]">{u.model}{(u.fortytwo || (m.cloudflare && u.translation)) && <small className="block text-ink-3">{u.service}</small>}</span> },
+                    { key: "v", label: tr("提示版本", "Prompt version"), render: (u) => <span title={u.promptVersion ?? undefined} className="block max-w-[136px] truncate font-mono text-ui-caption-md text-ink-3">{u.promptVersion ?? "—"}</span> },
+                    { key: "p", label: tr("用途", "Purpose"), render: (u) => <span title={u.purpose} className="block max-w-[128px] truncate font-mono text-ui-caption-md text-ink-3">{u.purpose}</span> },
+                    { key: "c", label: tr("调用", "Calls"), align: "right", render: (u) => <span className="whitespace-nowrap">{num(u.calls)}</span> },
                     {
                       key: "ok",
                       label: tr("成功率", "Success rate"),
                       align: "right",
                       render: (u) => {
                         const rate = u.calls ? u.ok / u.calls : 0;
-                        return <span className={rate < 0.95 ? "text-hot" : ""} title={tr(`失败 ${u.failed} · 结果未知 ${u.unknown}`, `Failed ${u.failed} · Unknown ${u.unknown}`)}>{`${Math.round(rate * 1000) / 10}%`}</span>;
+                        return <span className={`whitespace-nowrap ${rate < 0.95 ? "text-hot" : ""}`} title={tr(`失败 ${u.failed} · 结果未知 ${u.unknown}`, `Failed ${u.failed} · Unknown ${u.unknown}`)}>{`${Math.round(rate * 1000) / 10}%`}</span>;
                       },
                     },
                     { key: "l", label: tr("耗时 p50 / p95", "Latency p50 / p95"), align: "right", render: (u) => <span className="whitespace-nowrap">{`${secs(u.p50)} / ${secs(u.p95)}`}</span> },
                     { key: "t", label: tr("输入 / 输出 token", "Input / output tokens"), align: "right", render: (u) => <span className="whitespace-nowrap">{`${num(u.tokensIn)} / ${num(u.tokensOut)}`}</span> },
                     ...(c.usage.some(u => u.fortytwo) ? [
-                      { key: "ft-cache", label: tr("缓存 / 未缓存输入", "Cached / uncached input"), align: "right" as const, render: (u: Usage) => u.fortytwo ? `${num(u.fortytwo.cachedInputTokens)} / ${num(u.fortytwo.uncachedInputTokens)}` : "—" },
-                      { key: "ft-total", label: tr("推理 / 总 token", "Reasoning / total tokens"), align: "right" as const, render: (u: Usage) => u.fortytwo ? `${num(u.fortytwo.reasoningTokens)} / ${num(u.fortytwo.totalTokens)}` : "—" },
+                      { key: "ft-cache", label: tr("缓存 / 未缓存输入", "Cached / uncached input"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{u.fortytwo ? `${num(u.fortytwo.cachedInputTokens)} / ${num(u.fortytwo.uncachedInputTokens)}` : "—"}</span> },
+                      { key: "ft-total", label: tr("推理 / 总 token", "Reasoning / total tokens"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{u.fortytwo ? `${num(u.fortytwo.reasoningTokens)} / ${num(u.fortytwo.totalTokens)}` : "—"}</span> },
                     ] : []),
                     ...(m.cloudflare && c.usage.some(u => u.translation) ? [
                       { key: "tt", label: tr("推理 / 总 token", "Reasoning / total tokens"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.reasoningTokens)} / {num(u.translation?.totalTokens)}</span> },
                       { key: "batch", label: tr("译成 / 平均批次 / 切换", "Translated / avg batch / failovers"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.translated)} / {num(u.translation?.averageBatch, 1)} / {num(u.translation?.failovers)}</span> },
-                      { key: "neurons", label: tr("Neurons · 本地估算", "Neurons · local estimate"), align: "right" as const, render: (u: Usage) => num(u.translation?.neurons, 1) },
+                      { key: "neurons", label: tr("Neurons · 本地估算", "Neurons · local estimate"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.neurons, 1)}</span> },
                     ] : []),
                     {
                       key: "$",
                       label: tr("费用", "Cost"),
                       align: "right",
-                      render: (u) => u.fortytwo ? u.actualCost === null ? tr("待核对", "Awaiting review") : (
+                      render: (u) => u.fortytwo ? u.actualCost === null ? <span className="whitespace-nowrap">{tr("待核对", "Awaiting review")}</span> : (
                         <span className="whitespace-nowrap" title={tr(`已有 ${u.fortytwo.billedCalls} 笔费用记录`, `${u.fortytwo.billedCalls} billed calls`)}>${num(u.actualCost, 6)}</span>
                       ) : u.actualCost !== null ? (
-                          `${money(u.actualCost, u.currency ?? undefined)}${u.currency && u.currency !== "CNY" ? ` ${u.currency}` : ""}`
+                          <span className="whitespace-nowrap">{`${money(u.actualCost, u.currency ?? undefined)}${u.currency && u.currency !== "CNY" ? ` ${u.currency}` : ""}`}</span>
                         ) : u.estimate ? (
-                          <span title={tr("按用量 × 单价推算", "Estimated from usage × price")}>≈ {money(u.estimate.amount, u.estimate.currency)}{u.estimate.currency !== "CNY" ? ` ${u.estimate.currency}` : ""}</span>
+                          <span className="whitespace-nowrap" title={tr("按用量 × 单价推算", "Estimated from usage × price")}>≈ {money(u.estimate.amount, u.estimate.currency)}{u.estimate.currency !== "CNY" ? ` ${u.estimate.currency}` : ""}</span>
                         ) : (
-                          u.service === "cloudflare" ? tr("未提供", "Unavailable") : <Unpriced />
+                          u.service === "cloudflare" ? <span className="whitespace-nowrap">{tr("未提供", "Unavailable")}</span> : <Unpriced />
                         ),
                     },
                   ]}
@@ -275,40 +259,24 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
         })}
       </div>
 
-      <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-2">
+      <div className="mt-5">
         <Card title={tr("切换记录", "Model changes")} pad={false}>
           {m.history.length ? (
             <DataTable
               dense
+              initialLimit={10}
               rows={m.history}
               rowKey={(h) => String(h.id)}
               columns={[
                 { key: "at", label: tr("时间", "Time"), render: (h) => <span className="num whitespace-nowrap">{stamp(h.at)}</span> },
-                { key: "c", label: tr("能力", "Capability"), render: (h) => labelOf(h.subject) },
-                { key: "m", label: tr("变化", "Change"), render: (h) => <span className="font-mono text-ui-caption">{h.before?.model ?? "—"} → {h.after?.model ?? "—"}</span> },
-                { key: "r", label: tr("原因", "Reason"), render: (h) => <span className="text-ink-3">{h.reason}</span> },
+                { key: "c", role: "primary", label: tr("能力", "Capability"), render: (h) => labelOf(h.subject) },
+                { key: "m", role: "block", label: tr("变化", "Change"), render: (h) => <span className="font-mono text-ui-caption break-words">{h.before?.model ?? "—"} → {h.after?.model ?? "—"}</span> },
+                { key: "r", role: "block", label: tr("原因", "Reason"), render: (h) => (h.reason ? <span className="text-ink-3">{h.reason}</span> : null) },
                 { key: "a", label: tr("操作人", "Actor"), render: (h) => h.actor },
               ]}
             />
           ) : (
             <Empty>{tr("还没有在后台切换过模型", "No admin model changes yet")}</Empty>
-          )}
-        </Card>
-        <Card title={tr("同批样本对比（SelectBench）", "Same-sample comparisons (SelectBench)")} right={<Link to="/admin/selectbench" className="text-accent">{tr("全部运行", "All runs")}</Link>} pad={false}>
-          {m.benches.length ? (
-            <DataTable
-              dense
-              rows={m.benches}
-              rowKey={(b) => b.id}
-              columns={[
-                { key: "l", label: tr("运行", "Run"), render: (b) => <Link to={`/admin/selectbench/${b.id}`} className="text-ink hover:text-accent">{b.label}</Link> },
-                { key: "m", label: tr("模型", "Models"), render: (b) => <span className="font-mono text-ui-caption-md text-ink-3">{b.models.join(tr("、", ", "))}</span> },
-                { key: "n", label: tr("样本", "Samples"), align: "right", render: (b) => num(b.sample_size) },
-                { key: "at", label: tr("时间", "Time"), render: (b) => <span className="num whitespace-nowrap">{stamp(b.created_at)}</span> },
-              ]}
-            />
-          ) : (
-            <Empty>{tr("还没有导入对比运行", "No comparison runs imported yet")}</Empty>
           )}
         </Card>
       </div>

@@ -88,7 +88,7 @@ The same thing happens once: the official site posts it, ten outlets repeat it, 
 | | |
 |---|---|
 | **Six kinds of sources** | RSS, web listing pages, JSON APIs, X accounts, WeChat Official Accounts (scheduled via Dajiala when `DAJIALA_KEY` is configured), and other content your own scripts push in (`external`). Sources come in three tiers (official first-hand, official and semi-official accounts, and media and individuals), each with its own selection threshold. Scheduled fetches adjust to how often a source publishes |
-| **Selection** | A pre-screen, then scoring against a threshold set by the source's tier, with an independent second vote when within 12 points of the threshold. One piece of news takes one slot; the same news reworded doesn't get in. All prompts and thresholds are public and editable; calibrate them in SelectBench with samples you labelled yourself |
+| **Selection** | A pre-screen, then scoring against a threshold set by the source's tier, with an independent second vote when within 12 points of the threshold. One piece of news takes one slot; the same news reworded doesn't get in. All prompts and thresholds are public and editable; calibrate them with samples you labelled yourself using the evaluation script |
 | **Writing** | Headlines, answer-first summaries, reasons to read, full translation of foreign-language text; categories, tags and news facts extracted separately; guards against the model putting companies the original never mentioned into a headline |
 | **Clustering** | Reports of the same story from different sources become one event, with follow-ups under the same event and an overview on the event page. Follow-ups and the report timeline switch together between newest first and oldest first. Manual corrections to clustering are never overwritten |
 | **Trending** | Heat per event: the more independent sources, the higher, and discussion on X counts too. Compared with six hours earlier, fast risers are marked rising and newcomers are marked new |
@@ -157,7 +157,7 @@ Nearly everything to change is in the [`site/`](site/) and [`industry/`](industr
 | `industry/prompts/` | The selection standard and the writing requirements. **Your field's know-how goes here** |
 | `industry/selection.ts` | Selection thresholds |
 | `site/models.ts` | Which model each step uses by default (optional: otherwise every step uses the one in `.env`) |
-| `site/brand/`, `site/pages/`, `site/public/`, `site/changelog.json` | Icons and logo, terms of use and privacy notice, files served from the site root such as `robots.txt`, the changelog |
+| `site/brand/`, `site/pages/`, `site/public/` | Icons and logo, terms of use and privacy notice, files served from the site root such as `robots.txt` |
 | `modules/` | Features the framework doesn't have and only your site needs, as modules; see “模块” in [Architecture](docs/architecture.md#模块) |
 
 What is most worth your time is the scoring rubric (`industry/prompts/selection-score.md`) and the thresholds: take one or two hundred items you labelled yourself, run them through `scripts/eval-selection.ts`, see how accurately it selects, and go back and adjust. How to do it is in [Selection and calibration](docs/selection.md).

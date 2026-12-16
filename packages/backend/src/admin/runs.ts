@@ -1,15 +1,14 @@
 import { adminReads } from "./parallel.ts";
 import { z } from "zod";
 // Runs view: task timeline, queue backlog, source lag, error classes, process
-// heartbeats, and the receipts and deliveries whose outcome needs an operator (resolved in
-// operations/recover.ts and notify/deliver.ts).
+// heartbeats, and the receipts whose outcome needs an operator (resolved in
+// operations/recover.ts).
 import type { AdminRuns, BeforeJson } from "@aihot/contracts/admin";
 import { adminSql as sql } from "../db.ts";
 import { listHeartbeats } from "../operations/heartbeat.ts";
 import { audit } from "../audit.ts";
 import { failureGroupSql, requeueFailed } from "../jobs/content.ts";
 import { groupingOverview, waitingSelectedNews } from "../operations/grouping.ts";
-import { twitterStatus } from "../sources/twitter/collect.ts";
 import { awaitingRelease } from "../providers/receipts.ts";
 
 const STALE_HEARTBEAT_MS = 3 * 60_000;
@@ -26,12 +25,10 @@ export async function runsOverview(): Promise<Runs> {
     lagging,
     receipts,
     receiptIssues,
-    deliveries,
     errors,
     ingest,
     grouping,
     [retrying],
-    twitter,
   ] = await adminReads([
     () => listHeartbeats(),
     () => sql<Runs["jobs"]>`
@@ -71,10 +68,6 @@ export async function runsOverview(): Promise<Runs> {
       SELECT id, service, model, purpose, subject, status, attempts, left(error, 240) AS error, created_at, updated_at FROM receipts
       WHERE ${awaitingRelease()} OR (status = 'failed' AND updated_at > now() - interval '3 days') OR (status = 'pending' AND updated_at < now() - interval '15 minutes')
       ORDER BY status = 'unknown' DESC, updated_at DESC, id DESC LIMIT 40`,
-    () => sql<Runs["deliveries"]>`
-      SELECT id, target_key, subject_kind, subject_id, status, attempts, left(response, 240) AS response, created_at, updated_at FROM deliveries
-      WHERE status IN ('unknown', 'failed') OR (status = 'sending' AND updated_at < now() - interval '15 minutes')
-      ORDER BY status = 'unknown' DESC, updated_at DESC, id DESC LIMIT 40`,
     () => sql<Runs["errors"]>`
       SELECT ${failureGroupSql()} AS error, count(*)::int AS n, max(discovered_at) AS last,
              (array_agg(id ORDER BY discovered_at DESC))[1] AS example
@@ -84,11 +77,9 @@ export async function runsOverview(): Promise<Runs> {
     // Articles waiting to retry after a passing provider problem (they are not failed).
     () => sql<{ n: number; next: Date | null }[]>`
       SELECT count(*)::int AS n, min(processing_retry_at) AS next FROM articles WHERE processing_state = 'new' AND processing_attempts > 0`,
-    () => twitterStatus(sql),
   ]);
   const now = Date.now();
   return {
-    twitter,
     checkedAt: new Date(now).toISOString(),
     processes: heartbeats.map((h) => ({
       role: h.role,
@@ -103,7 +94,6 @@ export async function runsOverview(): Promise<Runs> {
     grouping: groupingOverview(grouping, now),
     lagging,
     receipts: { counts: Object.fromEntries(receipts.map((r) => [r.status, r.n])), issues: receiptIssues },
-    deliveries,
     errors,
     retrying: { count: retrying?.n ?? 0, next: retrying?.next ?? null },
     ingest,

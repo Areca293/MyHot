@@ -23,7 +23,7 @@ export async function listFeedback(f: { status?: string; kind?: string; idea?: s
   const [rows, counts, kinds, ideas, bans] = await adminReads([
     () => sql<Omit<BeforeJson<AdminFeedback["rows"][number]>, "email_banned">[]>`
     SELECT fb.id, fb.content, fb.email, fb.page_url, split_part(fb.screenshot_key, ':', 1) AS screenshot, fb.source_hash, fb.status, fb.kind, fb.idea, fb.note,
-           fb.forwarded_at, fb.forward_error, fb.created_at, fb.updated_at,
+           fb.created_at, fb.updated_at,
            EXISTS (SELECT 1 FROM feedback_bans b WHERE b.source_hash = fb.source_hash AND (b.expires_at IS NULL OR b.expires_at > now())) AS banned,
            (SELECT count(*)::int FROM feedback o WHERE o.source_hash = fb.source_hash) AS from_source
     FROM feedback fb
@@ -122,8 +122,8 @@ export async function feedbackScreenshot(id: number): Promise<string | null> {
 }
 
 /**
- * The screenshot itself as a PNG, for whoever handles the report: Feishu's copy by its image key, or the file
- * still waiting here. Null when the report has none, or it is gone.
+ * The screenshot itself as a PNG, for whoever handles the report: read from local storage.
+ * Null when the report has none, or it is gone.
  */
 export async function readFeedbackScreenshot(id: number): Promise<Buffer | null> {
   const [row] = await sql<{ screenshot_key: string | null }[]>`SELECT screenshot_key FROM feedback WHERE id = ${id}`;

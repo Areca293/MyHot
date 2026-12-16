@@ -301,7 +301,6 @@ test("invalidated upstream reads never authorize caching on page loaders", async
     ["/story/abc", "/stories/abc", { sourceCount: 0 }],
     ["/topics/abc", "/topics/abc", {}],
     ["/daily", "/reports/daily/latest-page", { index: [], report: null }],
-    ["/changelog", "/changelog", { releases: [] }],
   ] as const) {
     let reads = 0;
     t.mock.method(globalThis, "fetch", async (url: string) => {

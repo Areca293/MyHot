@@ -48,6 +48,10 @@ function limits() {
     ? { hard: Number(hard), soft: Number(soft) } : null;
 }
 
+export function cloudflareLimits() {
+  return limits();
+}
+
 function configurationBlock() {
   if (!cloudflareTranslationEnabled()) return "disabled";
   if (process.env.CLOUDFLARE_KILL_SWITCH === "true") return "kill switch";

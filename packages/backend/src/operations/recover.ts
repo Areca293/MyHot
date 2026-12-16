@@ -1,4 +1,4 @@
-// In-doubt work. A stopped process leaves "pending" receipts and deliveries: they become
+// In-doubt work. A stopped process leaves "pending" receipts: they become
 // "unknown" and are never re-sent on their own. An unknown receipt is released once automatically after
 // half an hour without checking the provider's bill, so a lost answer costs at most one repeat; one that
 // turns unknown again waits for an authorized manual release with the billing state and an optional note. A released
@@ -12,7 +12,6 @@ import { resumeAfterRelease } from "../jobs/content.ts";
 import { sweepUngrouped } from "../jobs/events.ts";
 import { retryReleasedReceiptJobs } from "../jobs/queue.ts";
 import { closeInterruptedRuns } from "../jobs/runs.ts";
-import { markStaleDeliveries } from "../notify/deliver.ts";
 import { recoverOpenRouterAvailability } from "../providers/openrouter.ts";
 import { AUTO_RELEASE_NOTE, alreadyAutoReleased, awaitingRelease, markStalePendingReceipts, releaseUnknownReceipt } from "../providers/receipts.ts";
 
@@ -24,13 +23,12 @@ async function release(id: number, error: string, actor: string, note: string | 
     const receipt = await releaseUnknownReceipt(tx, id, error, { autoReleased });
     if (!receipt) {
       if (autoReleased) return null;
-      const [row] = await tx<{ status: string; service: string; awaiting: boolean }[]>`
-        SELECT status, service, ${awaitingRelease()} AS awaiting
+      const [row] = await tx<{ status: string; awaiting: boolean }[]>`
+        SELECT status, ${awaitingRelease()} AS awaiting
         FROM receipts WHERE id = ${id}`;
       if (!row) return null;
       if (row.status !== "unknown") throw new Conflict("只有结果未知的回执需要人工核对");
       if (!row.awaiting) throw new Conflict("备用模型已接管此请求，原回执仅用于核账。", "superseded_by_fallback");
-      if (row.service === "openrouter") throw new Conflict("请先完成 OpenRouter 账单核验，再放行此回执。", "openrouter_review_required");
       throw new Conflict("回执状态已改变，请刷新后重试");
     }
     const requeued = await resumeAfterRelease(receipt, tx);
@@ -76,5 +74,5 @@ export async function autoReleaseUnknownReceipts(now = Date.now()) {
 /** ops.recover, every 10 minutes. */
 export async function recoverStaleWork() {
   return { runs: await closeInterruptedRuns(), receipts: await markStalePendingReceipts(), openRouter: await recoverOpenRouterAvailability(),
-    released: await autoReleaseUnknownReceipts(), jobs: await retryReleasedReceiptJobs(), grouping: await sweepUngrouped(), deliveries: await markStaleDeliveries() };
+    released: await autoReleaseUnknownReceipts(), jobs: await retryReleasedReceiptJobs(), grouping: await sweepUngrouped() };
 }

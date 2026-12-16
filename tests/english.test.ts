@@ -10,7 +10,6 @@
 import { LOST, pointModels, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ENGLISH } from "@aihot/contracts/english";
 import { MCP_TOOL_NAMES } from "@aihot/contracts/mcp";
@@ -19,7 +18,6 @@ import { serverModules } from "@aihot/backend/modules";
 import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { translateEnglish } from "@aihot/backend/editorial/english";
-import { loadChangelog } from "@aihot/backend/site/meta";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 import { refreshReaderReady } from "@aihot/backend/publication/reader-copy";
@@ -258,18 +256,6 @@ test("once the worker has run, English answers carry no Chinese the site wrote, 
   assert.equal(wasReady, false);
   assert.equal(nowReady, true);
   assert.deepEqual(after, before, "English readiness changes links without changing the Chinese report body");
-
-  const releases = (await get("/api/site/zh/changelog")).releases;
-  const translated = (await get("/api/site/changelog")).releases;
-  assert.deepEqual(translated.map((r: { id: string }) => r.id), releases.map((r: { id: string }) => r.id));
-  const authored = loadChangelog("en").releases;
-  for (const [i, r] of releases.entries()) {
-    assert.equal(translated[i].kind, r.kind);
-    const englishRelease = authored[i]!;
-    assert.equal(translated[i].title, HAN.test(englishRelease.title) ? english(englishRelease.title) : englishRelease.title);
-    assert.equal(translated[i].body.length, englishRelease.body.length);
-    assert.deepEqual(hanIn(JSON.stringify([translated[i].body, translated[i].feature])), []);
-  }
 
   const again = await translateEnglish(RUN);
   assert.equal(again.calls, 0, "nothing translated twice");
@@ -682,25 +668,4 @@ test("a historical daily with a renamed section still resolves English labels vi
   assert.ok(issueXml.includes("Model releases &amp; updates"), issueXml);
   assert.ok(issueXml.includes("Product launches &amp; updates"), issueXml);
   assert.ok(!issueXml.includes("历史旧模型栏目"));
-});
-
-test("authored changelog copy appears in both editions without a translation job", { skip: ENGLISH === null }, async () => {
-  const file = JSON.parse(readFileSync(new URL("../site/changelog.json", import.meta.url), "utf8"));
-  const release = file.releases.find((r: { en?: unknown }) => r.en);
-  assert.ok(release);
-  const before = requests.length;
-  const [zh, en, meta] = await Promise.all([
-    get("/api/site/zh/changelog"), get("/api/site/changelog"), get("/api/site/meta"),
-  ]);
-  assert.equal(zh.latestVersion, file.latestVersion);
-  assert.equal(en.latestVersion, zh.latestVersion);
-  assert.equal(meta.changelogVersion, zh.latestVersion);
-  const sameRelease = (r: { date: string; time: string }) => r.date === release.date && r.time === release.time;
-  const chinese = zh.releases.find(sameRelease);
-  const translated = en.releases.find(sameRelease);
-  assert.deepEqual([chinese?.title, chinese?.body], [release.title, release.body]);
-  assert.deepEqual([translated?.title, translated?.body], [release.en.title, release.en.body]);
-  assert.equal(chinese.en, undefined);
-  assert.equal(translated.en, undefined);
-  assert.equal(requests.length, before);
 });

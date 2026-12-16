@@ -110,7 +110,7 @@ test("cache keys preserve data selectors and distinguish strict query errors", (
     assert.equal(shouldEvictPath(pathname, "chinese"), false, pathname);
   }
   assert.equal(originCacheKey("/api/v1/selected/snapshot", "?page=cursor"), null);
-  for (const path of ["/hot", "/changelog.data", "/story/abc", "/daily/archive", "/topics/a/page/2.data",
+  for (const path of ["/hot", "/about.data", "/story/abc", "/daily/archive", "/topics/a/page/2.data",
     "/leaderboard", "/leaderboard.data", "/leaderboard", "/leaderboard/prices.data", "/leaderboard/category/coding", "/leaderboard/claude-opus-5-5", "/leaderboard/rules.data"]) {
     assert.equal(pageCacheKey(path, "?foo=y&ref=a&cb=rand&from=coding"), path);
   }
