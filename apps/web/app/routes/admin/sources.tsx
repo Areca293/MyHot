@@ -205,22 +205,27 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
                   </div>
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pl-6">
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bg-sunk px-2.5 py-0.5 text-ui-caption-md font-medium text-ink-2 ring-1 ring-line">
-                    <Dot tone={r.enabled ? healthTone(r.health) : "muted"} />
-                    {r.enabled ? tr(HEALTH_LABEL[r.health] ?? r.health) : tr("已暂停", "Paused")}
-                    {r.fail_count > 0 && <span className="num text-ink-4">×{r.fail_count}</span>}
-                  </span>
-                  <Badge>{tr(KIND_LABEL[r.kind] ?? r.kind)}</Badge>
-                  <Badge tone={r.participation_mode === "editorial" ? "accent" : "muted"}>{tr(MODE_LABEL[r.participation_mode] ?? r.participation_mode)}</Badge>
-                  {r.uses.map((u) => <Badge key={u} tone="info">{useLabels[u] ?? u}</Badge>)}
-                  <Badge tone="info">{r.tier.replace("_", ".")}</Badge>
-                  {r.selection_class && <Badge tone="muted">{SELECTION.classes[r.selection_class]?.label ?? r.selection_class}</Badge>}
-                  {r.first_party && <Badge tone="ok">{tr("一手", "First-party")}</Badge>}
-                  {r.participation_mode === "hot_signal"
-                    ? <Badge tone="info">{tr("热点", "Trending")} {num(r.metrics.contribution.stories)}</Badge>
-                    : <Badge tone={r.metrics.qualityTier === "S" || r.metrics.qualityTier === "A" ? "ok" : "muted"} title={tr(`评分 ${r.metrics.qualityScore}`, `Score ${r.metrics.qualityScore}`)}>{tr("质量", "Quality")} {r.metrics.qualityTier}</Badge>}
-                  {r.metrics.rates.exclusive !== null && r.metrics.rates.exclusive < .3 && <Badge tone="warn">{tr("高重复", "High duplication")}</Badge>}
+                <div className="mt-2.5 flex flex-col gap-3 pl-6 md:flex-row md:items-end md:justify-between">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bg-sunk px-2.5 py-0.5 text-ui-caption-md font-medium text-ink-2 ring-1 ring-line">
+                      <Dot tone={r.enabled ? healthTone(r.health) : "muted"} />
+                      {r.enabled ? tr(HEALTH_LABEL[r.health] ?? r.health) : tr("已暂停", "Paused")}
+                      {r.fail_count > 0 && <span className="num text-ink-4">×{r.fail_count}</span>}
+                    </span>
+                    <Badge>{tr(KIND_LABEL[r.kind] ?? r.kind)}</Badge>
+                    <Badge tone={r.participation_mode === "editorial" ? "accent" : "muted"}>{tr(MODE_LABEL[r.participation_mode] ?? r.participation_mode)}</Badge>
+                    {r.uses.map((u) => <Badge key={u} tone="info">{useLabels[u] ?? u}</Badge>)}
+                    <Badge tone="info">{r.tier.replace("_", ".")}</Badge>
+                    {r.selection_class && <Badge tone="muted">{SELECTION.classes[r.selection_class]?.label ?? r.selection_class}</Badge>}
+                    {r.first_party && <Badge tone="ok">{tr("一手", "First-party")}</Badge>}
+                    {r.participation_mode === "hot_signal"
+                      ? <Badge tone="info">{tr("热点", "Trending")} {num(r.metrics.contribution.stories)}</Badge>
+                      : <Badge tone={r.metrics.qualityTier === "S" || r.metrics.qualityTier === "A" ? "ok" : "muted"} title={tr(`评分 ${r.metrics.qualityScore}`, `Score ${r.metrics.qualityScore}`)}>{tr("质量", "Quality")} {r.metrics.qualityTier}</Badge>}
+                    {r.metrics.rates.exclusive !== null && r.metrics.rates.exclusive < .3 && <Badge tone="warn">{tr("高重复", "High duplication")}</Badge>}
+                  </div>
+                  <div className="w-full shrink-0 md:w-72">
+                    <SourceFunnel metrics={r.metrics} showLabels />
+                  </div>
                 </div>
 
                 <div className="mt-2.5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-line/50 pt-2.5 pl-6 text-ui-caption">
@@ -235,10 +240,6 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
                   <div className="inline-flex items-center gap-2">
                     <span className="text-ink-4">{tr("单源成功率", "Per-source success")}</span>
                     <FetchRing metrics={r.metrics} />
-                  </div>
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="text-ink-4">{tr("入库 / 预筛 / 入池 / 精选", "Ingested / Screened / Eligible / Selected")}</span>
-                    <div className="w-36 shrink-0"><SourceFunnel metrics={r.metrics} /></div>
                   </div>
                 </div>
 

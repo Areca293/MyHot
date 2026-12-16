@@ -30,19 +30,38 @@ export function FetchRing({ metrics }: { metrics: AdminSourceMetrics }) {
 
 const bands = [teal, blue, amber, rose];
 
-export function SourceFunnel({ metrics: { funnel: f } }: { metrics: AdminSourceMetrics }) {
+export function SourceFunnel({ metrics: { funnel: f }, showLabels = false }: { metrics: AdminSourceMetrics; showLabels?: boolean }) {
   const { num } = useAdminFormats();
   const tr = useAdminT();
   const values = [f.ingested, f.prefilterPassed, f.pool, f.selected];
-  const labels = [tr("入库", "Ingested"), tr("预筛通过", "Passed screening"), tr("入池", "Eligible"), tr("精选", "Selected")];
-  return <div className="grid w-full min-w-0 grid-cols-4 gap-1 sm:min-w-28" title={values.map((value, i) => `${labels[i]} ${value}`).join(" · ")}>
-    {values.map((value, index) => <div key={index} className="num text-ui-caption text-ink-3">
-      <span className="sr-only">{labels[index]} </span>{num(value)}
-      <div className="mt-1 h-1.5 rounded-full bg-bg-sunk">
-        <div className="h-full rounded-full" style={{ backgroundColor: bands[index], width: `${100 * value / Math.max(1, ...values)}%` }} />
-      </div>
-    </div>)}
-  </div>;
+  const fullLabels = [tr("入库", "Ingested"), tr("预筛通过", "Passed screening"), tr("入池", "Eligible"), tr("精选", "Selected")];
+  const shortLabels = [tr("入库", "Ingest"), tr("预筛", "Screen"), tr("入池", "Pool"), tr("精选", "Pick")];
+  const peak = Math.max(1, ...values);
+  return (
+    <div
+      className={`grid w-full min-w-0 grid-cols-4 ${showLabels ? "gap-2.5" : "gap-1 sm:min-w-28"}`}
+      title={values.map((value, i) => `${fullLabels[i]} ${value}`).join(" · ")}
+    >
+      {values.map((value, index) => (
+        <div key={index} className="min-w-0">
+          {showLabels ? (
+            <div className="flex items-baseline justify-between gap-1 text-ui-caption-md leading-tight">
+              <span className="truncate text-ink-4">{shortLabels[index]}</span>
+              <span className="num shrink-0 font-medium text-ink-2">{num(value)}</span>
+            </div>
+          ) : (
+            <div className="num text-ui-caption text-ink-3">
+              <span className="sr-only">{fullLabels[index]} </span>
+              {num(value)}
+            </div>
+          )}
+          <div className="mt-1 h-1.5 rounded-full bg-bg-sunk">
+            <div className="h-full rounded-full" style={{ backgroundColor: bands[index], width: `${(100 * value) / peak}%` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function sourcePath(id: string, window: SourceWindow | null) {
