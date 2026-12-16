@@ -193,8 +193,8 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
       <Stat label={tr("实付与估算", "Billed and estimated")} value={<Costs usage={totals} />} />
       <Stat label={tr("Cloudflare 按公开单价折算", "Cloudflare at list price")} value={money(totals.neurons * .011 / 1000, "USD")} />
     </div>
-    <div className="grid gap-3 lg:grid-cols-2">
-      {visible.map(provider => <Card key={provider.id} title={tr(NAMES[provider.id])}
+    <div className={visible.length > 1 ? "columns-1 gap-3 lg:columns-2" : "space-y-3"}>
+      {visible.map(provider => <div key={provider.id} className="mb-3 break-inside-avoid p-px"><Card title={tr(NAMES[provider.id])}
         right={provider.syncCapability === "official" ? <Button size="sm" tone="accent" busy={pending === provider.id} onClick={() => void sync(provider.id)}>{tr("同步", "Sync")}</Button> : undefined}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {provider.tier !== null && <Badge>{tr("第", "Tier ")} {provider.tier} {tr("梯队", " ")}</Badge>}
@@ -216,7 +216,7 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
             <Button size="sm" tone="secondary" onClick={() => setPrice(blankPrice)}>{provider.tariff.length ? tr("添加单价", "Add prices") : tr("编辑单价", "Edit prices")}</Button>
           </div>}
         </>}
-      </Card>)}
+      </Card></div>)}
     </div>
     {!visible.length && <Empty>{tr("当前筛选没有运营商。", "No operators match this filter.")}</Empty>}
     <Button tone="ghost" aria-expanded={showUnconfigured} onClick={() => setParams(current => {

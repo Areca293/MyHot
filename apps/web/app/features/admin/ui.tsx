@@ -24,7 +24,7 @@ export function AdminPage({ title, subtitle, actions, children }: { title: React
 
 export function Card({ title, right, children, className = "", pad = true }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; pad?: boolean }) {
   return (
-    <section className={`min-w-0 rounded-panel bg-surface ring-1 ring-line ${className}`}>
+    <section className={`min-w-0 scroll-mt-20 rounded-panel bg-surface ring-1 ring-line ${className}`}>
       {(title || right) && (
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
           <h2 className="min-w-0 text-ui-body-sm font-semibold text-ink break-words">{title}</h2>
@@ -122,22 +122,40 @@ export function DataTable<T>({
 }) {
   const tr = useAdminT();
   const [expanded, setExpanded] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   if (!rows.length) return <Empty>{empty ?? tr("暂无数据", "No data")}</Empty>;
 
   const canFold = !!initialLimit && rows.length > initialLimit;
   const visibleRows = canFold && !expanded ? rows.slice(0, initialLimit) : rows;
+  const toggleExpanded = () => {
+    if (expanded) {
+      setExpanded(false);
+      requestAnimationFrame(() => {
+        const anchor = rootRef.current?.closest("section") ?? rootRef.current;
+        if (!anchor) return;
+        const rect = anchor.getBoundingClientRect();
+        if (rect.top < 16 || rect.top > window.innerHeight * 0.7) {
+          anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    } else {
+      setExpanded(true);
+    }
+  };
 
   // Switch between a clean horizontal table and compact structured cards based on container width.
   const cardsClass =
-    columns.length >= 7 ? "@4xl:hidden"
-      : columns.length >= 6 ? "@3xl:hidden"
-        : columns.length >= 5 ? "@2xl:hidden"
-          : "@xl:hidden";
+    columns.length >= 9 ? "@5xl:hidden"
+      : columns.length >= 7 ? "@4xl:hidden"
+        : columns.length >= 6 ? "@3xl:hidden"
+          : columns.length >= 5 ? "@2xl:hidden"
+            : "@xl:hidden";
   const tableClass =
-    columns.length >= 7 ? "hidden @4xl:table"
-      : columns.length >= 6 ? "hidden @3xl:table"
-        : columns.length >= 5 ? "hidden @2xl:table"
-          : "hidden @xl:table";
+    columns.length >= 9 ? "hidden @5xl:table"
+      : columns.length >= 7 ? "hidden @4xl:table"
+        : columns.length >= 6 ? "hidden @3xl:table"
+          : columns.length >= 5 ? "hidden @2xl:table"
+            : "hidden @xl:table";
 
   const pickCol = columns[0]?.key === "pick" ? columns[0] : null;
   const bodyCols = pickCol ? columns.slice(1) : columns;
@@ -149,7 +167,7 @@ export function DataTable<T>({
   const metaCols = restCols.filter((c) => !statusCols.includes(c) && !actionCols.includes(c) && !blockCols.includes(c));
 
   return (
-    <div className="@container min-w-0">
+    <div ref={rootRef} className="@container min-w-0">
       <div className={`${cardsClass} divide-y divide-line/80`}>
         {pickCol && (
           <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-ui-caption text-ink-3">
@@ -245,7 +263,7 @@ export function DataTable<T>({
       </table>
       {canFold && (
         <div className="border-t border-line/70 px-4 py-2 text-center">
-          <Button size="sm" tone="ghost" onClick={() => setExpanded((v) => !v)}>
+          <Button size="sm" tone="ghost" onClick={toggleExpanded}>
             {expanded
               ? tr(`收起（仅显示前 ${initialLimit} 条）`, `Show fewer (first ${initialLimit})`)
               : tr(`展开全部（共 ${rows.length} 条）`, `Show all (${rows.length} items)`)}
