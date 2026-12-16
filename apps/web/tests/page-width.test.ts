@@ -116,7 +116,23 @@ const api = fakeApi((url) => {
   } satisfies AdminProvidersOverview;
   if (path === "/api/admin/audit") return {
     page: 1,
-    rows: [{ id: 1, actor: "admin:owner", action: "budget.sync_env", subject: "budget:env", reason: "Synced paid request limits from .env configuration", before: { per_minute: 5 }, after: { per_minute: 10 }, created_at: ts }],
+    rows: [
+      {
+        id: 1, actor: "grouping", action: "story.merge", subject: "story:1407",
+        reason: "同一事件（SAME_STORY，复核 SAME_STORY）：OpenAI launches GPT-6.3 Astra with native audio/video, persistent mode, and benchmark gains | Conductor 0.104.4 adds GPT-6.3 Astra model for Codex",
+        before: { storyId: 1407, mergedInto: null }, after: { storyId: 1407, mergedInto: 1402 }, created_at: ts,
+      },
+      {
+        id: 2, actor: "ops:manual", action: "content.translation.retry", subject: "content:r5jgb62rqfl88e8ohmztpom87",
+        reason: "Retry exhausted Chinese copy after service recovery",
+        before: null, after: null, created_at: ts,
+      },
+      {
+        id: 3, actor: "ops.recover", action: "receipt.release", subject: "receipt:16569",
+        reason: "结果未知，自动放行一次",
+        before: { status: "unknown" }, after: { status: "failed" }, created_at: ts,
+      },
+    ],
   } satisfies AdminAudit;
   if (path === "/api/admin/content") return {
     rows: [{ id: "art-1", title: longTitle, url: "https://example.org/post-1", source: "OpenAI Official Engineering Blog", discovered_at: ts, processing_state: "analyzed", visibility: "public", selected: true, score: 88 }],
