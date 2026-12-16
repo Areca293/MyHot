@@ -32,10 +32,6 @@ function Costs({ usage }: { usage: AdminProviderUsage }) {
 }
 
 const QUOTA_LABELS: Record<string, Text> = {
-  rpm: L("每分钟请求 (RPM)", "Requests / min (RPM)"),
-  rph: L("每小时请求 (RPH)", "Requests / hour (RPH)"),
-  hourlyInput: L("小时未缓存输入 Token", "Hourly uncached input"),
-  hourlyOutput: L("小时输出 Token", "Hourly output"),
   dailyInput: L("24 小时未缓存输入 Token", "24h uncached input"),
   dailyOutput: L("24 小时输出 Token", "24h output"),
   "Neurons / UTC day": L("当日 Neurons（UTC）", "Neurons / UTC day"),

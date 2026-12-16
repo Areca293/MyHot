@@ -77,8 +77,8 @@ function BudgetItem({ b }: { b: AdminSettings["budgets"][number] }) {
   const changed = v.perMinute !== b.per_minute || v.perHour !== b.per_hour || v.perDay !== b.per_day;
   const label = SERVICE_NAMES[b.service] ? tr(SERVICE_NAMES[b.service]!) : b.service;
   const fields = [
-    { key: "perMinute", label: tr("每分钟上限", "Per minute"), used: b.used_minute },
-    { key: "perHour", label: tr("每小时上限", "Per hour"), used: b.used_hour },
+    { key: "perMinute", label: tr("每分钟上限", "Per minute"), used: b.service === "fortytwo" ? null : b.used_minute },
+    { key: "perHour", label: tr("每小时上限", "Per hour"), used: b.service === "fortytwo" ? null : b.used_hour },
     { key: "perDay", label: tr("每天上限", "Per day"), used: b.used_day },
   ] as const;
   return (
@@ -95,7 +95,7 @@ function BudgetItem({ b }: { b: AdminSettings["budgets"][number] }) {
           <label key={field.key} className="block min-w-0">
             <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 text-ui-caption text-ink-3">
               <span>{field.label}</span>
-              <span className="num">{tr("已用", "Used")} {num(field.used)}</span>
+              {field.used !== null && <span className="num">{tr("已用", "Used")} {num(field.used)}</span>}
             </div>
             <Input
               type="number"

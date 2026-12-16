@@ -100,8 +100,8 @@ const api = fakeApi((url) => {
     providers: [{
       id: "fortytwo", configured: true, billingModel: "free_rolling", tier: 1, health: null, official: null, syncCapability: "ledger_only",
       quotas: [
-        { name: "rpm", used: 3, limit: 10, softCap: 9, resetAt: at, held: 0, source: "ledger_only" },
-        { name: "rph", used: 48, limit: 250, softCap: 240, resetAt: at, held: 0, source: "ledger_only" },
+        { name: "dailyInput", used: 800000, limit: 3000000, softCap: 2850000, resetAt: at, held: 0, source: "ledger_only" },
+        { name: "dailyOutput", used: 150000, limit: 1000000, softCap: 950000, resetAt: at, held: 0, source: "ledger_only" },
       ],
       tariff: [], period: { calls: 120, tokensFresh: 180000, tokensCached: 60000, tokensOut: 32000, neurons: 0, credits: 0, spendByCurrency: {} },
       runwayHours: null, priceVerifiedAt: at,

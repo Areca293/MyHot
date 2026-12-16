@@ -95,9 +95,8 @@ function CloudflareUsage({ usage }: { usage: NonNullable<AdminModels["cloudflare
 }
 
 const FORTYTWO_METRICS = {
-  rpm: L("请求 · 滚动 1 分钟", "Requests · rolling minute"), rph: L("请求 · 滚动 1 小时", "Requests · rolling hour"),
-  hourlyInput: L("未缓存输入 · 滚动 1 小时", "Uncached input · rolling hour"), hourlyOutput: L("输出 · 滚动 1 小时", "Output · rolling hour"),
-  dailyInput: L("未缓存输入 · 本地近 24 小时", "Uncached input · local 24 hours"), dailyOutput: L("输出 · 本地近 24 小时", "Output · local 24 hours"),
+  dailyInput: L("未缓存输入 · 本地近 24 小时", "Uncached input · local 24 hours"),
+  dailyOutput: L("输出 · 本地近 24 小时", "Output · local 24 hours"),
 } as const;
 
 const FORTYTWO_REASONS: Record<string, Text> = {
