@@ -33,6 +33,38 @@ const ACTION_TONES: Record<keyof typeof ACTIONS, "warn" | "ok" | "accent" | "sec
 };
 type Action = keyof typeof ACTIONS;
 
+const PRESET_LABEL: Record<string, ReturnType<typeof L>> = {
+  "": L("全部信源", "All sources"),
+  "high-yield": L("高产出（S / A）", "High yield (S / A)"),
+  noise: L("零精选噪声", "No top picks"),
+  failing: L("单源成功率低于 80%", "Per-source success below 80%"),
+  duplicates: L("重复率高于 70%", "Duplicate rate above 70%"),
+  dormant: L("14 天无新内容", "No new items for 14 days"),
+};
+
+const SORT_LABEL: Record<string, ReturnType<typeof L>> = {
+  "": L("按健康度", "Health"),
+  quality: L("质量评分", "Quality score"),
+  success: L("抓取成功率", "Fetch success"),
+  ingested: L("入库", "Ingested"),
+  selected: L("精选", "Top picks"),
+  exclusive: L("独家首发率", "Exclusive first reports"),
+  stories: L("热点数", "Trending stories"),
+};
+
+function AutoSelect({ displayLabel, className = "", children, ...props }: React.ComponentProps<"select"> & { displayLabel: string }) {
+  return (
+    <div className={`relative inline-grid max-w-full items-center ${className}`}>
+      <span aria-hidden="true" className="invisible col-start-1 row-start-1 overflow-hidden whitespace-nowrap px-3 py-2 pr-8 text-ui-label-lg">
+        {displayLabel}
+      </span>
+      <Select {...props} className="absolute inset-0 h-full !w-full">
+        {children}
+      </Select>
+    </div>
+  );
+}
+
 export default function Sources({ loaderData }: Route.ComponentProps) {
   const { num } = useAdminFormats();
   const tr = useAdminT();
@@ -74,14 +106,16 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
       </div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <SourceWindowPicker />
-        <Select aria-label={tr("淘源预设", "Review presets")} className="w-full max-w-full sm:!w-auto" value={sp.get("preset") ?? ""} onChange={(e) => pick("preset", e.target.value)}>
-          <option value="">{tr("全部信源", "All sources")}</option>
-          <option value="high-yield">{tr("高产出（S / A）", "High yield (S / A)")}</option>
-          <option value="noise">{tr("零精选噪声", "No top picks")}</option>
-          <option value="failing">{tr("单源成功率低于 80%", "Per-source success below 80%")}</option>
-          <option value="duplicates">{tr("重复率高于 70%", "Duplicate rate above 70%")}</option>
-          <option value="dormant">{tr("14 天无新内容", "No new items for 14 days")}</option>
-        </Select>
+        <AutoSelect
+          aria-label={tr("淘源预设", "Review presets")}
+          displayLabel={tr(PRESET_LABEL[sp.get("preset") ?? ""] ?? PRESET_LABEL[""]!)}
+          value={sp.get("preset") ?? ""}
+          onChange={(e) => pick("preset", e.target.value)}
+        >
+          {Object.entries(PRESET_LABEL).map(([k, v]) => (
+            <option key={k} value={k}>{tr(v)}</option>
+          ))}
+        </AutoSelect>
       </div>
       <Card pad={false}>
         <div className="space-y-2.5 border-b border-line p-3.5">
@@ -92,34 +126,54 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
             </Form>
             <FilterChips param="health" options={[{ value: "", label: tr("全部", "All") }, { value: "failing", label: tr("失败", "Failing") }, { value: "degraded", label: tr("不稳定", "Unstable") }, { value: "paused", label: tr("暂停", "Paused") }]} />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label={tr("类型", "Type")} className="w-full max-w-full sm:!w-auto" value={sp.get("kind") ?? ""} onChange={(e) => pick("kind", e.target.value)}>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <AutoSelect
+              aria-label={tr("类型", "Type")}
+              displayLabel={sp.get("kind") ? tr(KIND_LABEL[sp.get("kind")!] ?? sp.get("kind")!) : tr("全部类型", "All types")}
+              value={sp.get("kind") ?? ""}
+              onChange={(e) => pick("kind", e.target.value)}
+            >
               <option value="">{tr("全部类型", "All types")}</option>
               {Object.entries(KIND_LABEL).map(([k, v]) => (
                 <option key={k} value={k}>{tr(v)}</option>
               ))}
-            </Select>
-            <Select aria-label={tr("参与方式", "Participation")} className="w-full max-w-full sm:!w-auto" value={sp.get("mode") ?? ""} onChange={(e) => pick("mode", e.target.value)}>
+            </AutoSelect>
+            <AutoSelect
+              aria-label={tr("参与方式", "Participation")}
+              displayLabel={sp.get("mode") ? tr(MODE_LABEL[sp.get("mode")!] ?? sp.get("mode")!) : tr("全部参与方式", "All participation modes")}
+              value={sp.get("mode") ?? ""}
+              onChange={(e) => pick("mode", e.target.value)}
+            >
               <option value="">{tr("全部参与方式", "All participation modes")}</option>
               {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}
-            </Select>
-            <Select aria-label={tr("排序指标", "Sort by")} className="w-full max-w-full sm:!w-auto" value={sp.get("sort") ?? ""} onChange={(e) => pick("sort", e.target.value)}>
-              <option value="">{tr("按健康度", "Health")}</option><option value="quality">{tr("质量评分", "Quality score")}</option><option value="success">{tr("抓取成功率", "Fetch success")}</option>
-              <option value="ingested">{tr("入库", "Ingested")}</option><option value="selected">{tr("精选", "Top picks")}</option><option value="exclusive">{tr("独家首发率", "Exclusive first reports")}</option>
-              <option value="stories">{tr("热点数", "Trending stories")}</option>
-            </Select>
+            </AutoSelect>
+            <AutoSelect
+              aria-label={tr("排序指标", "Sort by")}
+              displayLabel={tr(SORT_LABEL[sp.get("sort") ?? ""] ?? SORT_LABEL[""]!)}
+              value={sp.get("sort") ?? ""}
+              onChange={(e) => pick("sort", e.target.value)}
+            >
+              {Object.entries(SORT_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>{tr(v)}</option>
+              ))}
+            </AutoSelect>
             {sp.get("sort") && (
               <Button tone="secondary" onClick={() => pick("dir", sp.get("dir") === "asc" ? "desc" : "asc")}>
                 {sp.get("dir") === "asc" ? tr("↑ 升序", "↑ Ascending") : tr("↓ 降序", "↓ Descending")}
               </Button>
             )}
             {Object.keys(useLabels).length > 0 && (
-              <Select aria-label={tr("用途", "Purpose")} className="w-full max-w-full sm:!w-auto" value={sp.get("use") ?? ""} onChange={(e) => pick("use", e.target.value)}>
+              <AutoSelect
+                aria-label={tr("用途", "Purpose")}
+                displayLabel={sp.get("use") ? (useLabels[sp.get("use")!] ?? sp.get("use")!) : tr("全部用途", "All purposes")}
+                value={sp.get("use") ?? ""}
+                onChange={(e) => pick("use", e.target.value)}
+              >
                 <option value="">{tr("全部用途", "All purposes")}</option>
                 {Object.entries(useLabels).map(([k, v]) => (
                   <option key={k} value={k}>{tr(v)}</option>
                 ))}
-              </Select>
+              </AutoSelect>
             )}
           </div>
         </div>
