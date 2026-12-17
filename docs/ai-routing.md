@@ -8,6 +8,7 @@
 | Tier 1 | Fortytwo → OpenRouter | 合规公开文本走 Fortytwo，OpenRouter 沿用已验证的免费池。 |
 | Tier 2 | Gemini | 按任务选 Flash 或 Flash-Lite，支持图片。 |
 | Tier 3 | Groq | 前两档无合格可用路线时尝试免费 GPT-OSS。 |
+| Tier 4（可选溢出兜底） | OpenRouter 付费通道（`openrouter-paid`） | 默认关闭（`OPENROUTER_PAID_ENABLED=false`）。显式启用后，仅在 Tier 1–3 全部免费路线耗尽/冷却/不可用时自动溢出，受独立 Key、价格上限（`max_price`）及日/月美元熔断保护，见 [OpenRouter](openrouter.md#付费兜底通道tier-4)。 |
 
 默认通用顺序由 `AI_PROVIDER_TIERS=fortytwo,openrouter;gemini,cloudflare;groq` 控制（未显式自定义 `AI_PROVIDER_TIERS` 且启用了 Cloudflare 时，翻译入口自动将 Cloudflare 置为第一优先；显式配置 `AI_PROVIDER_TIERS` 时按配置顺序执行）。三组须各含至少一家，五家各出现一次。已有每步环境变量和后台手动选择仍可指定该步主模型，后续候选按档位选择。已验证的缓存和回执优先复用。额度、能力、供应商状态与内容资格会让当前请求跳过不符合条件的模型。`AI_FREE_TIER_ONLY=true` 时只允许官方端点及各家受保护的免费模型。用 `AI_FALLBACK_ENABLED=false` 可停用自动备用尝试。关闭某家供应商时，其余厂商仍按档位运行。
 
