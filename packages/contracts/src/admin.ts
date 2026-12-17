@@ -103,6 +103,7 @@ export interface AdminSourceRow {
   name: string;
   kind: string;
   tier: string;
+  tags: string[];
   selection_class: string | null;
   participation_mode: string;
   uses: string[];
@@ -228,6 +229,8 @@ export interface AdminContentRow {
   visibility: string | null;
   selected: boolean | null;
   score: number | null;
+  category: string | null;
+  tags: string[];
 }
 
 export interface AdminContentSearch {

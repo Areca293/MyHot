@@ -53,7 +53,7 @@ const api = fakeApi((url) => {
     rows: [{
       id: "rss-princeton-citp", name: "Princeton Center for Information Technology Policy", kind: "rss", enabled: true, health: "degraded", fail_count: 1,
       last_error: null, last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 45,
-      tier: "T1", selection_class: null, first_party: true, participation_mode: "editorial", uses: ["deals"],
+      tier: "T1", tags: ["domain:developer-tools", "domain:software-engineering", "source:project-releases"], selection_class: null, first_party: true, participation_mode: "editorial", uses: ["deals"],
       icon_url: null, updated_at: ts,
       metrics: {
         fetches: { total: 13, ok: 10, notModified: 2, failed: 1, providerFailed: 0, budget: 0, found: 20, created: 12, detailAttempts: 5, detailFailures: 1, averageMs: 420 },
@@ -135,7 +135,7 @@ const api = fakeApi((url) => {
     ],
   } satisfies AdminAudit;
   if (path === "/api/admin/content") return {
-    rows: [{ id: "art-1", title: longTitle, url: "https://example.org/post-1", source: "OpenAI Official Engineering Blog", discovered_at: ts, processing_state: "analyzed", visibility: "public", selected: true, score: 88 }],
+    rows: [{ id: "art-1", title: longTitle, url: "https://example.org/post-1", source: "OpenAI Official Engineering Blog", discovered_at: ts, processing_state: "analyzed", visibility: "public", selected: true, score: 88, category: "software-release", tags: ["domain:developer-tools", "domain:software-engineering", "domain:network-distributed"] }],
   } satisfies AdminContentSearch;
   if (path === "/api/admin/feedback") return {
     page: 1, counts: { new: 1 }, kinds: { bug: 1 }, ideas: [{ idea: "Mobile layout polish", people: 2 }], bans: [],

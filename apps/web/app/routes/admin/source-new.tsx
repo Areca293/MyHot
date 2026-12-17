@@ -1,3 +1,4 @@
+import { parseTags, TaxonomyChoices } from "../../features/admin/taxonomy";
 import { useAdminT } from "../../features/admin/locale";
 import { SITE, SOURCE_DEFAULTS } from "@aihot/site";
 import { useState } from "react";
@@ -84,6 +85,7 @@ export default function NewSource() {
                 {Object.entries(SELECTION_CLASS_LABEL).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}
               </Select>
             </Field>
+            <TaxonomyChoices tags={parseTags(form.tags)} onChange={(tags) => setForm({ ...form, tags })} source />
             <Field label={tr("标签（逗号分隔）", "Tags (comma-separated)")}>
               <Input value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} />
             </Field>
@@ -132,7 +134,7 @@ export default function NewSource() {
                 const r = await run<AdminSourceCreated>(
                   "POST",
                   "/api/admin/sources",
-                  { ...form, selection_class: form.selection_class || null, tags: form.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean), config: c },
+                  { ...form, selection_class: form.selection_class || null, tags: parseTags(form.tags), config: c },
                   { label: "create", revalidate: false },
                 );
                 if (!r) return;

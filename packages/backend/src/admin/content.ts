@@ -6,7 +6,7 @@ import { adminReads } from "./parallel.ts";
 import { z } from "zod";
 import { correctReportClassification } from "../reports/correct.ts";
 import type { AdminContentChain, AdminContentRow, AdminPublication, AdminPresentationRefresh, AdminRerun, BeforeJson } from "@aihot/contracts/admin";
-import { ARTICLE_ID_PATTERN, CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
+import { ARTICLE_ID_PATTERN, CATEGORY_KEYS, DOMAIN_TAGS } from "@aihot/contracts/taxonomy";
 import { adminSql as sql, type Db, type Tx } from "../db.ts";
 import { enqueue, QUEUES } from "../jobs/queue.ts";
 import { needsGrouping, queueProcessing } from "../jobs/content.ts";
@@ -177,14 +177,19 @@ export async function correctPublicationDate(id: string, input: { version: numbe
   });
 }
 
-export async function searchContent(q: string): Promise<BeforeJson<AdminContentRow>[]> {
+export async function searchContent(q: string, { category, domain }: { category?: string; domain?: string } = {}): Promise<BeforeJson<AdminContentRow>[]> {
   const term = q.trim();
-  if (!term) return [];
+  if (!term && !category && !domain) return [];
   const read = (where: ReturnType<typeof sql>) => sql<BeforeJson<AdminContentRow>[]>`
     SELECT a.id, coalesce(p.title, a.title) AS title, a.url, s.name AS source, a.discovered_at, a.processing_state,
-           p.visibility, p.selected, p.score
+           p.visibility, p.selected, p.score, p.category, coalesce(p.tags, '{}'::text[]) AS tags
     FROM articles a JOIN sources s ON s.id = a.source_id LEFT JOIN publications p ON p.article_id = a.id
-    WHERE ${where} ORDER BY a.discovered_at DESC, a.id LIMIT 50`;
+    WHERE (${where})
+      ${category === "pending" ? sql`AND p.category IS NULL` : category ? sql`AND p.category = ${category}` : sql``}
+      ${domain === "pending" ? sql`AND NOT coalesce(p.tags, '{}'::text[]) && ${DOMAIN_TAGS}::text[]`
+        : domain ? sql`AND p.tags @> ${[domain]}::text[]` : sql``}
+    ORDER BY a.discovered_at DESC, a.id LIMIT 50`;
+  if (!term) return read(sql`TRUE`);
   // Exact lookups use the identity indexes; a title search must not force a full-table join for an ID.
   if (ARTICLE_ID_PATTERN.test(term)) {
     const found = await read(sql`a.id = ${term}`);
