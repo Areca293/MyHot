@@ -501,7 +501,7 @@ test("OpenRouter backup billing and quotas are account-wide, with independent pr
   await chatJson(opts("account-first"));
   await chatJson({ ...opts("account-second"), model: nemotron.role });
   await assert.rejects(chatJson({ ...opts("account-through-gemma"), model: gemma.role }), /daily hard quota/);
-  assert.deepEqual((await modelQuotaOverview()).filter(row => row.provider === "openrouter").map(row => row.remaining.rpd), [0, 0, 0]);
+  assert.deepEqual((await modelQuotaOverview()).filter(row => row.provider === "openrouter").map(row => row.remaining.rpd), OPENROUTER_ROUTES.map(() => 0));
   assert.equal(hits.posts.length, 2);
   assert.equal(hits.endpoints, 2);
   delete process.env.OPENROUTER_LIMITS;
@@ -1005,4 +1005,36 @@ test("calendar-day budgets for OpenRouter (UTC) and Gemini (Pacific) ignore prio
   const gmRes = await chatJson({ ...opts("fresh-pt-day"), model: "gemini-flash-lite" });
   assert.equal(gmRes.model, "gemini-flash-lite");
   assert.equal(hits.gemini, 1);
+});
+
+test("OpenRouter free backups preserve OPENROUTER_FALLBACK_MODELS priority order and pin quantized providers at $0", async t => {
+  configure(t, {
+    OPENROUTER_FALLBACK_MODELS: "z-ai/glm-5.3:free,nvidia/nemotron-3.5-super-vl:free,nvidia/nemotron-3.5-lightning:free",
+  });
+  const { hits, mock } = transport(t);
+  // Primary ERNIE delisted -> falls straight to first configured backup z-ai/glm-5.3:free (decart/fp4, native json_schema).
+  mock.endpoints = (model = OPENROUTER_MODEL as string) => {
+    if (model === OPENROUTER_MODEL) return Response.json({ data: { id: model, endpoints: [] } });
+    const route = OPENROUTER_ROUTES.find(r => r.id === model)!;
+    const fixture = endpoints({
+      model_id: route.id,
+      tag: route.provider,
+      context_length: route.context,
+      max_completion_tokens: route.output,
+      ...(route.schema ? {} : { supported_parameters: ["reasoning", "temperature", "max_tokens"] }),
+    });
+    return Response.json({ data: { ...fixture.data, id: route.id } });
+  };
+
+  const res = await chatJson(opts("glm-free-first"));
+  assert.equal(res.model, "openrouter-glm-free");
+  assert.equal(hits.posts.length, 1);
+  assert.equal(hits.posts[0]!.model, "z-ai/glm-5.3:free");
+  assert.deepEqual(hits.posts[0]!.provider, {
+    only: ["decart/fp4"],
+    allow_fallbacks: false,
+    require_parameters: true,
+    max_price: { prompt: 0, completion: 0, request: 0 },
+  });
+  assert.equal((hits.posts[0]!.response_format as { type: string }).type, "json_schema");
 });
