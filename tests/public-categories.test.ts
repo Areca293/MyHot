@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { itemFeed } from "@aihot/backend/publication/feeds";
+import { latestAnswer } from "@aihot/backend/publication/agent";
+import { findTopic, matchTopicSlugs } from "@aihot/backend/publication/topics";
 import { loadTimeline } from "@aihot/backend/publication/timeline";
 import { v1Items } from "@aihot/backend/publication/v1";
 import { CATEGORY_KEYS, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory } from "@aihot/contracts/taxonomy";
@@ -46,6 +48,8 @@ test("a public category takes in the categories the site publishes as it, and on
     const want = CATEGORY_KEYS.filter((k) => toPublicApiCategory(k) === key).map(title).sort();
     const v1 = await v1Items({ mode: "selected", window: "24h", by: "timeline", category: key, q: null, limit: 100, cursor: null }, now);
     assert.deepEqual(ours(v1.items.map((i) => i.title)), want, `v1 and MCP, ${key}`);
+    const search = await v1Items({ mode: "selected", window: "24h", by: "timeline", category: key, q: T, limit: 100, cursor: null }, now);
+    assert.deepEqual(ours(search.items.map((i) => i.title)), want, `keyword search, ${key}`);
     const rss = await itemFeed("selected", key, { now, lang: "zh" });
     assert.deepEqual(ours([...rss.matchAll(/<title><!\[CDATA\[(.*?)\]\]><\/title>/g)].map((m) => m[1]!)), want, `RSS, ${key}`);
   }
@@ -56,6 +60,22 @@ test("the website filters by each of its own categories", async () => {
     const timeline = await loadTimeline({ channel: "all", category: key, tag: T, limit: 40, now });
     assert.deepEqual(ours(timeline.cards.map((c) => c.item.title)), [title(key)], key);
   }
+});
+
+test("public tag filters, topics and machine projections carry the same domains", async () => {
+  const category = "software-release";
+  const domain = "domain:data";
+  const tags = [T, domain, "PostgreSQL", "entity:internal"];
+  await sql`UPDATE publications SET tags = ${tags} WHERE article_id = ${`${T}-${category}`}`;
+  const timeline = await loadTimeline({ channel: "all", category, tag: domain, limit: 40, now });
+  assert.deepEqual(timeline.cards.map(c => c.item.title), [title(category)]);
+  assert.deepEqual(matchTopicSlugs({ title: title(category), originalTitle: null, tags }, [findTopic("data-engineering")!]), ["data-engineering"]);
+  const query = { mode: "selected", window: "24h", by: "timeline", category, q: null, limit: 10, cursor: null } as const;
+  const items = await v1Items(query, now);
+  assert.deepEqual(items.items[0]?.tags, [T, domain, "PostgreSQL"]);
+  assert.match(latestAnswer(items, query), /Tags: .*Databases & Data Engineering, PostgreSQL/);
+  const rss = await itemFeed("selected", category, { now, lang: "zh" });
+  assert.match(rss, /<category domain="urn:myhot:domain">数据库与数据工程<\/category>/);
 });
 
 test("HTTP, Agent, MCP and discovery agree on the public categories and returned items", async () => {

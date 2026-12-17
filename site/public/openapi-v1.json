@@ -3573,6 +3573,11 @@
             ],
             "description": "Current values: {{categoryList}}. Clients must tolerate future string values."
           },
+          "tags": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Public taxonomy tags when available. Domain keys begin with domain:. Tag values are stable across response languages."
+          },
           "score": {
             "type": [
               "number",

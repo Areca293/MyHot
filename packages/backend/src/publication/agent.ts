@@ -10,7 +10,7 @@ import { ENGLISH } from "@aihot/contracts/english";
 import { translator, type Locale } from "@aihot/contracts/i18n";
 import { MCP_TOOL_NAMES as T } from "@aihot/contracts/mcp";
 import { REPORT_NAMES, REPORT_NAMES_EN } from "@aihot/contracts/reports";
-import { categoryLabel, isCategoryKey, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
+import { categoryLabel, displayTagIn, isCategoryKey, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import { beijingDate, beijingTime, beijingWeekday, weekdayEn } from "@aihot/contracts/time";
 import { serverModules } from "../modules.ts";
 import { siteUrl } from "./links.ts";
@@ -68,18 +68,22 @@ const category = (key: string | null, lang: Locale) => (key && isCategoryKey(key
 
 function itemLines(items: V1ItemPayload[], lang: Locale): string[] {
   const t = translator(lang);
-  return items.flatMap((it, i) => [
-    `${i + 1}. [${linkText(it.title)}](${it.links.aihot})`,
-    `   ${[
-      publicSourceName(it.source.name),
-      it.publishedAt ? t(`发布于 ${stamp(it.publishedAt)}`, `published ${stamp(it.publishedAt)}`) : t(`${SITE.name} 收录于 ${stamp(it.discoveredAt)}`, `collected by ${SITE.name} ${stamp(it.discoveredAt)}`),
-      category(it.category, lang),
-    ].filter(Boolean).join(" · ")}`,
-    ...(it.summary ? [t(`   摘要：${it.summary}`, `   Summary: ${it.summary}`)] : []),
-    ...(it.reason ? [t(`   ${ITEM_COPY.reasonLabel}：${it.reason}`, `   ${REASON_EN}: ${it.reason}`)] : []),
-    t(`   原文：${it.links.original}`, `   Original: ${it.links.original}`),
-    "",
-  ]);
+  return items.flatMap((it, i) => {
+    const tags = it.tags?.map(tag => displayTagIn(tag, lang)).filter(Boolean) ?? [];
+    return [
+      `${i + 1}. [${linkText(it.title)}](${it.links.aihot})`,
+      `   ${[
+        publicSourceName(it.source.name),
+        it.publishedAt ? t(`发布于 ${stamp(it.publishedAt)}`, `published ${stamp(it.publishedAt)}`) : t(`${SITE.name} 收录于 ${stamp(it.discoveredAt)}`, `collected by ${SITE.name} ${stamp(it.discoveredAt)}`),
+        category(it.category, lang),
+      ].filter(Boolean).join(" · ")}`,
+      ...(tags.length ? [t(`   标签：${tags.join("、")}`, `   Tags: ${tags.join(", ")}`)] : []),
+      ...(it.summary ? [t(`   摘要：${it.summary}`, `   Summary: ${it.summary}`)] : []),
+      ...(it.reason ? [t(`   ${ITEM_COPY.reasonLabel}：${it.reason}`, `   ${REASON_EN}: ${it.reason}`)] : []),
+      t(`   原文：${it.links.original}`, `   Original: ${it.links.original}`),
+      "",
+    ];
+  });
 }
 
 const BRIEF_HINTS = [
