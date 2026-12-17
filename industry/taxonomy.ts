@@ -18,9 +18,9 @@ export const CATEGORIES = [
   { key: "paper", tagColor: "violet", label: "论文", feedLabel: "论文", section: "论文研究", guide: "以新研究方法、实验设计与发现为核心的论文、技术报告、新基准或研究数据集。系统性红队实验属于研究；既有榜单成绩归模型，真实事故的新闻调查归行业。" },
   { key: "tip", tagColor: "green", label: "教程", section: "技巧与观点", guide: "读者可以照着使用的方法、提示词、工具用法、工程实践复盘与技术讲解。重点是可复用的做法；单纯发布工具归产品，只有态度和预测而无做法归观点。", commentary: true },
   { key: "opinion", tagColor: "purple", label: "观点", section: "技巧与观点", guide: "重点是作者的解释、判断、主张、预测、评论或访谈观点。讨论市场不自动归行业，作者是名人不自动归观点。", commentary: true },
-  { key: "software-release", tagColor: "turquoise", label: "软件发布", section: "软件发布与技能", guide: "通用软件、编程语言、数据库、系统软件、库或工具的首发、正式版本或有明确变更的预览。公开仓库地址而无可用产物或实质变更不算发布。可独立安装的 Agent Skill 归 agent-skill，安全公告和以修复具体漏洞为主的版本归 security-advisory。" },
-  { key: "agent-skill", tagColor: "indigo", label: "Skill 发布", section: "软件发布与技能", guide: "可安装或导入智能体的 Skill 文件、包或集合的首次发布或实质更新。新增支持 Skill 的平台功能归产品，MCP 服务按实际软件形态归类，已有 Skill 的用法归教程。" },
-  { key: "security-advisory", tagColor: "orange", label: "安全公告", section: "安全公告", guide: "具体漏洞的披露、受影响版本、修复或缓解通告。新研究方法和系统实验归论文，入侵事故和调查进展归行业，安全配置教学归教程。" },
+  { key: "software-release", tagColor: "turquoise", label: "软件", section: "软件发布与技能", guide: "通用软件、编程语言、数据库、系统软件、库或工具的首发、正式版本或有明确变更的预览。公开仓库地址而无可用产物或实质变更不算发布。可独立安装的 Agent Skill 归 agent-skill，安全公告和以修复具体漏洞为主的版本归 security-advisory。" },
+  { key: "agent-skill", tagColor: "indigo", label: "技能", section: "软件发布与技能", guide: "可安装或导入智能体的 Skill 文件、包或集合的首次发布或实质更新。新增支持 Skill 的平台功能归产品，MCP 服务按实际软件形态归类，已有 Skill 的用法归教程。" },
+  { key: "security-advisory", tagColor: "orange", label: "漏洞", section: "漏洞", guide: "具体漏洞的披露、受影响版本、修复或缓解通告。新研究方法和系统实验归论文，入侵事故和调查进展归行业，安全配置教学归教程。" },
 ] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; feedLabel?: string; section: string; guide: string; commentary?: true }>;
 
 /**

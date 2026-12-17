@@ -49,11 +49,11 @@ export const SELECTION = {
 | 公开样本 | 预期主分类与领域 |
 | --- | --- |
 | [GPT-5 公告](https://openai.com/index/introducing-gpt-5/) | 模型，AI 与机器学习 |
-| [Go 1.25](https://go.dev/blog/go1.25) | 软件发布，编程语言与开发工具、开源生态 |
-| [PostgreSQL 17](https://www.postgresql.org/about/news/postgresql-17-released-2936/) | 软件发布，数据库与数据工程、开源生态 |
-| [Kubernetes 1.32](https://kubernetes.io/blog/2024/12/11/kubernetes-v1-32-release/) | 软件发布，云计算与云原生、开源生态 |
-| [Node.js 安全更新](https://nodejs.org/en/blog/vulnerability/december-2025-security-releases) | 安全公告，网络安全、编程语言与开发工具 |
-| [Agent Skills 发布](https://github.com/addyosmani/agent-skills/releases) | Skill 发布，AI Agent 与 Skills、开源生态 |
+| [Go 1.25](https://go.dev/blog/go1.25) | 软件，编程语言与开发工具、开源生态 |
+| [PostgreSQL 17](https://www.postgresql.org/about/news/postgresql-17-released-2936/) | 软件，数据库与数据工程、开源生态 |
+| [Kubernetes 1.32](https://kubernetes.io/blog/2024/12/11/kubernetes-v1-32-release/) | 软件，云计算与云原生、开源生态 |
+| [Node.js 安全更新](https://nodejs.org/en/blog/vulnerability/december-2025-security-releases) | 漏洞，网络安全、编程语言与开发工具 |
+| [Agent Skills 发布](https://github.com/addyosmani/agent-skills/releases) | 技能，AI Agent 与 Skills、开源生态 |
 | [Claude Agent Skills 入门](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/quickstart) | 教程，AI Agent 与 Skills |
 | [数据库查询优化研究 Bao](https://arxiv.org/abs/2004.03814) | 论文，数据库与数据工程、AI 与机器学习 |
 

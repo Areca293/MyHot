@@ -8,9 +8,9 @@ type CategoryKey = (typeof CATEGORIES)[number]["key"];
 export const CATEGORY_EN: Record<CategoryKey, { label: string; feedLabel: string; section: string }> = {
   "ai-models": { label: "Models", feedLabel: "AI Models", section: "Model releases & updates" },
   "ai-products": { label: "Products", feedLabel: "AI Products", section: "Product launches & updates" },
-  "software-release": { label: "Software", feedLabel: "Software Releases", section: "Software releases & skills" },
-  "agent-skill": { label: "Skill Releases", feedLabel: "Agent Skill Releases", section: "Software releases & skills" },
-  "security-advisory": { label: "Advisories", feedLabel: "Security Advisories", section: "Security advisories" },
+  "software-release": { label: "Software", feedLabel: "Software", section: "Software releases & skills" },
+  "agent-skill": { label: "Skills", feedLabel: "Skills", section: "Software releases & skills" },
+  "security-advisory": { label: "Vulnerabilities", feedLabel: "Vulnerabilities", section: "Vulnerabilities" },
   industry: { label: "Industry", feedLabel: "Industry News", section: "Industry news" },
   paper: { label: "Papers", feedLabel: "Papers", section: "Research papers" },
   tip: { label: "Tutorials", feedLabel: "Tutorials", section: "Tips & opinions" },
