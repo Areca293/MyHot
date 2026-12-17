@@ -1,62 +1,11 @@
 // Seeds the industry pack's sources without overwriting existing admin settings.
 // The additional sources start at activation time, without importing their archives.
 // Re-runnable:  node --env-file=.env scripts/seed.ts
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { REPO_ROOT } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { sourceIdentity } from "@aihot/backend/admin/sources";
 import { assertSupportedConfig } from "@aihot/backend/sources/config-keys";
+import { additional, catalog, sources, type SeedSource } from "./source-catalog.ts";
 
-interface SeedSource {
-  id: string;
-  name: string;
-  kind: "rss" | "web_list" | "json_list" | "x_search" | "mp_account" | "external";
-  config: Record<string, unknown>;
-  tier?: string;
-  selection_class?: string;
-  owner_entity_id?: string | null;
-  signal_group_id?: string | null;
-  participation_mode?: string;
-  interval_minutes?: number;
-  tags?: string[];
-  site_fulltext?: boolean;
-  syndicate_fulltext?: boolean;
-  enabled?: boolean;
-}
-
-interface ReleaseSource {
-  repository: string;
-  name?: string;
-  owner_entity_id?: string;
-  signal_group_id?: string;
-}
-
-function releaseSource({ repository, name, ...publisher }: ReleaseSource): SeedSource {
-  const url = `https://github.com/${repository}/releases`;
-  const link = 'a.Link--primary[href*="/releases/tag/"]:not([href*="-alpha"]):not([href*="-beta"]):not([href*="-rc"]):not([href*="nightly"])';
-  return {
-    ...publisher,
-    id: `web-gh-${repository.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-    name: `${name ?? repository} · Releases`,
-    kind: "web_list",
-    config: {
-      url, itemSelector: `section[id^="release-"]:has(${link})`, linkSelector: link, titleSelector: "h2.sr-only",
-      publishedAtSelector: "relative-time", publishedAtUtcOffset: "+00:00", sortByPublishedAt: true,
-      allowUrlPrefixes: [`${url}/tag/`], originalLanguage: "en", publisherRole: "organization", minIntervalMinutes: 240,
-    },
-    tier: "T1",
-    selection_class: "ecosystem",
-    interval_minutes: 240,
-    tags: ["开源发布"],
-  };
-}
-
-const read = (file: string): unknown => JSON.parse(readFileSync(path.join(REPO_ROOT, "industry", file), "utf8"));
-const { sources } = read("sources.json") as { sources: SeedSource[] };
-const { sites, githubReleases } = read("additional-sources.json") as { sites: SeedSource[]; githubReleases: ReleaseSource[] };
-const additional = [...sites, ...githubReleases.map(releaseSource)];
-const catalog = [...sources, ...additional];
 const activationTime = new Date();
 
 function plan(installed: Array<Pick<SeedSource, "id" | "kind" | "config">>) {

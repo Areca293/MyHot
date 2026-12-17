@@ -177,6 +177,22 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 分类升级与既有数据
+
+软件版本（`software-release`）、可安装技能（`agent-skill`）和具体漏洞公告（`security-advisory`）使用新主分类。六个原分类继续使用已有 API、网页和 RSS 路径。分类升级复用 `category` 和 `tags`，无需数据库迁移。发布后，报告按新栏目编排，已出刊的旧内容沿用既有记录。
+
+按本节常规步骤备份数据库、更新代码与服务。新导入的目录信源自动带上已核对的领域和发布渠道。先在备份副本预览并验证，审核要写入的生产库和变更清单后，再选择应用。Docker Compose 部署可运行：
+
+```bash
+docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts > source-taxonomy-preview.json
+docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts --apply
+docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts
+```
+
+本地部署可为同一个脚本传入明确的 `DATABASE_URL`。默认预览只读。应用按每次最多 100 条提交，追加领域或发布渠道标签并记录审计。已有人工标签的信源保留原设置，无法确认领域的信源在后台显示“领域待识别”。脚本不会创建信源、访问外部站点或安排重处理。若运行期间有信源更新导致跳过，重新预览即可核对剩余计划。
+
+历史文章可在后台“内容诊断”按旧主分类或“领域待识别”筛选。打开文章后使用“人工修正”，依据原文选主分类、勾选领域并填写理由。修改沿用现有版本校验、审计和重新发布机制，对相关已出刊报告应用现有更正策略。此步骤无需重新抓取或调用模型。启用新版模型提示词前，可使用标注样本按 [精选与校准](selection.md#校准) 核对真实模型表现。该评测会使用部署所配置的模型并产生正常调用费用。
+
 #### 界面文字中英文并排（2026 年 11 月 24 日）
 
 没有迁移，没有新的环境变量。网页的界面文字改成中英文写在一起（为英文版准备），中文页面显示不变。`site/site.ts` 新增 `ENGLISH`：英文版上站点自己写的文案，开源版写 `export const ENGLISH = null;`，网站只有中文版。自己维护 `site/site.ts` 的站，合并时加上这一行；不加的话构建会报找不到 `ENGLISH`。
