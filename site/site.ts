@@ -250,7 +250,14 @@ export const SOURCE_DEFAULTS = {
  * dev 是 dev.to 的文章流，hn 是 Hacker News 的帖子流。
  */
 export const COMMUNITY_FEEDS: { dev: string[]; hn: string[] } = {
-  dev: [],
+  dev: [
+    "rss-devto-ai",
+    "rss-devto-llm",
+    "rss-devto-agents",
+    "rss-devto-mcp",
+    "rss-devto-security",
+    "rss-devto-programming",
+  ],
   hn: [],
 };
 

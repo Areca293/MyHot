@@ -12,7 +12,8 @@ function plan(installed: Array<Pick<SeedSource, "id" | "kind" | "config">>) {
   const addresses = new Set([...installed, ...sources].map(row => sourceIdentity(row.kind, row.config)));
   return catalog.flatMap((source, index) => {
     const expanding = index >= sources.length;
-    const config = expanding ? { ...source.config, publishedAfter: activationTime.toISOString() } : source.config;
+    const isHn = source.kind === "json_list" && source.config.adapter === "hacker_news";
+    const config = expanding && !isHn ? { ...source.config, publishedAfter: activationTime.toISOString() } : source.config;
     assertSupportedConfig(source.kind, config);
     if (expanding) {
       const address = sourceIdentity(source.kind, config);

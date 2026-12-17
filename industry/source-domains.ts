@@ -42,13 +42,19 @@ const feeds: Partial<Record<Domain, string>> = {
   "domain:network-distributed": "rss-cloudflare-blog rss-kubernetes-blog",
   "domain:security": `
     rss-mozilla-security-blog rss-aws-security-blog rss-cisa-advisories rss-krebs-on-security rss-schneier-on-security
-    rss-google-project-zero rss-microsoft-threat-intelligence rss-cisco-talos rss-unit-42`,
+    rss-google-project-zero rss-microsoft-threat-intelligence rss-cisco-talos rss-unit-42
+    json-cisa-kev json-ghsa-critical json-ghsa-high rss-zdi-advisories rss-cvefeed-high rss-ubuntu-usn rss-debian-dsa
+    rss-chrome-releases rss-google-security-blog rss-github-security-blog rss-bleepingcomputer rss-thehackernews
+    rss-therecord-media rss-darkreading rss-devto-security`,
   "domain:open-source": `
     rss-google-open-source-blog rss-aws-open-source-blog rss-github-blog rss-linux-kernel-releases rss-lwn-net
     rss-rust-blog rss-go-blog rss-python-insider rss-postgresql-news rss-kubernetes-blog rss-cncf-blog`,
   "domain:agents": `
     rss-model-context-protocol rss-langchain-changelog rss-langwatch-blog web-langchain web-langgraph-releases web-cursor
-    web-codex-releases web-qwen-code web-zai-zcode rss-github-copilot-changelog web-cognition`,
+    web-codex-releases web-qwen-code web-zai-zcode rss-github-copilot-changelog web-cognition
+    rss-skills-anthropics rss-skills-openai rss-skills-vercel rss-skills-huggingface
+    rss-skills-addyosmani rss-skills-obsidian rss-skills-kdense rss-skills-alirezarezvani rss-skills-jimliu
+    rss-skills-khazix rss-skills-composio rss-skills-travisvn rss-devto-agents rss-devto-mcp`,
 };
 
 const owners: Partial<Record<Domain, string>> = {
@@ -123,9 +129,17 @@ const owners: Partial<Record<Domain, string>> = {
     composiohq/composio upstash/context7 coze-dev/coze-studio camel-ai/camel swe-agent/swe-agent langchain4j/langchain4j`,
 };
 const skillRepos = new Set(`
-  anthropics/skills openai/skills vercel-labs/skills addyosmani/agent-skills k-dense-ai/scientific-agent-skills
-  obsidianmd/obsidian-skills alirezarezvani/claude-skills phuryn/pm-skills jimliu/baoyu-skills kkkkhazix/khazix-skills
-  mvanhorn/last30days-skill nextlevelbuilder/ui-ux-pro-max-skill leonxlnx/taste-skill mukul975/anthropic-cybersecurity-skills
+  anthropics/skills openai/skills vercel-labs/skills huggingface/skills obra/superpowers addyosmani/agent-skills
+  k-dense-ai/scientific-agent-skills obsidianmd/obsidian-skills alirezarezvani/claude-skills phuryn/pm-skills
+  jimliu/baoyu-skills kkkkhazix/khazix-skills mvanhorn/last30days-skill nextlevelbuilder/ui-ux-pro-max-skill
+  leonxlnx/taste-skill mukul975/anthropic-cybersecurity-skills davila7/claude-code-templates othmanadi/planning-with-files
+  garrytan/gstack nvidia/skillspector
+`.trim().split(/\s+/));
+
+const skillFeeds = new Set(`
+  rss-skills-anthropics rss-skills-openai rss-skills-vercel rss-skills-huggingface
+  rss-skills-addyosmani rss-skills-obsidian rss-skills-kdense rss-skills-alirezarezvani rss-skills-jimliu
+  rss-skills-khazix rss-skills-composio rss-skills-travisvn
 `.trim().split(/\s+/));
 
 function index(entries: Partial<Record<Domain, string>>) {
@@ -135,7 +149,11 @@ const feedDomains = index(feeds);
 const repositoryDomains = index(owners);
 
 export function catalogTaxonomy(id: string, repository?: string): string[] {
-  if (!repository) return feedDomains.flatMap(([tag, ids]) => ids.has(id) ? [tag] : []);
+  if (!repository) {
+    const selected = feedDomains.flatMap(([tag, ids]) => ids.has(id) ? [tag] : []);
+    if (skillFeeds.has(id)) selected.push("source:agent-skills");
+    return [...new Set(selected)];
+  }
   const repo = repository.toLowerCase();
   const owner = repo.split("/")[0]!;
   const selected: string[] = repositoryDomains.flatMap(([tag, ids]) => ids.has(repo) || ids.has(owner) ? [tag] : []);

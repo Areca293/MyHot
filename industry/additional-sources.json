@@ -2120,277 +2120,2998 @@
       "tags": [
         "官方"
       ]
+    },
+    {
+      "id": "rss-cloudflare-blog",
+      "name": "Cloudflare Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://blog.cloudflare.com/rss/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "cloudflare"
+    },
+    {
+      "id": "rss-github-blog",
+      "name": "GitHub Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://github.blog/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "github"
+    },
+    {
+      "id": "rss-mozilla-security-blog",
+      "name": "Mozilla Security Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://blog.mozilla.org/security/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "signal_group_id": "mozilla"
+    },
+    {
+      "id": "rss-mozilla-hacks",
+      "name": "Mozilla Hacks",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://hacks.mozilla.org/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "mozilla"
+    },
+    {
+      "id": "rss-google-open-source-blog",
+      "name": "Google Open Source Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://opensource.googleblog.com/feeds/posts/default",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "owner_entity_id": "google"
+    },
+    {
+      "id": "rss-aws-security-blog",
+      "name": "AWS Security Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://aws.amazon.com/blogs/security/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "signal_group_id": "amazon"
+    },
+    {
+      "id": "rss-aws-architecture-blog",
+      "name": "AWS Architecture Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://aws.amazon.com/blogs/architecture/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "amazon"
+    },
+    {
+      "id": "rss-aws-open-source-blog",
+      "name": "AWS Open Source Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://aws.amazon.com/blogs/opensource/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "amazon"
+    },
+    {
+      "id": "rss-aws-database-blog",
+      "name": "AWS Database Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://aws.amazon.com/blogs/database/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "amazon"
+    },
+    {
+      "id": "rss-aws-devops-blog",
+      "name": "AWS DevOps Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://aws.amazon.com/blogs/devops/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "amazon"
+    },
+    {
+      "id": "rss-nature-machine-learning",
+      "name": "Nature Machine Learning",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.nature.com/subjects/machine-learning.rss",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "研究"
+      ],
+      "signal_group_id": "nature"
+    },
+    {
+      "id": "rss-nature-computer-science",
+      "name": "Nature Computer Science",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.nature.com/subjects/computer-science.rss",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "研究"
+      ],
+      "signal_group_id": "nature"
+    },
+    {
+      "id": "rss-mit-news-ai",
+      "name": "MIT News AI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://news.mit.edu/topic/mitartificial-intelligence2-rss.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "研究"
+      ],
+      "signal_group_id": "mit"
+    },
+    {
+      "id": "rss-mit-csail",
+      "name": "MIT CSAIL",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.csail.mit.edu/rss.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "研究"
+      ],
+      "signal_group_id": "mit"
+    },
+    {
+      "id": "rss-ieee-spectrum-computing",
+      "name": "IEEE Spectrum Computing",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://spectrum.ieee.org/feeds/topic/computing.rss",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "ieee"
+    },
+    {
+      "id": "rss-ieee-spectrum-ai",
+      "name": "IEEE Spectrum AI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "ieee"
+    },
+    {
+      "id": "rss-postgresql-news",
+      "name": "PostgreSQL News",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.postgresql.org/news.rss",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "postgresql"
+    },
+    {
+      "id": "rss-mariadb-blog",
+      "name": "MariaDB Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://mariadb.org/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "mariadb"
+    },
+    {
+      "id": "rss-redis-blog",
+      "name": "Redis Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://redis.io/blog/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "redis"
+    },
+    {
+      "id": "rss-elastic-blog",
+      "name": "Elastic Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.elastic.co/blog/feed",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "elastic"
+    },
+    {
+      "id": "rss-mongodb-blog",
+      "name": "MongoDB Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.mongodb.com/blog/rss",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "mongodb"
+    },
+    {
+      "id": "rss-kubernetes-blog",
+      "name": "Kubernetes Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://kubernetes.io/feed.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "kubernetes"
+    },
+    {
+      "id": "rss-cncf-blog",
+      "name": "CNCF Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.cncf.io/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "cncf"
+    },
+    {
+      "id": "rss-docker-blog",
+      "name": "Docker Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.docker.com/blog/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "docker"
+    },
+    {
+      "id": "rss-hashicorp-blog",
+      "name": "HashiCorp Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.hashicorp.com/blog/feed.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "hashicorp"
+    },
+    {
+      "id": "rss-grafana-blog",
+      "name": "Grafana Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://grafana.com/blog/index.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "grafana"
+    },
+    {
+      "id": "rss-datadog-engineering",
+      "name": "Datadog Engineering",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.datadoghq.com/blog/engineering/index.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "datadog"
+    },
+    {
+      "id": "rss-netflix-techblog",
+      "name": "Netflix TechBlog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://netflixtechblog.com/feed",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "netflix"
+    },
+    {
+      "id": "rss-shopify-engineering",
+      "name": "Shopify Engineering",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://shopify.engineering/blog.atom",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "shopify"
+    },
+    {
+      "id": "rss-dropbox-engineering",
+      "name": "Dropbox Engineering",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://dropbox.tech/feed",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "dropbox"
+    },
+    {
+      "id": "rss-slack-engineering",
+      "name": "Slack Engineering",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://slack.engineering/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "slack"
+    },
+    {
+      "id": "rss-discord-engineering",
+      "name": "Discord Engineering",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://discord.com/blog/rss.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "discord"
+    },
+    {
+      "id": "rss-rust-blog",
+      "name": "Rust Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://blog.rust-lang.org/feed.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "rust-lang"
+    },
+    {
+      "id": "rss-go-blog",
+      "name": "Go Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://go.dev/blog/feed.atom",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "golang"
+    },
+    {
+      "id": "rss-python-insider",
+      "name": "Python Insider",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://pythoninsider.blogspot.com/feeds/posts/default",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "python"
+    },
+    {
+      "id": "rss-v8-blog",
+      "name": "V8 Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://v8.dev/blog.atom",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "owner_entity_id": "google"
+    },
+    {
+      "id": "rss-chrome-developers",
+      "name": "Chrome Developers",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://developer.chrome.com/static/blog/feed.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "owner_entity_id": "google"
+    },
+    {
+      "id": "rss-webkit-blog",
+      "name": "WebKit Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://webkit.org/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "webkit"
+    },
+    {
+      "id": "rss-linux-kernel-releases",
+      "name": "Linux Kernel Releases",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.kernel.org/feeds/kdist.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "linux-kernel"
+    },
+    {
+      "id": "rss-lwn-net",
+      "name": "LWN.net",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://lwn.net/headlines/rss",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "工程"
+      ],
+      "signal_group_id": "lwn"
+    },
+    {
+      "id": "rss-cisa-advisories",
+      "name": "CISA Advisories",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.cisa.gov/cybersecurity-advisories/all.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "signal_group_id": "cisa"
+    },
+    {
+      "id": "rss-krebs-on-security",
+      "name": "Krebs on Security",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://krebsonsecurity.com/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "person",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "signal_group_id": "krebs"
+    },
+    {
+      "id": "rss-schneier-on-security",
+      "name": "Schneier on Security",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.schneier.com/feed/atom/",
+        "originalLanguage": "en",
+        "publisherRole": "person",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T2",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "signal_group_id": "schneier"
+    },
+    {
+      "id": "rss-google-project-zero",
+      "name": "Google Project Zero",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://googleprojectzero.blogspot.com/feeds/posts/default",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "owner_entity_id": "google"
+    },
+    {
+      "id": "rss-microsoft-threat-intelligence",
+      "name": "Microsoft Threat Intelligence",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.microsoft.com/en-us/security/blog/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "owner_entity_id": "microsoft"
+    },
+    {
+      "id": "rss-cisco-talos",
+      "name": "Cisco Talos",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://blog.talosintelligence.com/rss/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "signal_group_id": "cisco"
+    },
+    {
+      "id": "rss-unit-42",
+      "name": "Unit 42",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://unit42.paloaltonetworks.com/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全"
+      ],
+      "signal_group_id": "palo-alto-networks"
+    },
+    {
+      "id": "hn-discussions",
+      "name": "Hacker News 讨论",
+      "kind": "json_list",
+      "config": {
+        "adapter": "hacker_news"
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 20,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "json-cisa-kev",
+      "name": "CISA KEV（已知被利用漏洞）",
+      "kind": "json_list",
+      "config": {
+        "url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+        "itemsPath": "vulnerabilities",
+        "titlePaths": [
+          "vulnerabilityName"
+        ],
+        "summaryPaths": [
+          "shortDescription"
+        ],
+        "summaryIsBody": true,
+        "publishedAtPath": "dateAdded",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "cveID",
+        "urlTemplate": "https://nvd.nist.gov/vuln/detail/{cveID}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T1",
+      "interval_minutes": 60,
+      "tags": [
+        "安全",
+        "漏洞"
+      ]
+    },
+    {
+      "id": "json-ghsa-critical",
+      "name": "GitHub Security Advisories · Critical",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/advisories?type=reviewed&severity=critical&per_page=20",
+        "titlePaths": [
+          "summary"
+        ],
+        "summaryPaths": [
+          "description"
+        ],
+        "summaryIsBody": true,
+        "publishedAtPath": "published_at",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "ghsa_id",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T1",
+      "interval_minutes": 60,
+      "tags": [
+        "安全",
+        "漏洞"
+      ]
+    },
+    {
+      "id": "json-ghsa-high",
+      "name": "GitHub Security Advisories · High",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/advisories?type=reviewed&severity=high&per_page=20",
+        "titlePaths": [
+          "summary"
+        ],
+        "summaryPaths": [
+          "description"
+        ],
+        "summaryIsBody": true,
+        "publishedAtPath": "published_at",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "ghsa_id",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 90,
+      "tags": [
+        "安全",
+        "漏洞"
+      ]
+    },
+    {
+      "id": "rss-zdi-advisories",
+      "name": "Zero Day Initiative · Advisories",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.zerodayinitiative.com/rss/published/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全",
+        "漏洞"
+      ]
+    },
+    {
+      "id": "rss-cvefeed-high",
+      "name": "CVEFeed · High & Critical",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://cvefeed.io/rssfeed/severity/high.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 60,
+      "tags": [
+        "安全",
+        "漏洞"
+      ]
+    },
+    {
+      "id": "rss-ubuntu-usn",
+      "name": "Ubuntu Security Notices",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://ubuntu.com/security/notices/rss.xml",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 90,
+      "tags": [
+        "安全",
+        "漏洞"
+      ]
+    },
+    {
+      "id": "rss-debian-dsa",
+      "name": "Debian Security Advisories",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.debian.org/security/dsa-long",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 120
+      },
+      "tier": "T1",
+      "selection_class": "ecosystem",
+      "interval_minutes": 120,
+      "tags": [
+        "安全",
+        "漏洞"
+      ]
+    },
+    {
+      "id": "rss-chrome-releases",
+      "name": "Chrome Releases",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://chromereleases.googleblog.com/feeds/posts/default",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "beta channel",
+            "dev channel",
+            "canary"
+          ],
+          "keepIfMatches": [
+            "security",
+            "cve-",
+            "zero-day",
+            "high",
+            "critical",
+            "stable channel"
+          ]
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "google",
+      "selection_class": "ecosystem",
+      "interval_minutes": 90,
+      "tags": [
+        "安全",
+        "漏洞"
+      ]
+    },
+    {
+      "id": "rss-google-security-blog",
+      "name": "Google Online Security Blog",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://security.googleblog.com/feeds/posts/default",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "owner_entity_id": "google",
+      "interval_minutes": 90,
+      "tags": [
+        "安全",
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-github-security-blog",
+      "name": "GitHub Blog · Security",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://github.blog/security/feed/",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 90
+      },
+      "tier": "T1",
+      "interval_minutes": 90,
+      "tags": [
+        "安全",
+        "官方"
+      ]
+    },
+    {
+      "id": "rss-bleepingcomputer",
+      "name": "BleepingComputer",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.bleepingcomputer.com/feed/",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "安全",
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-thehackernews",
+      "name": "The Hacker News",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://feeds.feedburner.com/TheHackersNews",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "安全",
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-therecord-media",
+      "name": "The Record",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://therecord.media/feed",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T2",
+      "interval_minutes": 60,
+      "tags": [
+        "安全",
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-darkreading",
+      "name": "Dark Reading",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.darkreading.com/rss.xml",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T2",
+      "interval_minutes": 60,
+      "tags": [
+        "安全",
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-skills-anthropics",
+      "name": "Anthropic Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/anthropics/skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "anthropic",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-openai",
+      "name": "OpenAI Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/openai/skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "openai",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-vercel",
+      "name": "Vercel Labs Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/vercel-labs/skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-huggingface",
+      "name": "Hugging Face Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/huggingface/skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "hugging-face",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-addyosmani",
+      "name": "Addy Osmani Agent Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/addyosmani/agent-skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-obsidian",
+      "name": "Obsidian Agent Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/obsidianmd/obsidian-skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-kdense",
+      "name": "K-Dense Scientific Agent Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/K-Dense-AI/scientific-agent-skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-alirezarezvani",
+      "name": "Alireza Claude Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/alirezarezvani/claude-skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-jimliu",
+      "name": "Baoyu Agent Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/JimLiu/baoyu-skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-khazix",
+      "name": "Khazix Agent Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/KKKKhazix/khazix-skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-composio",
+      "name": "Composio Awesome Claude Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/ComposioHQ/awesome-claude-skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-skills-travisvn",
+      "name": "Awesome Claude Skills · Updates",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.github.com/repos/travisvn/awesome-claude-skills/commits?per_page=10",
+        "titlePaths": [
+          "commit.message"
+        ],
+        "summaryPaths": [
+          "commit.message"
+        ],
+        "summaryIsBody": true,
+        "authorPaths": [
+          "commit.author.name"
+        ],
+        "publishedAtPath": "commit.committer.date",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "sha",
+        "urlTemplate": "{raw:html_url}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 240,
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "typo",
+            "lint",
+            "format",
+            "readme",
+            "merge branch",
+            "merge pull request",
+            "chore",
+            "ci:",
+            "docs:",
+            "style:",
+            "bump ",
+            "dependabot",
+            "wip"
+          ],
+          "keepIfMatches": [
+            "skill",
+            "feat",
+            "add ",
+            "new ",
+            "release",
+            "agent",
+            "mcp",
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "tier": "T1",
+      "interval_minutes": 240,
+      "tags": [
+        "Skills",
+        "开源发布"
+      ]
+    },
+    {
+      "id": "rss-devto-ai",
+      "name": "DEV.to · #ai",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://dev.to/feed/tag/ai",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 30
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "rss-devto-llm",
+      "name": "DEV.to · #llm",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://dev.to/feed/tag/llm",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 30
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "rss-devto-agents",
+      "name": "DEV.to · #agents",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://dev.to/feed/tag/agents",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 30
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "rss-devto-mcp",
+      "name": "DEV.to · #mcp",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://dev.to/feed/tag/mcp",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 30
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "rss-devto-security",
+      "name": "DEV.to · #security",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://dev.to/feed/tag/security",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 30
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "rss-devto-programming",
+      "name": "DEV.to · #programming",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://dev.to/feed/tag/programming",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 30
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "rss-guardian-ai",
+      "name": "The Guardian · AI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.theguardian.com/technology/artificialintelligenceai/rss",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-cnbc-tech",
+      "name": "CNBC · Technology",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.cnbc.com/id/19854910/device/rss/rss.html",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-bloomberg-tech",
+      "name": "Bloomberg · Technology",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://feeds.bloomberg.com/technology/news.rss",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-bbc-tech",
+      "name": "BBC News · Technology",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-9to5google",
+      "name": "9to5Google",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://9to5google.com/feed/",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-tomshardware",
+      "name": "Tom’s Hardware",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.tomshardware.com/feeds/all",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-gizmodo-ai",
+      "name": "Gizmodo · AI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://gizmodo.com/tag/ai/rss",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T2",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-fastcompany-tech",
+      "name": "Fast Company · Tech",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.fastcompany.com/technology/rss",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T2",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-phoronix",
+      "name": "Phoronix",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.phoronix.com/rss.php",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-infoq-news",
+      "name": "InfoQ",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://feed.infoq.com/",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T2",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体"
+      ]
+    },
+    {
+      "id": "rss-slashdot",
+      "name": "Slashdot",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://rss.slashdot.org/Slashdot/slashdotMain",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-ithome",
+      "name": "IT之家",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.ithome.com/rss/",
+        "minIntervalMinutes": 30
+      },
+      "tier": "T2",
+      "interval_minutes": 30,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-ifanr",
+      "name": "爱范儿",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.ifanr.com/feed",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-sspai",
+      "name": "少数派",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://sspai.com/feed",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T2",
+      "interval_minutes": 60,
+      "tags": [
+        "媒体",
+        "热度信号"
+      ],
+      "participation_mode": "hot_signal"
+    },
+    {
+      "id": "rss-oschina",
+      "name": "开源中国 OSCHINA",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.oschina.net/news/rss",
+        "minIntervalMinutes": 45
+      },
+      "tier": "T2",
+      "interval_minutes": 45,
+      "tags": [
+        "媒体"
+      ]
     }
   ],
   "githubReleases": [
-    {"repository":"567-labs/instructor","name":"Instructor","signal_group_id":"instructor"},
-    {"repository":"aaif-goose/goose","signal_group_id":"aaif-goose"},
-    {"repository":"abetlen/llama-cpp-python","signal_group_id":"abetlen"},
-    {"repository":"activepieces/activepieces","name":"Activepieces","signal_group_id":"activepieces"},
-    {"repository":"ag-ui-protocol/ag-ui","signal_group_id":"ag-ui-protocol"},
-    {"repository":"agentscope-ai/agentscope","name":"AgentScope","owner_entity_id":"qwen"},
-    {"repository":"agno-agi/agno","signal_group_id":"agno-agi"},
-    {"repository":"AI-Hypercomputer/maxtext","signal_group_id":"ai-hypercomputer"},
-    {"repository":"anomalyco/opencode","name":"OpenCode","signal_group_id":"anomalyco"},
-    {"repository":"anthropics/anthropic-sdk-go","owner_entity_id":"anthropic"},
-    {"repository":"anthropics/anthropic-sdk-java","owner_entity_id":"anthropic"},
-    {"repository":"anthropics/anthropic-sdk-python","owner_entity_id":"anthropic"},
-    {"repository":"anthropics/anthropic-sdk-typescript","owner_entity_id":"anthropic"},
-    {"repository":"anthropics/claude-agent-sdk-python","owner_entity_id":"anthropic"},
-    {"repository":"anthropics/claude-agent-sdk-typescript","owner_entity_id":"anthropic"},
-    {"repository":"anthropics/claude-code","name":"Claude Code","owner_entity_id":"anthropic"},
-    {"repository":"Arize-ai/openinference","signal_group_id":"arize-ai"},
-    {"repository":"Arize-ai/phoenix","signal_group_id":"arize-ai"},
-    {"repository":"assistant-ui/assistant-ui","signal_group_id":"assistant-ui"},
-    {"repository":"augmentcode/auggie","signal_group_id":"augmentcode"},
-    {"repository":"awslabs/mcp","signal_group_id":"amazon"},
-    {"repository":"axolotl-ai-cloud/axolotl","name":"Axolotl","signal_group_id":"axolotl-ai-cloud"},
-    {"repository":"bentoml/BentoML","name":"BentoML","signal_group_id":"bentoml"},
-    {"repository":"BerriAI/litellm","signal_group_id":"berriai"},
-    {"repository":"bitsandbytes-foundation/bitsandbytes","name":"bitsandbytes","signal_group_id":"bitsandbytes"},
-    {"repository":"bootphon/phonemizer","signal_group_id":"bootphon"},
-    {"repository":"BoundaryML/baml","name":"BAML","signal_group_id":"boundaryml"},
-    {"repository":"braintrustdata/braintrust-sdk-javascript","signal_group_id":"braintrustdata"},
-    {"repository":"browser-use/browser-use","name":"Browser Use","signal_group_id":"browser-use"},
-    {"repository":"browserbase/stagehand","signal_group_id":"browserbase"},
-    {"repository":"charmbracelet/crush","signal_group_id":"charmbracelet"},
-    {"repository":"chatboxai/chatbox","signal_group_id":"chatboxai"},
-    {"repository":"CherryHQ/cherry-studio","signal_group_id":"cherryhq"},
-    {"repository":"clearml/clearml","signal_group_id":"clearml"},
-    {"repository":"cline/cline","signal_group_id":"cline"},
-    {"repository":"code-yeongyu/oh-my-openagent","signal_group_id":"code-yeongyu"},
-    {"repository":"cohere-ai/cohere-python","signal_group_id":"cohere"},
-    {"repository":"comet-ml/opik","signal_group_id":"comet-ml"},
-    {"repository":"Comfy-Org/ComfyUI","name":"ComfyUI","signal_group_id":"comfy-org"},
-    {"repository":"Comfy-Org/ComfyUI_frontend","signal_group_id":"comfy-org"},
-    {"repository":"confident-ai/deepeval","name":"DeepEval","signal_group_id":"confident-ai"},
-    {"repository":"CopilotKit/CopilotKit","signal_group_id":"copilotkit"},
-    {"repository":"crewAIInc/crewAI","signal_group_id":"crewaiinc"},
-    {"repository":"Dao-AILab/flash-attention","signal_group_id":"dao-ailab"},
-    {"repository":"datachain-ai/datachain","signal_group_id":"datachain-ai"},
-    {"repository":"datalab-to/marker","signal_group_id":"datalab-to"},
-    {"repository":"deepset-ai/haystack","signal_group_id":"deepset-ai"},
-    {"repository":"deepspeedai/DeepSpeed","signal_group_id":"deepspeedai"},
-    {"repository":"docling-project/docling","signal_group_id":"docling-project"},
-    {"repository":"docling-project/docling-core","signal_group_id":"docling-project"},
-    {"repository":"dstackai/dstack","name":"dstack","signal_group_id":"dstackai"},
-    {"repository":"duckdb/duckdb","signal_group_id":"duckdb"},
-    {"repository":"elevenlabs/elevenlabs-python","signal_group_id":"elevenlabs"},
-    {"repository":"espnet/espnet","signal_group_id":"espnet"},
-    {"repository":"explosion/spaCy","signal_group_id":"explosion"},
-    {"repository":"explosion/thinc","signal_group_id":"explosion"},
-    {"repository":"Farama-Foundation/PettingZoo","signal_group_id":"farama-foundation"},
-    {"repository":"feast-dev/feast","signal_group_id":"feast-dev"},
-    {"repository":"flashinfer-ai/flashinfer","signal_group_id":"flashinfer-ai"},
-    {"repository":"flyteorg/flyte","signal_group_id":"flyteorg"},
-    {"repository":"flyteorg/flytekit","signal_group_id":"flyteorg"},
-    {"repository":"Genesis-Embodied-AI/genesis-world","signal_group_id":"genesis-embodied-ai"},
-    {"repository":"getzep/graphiti","signal_group_id":"getzep"},
-    {"repository":"ggml-org/ggml","signal_group_id":"ggml-org"},
-    {"repository":"ggml-org/llama.cpp","name":"llama.cpp","signal_group_id":"ggml-org"},
-    {"repository":"ggml-org/whisper.cpp","name":"whisper.cpp","signal_group_id":"ggml-org"},
-    {"repository":"Giskard-AI/giskard-oss","signal_group_id":"giskard-ai"},
-    {"repository":"google-deepmind/dm_control","owner_entity_id":"google"},
-    {"repository":"google-deepmind/mujoco","owner_entity_id":"google"},
-    {"repository":"google-deepmind/optax","owner_entity_id":"google"},
-    {"repository":"google-gemini/gemini-cli","name":"Gemini CLI","owner_entity_id":"google"},
-    {"repository":"google/adk-go","owner_entity_id":"google"},
-    {"repository":"google/adk-js","owner_entity_id":"google"},
-    {"repository":"google/adk-python","owner_entity_id":"google"},
-    {"repository":"google/flax","name":"Flax","owner_entity_id":"google"},
-    {"repository":"googleapis/js-genai","owner_entity_id":"google"},
-    {"repository":"googleapis/python-genai","owner_entity_id":"google"},
-    {"repository":"gpustack/gpustack","name":"GPUStack","signal_group_id":"gpustack"},
-    {"repository":"gradio-app/gradio","signal_group_id":"gradio-app"},
-    {"repository":"HKUDS/LightRAG","signal_group_id":"hkuds"},
-    {"repository":"HKUDS/nanobot","signal_group_id":"hkuds"},
-    {"repository":"huggingface/accelerate","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/datasets","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/diffusers","name":"Hugging Face Diffusers","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/huggingface_hub","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/kernels","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/lerobot","name":"LeRobot","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/optimum","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/optimum-intel","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/peft","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/smolagents","name":"smolagents","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/text-embeddings-inference","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/tokenizers","owner_entity_id":"hugging-face"},
-    {"repository":"huggingface/trl","owner_entity_id":"hugging-face"},
-    {"repository":"infiniflow/ragflow","signal_group_id":"infiniflow"},
-    {"repository":"InternLM/lmdeploy","name":"LMDeploy","signal_group_id":"shanghai-ai-lab"},
-    {"repository":"invoke-ai/InvokeAI","signal_group_id":"invoke-ai"},
-    {"repository":"janhq/jan","signal_group_id":"janhq"},
-    {"repository":"jax-ml/jax","name":"JAX","signal_group_id":"jax-ml"},
-    {"repository":"k2-fsa/sherpa-onnx","signal_group_id":"k2-fsa"},
-    {"repository":"katanaml/sparrow","signal_group_id":"katanaml"},
-    {"repository":"keras-team/keras","owner_entity_id":"google"},
-    {"repository":"keras-team/keras-hub","owner_entity_id":"google"},
-    {"repository":"Kilo-Org/kilocode","name":"Kilo Code","signal_group_id":"kilo-org"},
-    {"repository":"kornia/kornia","signal_group_id":"kornia"},
-    {"repository":"kubeflow/pipelines","signal_group_id":"kubeflow"},
-    {"repository":"kubeflow/spark-operator","signal_group_id":"kubeflow"},
-    {"repository":"kubeflow/trainer","signal_group_id":"kubeflow"},
-    {"repository":"kubernetes-sigs/kueue","signal_group_id":"kubernetes-sigs"},
-    {"repository":"kvcache-ai/ktransformers","name":"KTransformers","signal_group_id":"kvcache-ai"},
-    {"repository":"labring/FastGPT","name":"FastGPT","signal_group_id":"labring"},
-    {"repository":"langchain-ai/deepagents","signal_group_id":"langchain-ai"},
-    {"repository":"langchain-ai/langchain","name":"LangChain","signal_group_id":"langchain-ai"},
-    {"repository":"langchain-ai/langchainjs","signal_group_id":"langchain-ai"},
-    {"repository":"langflow-ai/langflow","signal_group_id":"langflow-ai"},
-    {"repository":"langfuse/langfuse","name":"Langfuse","signal_group_id":"langfuse"},
-    {"repository":"langgenius/dify","name":"Dify","signal_group_id":"langgenius"},
-    {"repository":"letta-ai/letta-code","signal_group_id":"letta-ai"},
-    {"repository":"LibreChat-AI/LibreChat","signal_group_id":"librechat-ai"},
-    {"repository":"librosa/librosa","signal_group_id":"librosa"},
-    {"repository":"Lightning-AI/litgpt","signal_group_id":"lightning-ai"},
-    {"repository":"Lightricks/LTX-2","signal_group_id":"lightricks"},
-    {"repository":"linkedin/Liger-Kernel","name":"Liger Kernel","signal_group_id":"linkedin"},
-    {"repository":"livekit/agents","signal_group_id":"livekit"},
-    {"repository":"livekit/agents-js","signal_group_id":"livekit"},
-    {"repository":"livekit/python-sdks","signal_group_id":"livekit"},
-    {"repository":"lobehub/lobehub","signal_group_id":"lobehub"},
-    {"repository":"marimo-team/marimo","name":"marimo","signal_group_id":"marimo-team"},
-    {"repository":"mastra-ai/mastra","signal_group_id":"mastra-ai"},
-    {"repository":"meilisearch/meilisearch","signal_group_id":"meilisearch"},
-    {"repository":"mem0ai/mem0","name":"Mem0","signal_group_id":"mem0ai"},
-    {"repository":"meta-pytorch/torchcodec","signal_group_id":"meta-pytorch"},
-    {"repository":"microsoft/agent-framework","name":"Microsoft Agent Framework","owner_entity_id":"microsoft"},
-    {"repository":"microsoft/markitdown","owner_entity_id":"microsoft"},
-    {"repository":"microsoft/onnxruntime","name":"ONNX Runtime","owner_entity_id":"microsoft"},
-    {"repository":"microsoft/semantic-kernel","owner_entity_id":"microsoft"},
-    {"repository":"milvus-io/milvus","name":"Milvus","signal_group_id":"milvus-io"},
-    {"repository":"milvus-io/pymilvus","signal_group_id":"milvus-io"},
-    {"repository":"Mintplex-Labs/anything-llm","signal_group_id":"mintplex-labs"},
-    {"repository":"Mirascope/mirascope","name":"Mirascope","signal_group_id":"mirascope"},
-    {"repository":"mistralai/client-python","signal_group_id":"mistralai"},
-    {"repository":"mistralai/client-ts","signal_group_id":"mistralai"},
-    {"repository":"ml-explore/mlx","name":"Apple MLX","signal_group_id":"apple"},
-    {"repository":"ml-explore/mlx-lm","name":"Apple MLX-LM","signal_group_id":"apple"},
-    {"repository":"ml-explore/mlx-swift","signal_group_id":"apple"},
-    {"repository":"mlc-ai/web-llm","signal_group_id":"mlc-ai"},
-    {"repository":"mlflow/mlflow","signal_group_id":"mlflow"},
-    {"repository":"ModelCloud/GPTQModel","name":"GPTQModel","signal_group_id":"modelcloud"},
-    {"repository":"modelcontextprotocol/csharp-sdk","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelcontextprotocol/go-sdk","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelcontextprotocol/inspector","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelcontextprotocol/java-sdk","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelcontextprotocol/modelcontextprotocol","name":"Model Context Protocol","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelcontextprotocol/python-sdk","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelcontextprotocol/registry","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelcontextprotocol/rust-sdk","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelcontextprotocol/typescript-sdk","signal_group_id":"modelcontextprotocol"},
-    {"repository":"modelscope/FunASR","owner_entity_id":"qwen"},
-    {"repository":"modelscope/modelscope","owner_entity_id":"qwen"},
-    {"repository":"modelscope/ms-swift","owner_entity_id":"qwen"},
-    {"repository":"mozilla-ai/llamafile","signal_group_id":"mozilla-ai"},
-    {"repository":"mudler/LocalAI","signal_group_id":"mudler"},
-    {"repository":"n8n-io/n8n","name":"n8n","signal_group_id":"n8n-io"},
-    {"repository":"Neywa-Labs/mlx-audio","signal_group_id":"neywa-labs"},
-    {"repository":"Neywa-Labs/mlx-vlm","signal_group_id":"neywa-labs"},
-    {"repository":"numba/numba","signal_group_id":"numba"},
-    {"repository":"NVIDIA-NeMo/Guardrails","signal_group_id":"nvidia-nemo"},
-    {"repository":"NVIDIA-NeMo/RL","signal_group_id":"nvidia-nemo"},
-    {"repository":"NVIDIA-NeMo/Run","signal_group_id":"nvidia-nemo"},
-    {"repository":"NVIDIA-Omniverse/PhysX","owner_entity_id":"nvidia"},
-    {"repository":"NVIDIA/cutlass","owner_entity_id":"nvidia"},
-    {"repository":"NVIDIA/garak","owner_entity_id":"nvidia"},
-    {"repository":"NVIDIA/Megatron-LM","name":"Megatron-LM","owner_entity_id":"nvidia"},
-    {"repository":"NVIDIA/Model-Optimizer","owner_entity_id":"nvidia"},
-    {"repository":"NVIDIA/nccl","owner_entity_id":"nvidia"},
-    {"repository":"NVIDIA/TensorRT-LLM","name":"NVIDIA TensorRT-LLM","owner_entity_id":"nvidia"},
-    {"repository":"NVIDIA/TransformerEngine","owner_entity_id":"nvidia"},
-    {"repository":"NVIDIA/warp","owner_entity_id":"nvidia"},
-    {"repository":"ogx-ai/ogx","signal_group_id":"ogx-ai"},
-    {"repository":"OHF-Voice/piper1-gpl","signal_group_id":"ohf-voice"},
-    {"repository":"ollama/ollama","name":"Ollama","signal_group_id":"ollama"},
-    {"repository":"ollama/ollama-python","signal_group_id":"ollama"},
-    {"repository":"onnx/onnx","name":"ONNX","signal_group_id":"onnx"},
-    {"repository":"open-compass/opencompass","signal_group_id":"shanghai-ai-lab"},
-    {"repository":"open-edge-platform/anomalib","signal_group_id":"open-edge-platform"},
-    {"repository":"open-webui/open-webui","name":"Open WebUI","signal_group_id":"open-webui"},
-    {"repository":"openai/openai-agents-js","name":"OpenAI Agents SDK for TypeScript","owner_entity_id":"openai"},
-    {"repository":"openai/openai-agents-python","name":"OpenAI Agents SDK for Python","owner_entity_id":"openai"},
-    {"repository":"openai/openai-dotnet","owner_entity_id":"openai"},
-    {"repository":"openai/openai-go","owner_entity_id":"openai"},
-    {"repository":"openai/openai-java","owner_entity_id":"openai"},
-    {"repository":"openai/openai-node","owner_entity_id":"openai"},
-    {"repository":"openai/openai-python","owner_entity_id":"openai"},
-    {"repository":"openclaw/openclaw","name":"OpenClaw","signal_group_id":"openclaw"},
-    {"repository":"opencv/opencv","signal_group_id":"opencv"},
-    {"repository":"opencv/opencv-python","signal_group_id":"opencv"},
-    {"repository":"opendatalab/MinerU","signal_group_id":"shanghai-ai-lab"},
-    {"repository":"OpenHands/OpenHands","signal_group_id":"openhands"},
-    {"repository":"OpenHands/software-agent-sdk","signal_group_id":"openhands"},
-    {"repository":"openinterpreter/openinterpreter","signal_group_id":"openinterpreter"},
-    {"repository":"OpenRLHF/OpenRLHF","signal_group_id":"openrlhf"},
-    {"repository":"openvinotoolkit/nncf","signal_group_id":"intel"},
-    {"repository":"openvinotoolkit/openvino","signal_group_id":"intel"},
-    {"repository":"openvinotoolkit/openvino.genai","signal_group_id":"intel"},
-    {"repository":"optuna/optuna","signal_group_id":"optuna"},
-    {"repository":"PaddlePaddle/Paddle","name":"PaddlePaddle","signal_group_id":"paddlepaddle"},
-    {"repository":"PaddlePaddle/PaddleOCR","name":"PaddleOCR","signal_group_id":"paddlepaddle"},
-    {"repository":"PaddlePaddle/PaddleX","signal_group_id":"paddlepaddle"},
-    {"repository":"pandas-dev/pandas","signal_group_id":"pandas-dev"},
-    {"repository":"ParadevAI/Paradev","signal_group_id":"paradevai"},
-    {"repository":"pipecat-ai/pipecat","signal_group_id":"pipecat-ai"},
-    {"repository":"pola-rs/polars","signal_group_id":"pola-rs"},
-    {"repository":"PrefectHQ/fastmcp","signal_group_id":"prefecthq"},
-    {"repository":"PrefectHQ/prefect","signal_group_id":"prefecthq"},
-    {"repository":"promptfoo/promptfoo","name":"Promptfoo","signal_group_id":"promptfoo"},
-    {"repository":"pyannote/pyannote-audio","signal_group_id":"pyannote"},
-    {"repository":"pydantic/logfire","signal_group_id":"pydantic"},
-    {"repository":"pydantic/pydantic-ai","name":"Pydantic AI","signal_group_id":"pydantic"},
-    {"repository":"pytorch/executorch","signal_group_id":"pytorch"},
-    {"repository":"pytorch/FBGEMM","signal_group_id":"pytorch"},
-    {"repository":"pytorch/pytorch","name":"PyTorch","signal_group_id":"pytorch"},
-    {"repository":"pytorch/rl","signal_group_id":"pytorch"},
-    {"repository":"pytorch/tensordict","signal_group_id":"pytorch"},
-    {"repository":"qdrant/qdrant","name":"Qdrant","signal_group_id":"qdrant"},
-    {"repository":"ray-project/ray","signal_group_id":"ray-project"},
-    {"repository":"roboflow/inference","signal_group_id":"roboflow"},
-    {"repository":"roboflow/supervision","name":"Roboflow Supervision","signal_group_id":"roboflow"},
-    {"repository":"ROCm/aiter","owner_entity_id":"amd"},
-    {"repository":"ROCm/rocm-libraries","owner_entity_id":"amd"},
-    {"repository":"ROCm/rocm-systems","owner_entity_id":"amd"},
-    {"repository":"RooCodeInc/Roo-Code","name":"Roo Code","signal_group_id":"roocodeinc"},
-    {"repository":"run-llama/llama_index","name":"LlamaIndex","signal_group_id":"run-llama"},
-    {"repository":"runpod/runpod-python","signal_group_id":"runpod"},
-    {"repository":"scikit-learn/scikit-learn","name":"scikit-learn","signal_group_id":"scikit-learn"},
-    {"repository":"sgl-project/sglang","name":"SGLang","signal_group_id":"sgl-project"},
-    {"repository":"SillyTavern/SillyTavern","signal_group_id":"sillytavern"},
-    {"repository":"skypilot-org/skypilot","name":"SkyPilot","signal_group_id":"skypilot-org"},
-    {"repository":"Skyvern-AI/skyvern","signal_group_id":"skyvern-ai"},
-    {"repository":"snakers4/silero-vad","signal_group_id":"snakers4"},
-    {"repository":"stanfordnlp/dspy","signal_group_id":"stanfordnlp"},
-    {"repository":"strands-agents/harness-sdk","signal_group_id":"amazon"},
-    {"repository":"strands-agents/tools","signal_group_id":"amazon"},
-    {"repository":"streamlit/streamlit","signal_group_id":"streamlit"},
-    {"repository":"supercorp-ai/supergateway","signal_group_id":"supercorp-ai"},
-    {"repository":"tensorflow/tensorboard","owner_entity_id":"google"},
-    {"repository":"tensorflow/tensorflow","name":"TensorFlow","owner_entity_id":"google"},
-    {"repository":"traceloop/openllmetry","signal_group_id":"traceloop"},
-    {"repository":"triton-inference-server/server","name":"NVIDIA Triton Inference Server","owner_entity_id":"nvidia"},
-    {"repository":"triton-lang/triton","signal_group_id":"triton-lang"},
-    {"repository":"UKGovernmentBEIS/inspect_ai","name":"Inspect AI","signal_group_id":"aisi"},
-    {"repository":"ultralytics/ultralytics","signal_group_id":"ultralytics"},
-    {"repository":"unclecode/crawl4ai","name":"Crawl4AI","signal_group_id":"crawl4ai"},
-    {"repository":"Unstructured-IO/unstructured","signal_group_id":"unstructured-io"},
-    {"repository":"vercel/ai","signal_group_id":"vercel"},
-    {"repository":"verl-project/verl","signal_group_id":"verl-project"},
-    {"repository":"vespa-engine/vespa","signal_group_id":"vespa-engine"},
-    {"repository":"vibrantlabsai/ragas","signal_group_id":"vibrantlabsai"},
-    {"repository":"vllm-project/llm-compressor","signal_group_id":"vllm-project"},
-    {"repository":"vllm-project/production-stack","signal_group_id":"vllm-project"},
-    {"repository":"vllm-project/vllm","name":"vLLM","signal_group_id":"vllm-project"},
-    {"repository":"VoltAgent/voltagent","signal_group_id":"voltagent"},
-    {"repository":"wandb/wandb","signal_group_id":"wandb"},
-    {"repository":"wandb/weave","signal_group_id":"wandb"},
-    {"repository":"weaviate/weaviate","name":"Weaviate","signal_group_id":"weaviate"},
-    {"repository":"weaviate/weaviate-python-client","signal_group_id":"weaviate"},
-    {"repository":"xai-org/xai-sdk-python","owner_entity_id":"xai"},
-    {"repository":"xorbitsai/inference","name":"Xinference","signal_group_id":"xorbitsai"},
-    {"repository":"zed-industries/zed","signal_group_id":"zed-industries"},
-    {"repository":"zenml-io/zenml","signal_group_id":"zenml-io"}
+    {
+      "repository": "567-labs/instructor",
+      "name": "Instructor",
+      "signal_group_id": "instructor"
+    },
+    {
+      "repository": "aaif-goose/goose",
+      "signal_group_id": "aaif-goose"
+    },
+    {
+      "repository": "ag-ui-protocol/ag-ui",
+      "signal_group_id": "ag-ui-protocol"
+    },
+    {
+      "repository": "agentscope-ai/agentscope",
+      "name": "AgentScope",
+      "owner_entity_id": "qwen"
+    },
+    {
+      "repository": "agno-agi/agno",
+      "signal_group_id": "agno-agi"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "name": "OpenCode",
+      "signal_group_id": "anomalyco"
+    },
+    {
+      "repository": "anthropics/claude-code",
+      "name": "Claude Code",
+      "owner_entity_id": "anthropic"
+    },
+    {
+      "repository": "Arize-ai/phoenix",
+      "signal_group_id": "arize-ai"
+    },
+    {
+      "repository": "awslabs/mcp",
+      "signal_group_id": "amazon"
+    },
+    {
+      "repository": "BerriAI/litellm",
+      "signal_group_id": "berriai"
+    },
+    {
+      "repository": "BoundaryML/baml",
+      "name": "BAML",
+      "signal_group_id": "boundaryml"
+    },
+    {
+      "repository": "browser-use/browser-use",
+      "name": "Browser Use",
+      "signal_group_id": "browser-use"
+    },
+    {
+      "repository": "browserbase/stagehand",
+      "signal_group_id": "browserbase"
+    },
+    {
+      "repository": "charmbracelet/crush",
+      "signal_group_id": "charmbracelet"
+    },
+    {
+      "repository": "CherryHQ/cherry-studio",
+      "signal_group_id": "cherryhq"
+    },
+    {
+      "repository": "cline/cline",
+      "signal_group_id": "cline"
+    },
+    {
+      "repository": "Comfy-Org/ComfyUI",
+      "name": "ComfyUI",
+      "signal_group_id": "comfy-org"
+    },
+    {
+      "repository": "CopilotKit/CopilotKit",
+      "signal_group_id": "copilotkit"
+    },
+    {
+      "repository": "crewAIInc/crewAI",
+      "signal_group_id": "crewaiinc"
+    },
+    {
+      "repository": "Dao-AILab/flash-attention",
+      "signal_group_id": "dao-ailab"
+    },
+    {
+      "repository": "datalab-to/marker",
+      "signal_group_id": "datalab-to"
+    },
+    {
+      "repository": "deepspeedai/DeepSpeed",
+      "signal_group_id": "deepspeedai"
+    },
+    {
+      "repository": "docling-project/docling",
+      "signal_group_id": "docling-project"
+    },
+    {
+      "repository": "duckdb/duckdb",
+      "signal_group_id": "duckdb"
+    },
+    {
+      "repository": "flashinfer-ai/flashinfer",
+      "signal_group_id": "flashinfer-ai"
+    },
+    {
+      "repository": "getzep/graphiti",
+      "signal_group_id": "getzep"
+    },
+    {
+      "repository": "google-gemini/gemini-cli",
+      "name": "Gemini CLI",
+      "owner_entity_id": "google"
+    },
+    {
+      "repository": "google/adk-python",
+      "owner_entity_id": "google"
+    },
+    {
+      "repository": "HKUDS/LightRAG",
+      "signal_group_id": "hkuds"
+    },
+    {
+      "repository": "huggingface/accelerate",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/datasets",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/diffusers",
+      "name": "Hugging Face Diffusers",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/huggingface_hub",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/lerobot",
+      "name": "LeRobot",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/peft",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/smolagents",
+      "name": "smolagents",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/text-embeddings-inference",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/tokenizers",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "huggingface/trl",
+      "owner_entity_id": "hugging-face"
+    },
+    {
+      "repository": "infiniflow/ragflow",
+      "signal_group_id": "infiniflow"
+    },
+    {
+      "repository": "InternLM/lmdeploy",
+      "name": "LMDeploy",
+      "signal_group_id": "shanghai-ai-lab"
+    },
+    {
+      "repository": "invoke-ai/InvokeAI",
+      "signal_group_id": "invoke-ai"
+    },
+    {
+      "repository": "jax-ml/jax",
+      "name": "JAX",
+      "signal_group_id": "jax-ml"
+    },
+    {
+      "repository": "keras-team/keras",
+      "owner_entity_id": "google"
+    },
+    {
+      "repository": "Kilo-Org/kilocode",
+      "name": "Kilo Code",
+      "signal_group_id": "kilo-org"
+    },
+    {
+      "repository": "kvcache-ai/ktransformers",
+      "name": "KTransformers",
+      "signal_group_id": "kvcache-ai"
+    },
+    {
+      "repository": "langchain-ai/langchain",
+      "name": "LangChain",
+      "signal_group_id": "langchain-ai"
+    },
+    {
+      "repository": "langflow-ai/langflow",
+      "signal_group_id": "langflow-ai"
+    },
+    {
+      "repository": "langfuse/langfuse",
+      "name": "Langfuse",
+      "signal_group_id": "langfuse"
+    },
+    {
+      "repository": "langgenius/dify",
+      "name": "Dify",
+      "signal_group_id": "langgenius"
+    },
+    {
+      "repository": "letta-ai/letta-code",
+      "signal_group_id": "letta-ai"
+    },
+    {
+      "repository": "Lightricks/LTX-2",
+      "signal_group_id": "lightricks"
+    },
+    {
+      "repository": "livekit/agents",
+      "signal_group_id": "livekit"
+    },
+    {
+      "repository": "lobehub/lobehub",
+      "signal_group_id": "lobehub"
+    },
+    {
+      "repository": "mastra-ai/mastra",
+      "signal_group_id": "mastra-ai"
+    },
+    {
+      "repository": "meilisearch/meilisearch",
+      "signal_group_id": "meilisearch"
+    },
+    {
+      "repository": "mem0ai/mem0",
+      "name": "Mem0",
+      "signal_group_id": "mem0ai"
+    },
+    {
+      "repository": "microsoft/agent-framework",
+      "name": "Microsoft Agent Framework",
+      "owner_entity_id": "microsoft"
+    },
+    {
+      "repository": "microsoft/onnxruntime",
+      "name": "ONNX Runtime",
+      "owner_entity_id": "microsoft"
+    },
+    {
+      "repository": "milvus-io/milvus",
+      "name": "Milvus",
+      "signal_group_id": "milvus-io"
+    },
+    {
+      "repository": "ml-explore/mlx",
+      "name": "Apple MLX",
+      "signal_group_id": "apple"
+    },
+    {
+      "repository": "ml-explore/mlx-lm",
+      "name": "Apple MLX-LM",
+      "signal_group_id": "apple"
+    },
+    {
+      "repository": "mlc-ai/web-llm",
+      "signal_group_id": "mlc-ai"
+    },
+    {
+      "repository": "mlflow/mlflow",
+      "signal_group_id": "mlflow"
+    },
+    {
+      "repository": "ModelCloud/GPTQModel",
+      "name": "GPTQModel",
+      "signal_group_id": "modelcloud"
+    },
+    {
+      "repository": "modelcontextprotocol/inspector",
+      "signal_group_id": "modelcontextprotocol"
+    },
+    {
+      "repository": "modelcontextprotocol/modelcontextprotocol",
+      "name": "Model Context Protocol",
+      "signal_group_id": "modelcontextprotocol"
+    },
+    {
+      "repository": "modelcontextprotocol/registry",
+      "signal_group_id": "modelcontextprotocol"
+    },
+    {
+      "repository": "modelscope/ms-swift",
+      "owner_entity_id": "qwen"
+    },
+    {
+      "repository": "mozilla-ai/llamafile",
+      "signal_group_id": "mozilla-ai"
+    },
+    {
+      "repository": "n8n-io/n8n",
+      "name": "n8n",
+      "signal_group_id": "n8n-io"
+    },
+    {
+      "repository": "NVIDIA-NeMo/Guardrails",
+      "signal_group_id": "nvidia-nemo"
+    },
+    {
+      "repository": "NVIDIA/cutlass",
+      "owner_entity_id": "nvidia"
+    },
+    {
+      "repository": "NVIDIA/garak",
+      "owner_entity_id": "nvidia"
+    },
+    {
+      "repository": "NVIDIA/Megatron-LM",
+      "name": "Megatron-LM",
+      "owner_entity_id": "nvidia"
+    },
+    {
+      "repository": "NVIDIA/TensorRT-LLM",
+      "name": "NVIDIA TensorRT-LLM",
+      "owner_entity_id": "nvidia"
+    },
+    {
+      "repository": "NVIDIA/TransformerEngine",
+      "owner_entity_id": "nvidia"
+    },
+    {
+      "repository": "ollama/ollama",
+      "name": "Ollama",
+      "signal_group_id": "ollama"
+    },
+    {
+      "repository": "onnx/onnx",
+      "name": "ONNX",
+      "signal_group_id": "onnx"
+    },
+    {
+      "repository": "open-edge-platform/anomalib",
+      "signal_group_id": "open-edge-platform"
+    },
+    {
+      "repository": "open-webui/open-webui",
+      "name": "Open WebUI",
+      "signal_group_id": "open-webui"
+    },
+    {
+      "repository": "openai/openai-agents-python",
+      "name": "OpenAI Agents SDK for Python",
+      "owner_entity_id": "openai"
+    },
+    {
+      "repository": "openclaw/openclaw",
+      "name": "OpenClaw",
+      "signal_group_id": "openclaw"
+    },
+    {
+      "repository": "opendatalab/MinerU",
+      "signal_group_id": "shanghai-ai-lab"
+    },
+    {
+      "repository": "OpenHands/OpenHands",
+      "signal_group_id": "openhands"
+    },
+    {
+      "repository": "openinterpreter/openinterpreter",
+      "signal_group_id": "openinterpreter"
+    },
+    {
+      "repository": "pandas-dev/pandas",
+      "signal_group_id": "pandas-dev"
+    },
+    {
+      "repository": "pipecat-ai/pipecat",
+      "signal_group_id": "pipecat-ai"
+    },
+    {
+      "repository": "pola-rs/polars",
+      "signal_group_id": "pola-rs"
+    },
+    {
+      "repository": "PrefectHQ/fastmcp",
+      "signal_group_id": "prefecthq"
+    },
+    {
+      "repository": "PrefectHQ/prefect",
+      "signal_group_id": "prefecthq"
+    },
+    {
+      "repository": "promptfoo/promptfoo",
+      "name": "Promptfoo",
+      "signal_group_id": "promptfoo"
+    },
+    {
+      "repository": "pydantic/pydantic-ai",
+      "name": "Pydantic AI",
+      "signal_group_id": "pydantic"
+    },
+    {
+      "repository": "pytorch/pytorch",
+      "name": "PyTorch",
+      "signal_group_id": "pytorch"
+    },
+    {
+      "repository": "qdrant/qdrant",
+      "name": "Qdrant",
+      "signal_group_id": "qdrant"
+    },
+    {
+      "repository": "ray-project/ray",
+      "signal_group_id": "ray-project"
+    },
+    {
+      "repository": "RooCodeInc/Roo-Code",
+      "name": "Roo Code",
+      "signal_group_id": "roocodeinc"
+    },
+    {
+      "repository": "run-llama/llama_index",
+      "name": "LlamaIndex",
+      "signal_group_id": "run-llama"
+    },
+    {
+      "repository": "sgl-project/sglang",
+      "name": "SGLang",
+      "signal_group_id": "sgl-project"
+    },
+    {
+      "repository": "stanfordnlp/dspy",
+      "signal_group_id": "stanfordnlp"
+    },
+    {
+      "repository": "tensorflow/tensorflow",
+      "name": "TensorFlow",
+      "owner_entity_id": "google"
+    },
+    {
+      "repository": "ultralytics/ultralytics",
+      "signal_group_id": "ultralytics"
+    },
+    {
+      "repository": "unclecode/crawl4ai",
+      "name": "Crawl4AI",
+      "signal_group_id": "crawl4ai"
+    },
+    {
+      "repository": "verl-project/verl",
+      "signal_group_id": "verl-project"
+    },
+    {
+      "repository": "vespa-engine/vespa",
+      "signal_group_id": "vespa-engine"
+    },
+    {
+      "repository": "vllm-project/vllm",
+      "name": "vLLM",
+      "signal_group_id": "vllm-project"
+    },
+    {
+      "repository": "wandb/wandb",
+      "signal_group_id": "wandb"
+    },
+    {
+      "repository": "weaviate/weaviate",
+      "name": "Weaviate",
+      "signal_group_id": "weaviate"
+    },
+    {
+      "repository": "zed-industries/zed",
+      "signal_group_id": "zed-industries"
+    },
+    {
+      "repository": "firecrawl/firecrawl",
+      "signal_group_id": "firecrawl"
+    },
+    {
+      "repository": "shadcn-ui/ui",
+      "signal_group_id": "shadcn-ui"
+    },
+    {
+      "repository": "bytedance/deer-flow",
+      "signal_group_id": "bytedance"
+    },
+    {
+      "repository": "hiyouga/LlamaFactory",
+      "signal_group_id": "hiyouga"
+    },
+    {
+      "repository": "upstash/context7",
+      "signal_group_id": "upstash"
+    },
+    {
+      "repository": "apache/airflow",
+      "signal_group_id": "apache"
+    },
+    {
+      "repository": "microsoft/graphrag",
+      "owner_entity_id": "microsoft"
+    },
+    {
+      "repository": "gitleaks/gitleaks",
+      "signal_group_id": "gitleaks"
+    },
+    {
+      "repository": "ComposioHQ/composio",
+      "signal_group_id": "composiohq"
+    },
+    {
+      "repository": "a2aproject/A2A",
+      "signal_group_id": "a2aproject"
+    },
+    {
+      "repository": "coze-dev/coze-studio",
+      "signal_group_id": "coze-dev"
+    },
+    {
+      "repository": "dagster-io/dagster",
+      "signal_group_id": "dagster-io"
+    },
+    {
+      "repository": "kvcache-ai/Mooncake",
+      "signal_group_id": "kvcache-ai"
+    },
+    {
+      "repository": "kubernetes/kubernetes",
+      "signal_group_id": "kubernetes"
+    },
+    {
+      "repository": "rust-lang/rust",
+      "signal_group_id": "rust-lang"
+    },
+    {
+      "repository": "supabase/supabase",
+      "signal_group_id": "supabase"
+    },
+    {
+      "repository": "sveltejs/svelte",
+      "signal_group_id": "sveltejs"
+    },
+    {
+      "repository": "redis/redis",
+      "signal_group_id": "redis"
+    },
+    {
+      "repository": "traefik/traefik",
+      "signal_group_id": "traefik"
+    },
+    {
+      "repository": "typst/typst",
+      "signal_group_id": "typst"
+    },
+    {
+      "repository": "etcd-io/etcd",
+      "signal_group_id": "etcd-io"
+    },
+    {
+      "repository": "ClickHouse/ClickHouse",
+      "signal_group_id": "clickhouse"
+    },
+    {
+      "repository": "JuliaLang/julia",
+      "signal_group_id": "julialang"
+    },
+    {
+      "repository": "Kong/kong",
+      "signal_group_id": "kong"
+    },
+    {
+      "repository": "ziglang/zig",
+      "signal_group_id": "ziglang"
+    },
+    {
+      "repository": "pingcap/tidb",
+      "signal_group_id": "pingcap"
+    },
+    {
+      "repository": "aquasecurity/trivy",
+      "signal_group_id": "aquasecurity"
+    },
+    {
+      "repository": "evanw/esbuild",
+      "signal_group_id": "evanw"
+    },
+    {
+      "repository": "istio/istio",
+      "signal_group_id": "istio"
+    },
+    {
+      "repository": "mukul975/Anthropic-Cybersecurity-Skills",
+      "signal_group_id": "mukul975"
+    },
+    {
+      "repository": "k3s-io/k3s",
+      "signal_group_id": "k3s-io"
+    },
+    {
+      "repository": "swc-project/swc",
+      "signal_group_id": "swc-project"
+    },
+    {
+      "repository": "Infisical/infisical",
+      "signal_group_id": "infisical"
+    },
+    {
+      "repository": "tokio-rs/tokio",
+      "signal_group_id": "tokio-rs"
+    },
+    {
+      "repository": "podman-container-tools/podman",
+      "signal_group_id": "podman-container-tools"
+    },
+    {
+      "repository": "surrealdb/surrealdb",
+      "signal_group_id": "surrealdb"
+    },
+    {
+      "repository": "helm/helm",
+      "signal_group_id": "helm"
+    },
+    {
+      "repository": "modular/modular",
+      "signal_group_id": "modular"
+    },
+    {
+      "repository": "chroma-core/chroma",
+      "signal_group_id": "chroma-core"
+    },
+    {
+      "repository": "valkey-io/valkey",
+      "signal_group_id": "valkey-io"
+    },
+    {
+      "repository": "cilium/cilium",
+      "signal_group_id": "cilium"
+    },
+    {
+      "repository": "tursodatabase/turso",
+      "signal_group_id": "tursodatabase"
+    },
+    {
+      "repository": "temporalio/temporal",
+      "signal_group_id": "temporalio"
+    },
+    {
+      "repository": "argoproj/argo-cd",
+      "signal_group_id": "argoproj"
+    },
+    {
+      "repository": "ruby/ruby",
+      "signal_group_id": "ruby"
+    },
+    {
+      "repository": "oxc-project/oxc",
+      "signal_group_id": "oxc-project"
+    },
+    {
+      "repository": "chaitin/SafeLine",
+      "signal_group_id": "chaitin"
+    },
+    {
+      "repository": "neondatabase/neon",
+      "signal_group_id": "neondatabase"
+    },
+    {
+      "repository": "vectordotdev/vector",
+      "signal_group_id": "vectordotdev"
+    },
+    {
+      "repository": "containerd/containerd",
+      "signal_group_id": "containerd"
+    },
+    {
+      "repository": "nats-io/nats-server",
+      "signal_group_id": "nats-io"
+    },
+    {
+      "repository": "gravitational/teleport",
+      "signal_group_id": "gravitational"
+    },
+    {
+      "repository": "SWE-agent/SWE-agent",
+      "signal_group_id": "swe-agent"
+    },
+    {
+      "repository": "gvisor/gvisor",
+      "signal_group_id": "gvisor"
+    },
+    {
+      "repository": "VictoriaMetrics/VictoriaMetrics",
+      "signal_group_id": "victoriametrics"
+    },
+    {
+      "repository": "wazuh/wazuh",
+      "signal_group_id": "wazuh"
+    },
+    {
+      "repository": "googleapis/mcp-toolbox",
+      "owner_entity_id": "google"
+    },
+    {
+      "repository": "crowdsecurity/crowdsec",
+      "signal_group_id": "crowdsecurity"
+    },
+    {
+      "repository": "cert-manager/cert-manager",
+      "signal_group_id": "cert-manager"
+    },
+    {
+      "repository": "web-infra-dev/rspack",
+      "signal_group_id": "web-infra-dev"
+    },
+    {
+      "repository": "open-policy-agent/opa",
+      "signal_group_id": "open-policy-agent"
+    },
+    {
+      "repository": "kubescape/kubescape",
+      "signal_group_id": "kubescape"
+    },
+    {
+      "repository": "siderolabs/talos",
+      "signal_group_id": "siderolabs"
+    },
+    {
+      "repository": "WasmEdge/WasmEdge",
+      "signal_group_id": "wasmedge"
+    },
+    {
+      "repository": "moby/buildkit",
+      "signal_group_id": "moby"
+    },
+    {
+      "repository": "falcosecurity/falco",
+      "signal_group_id": "falcosecurity"
+    },
+    {
+      "repository": "OISF/suricata",
+      "signal_group_id": "oisf"
+    },
+    {
+      "repository": "MISP/MISP",
+      "signal_group_id": "misp"
+    },
+    {
+      "repository": "wazero/wazero",
+      "signal_group_id": "wazero"
+    },
+    {
+      "repository": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "signal_group_id": "nextlevelbuilder"
+    },
+    {
+      "repository": "garrytan/gstack",
+      "signal_group_id": "garrytan"
+    },
+    {
+      "repository": "Leonxlnx/taste-skill",
+      "signal_group_id": "leonxlnx"
+    },
+    {
+      "repository": "addyosmani/agent-skills",
+      "signal_group_id": "addyosmani"
+    },
+    {
+      "repository": "mvanhorn/last30days-skill",
+      "signal_group_id": "mvanhorn"
+    },
+    {
+      "repository": "K-Dense-AI/scientific-agent-skills",
+      "signal_group_id": "k-dense-ai"
+    },
+    {
+      "repository": "obsidianmd/obsidian-skills",
+      "signal_group_id": "obsidianmd"
+    },
+    {
+      "repository": "davila7/claude-code-templates",
+      "signal_group_id": "davila7"
+    },
+    {
+      "repository": "alirezarezvani/claude-skills",
+      "signal_group_id": "alirezarezvani"
+    },
+    {
+      "repository": "NVIDIA/SkillSpector",
+      "owner_entity_id": "nvidia"
+    },
+    {
+      "repository": "phuryn/pm-skills",
+      "signal_group_id": "phuryn"
+    },
+    {
+      "repository": "OthmanAdi/planning-with-files",
+      "signal_group_id": "othmanadi"
+    },
+    {
+      "repository": "JimLiu/baoyu-skills",
+      "signal_group_id": "jimliu"
+    },
+    {
+      "repository": "KKKKhazix/khazix-skills",
+      "signal_group_id": "kkkkhazix"
+    },
+    {
+      "repository": "obra/superpowers",
+      "name": "obra/superpowers"
+    }
   ]
 }
