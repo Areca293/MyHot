@@ -13,6 +13,7 @@ const defaults: Record<string, readonly [number, number, number, number, number,
   GROQ_ROUTINE_LIMITS: [30, 8000, 1000, 200_000, 30, 8000, 1000],
   GROQ_ADVANCED_LIMITS: [30, 8000, 1000, 200_000, 30, 8000, 1000],
   OPENROUTER_LIMITS: [20, 0, 1000, 0, 18, 0, 990],
+  OPENROUTER_PAID_LIMITS: [20, 0, 500, 0, 18, 0, 450],
 };
 
 const cap = z.number().int().nonnegative().optional();
@@ -20,14 +21,15 @@ const LimitsOverride = z.strictObject({ rpm: cap, tpm: cap, rpd: cap, tpd: cap, 
 
 function readLimits(name: string): Limits {
   const [rpm, tpm, rpd, tpd, softRpm, softTpm, softRpd] = defaults[name] ?? [0, 0, 0, 0, 0, 0, 0];
-  const value = process.env[name];
+  const value = process.env[name]?.trim();
   let override: z.infer<typeof LimitsOverride> = {};
   if (value) {
     try { override = LimitsOverride.parse(JSON.parse(value)); }
     catch { throw new Error(`${name} must be a JSON object with non-negative integer quota limits`); }
   }
   const hard = { rpm: override.rpm ?? rpm, tpm: override.tpm ?? tpm, rpd: override.rpd ?? rpd, tpd: override.tpd ?? tpd };
-  if (name === "OPENROUTER_LIMITS" && (!hard.rpm || !hard.rpd || !overrideSoft(override.softRpm) || !overrideSoft(override.softRpd))) {
+  if ((name === "OPENROUTER_LIMITS" || name === "OPENROUTER_PAID_LIMITS")
+    && (!hard.rpm || !hard.rpd || !overrideSoft(override.softRpm) || !overrideSoft(override.softRpd))) {
     throw new Error("OpenRouter request limits must be positive");
   }
   if (name === "OPENROUTER_LIMITS") {
@@ -46,7 +48,10 @@ export function readModelQuotaLimits(name: string): Limits {
 }
 
 const overrideSoft = (value: number | undefined) => value === undefined || value > 0;
-const sharedEnv = (model: ManagedModel) => ({ fortytwo: "FORTYTWO_LIMITS", gemini: "GEMINI_PROJECT_LIMITS", groq: "GROQ_ORG_LIMITS", openrouter: "OPENROUTER_LIMITS" })[model.service];
+const sharedEnv = (model: ManagedModel) => ({
+  fortytwo: "FORTYTWO_LIMITS", gemini: "GEMINI_PROJECT_LIMITS", groq: "GROQ_ORG_LIMITS",
+  openrouter: "OPENROUTER_LIMITS", openrouter_paid: "OPENROUTER_PAID_LIMITS",
+})[model.service];
 const coolKey = (model: ManagedModel, shared = false) => `model.quota.${model.service}${shared ? "" : ":" + encodeURIComponent(model.model)}`;
 
 function windows(model: ManagedModel, now: Date | string) {
@@ -85,6 +90,7 @@ async function windowUsage(db: Db, model: ManagedModel, now: Date | string) {
       FROM receipt_attempts
       WHERE origin = 'live' AND (service = ${model.service} ${legacy})
         AND (error IS NULL OR error NOT LIKE 'connect failed:%')
+        AND usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'
         AND started_at >= least(${day}, ${minute}) AND started_at <= ${timestamp}
     )
     ${totals(sql`WHERE model = ${model.model}`)} UNION ALL ${totals(sql``)}`;
@@ -106,7 +112,7 @@ export const MODEL_RECHECK_SECONDS = 5 * 60;
 
 /** A job can reconsider its eligible routes while each provider keeps its own cooldown. */
 export function modelRetrySeconds(error: BudgetExceededError): number {
-  return managedRouting() && (error.service === "gemini" || error.service === "groq" || error.service === "openrouter" || error.service === "fortytwo" || error.service === "cloudflare" || error.service === "ai")
+  return managedRouting() && (error.service === "gemini" || error.service === "groq" || error.service === "openrouter" || error.service === "openrouter_paid" || error.service === "fortytwo" || error.service === "cloudflare" || error.service === "ai")
     ? Math.min(error.retryAfterSeconds, MODEL_RECHECK_SECONDS) : error.retryAfterSeconds;
 }
 
@@ -126,7 +132,7 @@ export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Rese
   if (paused?.until > now.getTime()) throw deferred(model, "provider cooldown", new Date(paused.until), now);
   const tokens = usage.estimated_prompt_tokens + (model.service === "groq" ? usage.estimated_completion_tokens : 0);
   const sharedScope = { label: "shared", shared: true, limits: [readLimits(sharedEnv(model))] };
-  const scopes = model.service === "openrouter" ? [sharedScope]
+  const scopes = model.service === "openrouter" || model.service === "openrouter_paid" ? [sharedScope]
     : [{ label: "model", shared: false, limits: modelLimits(model) }, sharedScope];
   const usageByScope = await windowUsage(tx, model, exact);
   for (const { label, shared, limits } of scopes) {
@@ -191,7 +197,7 @@ export async function modelQuotaOverview(at?: Date, db: Db = sql, providers?: re
       .map(key => [key, c[key] ? Math.max(0, c[key] - u[key]) : null]));
     return {
       role, provider: model.service, model: model.model, used, limits,
-      remaining: model.service === "openrouter" ? remaining(sharedLimits, shared) : remaining(limits, used),
+      remaining: model.service === "openrouter" || model.service === "openrouter_paid" ? remaining(sharedLimits, shared) : remaining(limits, used),
       shared: { used: shared, limits: sharedLimits, remaining: remaining(sharedLimits, shared) },
       cooldown: cooldown.map(row => row.value),
     };

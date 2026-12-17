@@ -10,11 +10,11 @@ import { Badge, Button, Card, DataTable, Empty, Field, Input, ReasonDialog, Sele
 type Operator = AdminProvidersOverview["providers"][number];
 const NAMES: Record<OperatorId, Text> = {
   fortytwo: "Fortytwo", openrouter: "OpenRouter", gemini: "Google Gemini", cloudflare: "Cloudflare Workers AI",
-  groq: "Groq", llm: L("直连 LLM", "Direct LLM"), weir: "Weir", brightdata: "Bright Data",
+  groq: "Groq", openrouter_paid: L("OpenRouter 付费兜底", "OpenRouter Paid"), llm: L("直连 LLM", "Direct LLM"), weir: "Weir", brightdata: "Bright Data",
 };
 const COLORS: Record<OperatorId, string> = {
   fortytwo: "#278b8f", openrouter: "#545fbe", gemini: "#3479b7", cloudflare: "#be6c24",
-  groq: "#ba526c", llm: "#78767a", weir: "#399266", brightdata: "#8b69b1",
+  groq: "#ba526c", openrouter_paid: "#d97706", llm: "#78767a", weir: "#399266", brightdata: "#8b69b1",
 };
 const BILLING: Record<Operator["billingModel"], Text> = {
   free_rolling: L("免费滚动配额", "Rolling free quota"), free_rpd: L("免费请求与 Token 配额", "Free requests and token quota"), free_neurons: L("每日免费 Neurons", "Daily free Neurons"),
@@ -35,14 +35,18 @@ const QUOTA_LABELS: Record<string, Text> = {
   dailyInput: L("24 小时未缓存输入 Token", "24h uncached input"),
   dailyOutput: L("24 小时输出 Token", "24h output"),
   "Neurons / UTC day": L("当日 Neurons（UTC）", "Neurons / UTC day"),
+  "USD / UTC day": L("当日美元预算（UTC）", "Daily USD budget (UTC)"),
+  "USD / UTC month": L("本月美元预算（UTC）", "Monthly USD budget (UTC)"),
   "UTC day": L("UTC 当日", "UTC day"),
   Month: L("本月", "Month"),
 };
 
 function QuotaBar({ q, now }: { q: AdminProviderQuota; now: number | null }) {
-  const { num } = useAdminFormats();
+  const { num, money } = useAdminFormats();
   const tr = useAdminT();
   const label = QUOTA_LABELS[q.name] ? tr(QUOTA_LABELS[q.name]!) : q.name;
+  const isUsd = q.name.startsWith("USD ");
+  const fmt = (value: number) => isUsd ? money(value, "USD") : num(value);
   const used = Math.min(1, q.used / q.limit);
   const held = Math.min(1 - used, q.held / q.limit);
   const reset = q.resetAt && now ? Math.ceil((Date.parse(q.resetAt) - now) / 60_000) : null;
@@ -50,14 +54,14 @@ function QuotaBar({ q, now }: { q: AdminProviderQuota; now: number | null }) {
   return <div className="space-y-1">
     <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-ui-caption">
       <span className="min-w-0 break-words">{label} {q.source === "official" && <span className="text-ink-3">{tr("官方", "Official")}</span>}</span>
-      <span className="num shrink-0 text-ink-3">{num(q.used)}{q.held > 0 ? tr(` + ${num(q.held)} 在途`, ` + ${num(q.held)} in flight`) : ""} / {num(q.limit)}</span>
+      <span className="num shrink-0 text-ink-3">{fmt(q.used)}{q.held > 0 ? tr(` + ${fmt(q.held)} 在途`, ` + ${fmt(q.held)} in flight`) : ""} / {fmt(q.limit)}</span>
     </div>
     <div className="relative flex h-2 overflow-hidden rounded-full bg-bg-sunk" role="meter" aria-label={label}
       aria-valuemin={0} aria-valuemax={q.limit} aria-valuenow={Math.min(q.limit, q.used + q.held)}
-      aria-valuetext={`${num(q.used)} / ${num(q.limit)}`}>
+      aria-valuetext={`${fmt(q.used)} / ${fmt(q.limit)}`}>
       <span className={used + held >= .9 ? "bg-hot" : used + held >= .7 ? "bg-amber" : "bg-accent"} style={{ width: `${used * 100}%` }} />
       {held > 0 && <span className="text-ink-3" style={{ width: `${held * 100}%`, backgroundImage: "repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 4px)" }} />}
-      {q.softCap !== null && q.softCap < q.limit && <span className="absolute inset-y-0 w-px bg-ink" style={{ left: `${q.softCap / q.limit * 100}%` }} title={tr(`软上限 ${num(q.softCap)}`, `Soft limit ${num(q.softCap)}`)} />}
+      {q.softCap !== null && q.softCap < q.limit && <span className="absolute inset-y-0 w-px bg-ink" style={{ left: `${q.softCap / q.limit * 100}%` }} title={tr(`软上限 ${fmt(q.softCap)}`, `Soft limit ${fmt(q.softCap)}`)} />}
     </div>
     {resetLabel && <p className="text-ui-caption-sm text-ink-3">{resetLabel}</p>}
   </div>;
@@ -203,12 +207,29 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
             {provider.health || (provider.configured ? tr("已配置", "Configured") : tr("未配置", "Unconfigured"))}
           </Badge>
         </div>
+        {!!provider.models?.length && <div className="mb-3 space-y-1">
+          <div className="text-ui-caption text-ink-3">{tr("已接入模型", "Configured models")}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {provider.models.map(model => (
+              <span
+                key={`${model.role}:${model.id}`}
+                title={model.role}
+                className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-ui-caption-sm [overflow-wrap:anywhere] ${model.active ? "border-line bg-bg-sunk text-ink" : "border-line/60 bg-surface text-ink-4"}`}
+              >
+                {model.id}
+                {model.vision && <span className="font-sans text-ink-3">· {tr("看图", "vision")}</span>}
+                {model.fallbackOnly && <span className="font-sans text-ink-3">· {tr("溢出兜底", "overflow")}</span>}
+                {!model.active && <span className="font-sans text-ink-4">· {tr("未启用", "off")}</span>}
+              </span>
+            ))}
+          </div>
+        </div>}
         {provider.configured && <>
           <Official operator={provider} />
           {provider.quotas.length > 0 && <div className="my-4 space-y-3">
             {provider.quotas.map(q => <QuotaBar key={`${q.source}:${q.name}`} q={q} now={now} />)}
           </div>}
-          {provider.billingModel === "token" && <div className="mt-4 space-y-2 border-t border-line pt-3 text-ui-caption">
+          {provider.id === "llm" && provider.billingModel === "token" && <div className="mt-4 space-y-2 border-t border-line pt-3 text-ui-caption">
             {provider.tariff.map(tariff => <div key={`${tariff.model}:${tariff.currency}`} className="flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0 break-words">{tariff.model || tr("默认", "Default")} {tr("· 每百万 Token 输入", "· Per million tokens: input")} {money(tariff.input, tariff.currency)} {tr("/ 缓存", "/ cache")} {money(tariff.cached, tariff.currency)} {tr("/ 输出", "/ output")} {money(tariff.output, tariff.currency)}</span>
               <Button size="sm" tone="secondary" onClick={() => setPrice(tariff)}>{tr("编辑", "Edit")}</Button>

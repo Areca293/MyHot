@@ -328,6 +328,7 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
         AND (error IS NULL OR error NOT LIKE 'connect failed:%')
         AND NOT coalesce(usage ? 'cloudflare_unsent', false)
         AND usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
+        AND usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'
       ORDER BY started_at DESC
       LIMIT ${budget.per_day}
     ) recent`;
@@ -491,14 +492,15 @@ async function startAttempt(tx: Db, receiptId: number, attempt: number, req: Rec
 
 /** Add redacted admission or audit evidence without replacing quota reservations or token usage. */
 export async function annotateReceiptAttempt(
-  tx: Db, attemptId: number, usage: Record<string, unknown>, billing?: { requestId: string | null; cost: string | null },
+  tx: Db, attemptId: number, usage: Record<string, unknown>, billing?: { requestId: string | null; cost: string | null; basis?: "actual" | "estimated" },
 ): Promise<void> {
   const cost = billing?.cost ?? null;
+  const basis = billing?.basis ?? "actual";
   await tx`
     UPDATE receipt_attempts
     SET usage = coalesce(usage, '{}'::jsonb) || ${tx.json(usage as never)}
       ${billing ? tx`, request_id = ${billing.requestId}, cost = ${cost},
-        currency = ${cost === null ? null : "USD"}, cost_basis = ${cost === null ? null : "actual"}` : tx``}
+        currency = ${cost === null ? null : "USD"}, cost_basis = ${cost === null ? null : basis}` : tx``}
     WHERE id = ${attemptId}`;
 }
 

@@ -6,6 +6,8 @@ import { cloudflareOverview, cloudflareTranslationEnabled } from "./cloudflare.t
 import { fortytwoEnabled, fortytwoKey } from "./fortytwo-policy.ts";
 import { openRouterBalance } from "./openrouter.ts";
 import { openRouterKey } from "./openrouter-policy.ts";
+import { openRouterPaidBalance } from "./openrouter-paid.ts";
+import { openRouterPaidConfigured, openRouterPaidKey } from "./openrouter-paid-policy.ts";
 import { providerTransport, responseText } from "./transport.ts";
 import { brightDataUsageSyncEnabled, syncBrightDataUsage } from "./twitter/brightdata.ts";
 import { providerConfig, twitterEnabled } from "./twitter/config.ts";
@@ -34,6 +36,7 @@ export function configuredProviders(): Record<OperatorId, boolean> {
     gemini: Boolean(modelKey("GEMINI_API_KEY")) || (directHost() === "generativelanguage.googleapis.com" && Boolean(direct)),
     groq: Boolean(modelKey("GROQ_API_KEY")) || (directHost() === "api.groq.com" && Boolean(direct)),
     cloudflare: cloudflareTranslationEnabled() || Boolean(cloudflareAccount() && modelKey("CLOUDFLARE_API_KEY")),
+    openrouter_paid: openRouterPaidConfigured() || Boolean(openRouterPaidKey()),
     llm: Boolean(direct) && !["api.groq.com", "generativelanguage.googleapis.com"].includes(directHost() ?? ""),
     weir: Boolean(providerConfig("weir").enabled && providerConfig("weir").key),
     brightdata: brightDataUsageSyncEnabled() || Boolean(providerConfig("brightdata").enabled && providerConfig("brightdata").key),
@@ -46,6 +49,7 @@ export function canSyncProvider(id: OperatorId): boolean {
   }
   if (!modelCallsEnabled()) return false;
   if (id === "openrouter") return Boolean(openRouterKey() || modelKey("OPENROUTER_MANAGEMENT_KEY"));
+  if (id === "openrouter_paid") return Boolean(openRouterPaidKey());
   if (id === "cloudflare") return /^[0-9a-f]{32}$/.test(cloudflareAccount()) && Boolean(cloudflareAnalytics());
   return id === "llm" && directHost() === "api.deepseek.com" && Boolean(modelKey("LLM_API_KEY"));
 }
@@ -97,6 +101,7 @@ const deepSeekSchema = z.object({ is_available: z.boolean(), balance_infos: z.ar
 
 async function readBalance(id: OperatorId, now: Date, db: Db): Promise<Reading> {
   if (id === "openrouter") return openRouterBalance();
+  if (id === "openrouter_paid") return openRouterPaidBalance();
   if (id === "cloudflare") return cloudflareBalance(now, db);
   if (id === "llm") {
     const balance = deepSeekSchema.safeParse(await accountMetadata("deepseek", modelKey("LLM_API_KEY")!));

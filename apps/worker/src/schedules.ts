@@ -112,6 +112,7 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "sources.brightdata-usage", cron: "3-59/5 * * * *", when: () => canSyncProvider("brightdata"), run: () => syncProviderBalance("brightdata") },
   { name: "sources.weir-usage", cron: "4-59/10 * * * *", when: () => canSyncProvider("weir"), run: () => syncProviderBalance("weir") },
   { name: "models.openrouter-usage", cron: "2-59/10 * * * *", when: () => canSyncProvider("openrouter"), run: () => syncProviderBalance("openrouter") },
+  { name: "models.openrouter-paid-usage", cron: "5-59/10 * * * *", when: () => canSyncProvider("openrouter_paid"), run: () => syncProviderBalance("openrouter_paid") },
   { name: "models.cloudflare-usage", cron: "6-59/15 * * * *", when: () => canSyncProvider("cloudflare"), run: () => syncProviderBalance("cloudflare") },
   { name: "models.direct-usage", cron: "8-59/15 * * * *", when: () => canSyncProvider("llm"), run: () => syncProviderBalance("llm") },
   { name: "sources.adapt-intervals", cron: "25 4 * * *", missed: "once", run: adaptIntervals, when: collectionEnabled },

@@ -449,6 +449,7 @@ const PROVIDERS: Record<string, { name: string; where: string; stops?: string }>
   jina: { name: "Jina", stops: "部分文章取不到正文", where: "Jina 后台" },
   fortytwo: { name: "Fortytwo", where: "Fortytwo 控制台" },
   openrouter: { name: "OpenRouter", where: "OpenRouter 控制台" },
+  openrouter_paid: { name: "OpenRouter 付费兜底", where: "OpenRouter 控制台" },
   gemini: { name: "Google Gemini", where: "Google AI Studio" },
   groq: { name: "Groq", where: "Groq Console" },
   cloudflare: { name: "Cloudflare Workers AI", where: "Cloudflare Dashboard" },
