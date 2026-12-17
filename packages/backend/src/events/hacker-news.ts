@@ -1,4 +1,6 @@
-// Hacker News discussion evidence attaches by the linked report's identity, without recall or a model.
+// Hacker News discussion evidence attaches by the linked report's identity, or (for high-engagement
+// threads whose HN link points at another outlet covering the exact same event) by zero-cost
+// canonical event-signature matching without calling any LLM.
 import { sql } from "../db.ts";
 import { upsertMaterial } from "../content/materials.ts";
 import { identityKeyForUrl } from "../lib/url.ts";
@@ -6,9 +8,50 @@ import { evidenceCondition, listedCondition } from "../publication/scope.ts";
 import { HACKER_NEWS_ADAPTER, hackerNewsComments, hackerNewsStories, readHackerNews, type HnRead, type HnStory } from "../sources/hacker-news.ts";
 import { HEAT_WINDOW_HOURS } from "./hot.ts";
 import { recordSignal } from "./group.ts";
+import { bilingualSim, extractSignature, hardConflictCheck, type CanonicalSignature } from "./signature.ts";
 
 type Target = { identity_key: string; article_id: string; story_id: number };
 type Match = { item: HnStory; target: Target };
+
+const FALLBACK_MIN_SCORE = 50;
+const FALLBACK_MIN_KIDS = 5;
+const FALLBACK_GENERIC = new Set([
+  "ai", "llm", "llms", "model", "models", "agent", "agents", "open", "source", "new", "release", "releases",
+  "launch", "launches", "update", "updates", "report", "reports", "news", "blog", "post", "tech", "tool", "tools",
+  "data", "code", "system", "systems", "cloud", "app", "apps", "api", "use", "using", "based", "first", "more",
+  "show", "ask", "hn", "pdf", "video", "google", "openai", "anthropic", "meta", "microsoft", "apple", "amazon", "nvidia",
+]);
+
+function sharedCount(a: ReadonlySet<string>, b: ReadonlySet<string>, exclude?: ReadonlySet<string>): number {
+  let n = 0;
+  for (const x of a) if (b.has(x) && (!exclude || !exclude.has(x))) n++;
+  return n;
+}
+
+function signatureScore(hnSig: CanonicalSignature, storySig: CanonicalSignature): number {
+  if (hardConflictCheck(hnSig, storySig).level !== null) return 0;
+  const sharedEntities = sharedCount(hnSig.entities, storySig.entities);
+  const sharedModels = sharedCount(hnSig.namedModels, storySig.namedModels) + sharedCount(hnSig.hardwareSkus, storySig.hardwareSkus);
+  let sharedPvFamily = 0;
+  for (const fam of hnSig.titlePvs.keys()) if (storySig.titlePvs.has(fam) || storySig.objPvs.has(fam)) sharedPvFamily++;
+  if (sharedEntities === 0 && sharedModels === 0 && sharedPvFamily === 0) return 0;
+
+  const hnSpecific = new Set([...hnSig.titleEn, ...hnSig.rawProper].map((t) => t.toLowerCase()).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
+  const storySpecific = new Set([...storySig.titleEn, ...storySig.enTokens, ...storySig.rawProper, ...storySig.factObjTokens].map((t) => t.toLowerCase()).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
+  const sharedSpecific = sharedCount(hnSpecific, storySpecific);
+  const sim = bilingualSim(hnSig, storySig);
+
+  if (sim >= 0.42) return sim + sharedSpecific * 0.05 + (sharedModels + sharedPvFamily) * 0.08;
+  // Short exact product/event titles on HN (e.g. "Gemini Titanium"): every specific title token matches the story.
+  if (hnSpecific.size >= 2 && hnSpecific.size <= 4 && sharedSpecific === hnSpecific.size) {
+    return Math.max(sim, 0.35) + sharedSpecific * 0.12 + (sharedModels + sharedPvFamily) * 0.10;
+  }
+  if (sharedSpecific >= 1 && (sharedModels > 0 || sharedPvFamily > 0 || sharedSpecific >= 2) && sim >= 0.16) {
+    return sim + sharedSpecific * 0.08 + (sharedModels + sharedPvFamily) * 0.10;
+  }
+  if (sharedSpecific >= 1 && sim >= 0.22) return sim + sharedSpecific * 0.06;
+  return 0;
+}
 
 export async function matchHackerNews(read = readHackerNews, at = new Date()) {
   const { lookedUp, stories, removed } = await hackerNewsStories(read);
@@ -27,16 +70,87 @@ export async function matchHackerNews(read = readHackerNews, at = new Date()) {
     ORDER BY a.identity_key, f.story_id, p.article_id`;
   const byKey = Map.groupBy(targets, (target) => target.identity_key);
   const matches: Match[] = [];
+  const unmatchedHot: Array<{ item: HnStory; key: string }> = [];
   let ambiguous = 0;
   for (const { item, key } of links) {
     const candidates = byKey.get(key);
-    if (!candidates?.length) continue;
-    if (candidates[0]!.story_id !== candidates.at(-1)!.story_id) {
-      ambiguous += 1;
-      continue;
+    if (candidates?.length) {
+      if (candidates[0]!.story_id !== candidates.at(-1)!.story_id) {
+        ambiguous += 1;
+        continue;
+      }
+      matches.push({ item, target: candidates[0]! });
+    } else if ((item.score ?? 0) >= FALLBACK_MIN_SCORE && item.kids.length >= FALLBACK_MIN_KIDS) {
+      unmatchedHot.push({ item, key });
     }
-    matches.push({ item, target: candidates[0]! });
   }
+
+  // Zero-LLM signature fallback for high-engagement HN threads that link to another outlet covering
+  // the exact same active story (e.g., Reuters or official blog URL not yet in our editorial articles).
+  if (unmatchedHot.length > 0) {
+    const recentStories = await sql<{
+      story_id: number;
+      story_title: string;
+      article_id: string;
+      identity_key: string;
+      original_title: string | null;
+      title: string;
+      summary: string | null;
+      latest_at: Date;
+    }[]>`
+      SELECT DISTINCT ON (st.id) st.id AS story_id, st.title AS story_title, p.article_id, a.identity_key,
+             p.original_title, p.title, p.summary, coalesce(st.latest_at, p.timeline_at) AS latest_at
+      FROM stories st
+      JOIN facts f ON f.story_id = st.id
+      JOIN fact_articles fa ON fa.fact_id = f.id
+      JOIN publications p ON p.article_id = fa.article_id
+      JOIN articles a ON a.id = p.article_id
+      JOIN sources s ON s.id = p.source_id
+      WHERE st.merged_into IS NULL
+        AND coalesce(st.latest_at, p.timeline_at) > ${at}::timestamptz - make_interval(hours => ${HEAT_WINDOW_HOURS + 24})
+        AND s.participation_mode = 'editorial'
+        AND ${evidenceCondition()} AND ${listedCondition(at)}
+      ORDER BY st.id, (fa.role = 'primary') DESC, p.selected DESC, p.score DESC NULLS LAST, p.timeline_at ASC`;
+
+    const indexedStories = recentStories.map((row) => ({
+      row,
+      sig: extractSignature({
+        id: `story:${row.story_id}`,
+        title: row.original_title || row.title || row.story_title,
+        titleZh: row.story_title,
+        summaryZh: row.summary,
+        publishedAt: row.latest_at,
+      }),
+    }));
+
+    for (const { item } of unmatchedHot) {
+      const hnSig = extractSignature({
+        id: `hn:${item.id}`,
+        title: item.title,
+        url: item.url,
+        publishedAt: new Date(item.time * 1000),
+      });
+      let best: { row: (typeof recentStories)[number]; score: number } | null = null;
+      let secondScore = 0;
+      for (const candidate of indexedStories) {
+        const sc = signatureScore(hnSig, candidate.sig);
+        if (sc <= 0) continue;
+        if (!best || sc > best.score) {
+          secondScore = best?.score ?? 0;
+          best = { row: candidate.row, score: sc };
+        } else if (sc > secondScore) {
+          secondScore = sc;
+        }
+      }
+      if (best && best.score - secondScore >= 0.08) {
+        matches.push({
+          item,
+          target: { identity_key: best.row.identity_key, article_id: best.row.article_id, story_id: Number(best.row.story_id) },
+        });
+      }
+    }
+  }
+
   return { lookedUp, links: links.length, ambiguous, matches, removed };
 }
 
@@ -58,8 +172,9 @@ export async function collectHackerNews(sourceId: string, opts: { read?: HnRead;
   let votes = 0;
   let inspected = 0;
   let truncated = 0;
-  const limit = Math.min(60, Math.floor(240 / Math.max(1, matches.length)));
-  for (const { item, target } of matches) {
+  const limit = Math.min(60, Math.floor(900 / Math.max(1, matches.length)));
+  const ordered = [...matches].sort((a, b) => (b.item.kids.length - a.item.kids.length) || ((b.item.score ?? 0) - (a.item.score ?? 0)));
+  for (const { item, target } of ordered) {
     const thread = await hackerNewsComments(read, item, limit);
     if (thread.removed.length) {
       await sql`DELETE FROM story_signals ss USING articles a WHERE ss.article_id = a.id AND ss.source_id = ${sourceId}
