@@ -31,6 +31,7 @@ function sharedCount(a: ReadonlySet<string>, b: ReadonlySet<string>, exclude?: R
 }
 
 function signatureScore(hnSig: CanonicalSignature, storySig: CanonicalSignature): number {
+  if (storySig.isRoundup || hnSig.isRoundup) return 0;
   if (hardConflictCheck(hnSig, storySig).level !== null) return 0;
   const sharedEntities = sharedCount(hnSig.entities, storySig.entities);
   const sharedModels = sharedCount(hnSig.namedModels, storySig.namedModels) + sharedCount(hnSig.hardwareSkus, storySig.hardwareSkus);
@@ -39,25 +40,26 @@ function signatureScore(hnSig: CanonicalSignature, storySig: CanonicalSignature)
   if (sharedEntities === 0 && sharedModels === 0 && sharedPvFamily === 0) return 0;
 
   const normTok = (t: string) => t.replace(/^[a-z]:/i, "").toLowerCase();
+  // Match strictly against the story's headline/object tokens (never body/summary mentions) to avoid false matches.
   const hnSpecific = new Set([...hnSig.titleEn, ...hnSig.rawProper].map(normTok).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
-  const storySpecific = new Set([...storySig.titleEn, ...storySig.enTokens, ...storySig.rawProper, ...storySig.factObjTokens].map(normTok).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
-  const sharedSpecific = sharedCount(hnSpecific, storySpecific);
-  const hnProper = new Set([...hnSig.rawProper].map(normTok).filter((t) => t.length >= 4 && !FALLBACK_GENERIC.has(t)));
-  const sharedProper = sharedCount(hnProper, storySpecific);
+  const storyTitleSpecific = new Set([...storySig.titleEn, ...storySig.rawProper, ...storySig.factObjTokens].map(normTok).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
+  const sharedSpecific = sharedCount(hnSpecific, storyTitleSpecific);
+  const hnProper = new Set([...hnSig.rawProper].map(normTok).filter((t) => t.length >= 5 && !FALLBACK_GENERIC.has(t)));
+  const sharedProper = sharedCount(hnProper, storyTitleSpecific);
   const sim = bilingualSim(hnSig, storySig);
 
   if (sharedSpecific === 0 && sharedModels === 0 && sharedPvFamily === 0) return 0;
   if (sim >= 0.45 && (sharedSpecific >= 1 || sharedModels > 0 || sharedPvFamily > 0)) {
     return sim + sharedSpecific * 0.06 + (sharedModels + sharedPvFamily) * 0.08;
   }
-  // Short exact product/event titles on HN (e.g. "Gemini Titanium"): every specific title token matches the story.
+  // Short exact product/event titles on HN (e.g. "Gemini Titanium"): every specific title token matches the story title.
   if (hnSpecific.size >= 2 && hnSpecific.size <= 4 && sharedSpecific === hnSpecific.size) {
     return Math.max(sim, 0.35) + sharedSpecific * 0.12 + (sharedModels + sharedPvFamily) * 0.10;
   }
-  if (sharedSpecific >= 2 && sim >= 0.20) {
+  if (sharedSpecific >= 2 && sim >= 0.25) {
     return sim + sharedSpecific * 0.08 + (sharedModels + sharedPvFamily) * 0.10;
   }
-  if (sharedProper >= 1 && sim >= 0.25) {
+  if (sharedProper >= 1 && sim >= 0.30) {
     return sim + sharedProper * 0.08 + (sharedModels + sharedPvFamily) * 0.08;
   }
   return 0;
