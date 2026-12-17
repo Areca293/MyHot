@@ -23,6 +23,9 @@ import { startHeartbeat } from "@aihot/backend/operations/heartbeat";
 import { closeInterruptedRuns } from "@aihot/backend/jobs/runs";
 import { checkOpenRouterPrice } from "@aihot/backend/providers/openrouter";
 import { openRouterConfigured, openRouterKey } from "@aihot/backend/providers/openrouter-policy";
+import { prepareFortytwoPrice } from "@aihot/backend/providers/fortytwo";
+import { fortytwoAccount, fortytwoBlockReason, fortytwoEnabled, fortytwoKey } from "@aihot/backend/providers/fortytwo-policy";
+import { validateProviderConfig } from "@aihot/backend/providers/config-validation";
 import { syncEnvBudgets } from "@aihot/backend/providers/budgets";
 
 setDbSessionTimeouts({ statementTimeoutMs: 120_000, idleInTransactionTimeoutMs: 60_000 });
@@ -31,9 +34,23 @@ setOriginConcurrencyLimit(4);
 installModules(SERVER_MODULES);
 assertProductionSecrets([["auth", "IMG_PROXY_SIGN_SECRET"]]);
 
+for (const issue of validateProviderConfig()) {
+  const log = issue.severity === "error" ? console.error : console.warn;
+  log(JSON.stringify({ level: issue.severity === "error" ? "error" : "warn", svc: "worker", event: "ai.config_issue", ...issue }));
+}
+
 if (openRouterConfigured() && openRouterKey()) {
   try { await checkOpenRouterPrice(); }
   catch { console.warn(JSON.stringify({ level: "warn", event: "ai.openrouter_price_unverified" })); }
+}
+if (fortytwoEnabled() && !fortytwoBlockReason() && fortytwoAccount() && fortytwoKey()) {
+  try { await prepareFortytwoPrice(fortytwoAccount()!, fortytwoKey()!); }
+  catch (error) {
+    console.warn(JSON.stringify({
+      level: "warn", svc: "worker", event: "ai.fortytwo_price_unverified",
+      reason: error instanceof Error ? error.message : String(error),
+    }));
+  }
 }
 
 await syncEnvBudgets();
