@@ -29,7 +29,7 @@ interface ReleaseSource {
 
 function releaseSource({ repository, name, ...publisher }: ReleaseSource): SeedSource {
   const url = `https://github.com/${repository}/releases`;
-  const link = 'a.Link--primary[href*="/releases/tag/"]:not([href*="-alpha"]):not([href*="-beta"]):not([href*="-rc"]):not([href*="nightly"])';
+  const link = 'a.Link--primary[href*="/releases/tag/"]:not([href*="-alpha"]):not([href*="-beta"]):not([href*="-rc"]):not([href*="nightly"]):not([href*="canary"]):not([href*="snapshot"]):not([href*="-dev"]):not([href*="-pre"])';
   return {
     ...publisher,
     id: `web-gh-${repository.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
@@ -39,6 +39,10 @@ function releaseSource({ repository, name, ...publisher }: ReleaseSource): SeedS
       url, itemSelector: `section[id^="release-"]:has(${link})`, linkSelector: link, titleSelector: "h2.sr-only",
       publishedAtSelector: "relative-time", publishedAtUtcOffset: "+00:00", sortByPublishedAt: true,
       allowUrlPrefixes: [`${url}/tag/`], originalLanguage: "en", publisherRole: "organization", minIntervalMinutes: 240,
+      ingestNoiseFilter: {
+        dropMarkersTitleOnly: ["nightly", "canary", "snapshot", "pre-release", "prerelease", "dependabot", "chore(deps)", "hotfix", "patch release", "bugfix release", "bug fix release"],
+        keepIfMatches: ["security", "cve-", "vulnerability", "zero-day", "0-day", "critical", "breaking", "major", "skill", "agent", "mcp"],
+      },
     },
     tier: "T1",
     selection_class: "ecosystem",
