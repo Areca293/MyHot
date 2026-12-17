@@ -350,6 +350,12 @@ function logUnavailableFallback(service: string | undefined, model: string, purp
   }));
 }
 
+const FREE_SHORT_WINDOW_SECONDS = 90;
+
+function isFreeShortWindowBudget(error: BudgetExceededError): boolean {
+  return error.service !== OPENROUTER_PAID_SERVICE && error.retryAfterSeconds <= FREE_SHORT_WINDOW_SECONDS;
+}
+
 async function chatManagedRoutes<S extends z.ZodType>(
   opts: ChatJsonOptions<S>, fallbacks: string[], translation?: { fallbackFor: string; reason: string } | { tiered: true },
 ): Promise<ChatJsonResult<z.infer<S>>> {
@@ -373,6 +379,7 @@ async function chatManagedRoutes<S extends z.ZodType>(
   const usable = await savedReceipts([...candidates.values()]);
   for (const [role, key] of candidates) (usable.has(key) ? saved : remaining).push(role);
   let deferred: BudgetExceededError | undefined;
+  let freeShortWindow: BudgetExceededError | undefined;
   let possiblyBilled: ReceiptUnknownError | ModelOutputError | undefined;
   let last: unknown;
   let fallbackReason = translation && "reason" in translation ? translation.reason : undefined;
@@ -382,6 +389,8 @@ async function chatManagedRoutes<S extends z.ZodType>(
   let fortytwoFailure: string | undefined;
   for (const role of [...saved, opts.model, ...remaining]) {
     if (openRouterAccountBlocked && MANAGED_MODELS[role]?.service === "openrouter") continue;
+    // Never spill into paid Tier 4 while a free route only needs a short minute-window wait.
+    if (isFallbackOnlyRole(role) && !saved.includes(role) && freeShortWindow) throw freeShortWindow;
     try {
       const linked = translation && "fallbackFor" in translation ? translation.fallbackFor : role === opts.model ? undefined : fallbackFor;
       return await managedChat({ ...optionsFor(role), fallbackReason, fallbackFrom, fortytwoFailure, cloudflareFallback }, linked, Boolean(translation));
@@ -395,12 +404,15 @@ async function chatManagedRoutes<S extends z.ZodType>(
       } else if (error instanceof BudgetExceededError) {
         if (isFortytwoShortWindowBudget(error) && !opts.priority) throw error;
         if (error.service === "openrouter" && !(error instanceof OpenRouterRouteLimitError)) openRouterAccountBlocked = true;
+        if (isFreeShortWindowBudget(error) && (!freeShortWindow || error.retryAfterSeconds < freeShortWindow.retryAfterSeconds)) {
+          freeShortWindow = error;
+        }
         if (!deferred || error.retryAfterSeconds < deferred.retryAfterSeconds) deferred = error;
       } else if (!(error instanceof ModelCapacityError) && !["off", "outage"].includes(kind)
         && !(error instanceof ProviderRejectedError && error.message.endsWith("context_limit"))) {
         throw error;
       }
-      fallbackReason = kind;
+      fallbackReason = error instanceof ModelCapacityError ? "capacity" : kind;
       fallbackFrom = specFor(role)?.service;
       if (kind === "off") logUnavailableFallback(fallbackFrom, role, opts.purpose, error);
       if (fallbackFrom === "cloudflare") cloudflareFallback = true;

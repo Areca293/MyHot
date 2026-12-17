@@ -902,3 +902,61 @@ test("shared free/paid OpenRouter API key is blocked at runtime and rejected by 
     },
   );
 });
+
+test("short-window free-tier minute throttling defers instead of spilling into paid Tier 4 while daily free quota remains", async t => {
+  configure(t, {
+    OPENROUTER_ENABLED: "false",
+    GEMINI_API_KEY: "local-gemini-key",
+    GEMINI_FREE_TIER_CONFIRMED: "true",
+    GEMINI_FLASH_LITE_LIMITS: JSON.stringify({ rpm: 1, softRpm: 1, rpd: 500, softRpd: 499 }),
+    GEMINI_SMALL_LIMITS: JSON.stringify({ rpm: 1, softRpm: 1, rpd: 500, softRpd: 499 }),
+    OPENROUTER_PAID_ENABLED: "true",
+    OPENROUTER_PAID_API_KEY: "local-openrouter-paid-short-window-key",
+    OPENROUTER_PAID_MODEL: OPENROUTER_PAID_DEFAULT_MODEL,
+  });
+  t.after(() => {
+    for (const key of [
+      "GEMINI_FREE_TIER_CONFIRMED", "GEMINI_FLASH_LITE_LIMITS", "GEMINI_SMALL_LIMITS",
+      "OPENROUTER_PAID_ENABLED", "OPENROUTER_PAID_API_KEY", "OPENROUTER_PAID_MODEL",
+    ]) delete process.env[key];
+  });
+
+  let geminiHits = 0;
+  let paidHits = 0;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    if (input.startsWith("https://generativelanguage.googleapis.com/")) {
+      geminiHits++;
+      return Response.json(result("gemini-free", 0, "gemini-3.5-flash-lite"));
+    }
+    if (input === OPENROUTER_ENDPOINT + "/chat/completions") {
+      paidHits++;
+      return Response.json({
+        id: "gen-paid-should-wait",
+        model: OPENROUTER_PAID_DEFAULT_MODEL,
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ value: "paid" }) } }],
+        usage: { cost: 0.001, prompt_tokens: 100, completion_tokens: 50 },
+      });
+    }
+    assert.fail(`Unexpected outbound URL ${input}`);
+  });
+
+  // Fill both Gemini models' 1 RPM window (still 499 RPD left on each).
+  assert.equal((await chatJson({ ...opts("gem-rpm-1"), model: "gemini-flash-lite" })).model, "gemini-flash-lite");
+  assert.equal((await chatJson({ ...opts("gem-rpm-2"), model: "gemini-flash-lite" })).model, "gemini-flash-lite-small");
+  assert.equal(geminiHits, 2);
+  assert.equal(paidHits, 0);
+
+  // Next call hits Gemini's short minute window (<= 60s): must defer rather than spending on paid Tier 4.
+  await assert.rejects(
+    chatJson({ ...opts("gem-rpm-3"), model: "gemini-flash-lite" }),
+    (error: unknown) => error instanceof BudgetExceededError && error.service === "gemini" && error.retryAfterSeconds <= 65,
+  );
+  assert.equal(paidHits, 0, "Tier 4 paid route must not be called while a free route only needs a minute reset");
+
+  // Once both Gemini models' DAILY free quota is exhausted (long wait), spilling to Tier 4 paid IS allowed.
+  process.env.GEMINI_FLASH_LITE_LIMITS = JSON.stringify({ rpm: 15, softRpm: 12, rpd: 1, softRpd: 1 });
+  process.env.GEMINI_SMALL_LIMITS = JSON.stringify({ rpm: 15, softRpm: 12, rpd: 1, softRpd: 1 });
+  const spilled = await chatJson({ ...opts("gem-rpd-exhausted"), model: "gemini-flash-lite" });
+  assert.equal(spilled.model, OPENROUTER_PAID_ROLE);
+  assert.equal(paidHits, 1);
+});
