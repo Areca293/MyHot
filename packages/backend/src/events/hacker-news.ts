@@ -18,8 +18,10 @@ const FALLBACK_MIN_KIDS = 5;
 const FALLBACK_GENERIC = new Set([
   "ai", "llm", "llms", "model", "models", "agent", "agents", "open", "source", "new", "release", "releases",
   "launch", "launches", "update", "updates", "report", "reports", "news", "blog", "post", "tech", "tool", "tools",
-  "data", "code", "system", "systems", "cloud", "app", "apps", "api", "use", "using", "based", "first", "more",
-  "show", "ask", "hn", "pdf", "video", "google", "openai", "anthropic", "meta", "microsoft", "apple", "amazon", "nvidia",
+  "data", "code", "coding", "system", "systems", "cloud", "app", "apps", "api", "apis", "sdk", "sdks", "cli",
+  "chat", "search", "web", "use", "using", "based", "first", "more", "show", "ask", "hn", "pdf", "video",
+  "feature", "features", "integration", "announces", "announced", "introduces", "introducing", "supports", "support",
+  "google", "openai", "anthropic", "meta", "microsoft", "apple", "amazon", "nvidia", "deepmind", "claude", "chatgpt",
 ]);
 
 function sharedCount(a: ReadonlySet<string>, b: ReadonlySet<string>, exclude?: ReadonlySet<string>): number {
@@ -36,25 +38,40 @@ function signatureScore(hnSig: CanonicalSignature, storySig: CanonicalSignature)
   for (const fam of hnSig.titlePvs.keys()) if (storySig.titlePvs.has(fam) || storySig.objPvs.has(fam)) sharedPvFamily++;
   if (sharedEntities === 0 && sharedModels === 0 && sharedPvFamily === 0) return 0;
 
-  const hnSpecific = new Set([...hnSig.titleEn, ...hnSig.rawProper].map((t) => t.toLowerCase()).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
-  const storySpecific = new Set([...storySig.titleEn, ...storySig.enTokens, ...storySig.rawProper, ...storySig.factObjTokens].map((t) => t.toLowerCase()).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
+  const normTok = (t: string) => t.replace(/^[a-z]:/i, "").toLowerCase();
+  const hnSpecific = new Set([...hnSig.titleEn, ...hnSig.rawProper].map(normTok).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
+  const storySpecific = new Set([...storySig.titleEn, ...storySig.enTokens, ...storySig.rawProper, ...storySig.factObjTokens].map(normTok).filter((t) => t.length >= 3 && !FALLBACK_GENERIC.has(t)));
   const sharedSpecific = sharedCount(hnSpecific, storySpecific);
+  const hnProper = new Set([...hnSig.rawProper].map(normTok).filter((t) => t.length >= 4 && !FALLBACK_GENERIC.has(t)));
+  const sharedProper = sharedCount(hnProper, storySpecific);
   const sim = bilingualSim(hnSig, storySig);
 
-  if (sim >= 0.42) return sim + sharedSpecific * 0.05 + (sharedModels + sharedPvFamily) * 0.08;
+  if (sharedSpecific === 0 && sharedModels === 0 && sharedPvFamily === 0) return 0;
+  if (sim >= 0.45 && (sharedSpecific >= 1 || sharedModels > 0 || sharedPvFamily > 0)) {
+    return sim + sharedSpecific * 0.06 + (sharedModels + sharedPvFamily) * 0.08;
+  }
   // Short exact product/event titles on HN (e.g. "Gemini Titanium"): every specific title token matches the story.
   if (hnSpecific.size >= 2 && hnSpecific.size <= 4 && sharedSpecific === hnSpecific.size) {
     return Math.max(sim, 0.35) + sharedSpecific * 0.12 + (sharedModels + sharedPvFamily) * 0.10;
   }
-  if (sharedSpecific >= 1 && (sharedModels > 0 || sharedPvFamily > 0 || sharedSpecific >= 2) && sim >= 0.16) {
+  if (sharedSpecific >= 2 && sim >= 0.20) {
     return sim + sharedSpecific * 0.08 + (sharedModels + sharedPvFamily) * 0.10;
   }
-  if (sharedSpecific >= 1 && sim >= 0.22) return sim + sharedSpecific * 0.06;
+  if (sharedProper >= 1 && sim >= 0.25) {
+    return sim + sharedProper * 0.08 + (sharedModels + sharedPvFamily) * 0.08;
+  }
   return 0;
 }
 
+function sameEventStories(a: CanonicalSignature, b: CanonicalSignature): boolean {
+  if (hardConflictCheck(a, b).level !== null) return false;
+  if (sharedCount(a.entities, b.entities) === 0) return false;
+  return bilingualSim(a, b) >= 0.30;
+}
+
 export async function matchHackerNews(read = readHackerNews, at = new Date()) {
-  const { lookedUp, stories, removed } = await hackerNewsStories(read);
+  const sinceSec = Math.floor((+at - HEAT_WINDOW_HOURS * 3_600_000) / 1000);
+  const { lookedUp, stories, removed } = await hackerNewsStories(read, { sinceSec });
   const links = stories.flatMap((item) => {
     const key = identityKeyForUrl(item.url);
     return key && item.time * 1000 <= +at ? [{ item, key }] : [];
@@ -97,10 +114,20 @@ export async function matchHackerNews(read = readHackerNews, at = new Date()) {
       title: string;
       summary: string | null;
       latest_at: Date;
+      editorial_count: number;
     }[]>`
+      WITH ed AS (
+        SELECT f.story_id, count(DISTINCT p.source_id) AS editorial_count
+        FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id
+        JOIN publications p ON p.article_id = fa.article_id JOIN sources s ON s.id = p.source_id
+        WHERE s.participation_mode = 'editorial' AND ${evidenceCondition()} AND ${listedCondition(at)}
+        GROUP BY f.story_id
+      )
       SELECT DISTINCT ON (st.id) st.id AS story_id, st.title AS story_title, p.article_id, a.identity_key,
-             p.original_title, p.title, p.summary, coalesce(st.latest_at, p.timeline_at) AS latest_at
+             p.original_title, p.title, p.summary, coalesce(st.latest_at, p.timeline_at) AS latest_at,
+             coalesce(ed.editorial_count, 1) AS editorial_count
       FROM stories st
+      JOIN ed ON ed.story_id = st.id
       JOIN facts f ON f.story_id = st.id
       JOIN fact_articles fa ON fa.fact_id = f.id
       JOIN publications p ON p.article_id = fa.article_id
@@ -130,24 +157,26 @@ export async function matchHackerNews(read = readHackerNews, at = new Date()) {
         url: item.url,
         publishedAt: new Date(item.time * 1000),
       });
-      let best: { row: (typeof recentStories)[number]; score: number } | null = null;
-      let secondScore = 0;
+      const scored: Array<{ candidate: (typeof indexedStories)[number]; score: number }> = [];
       for (const candidate of indexedStories) {
         const sc = signatureScore(hnSig, candidate.sig);
-        if (sc <= 0) continue;
-        if (!best || sc > best.score) {
-          secondScore = best?.score ?? 0;
-          best = { row: candidate.row, score: sc };
-        } else if (sc > secondScore) {
-          secondScore = sc;
-        }
+        if (sc > 0) scored.push({ candidate, score: sc });
       }
-      if (best && best.score - secondScore >= 0.08) {
-        matches.push({
-          item,
-          target: { identity_key: best.row.identity_key, article_id: best.row.article_id, story_id: Number(best.row.story_id) },
-        });
-      }
+      if (scored.length === 0) continue;
+      scored.sort((a, b) => b.score - a.score || Number(b.candidate.row.editorial_count) - Number(a.candidate.row.editorial_count));
+      const top = scored[0]!;
+      // Split stories of the same event tie in score: prefer the canonical story with more editorial coverage,
+      // while still rejecting genuinely ambiguous ties between two different events.
+      const closeRivals = scored.slice(1).filter((entry) => top.score - entry.score < 0.08);
+      if (closeRivals.some((entry) => !sameEventStories(top.candidate.sig, entry.candidate.sig))) continue;
+      const cluster = [top, ...closeRivals].sort(
+        (a, b) => Number(b.candidate.row.editorial_count) - Number(a.candidate.row.editorial_count) || b.score - a.score,
+      );
+      const chosen = cluster[0]!.candidate.row;
+      matches.push({
+        item,
+        target: { identity_key: chosen.identity_key, article_id: chosen.article_id, story_id: Number(chosen.story_id) },
+      });
     }
   }
 
@@ -172,7 +201,7 @@ export async function collectHackerNews(sourceId: string, opts: { read?: HnRead;
   let votes = 0;
   let inspected = 0;
   let truncated = 0;
-  const limit = Math.min(60, Math.floor(900 / Math.max(1, matches.length)));
+  const limit = Math.min(60, Math.floor(1500 / Math.max(1, matches.length)));
   const ordered = [...matches].sort((a, b) => (b.item.kids.length - a.item.kids.length) || ((b.item.score ?? 0) - (a.item.score ?? 0)));
   for (const { item, target } of ordered) {
     const thread = await hackerNewsComments(read, item, limit);
