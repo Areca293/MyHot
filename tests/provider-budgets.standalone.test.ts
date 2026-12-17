@@ -6,6 +6,7 @@ import { envProviderBudgets } from "@aihot/backend/providers/budgets";
 const ENV_KEYS = [
   "FORTYTWO_ENABLED", "FORTYTWO_API_KEY", "FORTYTWO_LIMITS",
   "OPENROUTER_ENABLED", "OPENROUTER_API_KEY", "OPENROUTER_LIMITS",
+  "OPENROUTER_PAID_ENABLED", "OPENROUTER_PAID_API_KEY", "OPENROUTER_PAID_LIMITS",
   "GEMINI_API_KEY", "GEMINI_SMALL_MODEL", "GEMINI_SMALL_LIMITS", "GEMINI_FLASH_LITE_MODEL", "GEMINI_FLASH_LITE_LIMITS", "GEMINI_FLASH_MODEL", "GEMINI_FLASH_LIMITS", "GEMINI_PROJECT_LIMITS",
   "CLOUDFLARE_ENABLED", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_KEY", "CLOUDFLARE_DAILY_NEURON_LIMIT", "CLOUDFLARE_SOFT_NEURON_LIMIT",
   "GROQ_API_KEY", "GROQ_ROUTINE_MODEL", "GROQ_ROUTINE_LIMITS", "GROQ_ADVANCED_MODEL", "GROQ_ADVANCED_LIMITS", "GROQ_ORG_LIMITS",
@@ -84,5 +85,13 @@ test("envProviderBudgets applies project/org caps and excludes unconfigured prov
   const budgets = envProviderBudgets();
   assert.deepEqual(budgets, [
     { operator: "gemini", service: "gemini", perMinute: 20, perHour: 400, perDay: 400 },
+  ]);
+
+  process.env.OPENROUTER_PAID_ENABLED = "true";
+  process.env.OPENROUTER_PAID_API_KEY = "or-paid-key";
+  process.env.OPENROUTER_PAID_LIMITS = JSON.stringify({ rpm: 15, rpd: 300 });
+  assert.deepEqual(envProviderBudgets(), [
+    { operator: "gemini", service: "gemini", perMinute: 20, perHour: 400, perDay: 400 },
+    { operator: "openrouter_paid", service: "openrouter_paid", perMinute: 15, perHour: 300, perDay: 300 },
   ]);
 });

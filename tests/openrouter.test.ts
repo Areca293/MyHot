@@ -6,6 +6,7 @@ import { z } from "zod";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { closeDb, sql } from "@aihot/backend/db";
 import { modelRoute } from "@aihot/backend/editorial/models";
+import { switchModel } from "@aihot/backend/admin/models";
 import { processArticle } from "@aihot/backend/jobs/content";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
@@ -14,6 +15,10 @@ import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
 import { groqHeaderQuotas, readProviderBalances, syncProviderBalance } from "@aihot/backend/providers/balance-sync";
 import { providersOverview } from "@aihot/backend/admin/providers";
 import { admitOpenRouter, openRouterStatus, recoverOpenRouterAvailability, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
+import { openRouterPaidOverview } from "@aihot/backend/providers/openrouter-paid";
+import {
+  OPENROUTER_PAID_DEFAULT_MODEL, OPENROUTER_PAID_ROLE, OPENROUTER_PAID_SERVICE,
+} from "@aihot/backend/providers/openrouter-paid-policy";
 import {
   isZero, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, OPENROUTER_ROUTES, openRouterPrice, openRouterWire,
 } from "@aihot/backend/providers/openrouter-policy";
@@ -97,7 +102,7 @@ function configure(t: TestContext, overrides: Record<string, string> = {}) {
       else process.env[name] = value;
     }
     await sql`DELETE FROM settings WHERE key LIKE 'model.openrouter.%' OR key LIKE 'model.quota.%' OR key LIKE 'model.circuit.%'`;
-    await sql`DELETE FROM receipts WHERE service IN ('openrouter', 'gemini', 'groq')`;
+    await sql`DELETE FROM receipts WHERE service IN ('openrouter', 'openrouter_paid', 'gemini', 'groq')`;
   });
 }
 
@@ -669,4 +674,231 @@ test("legacy uncertainty and finished dispatch slots recover automatically only 
   assert.equal((await recoverOpenRouterAvailability()).status, "recovered");
   assert.equal((await chatJson(opts("after-recovery"))).data.value, "ernie");
   assert.equal(hits.lookup, 0);
+});
+
+test("Tier 4 paid OpenRouter stays idle while free routes succeed, forbids primary selection, and triggers only on total free exhaustion", async t => {
+  configure(t, {
+    OPENROUTER_PAID_ENABLED: "true",
+    OPENROUTER_PAID_API_KEY: "local-openrouter-paid-key",
+    OPENROUTER_PAID_MODEL: OPENROUTER_PAID_DEFAULT_MODEL,
+    OPENROUTER_PAID_PROVIDERS: "deepinfra",
+    OPENROUTER_PAID_MAX_PROMPT_PRICE: "0.4",
+    OPENROUTER_PAID_MAX_COMPLETION_PRICE: "1.5",
+    OPENROUTER_PAID_DAILY_USD_LIMIT: "0.50",
+    OPENROUTER_PAID_MONTHLY_USD_LIMIT: "5.00",
+    OPENROUTER_PAID_REASONING_ENABLED: "false",
+    OPENROUTER_PAID_STRUCTURED_OUTPUTS: "true",
+    OPENROUTER_PAID_VISION: "false",
+  });
+  t.after(() => {
+    for (const key of [
+      "OPENROUTER_PAID_ENABLED", "OPENROUTER_PAID_API_KEY", "OPENROUTER_PAID_MODEL", "OPENROUTER_PAID_PROVIDERS",
+      "OPENROUTER_PAID_MAX_PROMPT_PRICE", "OPENROUTER_PAID_MAX_COMPLETION_PRICE", "OPENROUTER_PAID_DAILY_USD_LIMIT",
+      "OPENROUTER_PAID_MONTHLY_USD_LIMIT", "OPENROUTER_PAID_REASONING_ENABLED", "OPENROUTER_PAID_STRUCTURED_OUTPUTS",
+      "OPENROUTER_PAID_VISION", "SCORE_MODEL",
+    ]) delete process.env[key];
+  });
+
+  // Strictly Tier 4 overflow: cannot be selected directly via step env, admin switch, or direct chatJson call.
+  process.env.SCORE_MODEL = OPENROUTER_PAID_ROLE;
+  assert.equal((await modelRoute("score")).model, OPENROUTER_ROLE);
+  delete process.env.SCORE_MODEL;
+  await assert.rejects(switchModel("score", OPENROUTER_PAID_ROLE, "try paid", "tester"), /Tier 4 overflow fallback/);
+  await assert.rejects(chatJson({ ...opts("direct-paid"), model: OPENROUTER_PAID_ROLE }), /Tier 4 overflow fallback/);
+
+  const paidPosts: Array<{ auth: string | null; body: Record<string, unknown> }> = [];
+  const freePosts: Array<Record<string, unknown>> = [];
+  let freeExhausted = false;
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    if (input === OPENROUTER_ENDPOINT + "/models") {
+      return Response.json({ data: OPENROUTER_ROUTES.map(route => ({ id: route.id, pricing: zeroPrices })) });
+    }
+    const route = OPENROUTER_ROUTES.find(r => input === OPENROUTER_ENDPOINT + `/models/${r.id}/endpoints`);
+    if (route) {
+      const fixture = endpoints({ model_id: route.id, tag: route.provider, context_length: route.context, max_completion_tokens: route.output });
+      return Response.json({ data: { ...fixture.data, id: route.id } });
+    }
+    if (input === OPENROUTER_ENDPOINT + "/chat/completions") {
+      const auth = new Headers(init?.headers).get("authorization");
+      const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (payload.model === OPENROUTER_PAID_DEFAULT_MODEL) {
+        paidPosts.push({ auth, body: payload });
+        return Response.json({
+          id: "gen-paid-001",
+          model: OPENROUTER_PAID_DEFAULT_MODEL,
+          choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ value: "paid-tier4" }) } }],
+          usage: { cost: 0.00125, prompt_tokens: 400, completion_tokens: 120 },
+        });
+      }
+      freePosts.push(payload);
+      if (freeExhausted) {
+        return Response.json(
+          { error: { code: 429, message: "daily free limit", metadata: { limit_source: "openrouter_free_tier_daily" } } },
+          { status: 429 },
+        );
+      }
+      return Response.json(result("free-ok", 0, String(payload.model)));
+    }
+    assert.fail(`Unexpected outbound URL ${input}`);
+  });
+
+  // 1. While free route works, Tier 4 paid route is never called.
+  const freeRes = await chatJson(opts("free-healthy"));
+  assert.equal(freeRes.model, OPENROUTER_ROLE);
+  assert.equal(freeRes.data.value, "free-ok");
+  assert.equal(freePosts.length, 1);
+  assert.equal(paidPosts.length, 0);
+
+  // 2. When all free routes are exhausted, automatically spills over to Tier 4 paid route.
+  freeExhausted = true;
+  const paidRes = await chatJson(opts("overflow-to-tier4"));
+  assert.equal(paidRes.model, OPENROUTER_PAID_ROLE);
+  assert.equal(paidRes.data.value, "paid-tier4");
+  assert.equal(paidPosts.length, 1);
+  assert.equal(paidPosts[0]!.auth, "Bearer local-openrouter-paid-key");
+  assert.deepEqual(paidPosts[0]!.body.reasoning, { enabled: false });
+  assert.deepEqual(paidPosts[0]!.body.provider, {
+    only: ["deepinfra"],
+    allow_fallbacks: false,
+    require_parameters: true,
+    max_price: { prompt: 0.4, completion: 1.5, request: 0 },
+  });
+
+  // Verify actual USD cost recorded and free billing circuit untouched.
+  const [attempt] = await sql`SELECT service, cost, currency, cost_basis, request_id, usage->'openrouter_paid' AS paid FROM receipt_attempts WHERE receipt_id = ${paidRes.receiptId}`;
+  assert.equal(attempt?.service, OPENROUTER_PAID_SERVICE);
+  assert.equal(Number(attempt?.cost), 0.00125);
+  assert.equal(attempt?.currency, "USD");
+  assert.equal(attempt?.cost_basis, "actual");
+  assert.equal(attempt?.request_id, "gen-paid-001");
+  assert.equal(attempt?.paid.status, "billed");
+  assert.equal((await openRouterStatus()).billing, null, "paid charge must never trigger free OpenRouter billing circuit");
+
+  // Verify admin overview and providers overview surface Tier 4 metrics accurately.
+  const paidOverview = await openRouterPaidOverview(7);
+  assert.ok(paidOverview);
+  assert.equal(paidOverview.budgets.dailySpentUsd, 0.00125);
+  assert.equal(paidOverview.budgets.monthlySpentUsd, 0.00125);
+  assert.equal(paidOverview.fallbackCalls.today, 1);
+  const providers = await providersOverview(7, false);
+  const paidProvider = providers.providers.find(p => p.id === "openrouter_paid");
+  assert.equal(paidProvider?.tier, 4);
+  assert.equal(paidProvider?.billingModel, "token");
+  assert.equal(paidProvider?.period.spendByCurrency.USD?.actual, 0.00125);
+  assert.deepEqual(paidProvider?.models?.map(m => m.id), [OPENROUTER_PAID_DEFAULT_MODEL]);
+  const freeProvider = providers.providers.find(p => p.id === "openrouter");
+  assert.deepEqual(freeProvider?.models?.map(m => m.id), [OPENROUTER_MODEL]);
+});
+
+test("Tier 4 paid OpenRouter conservatively estimates missing cost, enforces daily/monthly USD caps, and supports capability flags", async t => {
+  configure(t, {
+    OPENROUTER_ENABLED: "false",
+    OPENROUTER_PAID_ENABLED: "true",
+    OPENROUTER_PAID_API_KEY: "local-openrouter-paid-key-2",
+    OPENROUTER_PAID_MODEL: OPENROUTER_PAID_DEFAULT_MODEL,
+    OPENROUTER_PAID_MAX_PROMPT_PRICE: "0.5",
+    OPENROUTER_PAID_MAX_COMPLETION_PRICE: "2.0",
+    OPENROUTER_PAID_DAILY_USD_LIMIT: "0.02",
+    OPENROUTER_PAID_MONTHLY_USD_LIMIT: "0.05",
+    OPENROUTER_PAID_STRUCTURED_OUTPUTS: "false",
+    OPENROUTER_PAID_VISION: "false",
+  });
+  t.after(() => {
+    for (const key of [
+      "OPENROUTER_PAID_ENABLED", "OPENROUTER_PAID_API_KEY", "OPENROUTER_PAID_MODEL",
+      "OPENROUTER_PAID_MAX_PROMPT_PRICE", "OPENROUTER_PAID_MAX_COMPLETION_PRICE",
+      "OPENROUTER_PAID_DAILY_USD_LIMIT", "OPENROUTER_PAID_MONTHLY_USD_LIMIT",
+      "OPENROUTER_PAID_STRUCTURED_OUTPUTS", "OPENROUTER_PAID_VISION",
+    ]) delete process.env[key];
+  });
+
+  const paidBodies: Array<Record<string, unknown>> = [];
+  let nextCost: number | undefined = undefined;
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    assert.equal(input, OPENROUTER_ENDPOINT + "/chat/completions");
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    paidBodies.push(body);
+    return Response.json({
+      id: `gen-paid-cap-${paidBodies.length}`,
+      model: OPENROUTER_PAID_DEFAULT_MODEL,
+      choices: [{ finish_reason: "stop", message: { content: "```json\n" + JSON.stringify({ value: "prompt-json-ok" }) + "\n```" } }],
+      usage: { ...(nextCost === undefined ? {} : { cost: nextCost }), prompt_tokens: 1000, completion_tokens: 500 },
+    });
+  });
+
+  // 1. Prompt-JSON degradation (structuredOutputs=false) + missing upstream cost -> conservative estimate persisted.
+  const first = await chatJson({ ...opts("missing-cost"), model: "gemini-flash-lite", maxTokens: 512 });
+  assert.equal(first.model, OPENROUTER_PAID_ROLE);
+  assert.equal(first.data.value, "prompt-json-ok");
+  assert.equal(paidBodies[0]!.response_format, undefined);
+  assert.match(String((paidBodies[0]!.messages as Array<{ content: string }>)[0]!.content), /matching this JSON Schema/);
+  const [estRow] = await sql`SELECT cost, currency, cost_basis, usage->'openrouter_paid' AS paid FROM receipt_attempts WHERE receipt_id = ${first.receiptId}`;
+  assert.equal(estRow?.currency, "USD");
+  assert.equal(estRow?.cost_basis, "estimated");
+  assert.ok(Number(estRow?.cost) > 0);
+  assert.equal(estRow?.paid.status, "estimated");
+
+  // 2. Vision capability matching: image request skips paid route when vision=false, succeeds when vision=true.
+  const imgOpts = {
+    ...opts("vision-check"),
+    model: "gemini-flash-lite",
+    maxTokens: 512,
+    user: [{ type: "text" as const, text: "Describe image" }, { type: "image_url" as const, image_url: { url: "https://example.test/a.png" } }],
+  };
+  await assert.rejects(chatJson(imgOpts), BudgetExceededError);
+  assert.equal(paidBodies.length, 1, "vision=false must not call paid route for image input");
+
+  process.env.OPENROUTER_PAID_VISION = "true";
+  nextCost = 0.015;
+  const imgRes = await chatJson(imgOpts);
+  assert.equal(imgRes.model, OPENROUTER_PAID_ROLE);
+  assert.equal(paidBodies.length, 2);
+
+  // 3. Daily USD budget exhausted (0.0015 + 0.015 = 0.0165; next call with reservedUsd > 0.0035 exceeds 0.02 cap).
+  await assert.rejects(
+    chatJson({ ...opts("over-daily-cap"), model: "gemini-flash-lite", maxTokens: 4000 }),
+    (error: unknown) => error instanceof BudgetExceededError && error.service === OPENROUTER_PAID_SERVICE && /daily USD budget/.test(error.message),
+  );
+  assert.equal(paidBodies.length, 2, "daily USD breaker must stop request before fetch");
+
+  // 4. Monthly USD budget exhausted (when daily limit is raised above today's spend, monthly limit still blocks).
+  const [{ dayOfMonth }] = await sql<{ dayOfMonth: number }[]>`SELECT extract(day FROM clock_timestamp() AT TIME ZONE 'UTC')::int AS "dayOfMonth"`;
+  if (dayOfMonth > 1) {
+    await sql`UPDATE receipt_attempts SET started_at = clock_timestamp() - interval '1 day', cost = 0.049 WHERE receipt_id = ${imgRes.receiptId}`;
+    process.env.OPENROUTER_PAID_DAILY_USD_LIMIT = "0.04";
+    process.env.OPENROUTER_PAID_MONTHLY_USD_LIMIT = "0.05";
+    await assert.rejects(
+      chatJson({ ...opts("over-monthly-cap"), model: "gemini-flash-lite", maxTokens: 2000 }),
+      (error: unknown) => error instanceof BudgetExceededError && error.service === OPENROUTER_PAID_SERVICE && /monthly USD budget/.test(error.message),
+    );
+    assert.equal(paidBodies.length, 2, "monthly USD breaker must stop request before fetch");
+  }
+});
+
+test("shared free/paid OpenRouter API key is blocked at runtime and rejected by scripts/ai-usage.ts --check-config", async t => {
+  configure(t, {
+    OPENROUTER_ENABLED: "true",
+    OPENROUTER_API_KEY: "shared-secret-key",
+    OPENROUTER_WORKSPACE_CONFIRMED: "true",
+    OPENROUTER_PAID_ENABLED: "true",
+    OPENROUTER_PAID_API_KEY: "shared-secret-key",
+  });
+  t.after(() => {
+    delete process.env.OPENROUTER_PAID_ENABLED;
+    delete process.env.OPENROUTER_PAID_API_KEY;
+  });
+
+  const execFileAsync = promisify(execFile);
+  await assert.rejects(
+    execFileAsync(process.execPath, ["scripts/ai-usage.ts", "--check-config"], {
+      env: { ...process.env, MODEL_CALLS_ENABLED: "true" },
+    }),
+    (error: { code?: number; stdout?: string }) => {
+      assert.equal(error.code, 1);
+      const parsed = JSON.parse(error.stdout ?? "{}") as { ok?: boolean; configIssues?: Array<{ env: string; code: string }> };
+      assert.equal(parsed.ok, false);
+      assert.ok(parsed.configIssues?.some(issue => issue.env === "OPENROUTER_PAID_API_KEY" && issue.code === "shared_api_key"));
+      return true;
+    },
+  );
 });
