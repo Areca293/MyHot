@@ -239,6 +239,7 @@ export const IDENTITY_CONTEXT_ALIASES: ReadonlyArray<{ entityId: string; pattern
  * 保持零 @aihot/* 反向依赖（@aihot/contracts 依赖 @aihot/industry），换行业时仅改此处配置即可。
  */
 export const GROUPING_PACK = {
+  hackerNewsGenericTerms: ["google", "openai", "anthropic", "meta", "microsoft", "apple", "amazon", "nvidia", "deepmind", "claude", "chatgpt"],
   entities: [
     { id: "openai", pattern: /openai|chatgpt|\bgpt[- ]?[o\d]|\bsora\b|\bcodex\b|\baltman\b|奥尔?特曼|\bastra\b|\bsol\b(?![-_](?:h\d|pi|exec|bench)|\s+bench\b)/i },
     { id: "anthropic", pattern: /anthropic|\bclaude\b|\b(?:opus|sonnet|haiku)\s*\d|\bfable\b|\bmythos\b|\bamodei\b|阿莫迪/i },
@@ -385,6 +386,7 @@ export const GROUPING_PACK = {
     "https://ai.google.dev/gemini-api/docs/changelog",
   ],
 } as const satisfies {
+  readonly hackerNewsGenericTerms: readonly string[];
   readonly entities: ReadonlyArray<{ readonly id: string; readonly pattern: RegExp }>;
   readonly productFamilies: readonly string[];
   readonly familyAliases?: Readonly<Record<string, string>>;

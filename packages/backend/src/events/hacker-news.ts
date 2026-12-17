@@ -2,6 +2,7 @@
 // threads whose HN link points at another outlet covering the exact same event) by zero-cost
 // canonical event-signature matching without calling any LLM.
 import { sql } from "../db.ts";
+import { GROUPING_PACK } from "@aihot/industry/taxonomy";
 import { upsertMaterial } from "../content/materials.ts";
 import { identityKeyForUrl } from "../lib/url.ts";
 import { evidenceCondition, listedCondition } from "../publication/scope.ts";
@@ -21,7 +22,7 @@ const FALLBACK_GENERIC = new Set([
   "data", "code", "coding", "system", "systems", "cloud", "app", "apps", "api", "apis", "sdk", "sdks", "cli",
   "chat", "search", "web", "use", "using", "based", "first", "more", "show", "ask", "hn", "pdf", "video",
   "feature", "features", "integration", "announces", "announced", "introduces", "introducing", "supports", "support",
-  "google", "openai", "anthropic", "meta", "microsoft", "apple", "amazon", "nvidia", "deepmind", "claude", "chatgpt",
+  ...GROUPING_PACK.hackerNewsGenericTerms,
 ]);
 
 function sharedCount(a: ReadonlySet<string>, b: ReadonlySet<string>, exclude?: ReadonlySet<string>): number {
