@@ -960,3 +960,49 @@ test("short-window free-tier minute throttling defers instead of spilling into p
   assert.equal(spilled.model, OPENROUTER_PAID_ROLE);
   assert.equal(paidHits, 1);
 });
+
+test("calendar-day budgets for OpenRouter (UTC) and Gemini (Pacific) ignore prior-day rolling-24h attempts", async t => {
+  configure(t, {
+    GEMINI_API_KEY: "local-gemini-key",
+    GEMINI_FREE_TIER_CONFIRMED: "true",
+    OPENROUTER_PAID_ENABLED: "true",
+    OPENROUTER_PAID_API_KEY: "local-openrouter-paid-tz-key",
+  });
+  t.after(async () => {
+    for (const key of ["GEMINI_FREE_TIER_CONFIRMED", "OPENROUTER_PAID_ENABLED", "OPENROUTER_PAID_API_KEY"]) delete process.env[key];
+    await sql`DELETE FROM budgets WHERE service IN ('openrouter', 'gemini')`;
+  });
+  const { hits } = transport(t);
+
+  // Set tight per_day=2 budgets for both openrouter and gemini, then seed 2 attempts from BEFORE their
+  // respective midnight resets (still within rolling 24h!). Neither service may be blocked today.
+  await sql`
+    INSERT INTO budgets (service, per_minute, per_hour, per_day, note)
+    VALUES ('openrouter', 20, 2, 2, 'test'), ('gemini', 20, 2, 2, 'test')
+    ON CONFLICT (service) DO UPDATE SET per_minute = EXCLUDED.per_minute, per_hour = EXCLUDED.per_hour, per_day = EXCLUDED.per_day`;
+  const [orSeed] = await sql<{ id: number }[]>`
+    INSERT INTO receipts (logical_key, service, model, purpose, status)
+    VALUES ('seed:openrouter:prior-utc-day', 'openrouter', ${OPENROUTER_MODEL}, 'test_openrouter', 'completed') RETURNING id`;
+  await sql`
+    INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
+    SELECT ${orSeed!.id}, i, 'openrouter', ${OPENROUTER_MODEL}, 'received',
+           (date_trunc('day', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') - interval '2 hours' - (i * interval '1 minute')
+    FROM generate_series(1, 2) AS i`;
+  const [gmSeed] = await sql<{ id: number }[]>`
+    INSERT INTO receipts (logical_key, service, model, purpose, status)
+    VALUES ('seed:gemini:prior-pt-day', 'gemini', 'gemini-3.5-flash-lite', 'test_openrouter', 'completed') RETURNING id`;
+  await sql`
+    INSERT INTO receipt_attempts (receipt_id, attempt, service, model, status, started_at)
+    SELECT ${gmSeed!.id}, i, 'gemini', 'gemini-3.5-flash-lite', 'received',
+           (date_trunc('day', clock_timestamp() AT TIME ZONE 'America/Los_Angeles') AT TIME ZONE 'America/Los_Angeles') - interval '2 hours' - (i * interval '1 minute')
+    FROM generate_series(1, 2) AS i`;
+
+  const orRes = await chatJson(opts("fresh-utc-day"));
+  assert.equal(orRes.model, OPENROUTER_ROLE);
+  assert.equal(hits.posts.length, 1);
+
+  process.env.OPENROUTER_ENABLED = "false";
+  const gmRes = await chatJson({ ...opts("fresh-pt-day"), model: "gemini-flash-lite" });
+  assert.equal(gmRes.model, "gemini-flash-lite");
+  assert.equal(hits.gemini, 1);
+});

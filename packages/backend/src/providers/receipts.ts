@@ -292,6 +292,17 @@ async function clearStop(tx: Db, key: string, attemptId: number): Promise<void> 
            AND coalesce((value->>'refusedAt')::timestamptz, 'epoch') < (SELECT started_at FROM receipt_attempts WHERE id = ${attemptId})`;
 }
 
+/** Day window start for `budgets.per_day`, aligned with each provider's real quota reset timezone. */
+export function budgetDayStartSql(service: string) {
+  if (service === "gemini") {
+    return sql`date_trunc('day', clock_timestamp() AT TIME ZONE 'America/Los_Angeles') AT TIME ZONE 'America/Los_Angeles'`;
+  }
+  if (service === "openrouter" || service === "openrouter_paid" || service === "cloudflare") {
+    return sql`date_trunc('day', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`;
+  }
+  return sql`clock_timestamp() - interval '1 day'`;
+}
+
 /** Checks provider stop cooldown and rolling budgets in one round-trip; returns whether a stop row exists in settings. */
 async function checkBudget(tx: Db, service: string, model?: string | null): Promise<boolean> {
   // A model that refused on access or billing is not called again until its stop runs out: one refused
@@ -316,15 +327,18 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
     throw new BudgetExceededError(service, "stopped", 3600);
   }
   // Every request sent counts, retries of the same logical request included.
-  // Bound the backward index-only scan on (service, origin, started_at) by per_day.
+  // Align the day window with the provider's true reset timezone so yesterday's pre-midnight calls
+  // never block today's fresh quota. Bound the backward index-only scan by per_day.
+  const dayStart = budgetDayStartSql(service);
   const [counts] = await tx<{ minute: number; hour: number; day: number }[]>`
     SELECT
-      count(*) FILTER (WHERE started_at > now() - interval '1 minute') AS minute,
-      count(*) FILTER (WHERE started_at > now() - interval '1 hour') AS hour,
-      count(*) AS day
+      count(*) FILTER (WHERE started_at > clock_timestamp() - interval '1 minute')::int AS minute,
+      count(*) FILTER (WHERE started_at > clock_timestamp() - interval '1 hour')::int AS hour,
+      count(*) FILTER (WHERE started_at >= ${dayStart})::int AS day
     FROM (
       SELECT started_at FROM receipt_attempts
-      WHERE service = ${service} AND origin = 'live' AND started_at > now() - interval '1 day'
+      WHERE service = ${service} AND origin = 'live'
+        AND started_at >= least(${dayStart}, clock_timestamp() - interval '1 hour')
         AND (error IS NULL OR error NOT LIKE 'connect failed:%')
         AND NOT coalesce(usage ? 'cloudflare_unsent', false)
         AND usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'

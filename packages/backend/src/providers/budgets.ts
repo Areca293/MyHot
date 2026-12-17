@@ -97,7 +97,7 @@ function budgetForOperator(id: OperatorId): ProviderBudgetTarget {
     case "openrouter_paid": {
       const lim = safeModelLimits("OPENROUTER_PAID_LIMITS");
       const perMinute = Math.max(1, lim.rpm || 20);
-      const perDay = Math.max(perMinute, lim.rpd || 500);
+      const perDay = Math.max(perMinute, lim.rpd || 5000);
       return { operator: id, service, perMinute, perHour: Math.min(perMinute * 60, perDay), perDay };
     }
     case "gemini":

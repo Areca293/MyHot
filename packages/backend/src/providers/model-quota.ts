@@ -13,7 +13,7 @@ const defaults: Record<string, readonly [number, number, number, number, number,
   GROQ_ROUTINE_LIMITS: [30, 8000, 1000, 200_000, 30, 8000, 1000],
   GROQ_ADVANCED_LIMITS: [30, 8000, 1000, 200_000, 30, 8000, 1000],
   OPENROUTER_LIMITS: [20, 0, 1000, 0, 18, 0, 990],
-  OPENROUTER_PAID_LIMITS: [20, 0, 500, 0, 18, 0, 450],
+  OPENROUTER_PAID_LIMITS: [20, 0, 5000, 0, 18, 0, 4500],
 };
 
 const cap = z.number().int().nonnegative().optional();
