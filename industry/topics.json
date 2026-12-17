@@ -564,9 +564,11 @@
       "group": "field",
       "tags": [
         "开源生态",
-        "开源/仓库"
+        "开源/仓库",
+        "domain:open-source",
+        "开源项目"
       ],
-      "definition": "开放权重、可下载自部署的模型，以及开源框架和 GitHub 上走红的 AI 项目。"
+      "definition": "开源软件、开放权重、项目维护与社区治理。"
     },
     {
       "slug": "engineering",
@@ -621,6 +623,87 @@
         "搜索"
       ],
       "definition": "用大模型改写信息获取方式的 AI 搜索产品、深度研究（Deep Research）与联网检索能力进展。"
+    },
+    {
+      "slug": "ai-ml",
+      "name": "AI 与机器学习",
+      "group": "field",
+      "tags": [
+        "domain:ai-ml"
+      ],
+      "definition": "模型、训练、推理与机器学习应用。"
+    },
+    {
+      "slug": "developer-tools",
+      "name": "编程语言与开发工具",
+      "group": "field",
+      "tags": [
+        "domain:developer-tools"
+      ],
+      "definition": "编程语言、编译器、编辑器和工具链的更新。"
+    },
+    {
+      "slug": "software-engineering",
+      "name": "软件工程",
+      "group": "field",
+      "tags": [
+        "domain:software-engineering"
+      ],
+      "definition": "软件设计、测试、交付与可观测性的工程实践。"
+    },
+    {
+      "slug": "systems",
+      "name": "操作系统与系统软件",
+      "group": "field",
+      "tags": [
+        "domain:systems"
+      ],
+      "definition": "操作系统、内核、系统运行时和底层软件。"
+    },
+    {
+      "slug": "data-engineering",
+      "name": "数据库与数据工程",
+      "group": "field",
+      "tags": [
+        "domain:data"
+      ],
+      "definition": "数据库、数据管道、存储和查询系统。"
+    },
+    {
+      "slug": "cloud-native",
+      "name": "云计算与云原生",
+      "group": "field",
+      "tags": [
+        "domain:cloud-native"
+      ],
+      "definition": "容器、编排平台、云基础设施与运维。"
+    },
+    {
+      "slug": "network-distributed",
+      "name": "网络与分布式系统",
+      "group": "field",
+      "tags": [
+        "domain:network-distributed"
+      ],
+      "definition": "网络协议、服务通信、分布式设计和可靠性。"
+    },
+    {
+      "slug": "cybersecurity",
+      "name": "网络安全",
+      "group": "field",
+      "tags": [
+        "domain:security"
+      ],
+      "definition": "漏洞通告、修复、安全实践和安全研究。"
+    },
+    {
+      "slug": "agent-skills",
+      "name": "AI Agent 与 Skills",
+      "group": "field",
+      "tags": [
+        "domain:agents"
+      ],
+      "definition": "智能体、编程智能体、可安装技能和工具调用。"
     },
     {
       "slug": "model-releases",
