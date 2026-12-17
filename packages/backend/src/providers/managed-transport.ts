@@ -28,7 +28,9 @@ export class ManagedHttpError extends ProviderRejectedError {
     const signal = `${code} ${message}`;
     const safety = /content.?filter|prohibited.content|responsible.ai|safety.block/i.test(signal);
     const context = /context.length|too many tokens|token limit|input.*too long/i.test(signal);
-    const config = [401, 402, 403, 404].includes(status) && !safety;
+    const incompatible = status === 400 && !safety && !context
+      && /reasoning is mandatory|cannot be disabled|unsupported.*param|not supported by this|no endpoints found|not a valid model|does not support/i.test(signal);
+    const config = ([401, 402, 403, 404].includes(status) && !safety) || incompatible;
     const retryable = status === 429 || [500, 502, 503, 504].includes(status);
     const reason = safety ? "content_filter" : context ? "context_limit" : config ? "configuration" : status === 429 ? "quota" : "request_failed";
     super(`${model.service} HTTP ${status}: ${reason}`, status, retryable && !safety, config);
@@ -69,7 +71,7 @@ export async function managedRejection(model: ManagedModel, error: ManagedHttpEr
     return modelCooldown(model, daily ? "provider daily quota" : "provider rate limit", delayMs, shared, daily);
   }
   if (error.accessRefused) {
-    return modelCooldown(model, "provider configuration", 15 * 60_000, error.status !== 404);
+    return modelCooldown(model, "provider configuration", 15 * 60_000, error.status !== 404 && error.status !== 400);
   }
   return error;
 }

@@ -11,7 +11,7 @@ import { sql, type Db } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
-  annotateReceiptAttempt, assertAccepted, BudgetExceededError, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, providerContentRefused, ProviderRejectedError, receiptState, savedReceipts, recordTranslationResult, rejectionDetail, rejectReceivedResponse,
+  annotateReceiptAttempt, assertAccepted, BudgetExceededError, budgetMessage, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, providerContentRefused, ProviderRejectedError, receiptState, savedReceipts, recordTranslationResult, rejectionDetail, rejectReceivedResponse,
   ReceiptUnknownError, type ReceiptRequest, type ReceiptResult,
 } from "./receipts.ts";
 import { CircuitOpenError, checkLocalCircuit, releaseProbe, enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
@@ -403,7 +403,11 @@ async function chatManagedRoutes<S extends z.ZodType>(
         possiblyBilled = error;
       } else if (error instanceof BudgetExceededError) {
         if (isFortytwoShortWindowBudget(error) && !opts.priority) throw error;
-        if (error.service === "openrouter" && !(error instanceof OpenRouterRouteLimitError)) openRouterAccountBlocked = true;
+        if (error.service === "openrouter" && !(error instanceof OpenRouterRouteLimitError)
+          && error.message !== budgetMessage("openrouter", "provider configuration")
+          && error.message !== budgetMessage("openrouter", "model cooldown")) {
+          openRouterAccountBlocked = true;
+        }
         if (isFreeShortWindowBudget(error) && (!freeShortWindow || error.retryAfterSeconds < freeShortWindow.retryAfterSeconds)) {
           freeShortWindow = error;
         }

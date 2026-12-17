@@ -19,10 +19,6 @@ export const OPENROUTER_ROUTES = [
     ledger: { id: "google/gemma-4-31b-it-20260402:free", provider: "Google AI Studio" },
   },
   {
-    role: "openrouter-glm-free", id: "z-ai/glm-5.3:free", provider: "decart/fp4", schema: true, context: 1_048_576, output: 943_718,
-    ledger: { id: "z-ai/glm-5.3-20260816:free", provider: "Decart" },
-  },
-  {
     role: "openrouter-nemotron-super-free", id: "nvidia/nemotron-3.5-super-vl:free", provider: "nvidia", schema: true, context: 1_000_000, output: 131_072,
     ledger: { id: "nvidia/nemotron-3.5-super-vl-20261015:free", provider: "Nvidia" },
   },

@@ -11,7 +11,6 @@ OpenRouter 的免费目录和端点 API 确认以下模型的输入和输出均�
 | 精确模型 ID | 固定上游 | 上下文／最大输出 Tokens | 结构化输出 |
 | --- | --- | --- | --- |
 | `baidu/ernie-5.5-flash-preview:free` | Baidu | 1,024,000／921,600 | 原生 JSON Schema 加本地校验 |
-| `z-ai/glm-5.3:free` | Decart (`decart/fp4`) | 1,048,576／943,718 | 原生 JSON Schema 加本地校验 |
 | `nvidia/nemotron-3.5-super-vl:free` | Nvidia (`nvidia`) | 1,000,000／131,072 | 原生 JSON Schema 加本地校验 |
 | `nvidia/nemotron-3.5-lightning:free` | Nvidia (`nvidia/nvfp4`) | 1,000,000／65,536 | 在提示词声明 JSON Schema，本地校验 |
 | `nvidia/nemotron-3-ultra-550b-a55b:free` | Nvidia | 1,000,000／65,536 | 在提示词声明 JSON Schema，本地校验 |
