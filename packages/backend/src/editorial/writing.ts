@@ -106,7 +106,8 @@ function materialQuality(a: AnalyzeInputArticle): string {
 export function renderContext(a: AnalyzeInputArticle, opts: { annotateQuoted?: boolean } = {}): string {
   const lines: string[] = [];
   lines.push(`【来源】${a.source.name}（${a.source.kind}，tier=${a.source.tier || "未分级"}）`);
-  if (a.source.tags?.length) lines.push(`【来源标签】${a.source.tags.join(", ")}`);
+  const sourceTags = a.source.tags?.filter(tag => !tag.startsWith("domain:") && !tag.startsWith("source:"));
+  if (sourceTags?.length) lines.push(`【来源标签】${sourceTags.join(", ")}`);
   const name = a.xPost?.authorName || a.author;
   const handle = a.xPost?.handle;
   if (name || handle) lines.push(`【作者】${[name, handle ? `@${handle}` : null].filter(Boolean).join(" · ")}`);
