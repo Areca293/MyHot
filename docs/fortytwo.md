@@ -20,7 +20,9 @@ FORTYTWO_PUBLIC_PURPOSES=
 MODEL_CALLS_ENABLED=true
 ```
 
-用途检查以回执 `purpose` 为单位。例如独立审核过的中文短文案可配置 `translate_copy_zh`，预筛单条和批次分别为 `prefilter_article,prefilter_batch`，摘要为 `summarize_article`。完整登记见 `fortytwo-policy.ts`。选填 `FORTYTWO_REASONING_BY_PURPOSE` 可按 JSON 指定个别用途的推理等级。`FORTYTWO_REASONING_EFFORT` 可提供统一默认。省略时，翻译和预筛用 `none`，结构抽取、摘要和写作用 `low`，评分、归组与综述用 `medium`，周报和月报用 `high`。每档包含有限的推理输出余量，仍受请求输出和额度约束。`FORTYTWO_INPUT_LIMIT`、`FORTYTWO_OUTPUT_LIMIT` 可下调模型容量。`FORTYTWO_MODEL` 和 `FORTYTWO_BASE_URL` 如填写，值须与官方固定值一致。
+用途检查以回执 `purpose` 为单位。例如独立审核过的中文短文案可配置 `translate_copy_zh`，预筛单条和批次分别为 `prefilter_article,prefilter_batch`，摘要为 `summarize_article`。完整登记见 `fortytwo-policy.ts` 的 `FORTYTWO_PURPOSES`（`editorial/models.ts` 中保留用于历史统计的旧 `group_article`、`group_signal` 等用途不在登记表中）。选填 `FORTYTWO_REASONING_BY_PURPOSE` 可按 JSON 指定个别用途的推理等级；单个未识别或已退役的用途键会被忽略并输出配置提醒，不会拖垮其他有效用途；单个已知用途填写非法等级仅阻止该用途；JSON 语法错误或非对象才会阻断整条 Fortytwo 路线。`FORTYTWO_REASONING_EFFORT` 可提供统一默认（留空视为未设置）。省略时，翻译和预筛用 `none`，结构抽取、摘要和写作用 `low`，评分、归组与综述用 `medium`，周报和月报用 `high`。每档包含有限的推理输出余量，仍受请求输出和额度约束。`FORTYTWO_INPUT_LIMIT`、`FORTYTWO_OUTPUT_LIMIT` 可下调模型容量。`FORTYTWO_MODEL` 和 `FORTYTWO_BASE_URL` 如填写，值须与官方固定值一致。
+
+修改 `.env` 后、重启 Worker 前，可运行 `node --env-file=.env scripts/ai-usage.ts --check-config` 离线校验 Fortytwo 及其他供应商配置（发现错误、未识别键或同能力合并/批处理用途漏配时返回非零退出码）；运行 `node --env-file=.env scripts/ai-usage.ts --fortytwo-price` 可即时核验官方免费模型目录与零价表。Worker 启动日志、后台「模型与用量」页和 `scripts/ai-usage.ts` 也会直接展示配置提醒及零价核验失败原因（例如免费模型已从目录中下架）。
 
 需要逐条审核一批积压材料时，可设置 `FORTYTWO_REVIEWED_INPUTS`。它接受逗号分隔的 `fortytwoInputFingerprint(purpose, subject, system, user)`。只有用途也已获准、且完整提示和输入匹配指纹的请求才发给 Fortytwo。原文更新后需重新审核。显式设为空会挡住该供应商的所有推理请求。未匹配的稿件沿既有免费路由继续处理。
 

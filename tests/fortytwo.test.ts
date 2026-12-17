@@ -147,12 +147,15 @@ test("a changed or unavailable price or catalog stops dispatch after the verifie
   t.mock.method(Date, "now", () => now);
   mock.catalog = () => Response.json({ data: [{ id: FORTYTWO_MODEL.slice(0, -5) }] });
   await assert.rejects(chatJson(request("delisted")), /official free status/);
+  assert.match((await fortytwoOverview())?.priceError ?? "", /provider catalog/);
   mock.catalog = () => Response.json({ data: [{ id: FORTYTWO_MODEL }] });
   now += 16_000;
   await chatJson(request("verified"));
+  assert.equal((await fortytwoOverview())?.priceError, null);
   await sql`UPDATE settings SET value = jsonb_set(value, '{verifiedAt}', '0') WHERE key LIKE 'model.fortytwo.pricing.%'`;
   mock.price = () => new Response(pricing("$0.01"));
   await assert.rejects(chatJson(request("now-paid")), /official free status/);
+  assert.match((await fortytwoOverview())?.priceError ?? "", /pricing page/);
   assert.equal(sent.length, 1);
 });
 
@@ -390,4 +393,44 @@ test("truncated and schema-invalid Fortytwo outputs use free fallbacks and appea
   assert.equal(usage?.fortytwo?.reasoningTokens, 20);
   assert.equal(usage?.fortytwo?.cachedInputTokens, 30);
   assert.equal(overview.fortytwo?.pendingBilling, 2);
+});
+
+test("unknown keys in FORTYTWO_REASONING_BY_PURPOSE warn in overview without blocking valid purposes, while invalid efforts stay isolated", async t => {
+  const { sent } = setup(t, {
+    ...tierEnv,
+    OPENROUTER_ENABLED: "false",
+    FORTYTWO_PUBLIC_PURPOSES: "prefilter_article,score_article,structure_article,summarize_article",
+    FORTYTWO_REASONING_BY_PURPOSE: JSON.stringify({
+      prefilter_article: "none",
+      score_article: "medium",
+      structure_article: "low",
+      group_article: "medium",
+      group_signal: "medium",
+      group_story: "medium",
+      group_card: "medium",
+      group_review: "medium",
+      group_story_review: "medium",
+      group_card_review: "medium",
+    }),
+  });
+  assert.equal((await chatJson(request("prefilter-ok", "prefilter_article"))).model, FORTYTWO_ROLE);
+  assert.equal((await chatJson(request("score-ok", "score_article"))).model, FORTYTWO_ROLE);
+  assert.equal((await chatJson(request("structure-ok", "structure_article"))).model, FORTYTWO_ROLE);
+  assert.deepEqual(sent.map(row => row.body.reasoning_effort), ["none", "medium", "low"]);
+  const overview = await fortytwoOverview();
+  assert.equal(overview?.blocked, null);
+  assert.ok(overview?.configWarnings?.some(msg => msg.includes("group_article") && msg.includes("group_signal")));
+
+  // An invalid effort on one known purpose falls back only for that purpose while others keep using Fortytwo.
+  process.env.FORTYTWO_REASONING_BY_PURPOSE = JSON.stringify({ score_article: "turbo", summarize_article: "low" });
+  assert.equal((await chatJson(request("summarize-ok", "summarize_article"))).model, FORTYTWO_ROLE);
+  assert.equal((await chatJson(request("score-bad-effort", "score_article"))).model, "gemini-flash-lite");
+  assert.ok((await fortytwoOverview())?.configWarnings?.some(msg => msg.includes("score_article")));
+
+  // Malformed JSON marks Fortytwo blocked in overview and routes directly to fallback without attempting Fortytwo.
+  process.env.FORTYTWO_REASONING_BY_PURPOSE = "{broken";
+  assert.equal((await fortytwoOverview())?.blocked, "invalid reasoning configuration");
+  const beforeMalformed = sent.length;
+  assert.equal((await chatJson(request("malformed-map", "summarize_article"))).model, "gemini-flash-lite");
+  assert.equal(sent.slice(beforeMalformed).every(row => row.url !== FORTYTWO_ENDPOINT + "/chat/completions"), true);
 });

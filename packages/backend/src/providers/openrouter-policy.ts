@@ -30,6 +30,12 @@ export function enabledOpenRouterBackups(): OpenRouterRoute[] {
   return OPENROUTER_ROUTES.filter(route => route.role !== OPENROUTER_ROLE && allowed.has(route.id));
 }
 
+export function unknownOpenRouterBackups(): string[] {
+  const valid = new Set<string>(OPENROUTER_ROUTES.filter(route => route.role !== OPENROUTER_ROLE).map(route => route.id));
+  return [...new Set((process.env.OPENROUTER_FALLBACK_MODELS ?? "").split(",").map(model => model.trim()).filter(Boolean))]
+    .filter(id => !valid.has(id));
+}
+
 export function openRouterConfigured(): boolean {
   return process.env.OPENROUTER_ENABLED === "true" && process.env.OPENROUTER_KILL_SWITCH !== "true";
 }

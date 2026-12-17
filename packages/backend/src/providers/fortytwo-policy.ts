@@ -13,6 +13,7 @@ export const FORTYTWO_OUTPUT = 262_144;
 export const FORTYTWO_TIMEOUT_MS = 120_000;
 
 const Effort = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
+export type FortytwoEffort = z.infer<typeof Effort>;
 const effortDefaults = {
   prefilter_article: "none", prefilter_batch: "none", structure_article: "low",
   summarize_article: "low", understand_article: "low", mend_wording: "low",
@@ -20,7 +21,167 @@ const effortDefaults = {
   score_article: "medium", structure_summarize_article: "low", group_gray: "medium", signal_gray: "medium",
   selection_value: "medium", independent_echo: "medium",
   story_digest: "medium", report_weekly: "high", report_monthly: "high",
-} as const satisfies Record<string, z.infer<typeof Effort>>;
+} as const satisfies Record<string, FortytwoEffort>;
+
+export type FortytwoPurpose = keyof typeof effortDefaults;
+export const FORTYTWO_PURPOSES = Object.keys(effortDefaults) as ReadonlyArray<FortytwoPurpose>;
+export const isFortytwoKnownPurpose = (purpose: string): purpose is FortytwoPurpose => Object.hasOwn(effortDefaults, purpose);
+
+export const FORTYTWO_HARD_DEFAULTS = { rpm: 10, rph: 250, hourlyInput: 500_000, hourlyOutput: 100_000, dailyInput: 3_000_000, dailyOutput: 1_000_000 } as const;
+export const FORTYTWO_SOFT_DEFAULTS = { rpm: 9, rph: 240, hourlyInput: 475_000, hourlyOutput: 95_000, dailyInput: 2_850_000, dailyOutput: 950_000 } as const;
+export type FortytwoQuota = { -readonly [K in keyof typeof FORTYTWO_HARD_DEFAULTS]: number };
+export const FORTYTWO_QUOTA_KEYS = Object.keys(FORTYTWO_HARD_DEFAULTS) as Array<keyof FortytwoQuota>;
+const PositiveQuota = z.int().positive().optional();
+const QuotaCaps = z.strictObject({
+  rpm: PositiveQuota, rph: PositiveQuota, hourlyInput: PositiveQuota, hourlyOutput: PositiveQuota, dailyInput: PositiveQuota, dailyOutput: PositiveQuota,
+});
+const QuotaLimits = z.strictObject({ hard: QuotaCaps.optional(), soft: QuotaCaps.optional() });
+const buildQuota = (get: (key: keyof FortytwoQuota) => number) =>
+  Object.fromEntries(FORTYTWO_QUOTA_KEYS.map(key => [key, get(key)])) as FortytwoQuota;
+
+export function fortytwoLimits() {
+  try {
+    const raw = process.env.FORTYTWO_LIMITS?.trim() || "{}";
+    const caps = QuotaLimits.parse(JSON.parse(raw));
+    const hard = buildQuota(key => Math.min(caps.hard?.[key] ?? FORTYTWO_HARD_DEFAULTS[key], FORTYTWO_HARD_DEFAULTS[key]));
+    return { hard, soft: buildQuota(key => Math.min(caps.soft?.[key] ?? FORTYTWO_SOFT_DEFAULTS[key], hard[key])) };
+  } catch {
+    throw new ModelUnavailableError("Fortytwo quota configuration is invalid");
+  }
+}
+
+export interface FortytwoConfigInspection {
+  approvedPurposes: FortytwoPurpose[];
+  unknownPublicPurposes: string[];
+  overrides: Partial<Record<FortytwoPurpose, FortytwoEffort>>;
+  invalidOverridePurposes: Array<{ purpose: FortytwoPurpose; value: unknown }>;
+  unknownReasoningPurposes: string[];
+  malformedReasoningMap: boolean;
+  globalEffort: FortytwoEffort | null;
+  invalidGlobalEffort: string | null;
+  reviewedInputsEmpty: boolean;
+  invalidReviewedInputCount: number;
+  invalidCapacityEnv: Array<"FORTYTWO_INPUT_LIMIT" | "FORTYTWO_OUTPUT_LIMIT">;
+  invalidLimits: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export function inspectFortytwoConfig(): FortytwoConfigInspection {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  const rawPublic = (process.env.FORTYTWO_PUBLIC_PURPOSES ?? "").split(",").map(value => value.trim()).filter(Boolean);
+  const approvedPurposes: FortytwoPurpose[] = [];
+  const unknownPublicPurposes: string[] = [];
+  for (const purpose of new Set(rawPublic)) {
+    if (isFortytwoKnownPurpose(purpose)) approvedPurposes.push(purpose);
+    else unknownPublicPurposes.push(purpose);
+  }
+  if (unknownPublicPurposes.length) {
+    warnings.push(`FORTYTWO_PUBLIC_PURPOSES ignores unknown purpose(s): ${unknownPublicPurposes.join(", ")}`);
+  }
+
+  const rawGlobal = process.env.FORTYTWO_REASONING_EFFORT?.trim() ?? "";
+  let globalEffort: FortytwoEffort | null = null;
+  let invalidGlobalEffort: string | null = null;
+  if (rawGlobal) {
+    const parsed = Effort.safeParse(rawGlobal);
+    if (parsed.success) globalEffort = parsed.data;
+    else {
+      invalidGlobalEffort = rawGlobal;
+      errors.push(`FORTYTWO_REASONING_EFFORT has invalid effort "${rawGlobal}"`);
+    }
+  }
+
+  const rawMap = process.env.FORTYTWO_REASONING_BY_PURPOSE?.trim() ?? "";
+  const overrides: Partial<Record<FortytwoPurpose, FortytwoEffort>> = {};
+  const invalidOverridePurposes: Array<{ purpose: FortytwoPurpose; value: unknown }> = [];
+  const unknownReasoningPurposes: string[] = [];
+  let malformedReasoningMap = false;
+  if (rawMap) {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawMap);
+    } catch {
+      malformedReasoningMap = true;
+    }
+    if (!malformedReasoningMap && (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson))) {
+      malformedReasoningMap = true;
+    }
+    if (malformedReasoningMap) {
+      errors.push("FORTYTWO_REASONING_BY_PURPOSE must be a JSON object");
+    } else {
+      for (const [key, value] of Object.entries(parsedJson as Record<string, unknown>)) {
+        if (!isFortytwoKnownPurpose(key)) {
+          unknownReasoningPurposes.push(key);
+          continue;
+        }
+        const checked = Effort.safeParse(value);
+        if (checked.success) overrides[key] = checked.data;
+        else invalidOverridePurposes.push({ purpose: key, value });
+      }
+      if (unknownReasoningPurposes.length) {
+        warnings.push(`FORTYTWO_REASONING_BY_PURPOSE ignores unknown purpose(s): ${unknownReasoningPurposes.join(", ")}`);
+      }
+      if (invalidOverridePurposes.length) {
+        errors.push(`FORTYTWO_REASONING_BY_PURPOSE has invalid effort for: ${invalidOverridePurposes.map(item => item.purpose).join(", ")}`);
+      }
+    }
+  }
+
+  const reviewedRaw = process.env.FORTYTWO_REVIEWED_INPUTS;
+  const reviewedInputsEmpty = reviewedRaw !== undefined && reviewedRaw.trim() === "";
+  let invalidReviewedInputCount = 0;
+  if (reviewedInputsEmpty) {
+    warnings.push("FORTYTWO_REVIEWED_INPUTS is set to empty, blocking all Fortytwo requests");
+  } else if (reviewedRaw !== undefined) {
+    for (const token of new Set(reviewedRaw.split(",").map(value => value.trim()).filter(Boolean))) {
+      if (!/^[0-9a-f]{64}$/i.test(token)) invalidReviewedInputCount++;
+    }
+    if (invalidReviewedInputCount > 0) {
+      warnings.push(`FORTYTWO_REVIEWED_INPUTS contains ${invalidReviewedInputCount} invalid fingerprint(s)`);
+    }
+  }
+
+  const invalidCapacityEnv: Array<"FORTYTWO_INPUT_LIMIT" | "FORTYTWO_OUTPUT_LIMIT"> = [];
+  for (const envName of ["FORTYTWO_INPUT_LIMIT", "FORTYTWO_OUTPUT_LIMIT"] as const) {
+    const value = process.env[envName];
+    if (!value) continue;
+    const num = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(num) || num < 1) {
+      invalidCapacityEnv.push(envName);
+      errors.push(`${envName} must be an integer >= 1`);
+    }
+  }
+
+  let invalidLimits = false;
+  try {
+    fortytwoLimits();
+  } catch {
+    invalidLimits = true;
+    errors.push("FORTYTWO_LIMITS must be a valid quota JSON object");
+  }
+
+  return {
+    approvedPurposes, unknownPublicPurposes, overrides, invalidOverridePurposes, unknownReasoningPurposes,
+    malformedReasoningMap, globalEffort, invalidGlobalEffort, reviewedInputsEmpty, invalidReviewedInputCount,
+    invalidCapacityEnv, invalidLimits, errors, warnings,
+  };
+}
+
+function effortFromInspection(config: FortytwoConfigInspection, purpose: string): FortytwoEffort | null {
+  if (config.malformedReasoningMap) return null;
+  if (isFortytwoKnownPurpose(purpose)) {
+    if (config.invalidOverridePurposes.some(item => item.purpose === purpose)) return null;
+    const override = config.overrides[purpose];
+    if (override !== undefined) return override;
+    if (config.invalidGlobalEffort !== null) return null;
+    return config.globalEffort ?? effortDefaults[purpose];
+  }
+  if (config.invalidGlobalEffort !== null) return null;
+  return config.globalEffort ?? "low";
+}
 
 export const fortytwoEnabled = () => process.env.FORTYTWO_ENABLED === "true";
 export const fortytwoKey = () => credential("models", "FORTYTWO_API_KEY");
@@ -36,6 +197,12 @@ export function fortytwoBlockReason() {
   if (!fortytwoKey()) return "missing API key";
   if (!/^[\w-]{1,80}$/.test(fortytwoAccount() ?? "")) return "missing stable account label";
   if (process.env.FORTYTWO_ACCOUNT_CONFIRMED !== "true") return "account billing and web search controls are unconfirmed";
+  const config = inspectFortytwoConfig();
+  if (config.invalidLimits || config.invalidCapacityEnv.length) return "invalid quota configuration";
+  if (!config.approvedPurposes.length) return "no approved public purposes configured";
+  if (config.malformedReasoningMap || !config.approvedPurposes.some(purpose => effortFromInspection(config, purpose) !== null)) {
+    return "invalid reasoning configuration";
+  }
   return null;
 }
 
@@ -46,20 +213,12 @@ export function isFortytwoRoute(base: string, key: string, model: unknown) {
 }
 
 export function fortytwoPurposeAllowed(purpose: string) {
-  return Object.hasOwn(effortDefaults, purpose)
+  return isFortytwoKnownPurpose(purpose)
     && (process.env.FORTYTWO_PUBLIC_PURPOSES ?? "").split(",").some(value => value.trim() === purpose);
 }
 
-export function fortytwoEffort(purpose: string) {
-  const fallback = Object.hasOwn(effortDefaults, purpose) ? effortDefaults[purpose as keyof typeof effortDefaults] : "low";
-  try {
-    const overrides = z.record(z.string().refine(key => Object.hasOwn(effortDefaults, key)), Effort)
-      .parse(JSON.parse(process.env.FORTYTWO_REASONING_BY_PURPOSE || "{}"));
-    const result = Effort.safeParse(overrides[purpose] ?? process.env.FORTYTWO_REASONING_EFFORT ?? fallback);
-    return result.success ? result.data : null;
-  } catch {
-    return null;
-  }
+export function fortytwoEffort(purpose: string): FortytwoEffort | null {
+  return effortFromInspection(inspectFortytwoConfig(), purpose);
 }
 
 const Wire = z.strictObject({
