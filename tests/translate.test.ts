@@ -45,7 +45,7 @@ const provider = await stub(async (_hit, req) => {
     if (s.includes("never keeps")) return "丢了链接。";
     if (s.includes("Cited paragraph")) return '引用<a id="L0">来源</a>的段落。';
     if (s.includes("Introducing")) return "隆重推出 Sonnet 5.5。";
-    return s.includes("twenty") ? "价格是二十美元。" : s.includes("ten") ? "价格是十美元。" : "译文";
+    return /\btwenty\s+dollars\b/.test(s) ? "价格是二十美元。" : /\bten\s+dollars\b/.test(s) ? "价格是十美元。" : "译文";
   });
   return { id: "stub", choices: [{ message: { content: JSON.stringify({ t }) } }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
 });
