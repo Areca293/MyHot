@@ -13,11 +13,14 @@
  */
 export const CATEGORIES = [
   { key: "ai-models", tagColor: "indigo", label: "模型", feedLabel: "AI 模型", section: "模型发布/更新", guide: "模型本身的发布、版本、权重开放、能力或价格变化，以及既有榜单上的模型成绩。公布一次跑分不是发布新基准，也不是教程。" },
-  { key: "ai-products", tagColor: "turquoise", label: "产品", feedLabel: "AI 产品", section: "产品发布/更新", guide: "可使用的 AI 产品、功能、应用、工具、API、平台和工程组件的发布更新。模型厂商发布的推理框架、算子库、硬件适配组件仍是产品，不能因为厂商名归成模型。" },
+  { key: "ai-products", tagColor: "turquoise", label: "产品", feedLabel: "AI 产品", section: "产品发布/更新", guide: "面向 AI 的产品、功能、应用、平台、API 服务变更和专用工程组件，如推理框架、算子库。模型权重归模型，独立发布的 Skill 归 agent-skill，通用软件版本归 software-release。" },
   { key: "industry", tagColor: "orange", label: "行业", feedLabel: "行业动态", section: "行业动态", guide: "已发生的公司经营、融资并购、人事、合作、诉讼、政策、真实安全事故及调查进展。新闻由当事人发帖、带有态度，也不因此变成观点。" },
   { key: "paper", tagColor: "violet", label: "论文", feedLabel: "论文", section: "论文研究", guide: "以新研究方法、实验设计与发现为核心的论文、技术报告、新基准或研究数据集。系统性红队实验属于研究；既有榜单成绩归模型，真实事故的新闻调查归行业。" },
   { key: "tip", tagColor: "green", label: "教程", section: "技巧与观点", guide: "读者可以照着使用的方法、提示词、工具用法、工程实践复盘与技术讲解。重点是可复用的做法；单纯发布工具归产品，只有态度和预测而无做法归观点。", commentary: true },
   { key: "opinion", tagColor: "purple", label: "观点", section: "技巧与观点", guide: "重点是作者的解释、判断、主张、预测、评论或访谈观点。讨论市场不自动归行业，作者是名人不自动归观点。", commentary: true },
+  { key: "software-release", tagColor: "turquoise", label: "软件", section: "软件发布与技能", guide: "通用软件、编程语言、数据库、系统软件、库或工具的首发、正式版本或有明确变更的预览。公开仓库地址而无可用产物或实质变更不算发布。可独立安装的 Agent Skill 归 agent-skill，安全公告和以修复具体漏洞为主的版本归 security-advisory。" },
+  { key: "agent-skill", tagColor: "indigo", label: "技能", section: "软件发布与技能", guide: "可安装或导入智能体的 Skill 文件、包或集合的首次发布或实质更新。新增支持 Skill 的平台功能归产品，MCP 服务按实际软件形态归类，已有 Skill 的用法归教程。" },
+  { key: "security-advisory", tagColor: "orange", label: "漏洞", section: "漏洞", guide: "具体漏洞的披露、受影响版本、修复或缓解通告。新研究方法和系统实验归论文，入侵事故和调查进展归行业，安全配置教学归教程。" },
 ] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; feedLabel?: string; section: string; guide: string; commentary?: true }>;
 
 /**
@@ -38,15 +41,42 @@ export const ITEM_TYPES = ["model_release", "product_launch", "tool_or_prompt", 
 
 // ── 标签词表 ────────────────────────────────────────────────────────────────────────────
 
+/** 独立于主分类和信源分级。稳定标签进主题页和筛选链接，显示文字可调整。 */
+export const DOMAINS = [
+  { tag: "domain:ai-ml", label: "AI 与机器学习", en: "AI & Machine Learning" },
+  { tag: "domain:developer-tools", label: "编程语言与开发工具", en: "Languages & Developer Tools" },
+  { tag: "domain:software-engineering", label: "软件工程", en: "Software Engineering" },
+  { tag: "domain:systems", label: "操作系统与系统软件", en: "Operating Systems & System Software" },
+  { tag: "domain:data", label: "数据库与数据工程", en: "Databases & Data Engineering" },
+  { tag: "domain:cloud-native", label: "云计算与云原生", en: "Cloud & Cloud Native" },
+  { tag: "domain:network-distributed", label: "网络与分布式系统", en: "Networking & Distributed Systems" },
+  { tag: "domain:security", label: "网络安全", en: "Cybersecurity" },
+  { tag: "domain:open-source", label: "开源生态", en: "Open Source" },
+  { tag: "domain:agents", label: "AI Agent 与 Skills", en: "AI Agents & Skills" },
+] as const;
+
+/** 仅用于信源，发布渠道与领域分别标注。 */
+export const SOURCE_TAGS = [
+  { tag: "source:project-releases", label: "开源项目发布源", en: "Open-source release feed" },
+  { tag: "source:agent-skills", label: "Agent Skills 信源", en: "Agent Skills source" },
+] as const;
+
 /** 每篇资料的第一个标签必须是这些“分类标签”之一。 */
 export const CATEGORY_TAGS = [
   "产品更新", "模型发布", "论文/研究", "开源/仓库", "教程/实践", "现象/趋势", "大佬观点", "评测/基准", "安全/对齐", "行业动态", "政策/监管",
-  "非AI/通用工具", "其他",
+  "软件版本", "Skill 发布", "漏洞公告", "非AI/通用工具", "其他",
 ] as const;
+
+/** 主分类有专用首标签时，结构抽取统一使用这里的写法。 */
+export const PRIMARY_CATEGORY_TAGS: Readonly<Record<string, string>> = {
+  "software-release": "软件版本", "agent-skill": "Skill 发布", "security-advisory": "漏洞公告",
+};
 
 /** 可选的主题标签。 */
 export const TOPIC_TAGS = [
   "Agent", "编码", "推理", "多模态", "语音", "视频", "图像生成", "RAG", "端侧", "数据/训练", "搜索", "部署/工程", "开源生态", "具身智能", "MCP/工具调用",
+  "Python", "Rust", "Go", "Java", "TypeScript", "Linux", "PostgreSQL", "Kubernetes", "Docker", "数据库", "编译器", "DevOps", "可观测性",
+  "开源项目", "Agent Skills", "编程智能体", "工程实践",
 ] as const;
 
 /** 可选的实体标签（公司、机构、平台）。 */
@@ -60,9 +90,12 @@ export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
   论文: "论文/研究", 研究: "论文/研究", paper: "论文/研究", papers: "论文/研究",
   "open-source": "开源/仓库", 开源: "开源/仓库", 仓库: "开源/仓库", repo: "开源/仓库",
   教程: "教程/实践", 玩法: "教程/实践", 指南: "教程/实践", 技巧: "教程/实践", 最佳实践: "教程/实践", 实践: "教程/实践",
-  产品: "产品更新", 更新: "产品更新", 发布: "模型发布", 模型: "模型发布", 趋势: "现象/趋势", 现象: "现象/趋势", 观点: "大佬观点",
+  产品: "产品更新", 更新: "产品更新", 模型: "模型发布", 趋势: "现象/趋势", 现象: "现象/趋势", 观点: "大佬观点",
   视频生成: "视频", 非ai: "非AI/通用工具", "non-ai": "非AI/通用工具", 通用工具: "非AI/通用工具", 工程工具: "非AI/通用工具",
-  安全扫描: "非AI/通用工具", devops: "非AI/通用工具", 行业: "行业动态", 动态: "行业动态",
+  行业: "行业动态", 动态: "行业动态", golang: "Go", postgres: "PostgreSQL", k8s: "Kubernetes",
+  mcp: "MCP/工具调用", "model context protocol": "MCP/工具调用", "agent skill": "Agent Skills", "agent-skill": "Agent Skills",
+  "coding agent": "编程智能体", "software release": "软件版本", 版本发布: "软件版本", 安全公告: "漏洞公告",
+  "security advisory": "漏洞公告", observability: "可观测性", compiler: "编译器", database: "数据库",
 };
 
 /** 网页前端展示的标签名：把内部斜杠写法换成自然短词，null 表示不对读者展示（存储、接口与后台仍保留原标签）。 */
@@ -206,6 +239,7 @@ export const IDENTITY_CONTEXT_ALIASES: ReadonlyArray<{ entityId: string; pattern
  * 保持零 @aihot/* 反向依赖（@aihot/contracts 依赖 @aihot/industry），换行业时仅改此处配置即可。
  */
 export const GROUPING_PACK = {
+  hackerNewsGenericTerms: ["google", "openai", "anthropic", "meta", "microsoft", "apple", "amazon", "nvidia", "deepmind", "claude", "chatgpt"],
   entities: [
     { id: "openai", pattern: /openai|chatgpt|\bgpt[- ]?[o\d]|\bsora\b|\bcodex\b|\baltman\b|奥尔?特曼|\bastra\b|\bsol\b(?![-_](?:h\d|pi|exec|bench)|\s+bench\b)/i },
     { id: "anthropic", pattern: /anthropic|\bclaude\b|\b(?:opus|sonnet|haiku)\s*\d|\bfable\b|\bmythos\b|\bamodei\b|阿莫迪/i },
@@ -352,6 +386,7 @@ export const GROUPING_PACK = {
     "https://ai.google.dev/gemini-api/docs/changelog",
   ],
 } as const satisfies {
+  readonly hackerNewsGenericTerms: readonly string[];
   readonly entities: ReadonlyArray<{ readonly id: string; readonly pattern: RegExp }>;
   readonly productFamilies: readonly string[];
   readonly familyAliases?: Readonly<Record<string, string>>;

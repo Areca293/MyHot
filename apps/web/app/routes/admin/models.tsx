@@ -104,7 +104,13 @@ const FORTYTWO_REASONS: Record<string, Text> = {
   "managed free-only routing is required": L("需要启用仅免费托管路由", "Enable free-only hosted routing"),
   "only the exact free model and official endpoint are allowed": L("模型或接口未通过免费路线检查", "Model or endpoint did not pass the free-route check"),
   "account billing and web search controls are unconfirmed": L("待确认账户计费和联网设置", "Verify billing and network settings"),
-  "invalid quota configuration": L("额度配置无效", "Invalid quota"), "provider reported a nonzero cost": L("供应商报告非零费用", "Operator reported nonzero costs"),
+  "invalid quota configuration": L("额度配置无效", "Invalid quota"),
+  "invalid reasoning configuration": L("推理配置无效", "Invalid reasoning config"),
+  "no approved public purposes configured": L("未配置已审核的公开用途", "No approved public purposes"),
+  "official free status could not be verified": L("官方零价核验失败", "Official $0 price verification failed"),
+  "official free status could not be verified: free model unavailable in provider catalog": L("免费模型已从供应商目录中下架", "Free model unavailable in provider catalog"),
+  "official free status could not be verified: free model not listed as $0 on pricing page": L("定价页未列为 $0 免费模型", "Model is not listed as $0 on pricing page"),
+  "provider reported a nonzero cost": L("供应商报告非零费用", "Operator reported nonzero costs"),
   "account Logs confirmed a nonzero cost": L("账户账单确认非零费用", "Account bill shows nonzero costs"), "account Logs reconciliation is overdue": L("账户账单逾期未核对", "Account bill review overdue"),
   "request cost could not be confirmed": L("请求费用待核对", "Request cost awaiting review"), "dispatched request has no audit result": L("已发请求缺少核账结果", "Submitted request lacks a billing result"),
   "account/model rate limit": L("账户与模型共享额度限流", "Shared account and model quota limit"), "provider concurrency limit": L("供应商并发限流", "Operator concurrency limit"),
@@ -116,17 +122,18 @@ function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> 
   const { num } = useAdminFormats();
   const tr = useAdminT();
   const stamp = useAdminTime();
-  const reason = usage.billing ?? usage.blocked;
+  const reason = usage.billing ?? usage.blocked ?? usage.priceError;
   const softRemaining = (key: keyof typeof FORTYTWO_METRICS) => usage.limits ? Math.max(0, usage.limits.soft[key] - usage.used[key]) : null;
   return (
     <Card title={tr("Fortytwo 免费额度", "Fortytwo free quota")} right={<span className="font-mono text-ui-caption text-ink-3 [overflow-wrap:anywhere]">{usage.model}</span>}>
       <p className="mb-3 text-ui-body-sm">
-        {reason ? <span className={usage.billing ? "text-hot" : ""}>{usage.billing && tr("费用熔断 · ", "Billing circuit ·")}{tr(FORTYTWO_REASONS[reason] ?? reason)}</span>
+        {reason ? <span className={usage.billing || usage.priceError ? "text-hot" : ""}>{usage.billing && tr("费用熔断 · ", "Billing circuit ·")}{tr(FORTYTWO_REASONS[reason] ?? reason)}</span>
           : usage.priceCurrent ? tr("官方零价已核验", "Zero pricing verified") : tr("等待核验官方零价", "Awaiting zero-price verification")}
         {usage.priceVerifiedAt && tr(` · 上次核验 ${stamp(usage.priceVerifiedAt)}`, ` · Verified ${stamp(usage.priceVerifiedAt)}`)}
       </p>
       {usage.circuitUntil && <p className="mb-2 text-ui-body-sm">{tr("健康熔断 ·", "Health circuit ·")} {stamp(usage.circuitUntil)} {tr("后复查", " until recheck")}</p>}
       {usage.cooldowns.map(cooldown => <p key={cooldown.reason} className="mb-2 text-ui-body-sm">{tr(FORTYTWO_REASONS[cooldown.reason] ?? cooldown.reason)} · {stamp(cooldown.until)} {tr("后复查", " until recheck")}</p>)}
+      {usage.configWarnings?.map(warning => <p key={warning} className="mb-2 text-ui-body-sm text-hot [overflow-wrap:anywhere]">{tr("配置提醒 · ", "Config warning · ")}{warning}</p>)}
       <DataTable dense rows={Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>} rowKey={key => key} columns={[
         { key: "window", role: "primary", label: tr("本地额度窗口", "Local quota window"), render: key => tr(FORTYTWO_METRICS[key]) },
         { key: "used", label: tr("已用含预留", "Used including reservations"), align: "right", render: key => num(usage.used[key]) },
@@ -141,6 +148,91 @@ function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> 
           { key: "model", label: tr("接续模型", "Fallback model"), render: row => <span className="[overflow-wrap:anywhere]">{row.provider} · {row.model}</span> },
           { key: "reason", label: tr("原因", "Reason"), render: row => tr(FORTYTWO_REASONS[row.reason] ?? row.reason) },
           { key: "calls", label: tr("尝试", "Attempts"), align: "right", render: row => num(row.calls) },
+        ]} />
+      </details>}
+    </Card>
+  );
+}
+
+const OPENROUTER_PAID_REASONS: Record<string, Text> = {
+  "disabled or emergency stop": L("已关闭或已紧急停止", "Disabled or emergency stop active"),
+  "managed routing and model calls are required": L("需要启用托管路由与模型调用", "Managed routing and model calls must be enabled"),
+  "missing API key": L("缺少独立付费 API Key", "Paid API key missing"),
+  "paid API key must be separate from free OPENROUTER_API_KEY": L("付费 Key 与免费 OPENROUTER_API_KEY 冲突，已拦截", "Paid key matches free OPENROUTER_API_KEY (blocked)"),
+  "only the official OpenRouter endpoint is allowed": L("仅允许 OpenRouter 官方接口地址", "Only the official OpenRouter endpoint is allowed"),
+  "invalid paid model ID": L("付费模型 ID 无效", "Invalid paid model ID"),
+  "invalid provider restriction list": L("供应商限定列表无效", "Invalid provider restriction list"),
+  "invalid price or USD budget limits": L("价格护栏或美元预算配置无效", "Invalid price cap or USD budget configuration"),
+  "invalid paid route configuration": L("付费兜底配置项无效", "Invalid paid fallback configuration"),
+};
+
+function OpenRouterPaidUsage({ usage }: { usage: NonNullable<AdminModels["openrouterPaid"]> }) {
+  const { num, money } = useAdminFormats();
+  const tr = useAdminT();
+  const stamp = useAdminTime();
+  const b = usage.budgets;
+  const dailyExhausted = b.dailyRemainingUsd <= 0;
+  const monthlyExhausted = b.monthlyRemainingUsd <= 0;
+  const statusText = usage.killSwitch ? tr("已紧急停止（OPENROUTER_PAID_KILL_SWITCH）", "Emergency stop active")
+    : !usage.enabled ? tr("未启用 · 在 .env 填入独立 OPENROUTER_PAID_API_KEY 并设 OPENROUTER_PAID_ENABLED=true 后作为 Tier 4 溢出兜底生效", "Disabled · Set a dedicated OPENROUTER_PAID_API_KEY and OPENROUTER_PAID_ENABLED=true in .env to enable Tier 4 overflow")
+    : usage.blocked ? tr(OPENROUTER_PAID_REASONS[usage.blocked] ?? usage.blocked)
+    : monthlyExhausted ? tr("本月美元预算已熔断", "Monthly USD budget exhausted")
+    : dailyExhausted ? tr("当日美元预算已熔断", "Daily USD budget exhausted")
+    : usage.cooldownUntil ? tr(`上游限流冷却中（${usage.cooldownReason ?? "cooldown"}）`, `Cooling down (${usage.cooldownReason ?? "cooldown"})`)
+    : usage.circuitUntil ? tr("健康熔断冷却中", "Health circuit open")
+    : tr("就绪 · 仅在 Tier 1–3 免费路线全部不可用时触发", "Ready · Triggers only after all free Tier 1–3 routes fail");
+  return (
+    <Card
+      title={tr("OpenRouter 付费兜底（Tier 4）", "OpenRouter paid fallback (Tier 4)")}
+      right={<span className="font-mono text-ui-caption text-ink-3 [overflow-wrap:anywhere]">{usage.model}</span>}
+    >
+      <p className="mb-3 text-ui-body-sm">
+        <span className={(usage.enabled && usage.blocked) || dailyExhausted || monthlyExhausted || usage.killSwitch ? "text-hot" : !usage.enabled ? "text-ink-3" : ""}>{statusText}</span>
+        {usage.cooldownUntil && tr(` · ${stamp(usage.cooldownUntil)} 后复查`, ` · Retry after ${stamp(usage.cooldownUntil)}`)}
+        {usage.circuitUntil && tr(` · 健康熔断至 ${stamp(usage.circuitUntil)}`, ` · Circuit until ${stamp(usage.circuitUntil)}`)}
+      </p>
+      <dl className="grid grid-cols-2 gap-3 text-ui-body-sm xl:grid-cols-4">
+        <div>
+          <dt className="text-ink-3">{tr("当日已花 / 上限（UTC）", "Spent today / limit (UTC)")}</dt>
+          <dd className="num">{money(b.dailySpentUsd, "USD")} / {money(b.dailyLimitUsd, "USD")} · {pct(b.dailyLimitUsd ? b.dailySpentUsd / b.dailyLimitUsd : 0)}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-3">{tr("本月已花 / 上限（UTC）", "Spent this month / limit (UTC)")}</dt>
+          <dd className="num">{money(b.monthlySpentUsd, "USD")} / {money(b.monthlyLimitUsd, "USD")} · {pct(b.monthlyLimitUsd ? b.monthlySpentUsd / b.monthlyLimitUsd : 0)}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-3">{tr("触发回退次数（当日 / 本月 / 窗口）", "Fallback calls (today / month / window)")}</dt>
+          <dd className="num">{num(usage.fallbackCalls.today)} / {num(usage.fallbackCalls.month)} / {num(usage.fallbackCalls.period)}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-3">{tr("价格上限（$/1M 输入 / 输出）", "Max price ($/1M in / out)")}</dt>
+          <dd className="num">${num(usage.maxPrice.prompt, 3)} / ${num(usage.maxPrice.completion, 3)}{usage.maxPrice.request > 0 ? ` · +$${num(usage.maxPrice.request, 4)}/req` : ""}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-3">{tr("在途预留（当日 / 本月）", "In-flight reserved (today / month)")}</dt>
+          <dd className="num">{money(b.dailyReservedUsd, "USD")} / {money(b.monthlyReservedUsd, "USD")}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-3">{tr("供应商限定 / 推理", "Providers / reasoning")}</dt>
+          <dd className="[overflow-wrap:anywhere]">{usage.providers.length ? usage.providers.join(", ") : tr("不限（按 max_price 过滤）", "Any (capped by max_price)")} · {usage.reasoningEnabled ? tr("推理开", "Reasoning on") : tr("推理关", "Reasoning off")}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-3">{tr("结构化输出 / 图像", "Structured outputs / vision")}</dt>
+          <dd>{usage.structuredOutputs ? "json_schema" : "prompt JSON"} · {usage.vision ? tr("支持看图", "Vision on") : tr("纯文本", "Text only")}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-3">{tr("预算重置（UTC 日 / 月）", "Budget reset (UTC day / month)")}</dt>
+          <dd className="num">{b.dayResetAt.slice(0, 10)} / {b.monthResetAt.slice(0, 10)}</dd>
+        </div>
+      </dl>
+      {!!usage.fallbackCalls.byPurpose.length && <details className="mt-4">
+        <summary className="cursor-pointer text-ui-body-sm">{tr("Tier 4 触发回退明细", "Tier 4 fallback breakdown")}</summary>
+        <DataTable dense rows={usage.fallbackCalls.byPurpose} rowKey={row => `${row.purpose}|${row.fallbackFrom ?? ""}|${row.reason ?? ""}`} columns={[
+          { key: "purpose", role: "primary", label: tr("用途", "Purpose"), render: row => <span className="font-mono text-ui-caption">{row.purpose}</span> },
+          { key: "from", label: tr("溢出前路线", "Overflow from"), render: row => row.fallbackFrom ?? "—" },
+          { key: "reason", label: tr("原因", "Reason"), render: row => row.reason ?? "—" },
+          { key: "calls", label: tr("调用次数", "Calls"), align: "right", render: row => num(row.calls) },
+          { key: "cost", label: tr("费用（USD）", "Cost (USD)"), align: "right", render: row => `$${num(row.costUsd, 6)}` },
         ]} />
       </details>}
     </Card>
@@ -169,6 +261,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
     >
       <div className="grid grid-cols-1 gap-5">
         <Operators overview={m.operators} />
+        {m.openrouterPaid && <OpenRouterPaidUsage usage={m.openrouterPaid} />}
         {m.fortytwo && <FortytwoUsage usage={m.fortytwo} />}
         {m.cloudflare && <CloudflareUsage usage={m.cloudflare} />}
         {m.capabilities.map((c) => {

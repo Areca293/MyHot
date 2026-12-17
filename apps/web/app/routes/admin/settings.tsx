@@ -19,6 +19,7 @@ export const meta: Route.MetaFunction = () => [{ title: `Settings · ${SITE.name
 const SERVICE_NAMES: Record<string, Text> = {
   fortytwo: "Fortytwo",
   openrouter: "OpenRouter",
+  openrouter_paid: L("OpenRouter 付费兜底", "OpenRouter Paid"),
   gemini: "Google Gemini",
   cloudflare: "Cloudflare Workers AI",
   groq: "Groq",

@@ -2,44 +2,31 @@ import { providerTransport, responseText } from "./transport.ts";
 import { refreshPrice } from "./price-refresh.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { load } from "cheerio";
-import { z } from "zod";
 import { sql, type Db } from "../db.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { modelQuotaClock, ModelCapacityError } from "./model-quota.ts";
 import { managedUsage } from "./managed-transport.ts";
 import { isZero, money, parseOpenRouterJson, record } from "./openrouter-policy.ts";
-import { FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason, fortytwoEnabled, fortytwoKey } from "./fortytwo-policy.ts";
-import { annotateReceiptAttempt, BudgetExceededError, ModelUnavailableError, ProviderRejectedError, rejectionDetail } from "./receipts.ts";
+import {
+  FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_PRICING, FORTYTWO_QUOTA_KEYS, FORTYTWO_TIMEOUT_MS,
+  fortytwoAccount, fortytwoBlockReason, fortytwoEnabled, fortytwoKey, fortytwoLimits, inspectFortytwoConfig,
+  type FortytwoQuota,
+} from "./fortytwo-policy.ts";
+import { annotateReceiptAttempt, BudgetExceededError, ProviderRejectedError, rejectionDetail } from "./receipts.ts";
+
+export { fortytwoLimits };
 
 const lock = "budget:fortytwo";
 const PRICE_TTL = 300_000;
 const LEASE_SECONDS = FORTYTWO_TIMEOUT_MS / 1000 + 15;
 const PRICE_HEADERS = ["Model", "Model ID", "Input / 1M tokens", "Cached input / 1M tokens", "Output / 1M tokens"];
-const hardDefaults = { rpm: 10, rph: 250, hourlyInput: 500_000, hourlyOutput: 100_000, dailyInput: 3_000_000, dailyOutput: 1_000_000 };
-const softDefaults = { rpm: 9, rph: 240, hourlyInput: 475_000, hourlyOutput: 95_000, dailyInput: 2_850_000, dailyOutput: 950_000 };
-const quotaKeys = Object.keys(hardDefaults) as Array<keyof typeof hardDefaults>;
-type Quota = typeof hardDefaults;
-const Positive = z.int().positive().optional();
-const Caps = z.strictObject({ rpm: Positive, rph: Positive, hourlyInput: Positive, hourlyOutput: Positive, dailyInput: Positive, dailyOutput: Positive });
-const Limits = z.strictObject({ hard: Caps.optional(), soft: Caps.optional() });
+const quotaKeys = FORTYTWO_QUOTA_KEYS;
+type Quota = FortytwoQuota;
 const quota = (get: (key: keyof Quota) => number) => Object.fromEntries(quotaKeys.map(key => [key, get(key)])) as Quota;
-
-function limits() {
-  try {
-    const caps = Limits.parse(JSON.parse(process.env.FORTYTWO_LIMITS || "{}"));
-    const hard = quota(key => Math.min(caps.hard?.[key] ?? hardDefaults[key], hardDefaults[key]));
-    return { hard, soft: quota(key => Math.min(caps.soft?.[key] ?? softDefaults[key], hard[key])) };
-  } catch {
-    throw new ModelUnavailableError("Fortytwo quota configuration is invalid");
-  }
-}
-
-export function fortytwoLimits() {
-  return limits();
-}
+const limits = fortytwoLimits;
 
 const setting = (account: string, scope: string) => `model.fortytwo.${scope}.${account}`;
-type Price = { verifiedAt: number };
+type Price = { verifiedAt?: number; error?: string; checkedAt?: number };
 type Cooldown = { reason: string; until: number; strikes: number; cap?: number; recoverAt?: number };
 const scopes = ["account", "model", "concurrency", "provider"] as const;
 type Scope = typeof scopes[number];
@@ -109,12 +96,13 @@ export function fortytwoPricingIsFree(html: string): boolean {
 export async function prepareFortytwoPrice(account: string, key: string) {
   const priceKey = setting(account, "pricing");
   const cached = await get<Price>(sql, priceKey);
-  await refreshPrice(priceKey, cached?.verifiedAt, PRICE_TTL, () => verifyPrice(priceKey, key));
+  await refreshPrice(priceKey, cached?.verifiedAt, PRICE_TTL, () => verifyPrice(priceKey, key, cached?.verifiedAt));
 }
 
-async function verifyPrice(priceKey: string, key: string) {
-  const verifiedAt = Date.now();
+async function verifyPrice(priceKey: string, key: string, previousVerifiedAt?: number) {
+  const checkedAt = Date.now();
   const options = { ...providerTransport, redirect: "error" as const, signal: AbortSignal.timeout(8_000) };
+  let failureReason = "official free status could not be verified";
   try {
     const [pricing, models] = await Promise.all([
       fetch(FORTYTWO_PRICING, { ...options, headers: { accept: "text/html", "cache-control": "no-cache" } }),
@@ -123,12 +111,20 @@ async function verifyPrice(priceKey: string, key: string) {
     const [page, catalogText] = await Promise.all([responseText(pricing), responseText(models)]);
     if (!pricing.ok || !models.ok) throw new Error("Fortytwo metadata fetch failed");
     const catalog: unknown = record(JSON.parse(catalogText))?.data;
-    if (!Array.isArray(catalog) || catalog.filter(item => record(item)?.id === FORTYTWO_MODEL).length !== 1
-      || !fortytwoPricingIsFree(page)) throw new Error("Fortytwo free model could not be verified");
+    const inCatalog = Array.isArray(catalog) && catalog.filter(item => record(item)?.id === FORTYTWO_MODEL).length === 1;
+    if (!inCatalog) {
+      failureReason = "official free status could not be verified: free model unavailable in provider catalog";
+      throw new Error(failureReason);
+    }
+    if (!fortytwoPricingIsFree(page)) {
+      failureReason = "official free status could not be verified: free model not listed as $0 on pricing page";
+      throw new Error(failureReason);
+    }
   } catch {
-    throw deferred("official free status could not be verified");
+    await set(sql, priceKey, { ...(previousVerifiedAt ? { verifiedAt: previousVerifiedAt } : {}), error: failureReason, checkedAt }).catch(() => {});
+    throw deferred(failureReason);
   }
-  await set(sql, priceKey, { verifiedAt });
+  await set(sql, priceKey, { verifiedAt: checkedAt });
 }
 
 function activeCap(cooldown: Cooldown | undefined, now: number) {
@@ -209,7 +205,9 @@ export async function reserveFortytwo(tx: Db, account: string, input: number, ou
     }
   }
   const quote = await get<Price>(tx, setting(account, "pricing"));
-  if (!quote || Date.now() < quote.verifiedAt || Date.now() - quote.verifiedAt >= PRICE_TTL) throw deferred("free pricing verification expired");
+  if (!quote?.verifiedAt || quote.error || Date.now() < quote.verifiedAt || Date.now() - quote.verifiedAt >= PRICE_TTL) {
+    throw deferred(quote?.error ?? "free pricing verification expired");
+  }
   return quote.verifiedAt;
 }
 
@@ -373,10 +371,15 @@ export async function fortytwoOverview(db: Db = sql) {
   let caps;
   let blocked = fortytwoBlockReason();
   try { caps = limits(); } catch { blocked ??= "invalid quota configuration"; }
-  return { model: FORTYTWO_MODEL, blocked, billing: null, priceVerifiedAt: price ? new Date(price.verifiedAt).toISOString() : null,
-    priceCurrent: Boolean(price && now.getTime() >= price.verifiedAt && now.getTime() - price.verifiedAt < PRICE_TTL),
+  const inspection = inspectFortytwoConfig();
+  const configWarnings = [...inspection.errors, ...inspection.warnings];
+  const priceVerifiedAt = price?.verifiedAt ? new Date(price.verifiedAt).toISOString() : null;
+  const priceCurrent = Boolean(price?.verifiedAt && !price.error && now.getTime() >= price.verifiedAt && now.getTime() - price.verifiedAt < PRICE_TTL);
+  const priceError = priceCurrent ? null : (price?.error ?? null);
+  return { model: FORTYTWO_MODEL, blocked, billing: null, priceVerifiedAt, priceCurrent, priceError,
     pendingBilling: pending[0]!.count, used, limits: caps ?? null,
     remaining: caps ? quota(metric => Math.max(0, caps.hard[metric] - used[metric])) : null,
     concurrency: cooldown.cap, cooldowns: cooldown.active.map(({ value }) => ({ reason: value.reason, until: new Date(value.until).toISOString() })),
+    configWarnings,
   };
 }

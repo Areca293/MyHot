@@ -71,3 +71,22 @@ node --env-file=.env scripts/openrouter-billing.ts reset <attempt-id> --reviewed
 - Nemotron 通过三篇双语合成稿件的事实、分类、标签及批量完整性检查，返回的实际模型 ID 精确匹配，账户费用为 `$0`。常驻 Worker 的实际筛选和评分任务已成功走这条备用路线。
 - Gemma 的端点价格已核验。Google AI Studio 共享池连续返回 429，触发 15 分钟冷却。取得有效输出并通过质量检查后才加入自动回退。
 - 本地回执 `5385` 的 ERNIE 请求在 120 秒后超时，逐笔费用仍未核实。现行策略在重新验证免费报价后可恢复新请求，并保持该笔历史账务状态。
+
+## 付费兜底通道（Tier 4）
+
+当全部免费路线（Tier 1–3）均已耗尽、冷却、容量不足或不可用时，可按需启用独立的 OpenRouter 低价付费兜底通道（角色 `openrouter-paid`，服务 `openrouter_paid`）。
+
+- **与免费通道彻底隔离**：
+  - 默认关闭（`OPENROUTER_PAID_ENABLED=false`），紧急停止用 `OPENROUTER_PAID_KILL_SWITCH=true`。
+  - 使用独立密钥 `OPENROUTER_PAID_API_KEY`，离线配置校验与运行时均禁止与免费通道的 `OPENROUTER_API_KEY` 相同。
+  - 独立记录为 `service='openrouter_paid'`，其正常扣费、限流与熔断均不会触发或干扰免费 OpenRouter 的 `$0` 账单熔断（`model.openrouter.billing`）。
+  - 严格仅作 Tier 4 溢出兜底，禁止通过 `SCORE_MODEL` 等步骤环境变量或后台手动切换设为步骤首选，且不处理 `judge_feedback`。
+- **防高价漂移与硬预算熔断**：
+  - 默认模型为 `qwen/qwen4-35b-a3b`（通过 `OPENROUTER_PAID_MODEL` 调整，不允许 `:free`、`:online` 或 `openrouter/*` 元路由）。
+  - 每次请求强制发送 `provider.max_price`（`OPENROUTER_PAID_MAX_PROMPT_PRICE` 默认 `0.5`、 `OPENROUTER_PAID_MAX_COMPLETION_PRICE` 默认 `2.0`、 `OPENROUTER_PAID_MAX_REQUEST_PRICE` 默认 `0`）与 `reasoning: { enabled: false }`（可用 `OPENROUTER_PAID_REASONING_ENABLED` 调整）；可选通过 `OPENROUTER_PAID_PROVIDERS` 限定上游供应商（`provider.only` + `allow_fallbacks: false`）。
+  - 每次请求前在 `paidRequest` 事务锁内按 `max_price` 预估最大可能费用并核验 UTC 自然日（`OPENROUTER_PAID_DAILY_USD_LIMIT`，默认 `$0.50`）与 UTC 自然月（`OPENROUTER_PAID_MONTHLY_USD_LIMIT`，默认 `$5.00`）硬上限，同时受 `OPENROUTER_PAID_LIMITS`（RPM / RPD）约束；超限立即抛出 `BudgetExceededError` 延期，不发出付费请求。
+  - 上游返回正常费用时记录 `currency='USD'`、`cost_basis='actual'`；若响应缺少费用字段、费用异常或传输中断结果未知，按 `max_price` 保守估算并计入已用预算（`cost_basis='estimated'`），绝不无上限放行。
+  - 通过 `OPENROUTER_PAID_STRUCTURED_OUTPUTS`（默认 `true`，`false` 降级为提示词 JSON Schema + 本地 Zod 校验）和 `OPENROUTER_PAID_VISION`（默认 `false`）声明能力匹配。
+- **监控与校验**：
+  - `node --env-file=.env scripts/ai-usage.ts --check-config` 离线校验所有 `OPENROUTER_PAID_*` 配置及 Key 隔离。
+  - `node --env-file=.env scripts/ai-usage.ts` 与后台「模型与用量」页面展示 Tier 4 状态、当日/本月已花金额与预算上限、在途预留及触发回退次数明细。

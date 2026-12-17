@@ -53,7 +53,7 @@ const api = fakeApi((url) => {
     rows: [{
       id: "rss-princeton-citp", name: "Princeton Center for Information Technology Policy", kind: "rss", enabled: true, health: "degraded", fail_count: 1,
       last_error: null, last_ok_at: ts, last_fetch_at: ts, next_fetch_at: ts, interval_minutes: 45,
-      tier: "T1", selection_class: null, first_party: true, participation_mode: "editorial", uses: ["deals"],
+      tier: "T1", tags: ["domain:developer-tools", "domain:software-engineering", "source:project-releases"], selection_class: null, first_party: true, participation_mode: "editorial", uses: ["deals"],
       icon_url: null, updated_at: ts,
       metrics: {
         fetches: { total: 13, ok: 10, notModified: 2, failed: 1, providerFailed: 0, budget: 0, found: 20, created: 12, detailAttempts: 5, detailFailures: 1, averageMs: 420 },
@@ -116,10 +116,26 @@ const api = fakeApi((url) => {
   } satisfies AdminProvidersOverview;
   if (path === "/api/admin/audit") return {
     page: 1,
-    rows: [{ id: 1, actor: "admin:owner", action: "budget.sync_env", subject: "budget:env", reason: "Synced paid request limits from .env configuration", before: { per_minute: 5 }, after: { per_minute: 10 }, created_at: ts }],
+    rows: [
+      {
+        id: 1, actor: "grouping", action: "story.merge", subject: "story:1407",
+        reason: "同一事件（SAME_STORY，复核 SAME_STORY）：OpenAI launches GPT-6.3 Astra with native audio/video, persistent mode, and benchmark gains | Conductor 0.104.4 adds GPT-6.3 Astra model for Codex",
+        before: { storyId: 1407, mergedInto: null }, after: { storyId: 1407, mergedInto: 1402 }, created_at: ts,
+      },
+      {
+        id: 2, actor: "ops:manual", action: "content.translation.retry", subject: "content:r5jgb62rqfl88e8ohmztpom87",
+        reason: "Retry exhausted Chinese copy after service recovery",
+        before: null, after: null, created_at: ts,
+      },
+      {
+        id: 3, actor: "ops.recover", action: "receipt.release", subject: "receipt:16569",
+        reason: "结果未知，自动放行一次",
+        before: { status: "unknown" }, after: { status: "failed" }, created_at: ts,
+      },
+    ],
   } satisfies AdminAudit;
   if (path === "/api/admin/content") return {
-    rows: [{ id: "art-1", title: longTitle, url: "https://example.org/post-1", source: "OpenAI Official Engineering Blog", discovered_at: ts, processing_state: "analyzed", visibility: "public", selected: true, score: 88 }],
+    rows: [{ id: "art-1", title: longTitle, url: "https://example.org/post-1", source: "OpenAI Official Engineering Blog", discovered_at: ts, processing_state: "analyzed", visibility: "public", selected: true, score: 88, category: "software-release", tags: ["domain:developer-tools", "domain:software-engineering", "domain:network-distributed"] }],
   } satisfies AdminContentSearch;
   if (path === "/api/admin/feedback") return {
     page: 1, counts: { new: 1 }, kinds: { bug: 1 }, ideas: [{ idea: "Mobile layout polish", people: 2 }], bans: [],

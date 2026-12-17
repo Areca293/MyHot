@@ -1,7 +1,8 @@
+import { parseTags, TaxonomyChoices } from "../../features/admin/taxonomy";
 import { useAdminLocale, useAdminT } from "../../features/admin/locale";
 import { SITE } from "@aihot/site";
 import { useState, type ReactNode } from "react";
-import { CATEGORY_KEYS, categoryLabel, isCategoryKey } from "@aihot/contracts/taxonomy";
+import { CATEGORY_KEYS, categoryLabel, displayTagIn, isCategoryKey } from "@aihot/contracts/taxonomy";
 import type { Route } from "./+types/content-item";
 import type { AdminContentChain, AdminPresentationRefresh } from "@aihot/contracts/admin";
 import { adminGet } from "../../lib/admin.server";
@@ -48,6 +49,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
   const [presentation, setPresentation] = useState<AdminPresentationRefresh | null>(null);
   const [visibility, setVisibility] = useState<string>(p?.visibility ?? "public");
   const [fields, setFields] = useState({ title: "", summary: "", reason: "", category: "", tags: "", scoreMode: "", score: "", selected: "", silent: "" });
+  const [tagsTouched, setTagsTouched] = useState(false);
   const [mergeInto, setMergeInto] = useState("");
   const version = c.override?.version ?? 0;
   const base = `/api/admin/content/${encodeURIComponent(a.id)}`;
@@ -56,6 +58,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
 
   const openOverride = () => {
     const f = (c.override?.fields ?? {}) as Record<string, unknown>;
+    setTagsTouched(false);
     setFields({
       title: String(f.title ?? ""),
       summary: String(f.summary ?? ""),
@@ -157,7 +160,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                         {an.selected && <Badge tone="accent">{tr("入选", "Selected")}</Badge>}
                         <Badge tone="info">{tr("分数", "Score")} {an.score}</Badge>
                         {an.category && <Badge>{(isCategoryKey(an.category) ? categoryLabel(an.category, locale) : an.category)}</Badge>}
-                        <span className="text-ink-4">{an.model} · {an.prompt_version} {tr("· 输入 v", "· Input v")}{an.input_revision} · {an.origin} · {stamp(an.created_at)}</span>
+                        <span className="min-w-0 max-w-full text-ink-4 [overflow-wrap:anywhere]">{an.model} · {an.prompt_version} {tr("· 输入 v", "· Input v")}{an.input_revision} · {an.origin} · {stamp(an.created_at)}</span>
                       </div>
                       {an.title_zh && <div className="mt-2 font-medium text-ink">{an.title_zh}</div>}
                       {an.reason_zh && <div className="mt-1 text-ui-caption-lg leading-relaxed text-ink-3">{an.reason_zh}</div>}
@@ -184,7 +187,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
                     [tr("范围", "Visibility"), tr(VISIBILITY_LABEL[p.visibility] ?? p.visibility)],
                     [tr("精选", "Top pick"), p.selected ? tr(`是 · 可见于 ${p.visible_after ? stamp(p.visible_after, true) : tr("立即", "Immediately")}`, `Yes · Visible ${p.visible_after ? stamp(p.visible_after, true) : tr("立即", "Immediately")}`) : tr("否", "No")],
                     [tr("栏目", "Category"), p.category ? (isCategoryKey(p.category) ? categoryLabel(p.category, locale) : p.category) : null],
-                    [tr("标签", "Tags"), (p.tags as string[] | null)?.join(tr("、", ", "))],
+                    [tr("标签", "Tags"), p.tags.map(tag => displayTagIn(tag, locale) ?? tag).join(tr("、", ", "))],
                     [tr("摘要", "Summary"), p.summary],
                     [tr("推荐理由", "Why it matters"), p.reason],
                     [
@@ -337,7 +340,7 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
           }
           if (fields.category) next.category = fields.category;
           else if (c.override?.fields.category !== undefined) clear.push("category");
-          if (fields.tags.trim()) next.tags = fields.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean);
+          if (fields.tags.trim() || tagsTouched) next.tags = parseTags(fields.tags);
           else if (c.override?.fields.tags !== undefined) clear.push("tags");
           if (fields.scoreMode === "none") next.score = null;
           else if (fields.scoreMode === "value") next.score = Number(fields.score);
@@ -353,13 +356,15 @@ export default function ContentItem({ loaderData }: Route.ComponentProps) {
         <Field label={tr("摘要", "Summary")}><Textarea rows={3} value={fields.summary} placeholder={p?.summary ?? ""} onChange={(e) => setFields({ ...fields, summary: e.target.value })} /></Field>
         <Field label={tr("推荐理由", "Why it matters")}><Textarea rows={2} value={fields.reason} placeholder={p?.reason ?? ""} onChange={(e) => setFields({ ...fields, reason: e.target.value })} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={tr("栏目", "Category")}>
+          <Field label={tr("主分类", "Primary category")}>
             <Select value={fields.category} onChange={(e) => setFields({ ...fields, category: e.target.value })}>
               <option value="">{tr("不修正", "Keep current value")}</option>
               {CATEGORY_KEYS.map((k) => <option key={k} value={k}>{categoryLabel(k, locale)}</option>)}
             </Select>
           </Field>
-          <Field label={tr("标签（逗号分隔）", "Tags (comma-separated)")}><Input value={fields.tags} onChange={(e) => setFields({ ...fields, tags: e.target.value })} /></Field>
+          <Field label={tr("标签（逗号分隔）", "Tags (comma-separated)")}><Input value={fields.tags} placeholder={p?.tags.join(", ")} onChange={(e) => { setTagsTouched(false); setFields({ ...fields, tags: e.target.value }); }} /></Field>
+          <TaxonomyChoices tags={fields.tags || tagsTouched || c.override?.fields.tags !== undefined ? parseTags(fields.tags) : p?.tags ?? []}
+            onChange={(tags) => { setTagsTouched(true); setFields({ ...fields, tags }); }} />
           <Field label={tr("评分", "Score")}>
             <Select value={fields.scoreMode} onChange={(e) => setFields({ ...fields, scoreMode: e.target.value })}>
               <option value="">{tr("按模型", "Use model score")}</option>

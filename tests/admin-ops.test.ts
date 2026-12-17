@@ -4,6 +4,8 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
+import { searchContent } from "@aihot/backend/admin/content";
+import { listSources } from "@aihot/backend/admin/sources";
 import { releaseReceipt } from "@aihot/backend/operations/recover";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { stopBoss } from "@aihot/backend/jobs/queue";
@@ -42,4 +44,17 @@ test("retired service budgets are hidden from listBudgets and rejected on update
     updateBudget("dajiala", { perMinute: 1, perHour: 10, perDay: 100, reason: "test" }, "test"),
     /retired service budget/,
   );
+});
+
+test("source domain and publishing channel filters are independent of tier and article category", async () => {
+  const id = await article();
+  await sql`UPDATE sources SET tags = ARRAY['domain:data','source:project-releases'] WHERE id = ${SOURCE}`;
+  await sql`INSERT INTO publications (article_id, title, source_id, channel, url, discovered_at, timeline_at, sort_at, tags, category)
+    SELECT id, title, source_id, 'news', url, discovered_at, timeline_at, timeline_at, ARRAY['domain:security'], 'security-advisory'
+    FROM articles WHERE id = ${id}`;
+  assert.deepEqual((await listSources({ q: SOURCE, domain: "domain:data", sourceTag: "source:project-releases", tier: "T1" })).rows.map(row => row.id), [SOURCE]);
+  assert.equal((await listSources({ q: SOURCE, domain: "pending" })).rows.length, 0);
+  assert.equal((await listSources({ q: SOURCE, tier: "T2" })).rows.length, 0);
+  assert.deepEqual((await searchContent("", { category: "security-advisory", domain: "domain:security" })).map(row => row.id), [id]);
+  assert.equal((await searchContent(id, { domain: "domain:data" })).length, 0);
 });

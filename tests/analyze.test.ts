@@ -13,6 +13,7 @@ import { upsertMaterial } from "@aihot/backend/content/materials";
 import { analyzeArticle as analyze, buildMaterial, loadAnalyzeInput, normalizeAnalysis, normalizeStructure, runAnalysis, SCORE_CRITICAL_BAND, selectionThreshold, StructureSchema, type AnalyzeInputArticle, UNDERSTAND_FLOOR } from "@aihot/backend/editorial/analyze";
 import { createSource, updateSource } from "@aihot/backend/admin/sources";
 import { processArticle, queueProcessing } from "@aihot/backend/jobs/content";
+import { publishArticle } from "@aihot/backend/publication/publish";
 import { isPoolEligible } from "@aihot/backend/publication/rules";
 import { getBoss, QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { buildShortTweetPrompt, compactAnswerFirstSummary, enforceIdentity, MAX_BODY_HEAD_CHARS, MAX_BODY_TAIL_CHARS, parseTranslateOutput, translateInputOf } from "@aihot/backend/editorial/writing";
@@ -32,7 +33,15 @@ const CLASSED_SOURCE = `test-analyze-classed-${T}`;
 
 interface Req { step: AnalysisStep; marker: string; user: string }
 const requests: Req[] = [];
-const MARKERS = ["OUTAGE_SHORT", "OUTAGE_ARTICLE", "OUTAGE_TITLEONLY", "CLEAR", "EARLY_HIGH", "EARLY_LOW", "NEAR_UNSEL", "LOW", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "CLASS_RAISE_BAND", "BAD_STRUCT", "BAD_MERGED_KEY", "BAD_MERGED_EMPTY", "SPLIT_MODEL"];
+const taxonomyCases = [
+  { title: "PostgreSQL 17 released", category: "software-release", tags: ["发布", "postgres", "DATABASES & DATA ENGINEERING", "domain:open-source"], want: ["软件版本", "domain:data", "domain:open-source", "PostgreSQL"], body: "PostgreSQL 17 is available. The release improves vacuum memory management and expands logical replication capabilities." },
+  { title: "Kubernetes 1.32 released", category: "software-release", tags: ["版本发布", "k8s", "domain:cloud-native"], want: ["软件版本", "domain:cloud-native", "Kubernetes"], body: "Kubernetes 1.32 is available. The release includes stable resource management improvements and removes a previously deprecated API." },
+  { title: "Agent Skills 0.6.14", category: "agent-skill", tags: ["agent skill", "domain:agents", "coding agent", "不存在的标签"], want: ["Skill 发布", "domain:agents", "Agent Skills", "编程智能体"], body: "The project released version 0.6.14 of its installable skills for coding agents, correcting examples across several skills and changing how commands are invoked." },
+  { title: "Get started with Agent Skills in the API", category: "tip", tags: ["教程", "Agent Skills", "domain:agents"], want: ["教程/实践", "domain:agents", "Agent Skills"], body: "The guide walks developers through using existing Skills with Claude, finding the available Skills and calling them through the API." },
+  { title: "Node.js January 2026 security updates", category: "security-advisory", tags: ["security advisory", "domain:security", "domain:developer-tools"], want: ["漏洞公告", "domain:security", "domain:developer-tools"], body: "The Node.js project published security updates for four supported release lines, describing affected versions and remediation for multiple vulnerabilities." },
+  { title: "Bao: Learning to Steer Query Optimizers", category: "paper", tags: ["paper", "domain:data", "domain:ai-ml", "postgresql"], want: ["论文/研究", "domain:data", "domain:ai-ml", "PostgreSQL"], body: "The paper presents Bao, a learned query optimization method that uses hints with an existing optimizer, and evaluates the method experimentally." },
+] as const;
+const MARKERS = ["OUTAGE_SHORT", "OUTAGE_ARTICLE", "OUTAGE_TITLEONLY", "CLEAR", "EARLY_HIGH", "EARLY_LOW", "NEAR_UNSEL", "LOW", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "CLASS_RAISE_BAND", "BAD_STRUCT", "BAD_MERGED_KEY", "BAD_MERGED_EMPTY", "SPLIT_MODEL", ...taxonomyCases.map(({ title }) => title)];
 // The scores sit around the pack's T1 threshold and critical band, so each case means the same
 // after a site recalibrates them: in-band scores take two votes, out-of-band scores early-stop after one,
 // selected items run content understanding and unselected items run merged structure+summary.
@@ -103,6 +112,8 @@ const provider = await stub(async (_hit, req) => {
     return answer({ itemType: "model_release", authorRole: "principal", tags: ["模型发布", "开源", "Agent", "不存在的标签"], editorialJudgment: `理由 ${marker}`, titleZh: `理解标题 ${marker}`, summaryZh: `理解摘要 ${marker}。第二句补充一个关键数字。` });
   }
   if (step === "structure") {
+    const taxonomy = taxonomyCases.find(({ title }) => title === marker);
+    if (taxonomy) return answer({ category: taxonomy.category, tags: taxonomy.tags, subjects: [], scope: "single", fact: null });
     if (marker === "BAD_STRUCT") return answer("invalid output");
     return answer({ category: "ai-models", tags: ["模型发布", "推理"], subjects: ["anthropic", "unknown-co"], scope: "single", fact: { title: `事实 ${marker}`, subject: "某公司", action: "发布", object: "模型", occurredAt: null, evidence: "a lab released a model", conditions: [] } });
   }
@@ -802,4 +813,18 @@ test("the prefilter queue batches new articles, keeps valid decisions, and retri
     }
     await service.close();
   }
+});
+
+test("technical material reaches publication with its own category and normalized domains", async (t) => {
+  await sql`UPDATE budgets SET per_minute = per_minute + ${2 * taxonomyCases.length} WHERE service IN ('dashscope', 'zhipu', 'deepseek')`;
+  for (const sample of taxonomyCases) await t.test(sample.title, async () => {
+    const id = await article(sample.title, { title: sample.title, bodyText: sample.body });
+    await analyzeArticle(id);
+    const analysis = await row(id);
+    assert.deepEqual([analysis.relevance, analysis.category, analysis.tags], ["pass", sample.category, sample.want]);
+    await publishArticle(id);
+    const [published] = await sql`SELECT category, tags FROM publications WHERE article_id = ${id}`;
+    assert.equal(published?.category, sample.category);
+    assert.deepEqual(published?.tags, sample.want);
+  });
 });

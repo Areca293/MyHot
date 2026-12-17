@@ -103,6 +103,7 @@ export interface AdminSourceRow {
   name: string;
   kind: string;
   tier: string;
+  tags: string[];
   selection_class: string | null;
   participation_mode: string;
   uses: string[];
@@ -228,6 +229,8 @@ export interface AdminContentRow {
   visibility: string | null;
   selected: boolean | null;
   score: number | null;
+  category: string | null;
+  tags: string[];
 }
 
 export interface AdminContentSearch {
@@ -410,7 +413,7 @@ export interface AdminModelUsage {
   estimate: { amount: number; currency: string } | null;
 }
 
-export const OPERATOR_IDS = ["fortytwo", "openrouter", "gemini", "cloudflare", "groq", "llm", "weir", "brightdata"] as const;
+export const OPERATOR_IDS = ["fortytwo", "openrouter", "gemini", "cloudflare", "groq", "openrouter_paid", "llm", "weir", "brightdata"] as const;
 export type OperatorId = typeof OPERATOR_IDS[number];
 export type ProviderCurrency = "USD" | "CNY";
 
@@ -462,6 +465,14 @@ export interface AdminProviderUsage {
   spendByCurrency: Partial<Record<ProviderCurrency, { actual: number; estimate: number }>>;
 }
 
+export interface AdminProviderModel {
+  id: string;
+  role: string;
+  active: boolean;
+  vision?: boolean;
+  fallbackOnly?: boolean;
+}
+
 export interface AdminProvidersOverview {
   days: number;
   totals: AdminProviderUsage;
@@ -473,6 +484,7 @@ export interface AdminProvidersOverview {
     health: string | null;
     syncCapability: "official" | "passive" | "ledger_only";
     official: ProviderBalance | null;
+    models?: AdminProviderModel[];
     quotas: AdminProviderQuota[];
     tariff: AdminProviderPrice[];
     period: AdminProviderUsage;
@@ -484,13 +496,50 @@ export interface AdminProvidersOverview {
   recentEvents: { at: Timestamp; provider: OperatorId; model: string | null; kind: string; detail: string }[];
 }
 
+export interface AdminOpenRouterPaid {
+  enabled: boolean;
+  killSwitch: boolean;
+  keyConfigured: boolean;
+  blocked: string | null;
+  model: string;
+  providers: string[];
+  reasoningEnabled: boolean;
+  structuredOutputs: boolean;
+  vision: boolean;
+  maxPrice: { prompt: number; completion: number; request: number };
+  budgets: {
+    dailyLimitUsd: number;
+    monthlyLimitUsd: number;
+    dailySpentUsd: number;
+    monthlySpentUsd: number;
+    dailyRemainingUsd: number;
+    monthlyRemainingUsd: number;
+    dailyReservedUsd: number;
+    monthlyReservedUsd: number;
+    dayResetAt: string;
+    monthResetAt: string;
+  };
+  limits: { rpm: number; rpd: number; softRpm: number; softRpd: number } | null;
+  circuitUntil: string | null;
+  cooldownUntil: string | null;
+  cooldownReason: string | null;
+  fallbackCalls: {
+    today: number;
+    month: number;
+    period: number;
+    byPurpose: Array<{ purpose: string; fallbackFrom: string | null; reason: string | null; calls: number; costUsd: number }>;
+  };
+}
+
 export interface AdminModels {
   days: number;
+  openrouterPaid?: AdminOpenRouterPaid | null;
   fortytwo: {
-    model: string; blocked: string | null; billing: string | null; priceVerifiedAt: string | null; priceCurrent: boolean;
+    model: string; blocked: string | null; billing: string | null; priceVerifiedAt: string | null; priceCurrent: boolean; priceError?: string | null;
     pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number; minuteReset: Timestamp | null; hourReset: Timestamp | null; dayReset: Timestamp | null }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
     remaining: FortytwoQuota | null; concurrency: number; cooldowns: Array<{ reason: string; until: string }>; circuitUntil: string | null;
     failovers: Array<{ purpose: string; provider: string; model: string; reason: string; calls: number }>;
+    configWarnings?: string[];
   } | null;
   cloudflare: {
     model: string; enabled: boolean; block: string | null; billingStop: string | null;

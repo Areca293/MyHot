@@ -446,6 +446,7 @@ export function ReasonDialog({
   const [reason, setReason] = useState("");
   const missingReason = reasonMode === "required" && !reason.trim();
   const ref = useRef<HTMLTextAreaElement>(null);
+  const titleId = useId();
   useEffect(() => {
     if (!open) return;
     setReason("");
@@ -465,7 +466,8 @@ export function ReasonDialog({
         <form
           role="dialog"
           aria-modal="true"
-          className="sheet-panel sheet-centered relative w-full max-w-lg rounded-sheet bg-raised p-5 shadow-2xl ring-1 ring-line-strong"
+          aria-labelledby={titleId}
+          className="sheet-panel sheet-centered relative max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-sheet bg-raised p-5 shadow-2xl ring-1 ring-line-strong"
           onSubmit={async (e) => {
             e.preventDefault();
             if (busy || missingReason) return;
@@ -473,7 +475,7 @@ export function ReasonDialog({
             if (closed !== false) onClose();
           }}
         >
-          <h2 className="text-ui-body-lg font-semibold text-ink">{title}</h2>
+          <h2 id={titleId} className="text-ui-body-lg font-semibold text-ink">{title}</h2>
           {description && <div className="mt-1.5 text-ui-label leading-relaxed text-ink-3">{description}</div>}
           {children && <div className="mt-4 space-y-3">{children}</div>}
           {reasonMode !== "none" && (

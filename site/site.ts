@@ -27,9 +27,9 @@ export const SITE = {
    */
   subject: "AI",
   /** 首页的完整标题（浏览器标签、搜索结果）。 */
-  homeTitle: "MyHOT — AI 行业动态 · 每日精选与日报",
+  homeTitle: "MyHOT — AI 与计算机技术动态 · 每日精选与日报",
   /** 主题目录页（/topics）的标题。 */
-  topicsTitle: "AI 主题：公司与模型、技术方向、内容形态的最新动态",
+  topicsTitle: "技术主题：公司与模型、技术方向、内容形态的最新动态",
   /** 反馈表单输入框里的示例。 */
   feedbackExample: "例如：我在搜索某个关键词时遇到……我原本想……",
   /** 反馈页标题下面的一句话。 */
@@ -37,11 +37,11 @@ export const SITE = {
   /** 反馈表单邮箱框里的提示。 */
   feedbackEmailHint: "留下邮箱，我们可以回信联系你",
   /** 一句话介绍：搜索引擎、分享卡片、RSS、llms.txt 会用。 */
-  description: `从一批 AI 信源里挑出值得看的动态，把同一件事的多篇报道归到一起，${EDITION_WHEN.daily} 出一份日报。`,
+  description: `从 AI、计算机技术、开源项目与 Agent Skills 信源里挑出值得看的动态，把同一件事的多篇报道归到一起，${EDITION_WHEN.daily} 出一份日报。`,
   /** llms.txt 里一句话介绍下面的一段详细介绍（选填）。 */
   llmsIntro: null as string | null,
   /** 一行小字：分享图、海报下方。 */
-  tagline: "值得关注的 AI 动态",
+  tagline: "值得关注的 AI 与计算机技术动态",
   /** 搜索引擎读到的关键词（首页结构化数据）。 */
   keywords: ["AI 资讯", "AI 新闻", "AI 日报", "AI 行业动态"] as string[],
   /**
@@ -250,7 +250,14 @@ export const SOURCE_DEFAULTS = {
  * dev 是 dev.to 的文章流，hn 是 Hacker News 的帖子流。
  */
 export const COMMUNITY_FEEDS: { dev: string[]; hn: string[] } = {
-  dev: [],
+  dev: [
+    "rss-devto-ai",
+    "rss-devto-llm",
+    "rss-devto-agents",
+    "rss-devto-mcp",
+    "rss-devto-security",
+    "rss-devto-programming",
+  ],
   hn: [],
 };
 
@@ -362,11 +369,11 @@ export const SEO_TITLES = {
 
 /** Copy for the site's English reader edition. */
 export const ENGLISH = {
-  homeTitle: "MyHOT — AI News, Top Picks and Daily Briefings",
-  topicsTitle: "AI Topics — Companies, Technologies and Trends",
-  description: "Follow noteworthy developments in AI through curated stories, coverage from multiple sources and daily briefings.",
-  tagline: "AI developments worth following",
-  footerNote: "MyHOT tracks noteworthy developments in AI.",
+  homeTitle: "MyHOT — AI & Computing News, Top Picks and Daily Briefings",
+  topicsTitle: "Technology Topics — Companies, Technologies and Trends",
+  description: "Follow AI, computing, open source and Agent Skills through curated coverage and daily briefings.",
+  tagline: "AI and computing news worth following",
+  footerNote: "MyHOT tracks noteworthy developments in AI and computing.",
   keywords: ["AI news", "AI industry", "AI daily briefing", "artificial intelligence"],
   feedback: {
     lead: "Tell us about a bug, a feature you would like, or anything we can improve.",
@@ -409,7 +416,7 @@ export const ENGLISH = {
   },
   about: {
     kicker: `About ${SITE.name}`,
-    description: "How MyHOT collects, groups and curates AI news.",
+    description: "How MyHOT collects, groups and curates AI and computing news.",
     headline: ["AI moves quickly.", "Catch up on the stories that matter."],
     lead: `${SITE.name} monitors {sources} sources, groups related reports and publishes a daily briefing. No account is required.`,
     sourcesFallback: "multiple",
@@ -424,7 +431,7 @@ export const ENGLISH = {
   },
   agent: { search: { scope: "Search the last seven days by company, product, person or topic", ask: "What has this company released recently?" } },
   cards: {
-    site: { kicker: "MyHOT", title: "AI developments worth following", subtitle: "Top picks and daily briefings" },
+    site: { kicker: "MyHOT", title: "AI and computing news worth following", subtitle: "Top picks and daily briefings" },
     all: { kicker: "All AI News", title: "The latest developments in AI", subtitle: "Browse by time, category or topic." },
     hot: { kicker: "Trending", title: "The AI stories gaining attention", subtitle: "Follow the stories drawing coverage over the past 48 hours.", accent: "hot" },
     daily: { kicker: "AI Daily", title: "The latest AI news in one briefing", subtitle: "Top stories from the past day." },

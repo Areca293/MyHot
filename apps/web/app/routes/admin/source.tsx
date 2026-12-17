@@ -1,3 +1,4 @@
+import { parseTags, TaxonomyChoices } from "../../features/admin/taxonomy";
 import { useAdminT } from "../../features/admin/locale";
 import { SITE } from "@aihot/site";
 import { useState } from "react";
@@ -72,7 +73,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
     }
     const next: Record<string, unknown> = {
       ...draft,
-      tags: draft.tags.split(/[,，]/).map((t) => t.trim()).filter(Boolean),
+      tags: parseTags(draft.tags),
       config,
       interval_minutes: Number(draft.interval_minutes),
       signal_group_id: draft.signal_group_id || null,
@@ -222,6 +223,7 @@ export default function SourceDetail({ loaderData }: Route.ComponentProps) {
               <Field label={tr("运营主体 ID", "Operator ID")}>
                 <Input value={draft.owner_entity_id ?? ""} onChange={(e) => setDraft({ ...draft, owner_entity_id: e.target.value })} />
               </Field>
+              <TaxonomyChoices tags={parseTags(draft.tags)} onChange={(tags) => setDraft({ ...draft, tags })} source />
               <Field label={tr("标签（逗号分隔）", "Tags (comma-separated)")}>
                 <Input value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} />
               </Field>

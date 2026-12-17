@@ -1,15 +1,19 @@
 import { z } from "zod";
 import {
-  OPERATOR_IDS, type AdminProviderPrice, type AdminProviderQuota, type AdminProvidersOverview,
+  OPERATOR_IDS, type AdminProviderModel, type AdminProviderPrice, type AdminProviderQuota, type AdminProvidersOverview,
   type AdminProviderUsage, type BeforeJson, type OperatorId, type ProviderCurrency,
 } from "@aihot/contracts/admin";
 import { audit } from "../audit.ts";
 import { adminSql as sql } from "../db.ts";
 import { canSyncProvider, configuredProviders, readProviderBalances, syncProviderBalance } from "../providers/balance-sync.ts";
-import { cloudflareOverview } from "../providers/cloudflare.ts";
+import { CLOUDFLARE_MODEL, CLOUDFLARE_ROLE, cloudflareBlockReason, cloudflareOverview, cloudflareTranslationEnabled } from "../providers/cloudflare.ts";
 import { fortytwoOverview } from "../providers/fortytwo.ts";
-import { managedRouting, managedTiers } from "../providers/model-config.ts";
+import { FORTYTWO_MODEL, FORTYTWO_ROLE, fortytwoBlockReason } from "../providers/fortytwo-policy.ts";
+import { isFallbackOnlyRole, MANAGED_MODELS, managedCredentials, managedRouting, managedTiers } from "../providers/model-config.ts";
 import { modelQuotaOverview } from "../providers/model-quota.ts";
+import { enabledOpenRouterBackups, OPENROUTER_ROUTES, openRouterBlockReason } from "../providers/openrouter-policy.ts";
+import { openRouterPaidOverview } from "../providers/openrouter-paid.ts";
+import { OPENROUTER_PAID_ROLE, openRouterPaidBlockReason, openRouterPaidModel, openRouterPaidVision } from "../providers/openrouter-paid-policy.ts";
 import { cachedTokensSql, estimatedCharge, freshTokens, priceFor } from "../providers/prices.ts";
 import { twitterStatus } from "../sources/twitter/collect.ts";
 import { adminReads } from "./parallel.ts";
@@ -17,7 +21,7 @@ import { adminReads } from "./parallel.ts";
 type Provider = AdminProvidersOverview["providers"][number];
 const BILLING_MODELS: Record<OperatorId, Provider["billingModel"]> = {
   fortytwo: "free_rolling", openrouter: "free_rpd", gemini: "free_rpd", cloudflare: "free_neurons",
-  groq: "free_rpd", llm: "token", weir: "free_credits", brightdata: "free_records",
+  groq: "free_rpd", openrouter_paid: "token", llm: "token", weir: "free_credits", brightdata: "free_records",
 };
 const SERVICES: Partial<Record<string, OperatorId>> = { "twitter-weir": "weir", "twitter-brightdata": "brightdata", deepseek: "llm" };
 const operator = (service: string): OperatorId => SERVICES[service] ?? service as OperatorId;
@@ -53,6 +57,50 @@ interface Price {
 const quota = (name: string, used: number, limit: number, softCap: number | null = null, resetAt: Date | string | null = null, held = 0): AdminProviderQuota =>
   ({ name, used, limit, softCap, resetAt: resetAt instanceof Date ? resetAt.toISOString() : resetAt, held, source: "ledger_only" });
 
+/** Automatically discovers every currently configured model for an operator from live env/registry. */
+function operatorModels(id: OperatorId): AdminProviderModel[] {
+  if (id === "fortytwo") {
+    return [{ id: FORTYTWO_MODEL, role: FORTYTWO_ROLE, active: managedRouting() && !fortytwoBlockReason() }];
+  }
+  if (id === "openrouter") {
+    const active = managedRouting() && !openRouterBlockReason();
+    return [OPENROUTER_ROUTES[0], ...enabledOpenRouterBackups()].map(route => ({
+      id: route.id, role: route.role, active,
+    }));
+  }
+  if (id === "openrouter_paid") {
+    return [{
+      id: openRouterPaidModel(),
+      role: OPENROUTER_PAID_ROLE,
+      active: managedRouting() && !openRouterPaidBlockReason(),
+      vision: openRouterPaidVision(),
+      fallbackOnly: true,
+    }];
+  }
+  if (id === "cloudflare") {
+    return [{ id: CLOUDFLARE_MODEL, role: CLOUDFLARE_ROLE, active: cloudflareTranslationEnabled() && !cloudflareBlockReason() }];
+  }
+  if (id === "gemini" || id === "groq") {
+    const seen = new Map<string, AdminProviderModel>();
+    for (const [role, spec] of Object.entries(MANAGED_MODELS)) {
+      if (spec.service !== id) continue;
+      const active = managedRouting() && Boolean(managedCredentials(spec).apiKey);
+      const existing = seen.get(spec.model);
+      if (!existing) {
+        seen.set(spec.model, { id: spec.model, role, active, vision: spec.vision === true, fallbackOnly: isFallbackOnlyRole(role) });
+      } else if (active && !existing.active) {
+        existing.active = true;
+      }
+    }
+    return [...seen.values()];
+  }
+  if (id === "llm") {
+    const model = process.env.LLM_MODEL?.trim();
+    return model ? [{ id: model, role: "default", active: Boolean(process.env.LLM_API_KEY?.trim()), vision: process.env.LLM_VISION === "true" }] : [];
+  }
+  return [];
+}
+
 export async function providersOverview(days: number, includeUnconfigured: boolean): Promise<BeforeJson<AdminProvidersOverview>> {
   const now = new Date();
   const since = new Date(now.getTime() - days * DAY);
@@ -60,8 +108,8 @@ export async function providersOverview(days: number, includeUnconfigured: boole
   const ids = OPERATOR_IDS.filter(id => includeUnconfigured || configured[id]);
   const active = OPERATOR_IDS.filter(id => configured[id]);
   const services = [...ids, ...Object.entries(SERVICES).filter(([, id]) => id && ids.includes(id)).map(([service]) => service)];
-  const managed = (["gemini", "groq", "openrouter"] as const).filter(id => configured[id]);
-  const [official, prices, rows, recent, fortytwo, cloudflare, x, modelLimits, [openrouterBilling]] = await adminReads([
+  const managed = (["gemini", "groq", "openrouter", "openrouter_paid"] as const).filter(id => configured[id]);
+  const [official, prices, rows, recent, fortytwo, cloudflare, x, modelLimits, [openrouterBilling], openrouterPaid] = await adminReads([
     () => readProviderBalances(sql),
     () => sql<Price[]>`SELECT service, model, currency, input_per_mtok, cached_per_mtok, output_per_mtok
       FROM service_prices WHERE service = ANY(${services}) ORDER BY service, model`,
@@ -81,20 +129,22 @@ export async function providersOverview(days: number, includeUnconfigured: boole
       LEFT JOIN twitter_quota_charges q ON q.attempt_id = a.id
       WHERE a.origin = 'live' AND a.started_at >= ${since} AND a.service = ANY(${services})
         AND NOT coalesce(a.usage ? 'cloudflare_unsent', false) AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
+        AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'
       GROUP BY 1, 2, 3, 4, 5 ORDER BY 4, 1, 2`,
     () => sql<{ at: Date; service: string; model: string | null; kind: string; detail: string }[]>`
       SELECT a.started_at AS at, a.service, a.model,
-        CASE WHEN a.usage ?| array['fortytwo_fallback','cloudflare_fallback'] THEN 'fallback'
+        CASE WHEN a.usage ?| array['fortytwo_fallback','cloudflare_fallback','openrouter_paid_fallback'] THEN 'fallback'
              WHEN a.error LIKE '%429%' THEN 'rate_limit' ELSE a.status END AS kind,
-        left(coalesce(a.error, a.usage->>'fortytwo_fallback', a.usage->>'cloudflare_fallback', a.status), 220) AS detail
+        left(coalesce(a.error, a.usage->>'fortytwo_fallback', a.usage->>'cloudflare_fallback', a.usage->>'openrouter_paid_fallback', a.status), 220) AS detail
       FROM receipt_attempts a WHERE a.origin = 'live' AND a.started_at >= ${since} AND a.service = ANY(${services})
-        AND (a.status IN ('failed', 'unknown') OR a.usage ?| array['fortytwo_fallback','cloudflare_fallback'])
+        AND (a.status IN ('failed', 'unknown') OR a.usage ?| array['fortytwo_fallback','cloudflare_fallback','openrouter_paid_fallback'])
       ORDER BY a.started_at DESC, a.id DESC LIMIT 40`,
     () => active.includes("fortytwo") ? fortytwoOverview(sql) : Promise.resolve(null),
     () => active.includes("cloudflare") ? cloudflareOverview(now, sql) : Promise.resolve(null),
     () => active.includes("weir") || active.includes("brightdata") ? twitterStatus(sql) : Promise.resolve(null),
     () => managed.length ? modelQuotaOverview(now, sql, managed) : Promise.resolve([]),
     () => sql<{ value: { status?: string } }[]>`SELECT value FROM settings WHERE key = 'model.openrouter.billing'`,
+    () => active.includes("openrouter_paid") ? openRouterPaidOverview(days, sql) : Promise.resolve(null),
   ]);
   const totals = noUsage();
   const byDay = new Map<string, AdminProvidersOverview["dailySeries"][number]>();
@@ -134,7 +184,7 @@ export async function providersOverview(days: number, includeUnconfigured: boole
     const limitRows = modelLimits.filter(row => row.provider === id);
     let health: string | null = null;
     if (id === "fortytwo" && fortytwo) {
-      health = fortytwo.blocked ?? fortytwo.cooldowns[0]?.reason ?? null;
+      health = fortytwo.blocked ?? fortytwo.cooldowns[0]?.reason ?? fortytwo.priceError ?? fortytwo.configWarnings[0] ?? null;
       if (fortytwo.limits) {
         for (const metric of ["dailyInput", "dailyOutput"] as const) {
           quotas.push(quota(metric, fortytwo.used[metric], fortytwo.limits.hard[metric], fortytwo.limits.soft[metric], fortytwo.used.dayReset));
@@ -146,10 +196,19 @@ export async function providersOverview(days: number, includeUnconfigured: boole
       quotas.push(quota("Neurons / UTC day", cloudflare.used, cloudflare.hard ?? cloudflare.free, cloudflare.soft, cloudflare.resetAt, cloudflare.held));
     }
     if (id === "openrouter" && openrouterBilling?.value.status) health = `Billing: ${openrouterBilling.value.status}`;
+    if (id === "openrouter_paid" && openrouterPaid) {
+      const b = openrouterPaid.budgets;
+      health = openrouterPaid.blocked
+        ?? openrouterPaid.cooldownReason
+        ?? (b.dailyRemainingUsd <= 0 ? "Daily USD budget exhausted"
+          : b.monthlyRemainingUsd <= 0 ? "Monthly USD budget exhausted" : null);
+      quotas.push(quota("USD / UTC day", b.dailySpentUsd, b.dailyLimitUsd, null, b.dayResetAt, b.dailyReservedUsd));
+      quotas.push(quota("USD / UTC month", b.monthlySpentUsd, b.monthlyLimitUsd, null, b.monthResetAt, b.monthlyReservedUsd));
+    }
     const models = new Set<string>();
     for (const entry of limitRows) {
-      const { used, limits } = id === "openrouter" ? entry.shared : entry;
-      const label = id === "openrouter" ? "OpenRouter" : entry.model;
+      const { used, limits } = id === "openrouter" || id === "openrouter_paid" ? entry.shared : entry;
+      const label = id === "openrouter" ? "OpenRouter" : id === "openrouter_paid" ? "OpenRouter Paid" : entry.model;
       if (models.has(label)) continue;
       models.add(label);
       health ??= entry.cooldown[0]?.reason ?? null;
@@ -177,9 +236,13 @@ export async function providersOverview(days: number, includeUnconfigured: boole
       const spend = period.spendByCurrency[balance.currency];
       return spend && spend.actual + spend.estimate > 0 ? [Math.max(0, balance.remaining) * days * 24 / (spend.actual + spend.estimate)] : [];
     }) ?? [];
-    const tier = tiers.findIndex(members => members.some(member => member === id));
-    return { id, configured: configured[id], billingModel: BILLING_MODELS[id], tier: tier < 0 ? null : tier + 1,
-      health, official: snapshot, quotas, period, runwayHours: runways.length ? Math.min(...runways) : null,
+    const tier = id === "openrouter_paid" ? (managedRouting() ? 4 : null)
+      : (() => {
+        const index = tiers.findIndex(members => members.some(member => member === id));
+        return index < 0 ? null : index + 1;
+      })();
+    return { id, configured: configured[id], billingModel: BILLING_MODELS[id], tier,
+      health, official: snapshot, models: operatorModels(id), quotas, period, runwayHours: runways.length ? Math.min(...runways) : null,
       priceVerifiedAt: id === "fortytwo" ? fortytwo?.priceVerifiedAt ?? null : null,
       syncCapability: id === "groq" ? "passive" : canSyncProvider(id) ? "official" : "ledger_only",
       tariff: prices.filter(p => operator(p.service) === id).map(p => ({

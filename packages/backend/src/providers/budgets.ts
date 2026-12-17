@@ -16,6 +16,7 @@ export const BUDGET_SERVICE_BY_OPERATOR: Record<OperatorId, string> = {
   gemini: "gemini",
   cloudflare: "cloudflare",
   groq: "groq",
+  openrouter_paid: "openrouter_paid",
   llm: "llm",
   weir: "twitter-weir",
   brightdata: "twitter-brightdata",
@@ -91,6 +92,12 @@ function budgetForOperator(id: OperatorId): ProviderBudgetTarget {
       const lim = safeModelLimits("OPENROUTER_LIMITS");
       const perMinute = Math.max(1, lim.rpm || 20);
       const perDay = Math.max(perMinute, lim.rpd || 1000);
+      return { operator: id, service, perMinute, perHour: Math.min(perMinute * 60, perDay), perDay };
+    }
+    case "openrouter_paid": {
+      const lim = safeModelLimits("OPENROUTER_PAID_LIMITS");
+      const perMinute = Math.max(1, lim.rpm || 20);
+      const perDay = Math.max(perMinute, lim.rpd || 5000);
       return { operator: id, service, perMinute, perHour: Math.min(perMinute * 60, perDay), perDay };
     }
     case "gemini":

@@ -34,7 +34,7 @@ import {
   needsShortTweetTranslation, parseTranslateOutput, translateInputOf, truncateBodyHeadTail, UNDERSTAND_SYSTEM, understandUser,
   type IdentityGuard,
 } from "./writing.ts";
-import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
+import { CATEGORY_GUIDE, CATEGORY_TAGS, DOMAIN_GUIDE, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { normalizeStrippedImages } from "../media/imgproxy.ts";
@@ -198,6 +198,7 @@ const ZH_COUNT = ["零", "一", "二", "三", "四", "五", "六", "七", "八",
 const STRUCTURE_PROMPT_VARS = {
   categoryCount: ZH_COUNT[CATEGORIES.length] ?? String(CATEGORIES.length),
   categoryGuide: CATEGORY_GUIDE,
+  domainGuide: DOMAIN_GUIDE,
   categoryTags: CATEGORY_TAGS.join("、"),
   topicTags: TOPIC_TAGS.join("、"),
   entityTags: ENTITY_TAGS.join("、"),
@@ -234,7 +235,7 @@ export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: Ana
     }).slice(0, 4),
   };
   return {
-    category: data.category, tags: normalizeTags(data.tags),
+    category: data.category, tags: normalizeTags(data.tags, data.category),
     subjects: [...new Set(data.subjects.map((s) => s.trim().toLowerCase()).filter((s) => s in ENTITIES && !ENTITIES[s]!.ownerOnly))],
     scope, fact,
   };

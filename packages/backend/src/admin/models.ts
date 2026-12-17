@@ -6,13 +6,14 @@ import type { AdminModels, BeforeJson } from "@aihot/contracts/admin";
 import { adminSql as sql } from "../db.ts";
 import { capabilities, capabilityAcceptsModel, fallbackModelFor, modelSources, setModelOverride } from "../editorial/models.ts";
 import { MODELS, modelCircuitKey } from "../providers/llm.ts";
-import { MANAGED_MODELS, managedDefault, managedRouting } from "../providers/model-config.ts";
+import { isFallbackOnlyRole, MANAGED_MODELS, managedDefault, managedRouting } from "../providers/model-config.ts";
 import { cachedTokensSql, estimatedCharge, freshTokens, priceFor } from "../providers/prices.ts";
 import { fortytwoOverview } from "../providers/fortytwo.ts";
 import { FORTYTWO_ROLE } from "../providers/fortytwo-policy.ts";
 import { activeCircuitUntil, modelCircuits } from "../providers/circuit.ts";
 import { audit } from "../audit.ts";
 import { cloudflareOverview, cloudflareTranslationPurpose, translationCacheHits } from "../providers/cloudflare.ts";
+import { openRouterPaidOverview } from "../providers/openrouter-paid.ts";
 
 interface UsageRow {
   purpose: string;
@@ -43,12 +44,13 @@ interface UsageRow {
   tokens_in_uncosted: string | null;
   tokens_out_uncosted: string | null;
   actual_cost: string | null;
+  estimated_cost: string | null;
   currency: string | null;
 }
 
 export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>> {
   const since = new Date(Date.now() - days * 86400_000);
-  const [sources, circuits, usage, prices, history, cloudflare, cacheHits, recent, fortytwo, fortytwoFailovers] = await adminReads([
+  const [sources, circuits, usage, prices, history, cloudflare, cacheHits, recent, fortytwo, fortytwoFailovers, openrouterPaid] = await adminReads([
     () => modelSources(),
     () => modelCircuits(),
     () => sql<UsageRow[]>`
@@ -73,10 +75,13 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
              sum((a.usage->>'completion_tokens')::bigint) FILTER (WHERE a.cost IS NULL) AS tokens_out_uncosted,
              sum(${cachedTokensSql(sql`a.usage`)}) FILTER (WHERE a.cost IS NULL) AS tokens_cached,
              sum(${cachedTokensSql(sql`a.usage`)}) AS cached_total,
-             sum(a.cost) FILTER (WHERE a.cost_basis = 'actual') AS actual_cost, max(a.currency) AS currency
+             sum(a.cost) FILTER (WHERE a.cost_basis = 'actual') AS actual_cost,
+             sum(a.cost) FILTER (WHERE a.cost_basis = 'estimated') AS estimated_cost,
+             max(a.currency) AS currency
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
       WHERE a.started_at >= ${since} AND a.origin = 'live' AND a.model IS NOT NULL
         AND NOT coalesce(a.usage ? 'cloudflare_unsent', false) AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
+        AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'
       GROUP BY 1, 2, 3, 4 ORDER BY 1, 5 DESC`,
     () => sql<{ service: string; model: string; currency: string; input_per_mtok: string | null; cached_per_mtok: string | null; output_per_mtok: string | null }[]>`
       SELECT service, model, currency, input_per_mtok, cached_per_mtok, output_per_mtok FROM service_prices`,
@@ -98,11 +103,13 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
       WHERE a.origin = 'live' AND a.started_at >= ${since} AND a.model IS NOT NULL AND a.usage ? 'fortytwo_fallback'
       GROUP BY 1, 2, 3, 4 ORDER BY calls DESC, 1, 2`,
+    () => openRouterPaidOverview(days, sql),
   ]);
   // Cached prompt tokens at the cache price, the rest at the input price; calls that carry their own cost
   // are not estimated again. Match directly on the attempt's recorded service, never by guessing from MODELS.
   const priced = (u: UsageRow) => {
     if (u.service === "fortytwo") return null;
+    if (u.estimated_cost !== null) return { amount: Number(u.estimated_cost), currency: u.currency ?? "USD" };
     const p = priceFor(prices, u.service, u.model);
     if (!p || (!p.input_per_mtok && !p.output_per_mtok)) return null;
     const cached = Number(u.tokens_cached ?? 0);
@@ -157,10 +164,13 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
         })),
     };
   });
-  const choices = Object.values(MODELS).filter(m => managedRouting() || !Object.hasOwn(MANAGED_MODELS, m.key)).map((m) => ({ key: m.key, service: m.service, vision: !!m.vision }));
+  const choices = Object.values(MODELS)
+    .filter(m => !isFallbackOnlyRole(m.key) && (managedRouting() || !Object.hasOwn(MANAGED_MODELS, m.key)))
+    .map((m) => ({ key: m.key, service: m.service, vision: !!m.vision }));
   const openUntil = activeCircuitUntil(circuits[modelCircuitKey(FORTYTWO_ROLE)], now);
   return { days, capabilities: steps, choices, history, cloudflare: cloudflare ? { ...cloudflare, cacheHits, recent } : null,
-    fortytwo: fortytwo ? { ...fortytwo, circuitUntil: openUntil ? new Date(openUntil).toISOString() : null, failovers: fortytwoFailovers } : null };
+    fortytwo: fortytwo ? { ...fortytwo, circuitUntil: openUntil ? new Date(openUntil).toISOString() : null, failovers: fortytwoFailovers } : null,
+    openrouterPaid };
 }
 
 /** Switches a capability to another registered model (or back to the environment/default when null). */
@@ -169,6 +179,9 @@ export async function switchModel(capability: string, model: string | null, reas
   if (!c) throw Object.assign(new Error("unknown capability"), { statusCode: 400 });
   if (!reason.trim()) throw Object.assign(new Error("a reason is required"), { statusCode: 400 });
   if (model !== null) {
+    if (isFallbackOnlyRole(model)) {
+      throw Object.assign(new Error("openrouter-paid is strictly reserved as Tier 4 overflow fallback"), { statusCode: 400 });
+    }
     const spec = MODELS[model];
     if (!Object.hasOwn(MODELS, model) || (!managedRouting() && Object.hasOwn(MANAGED_MODELS, model))) {
       throw Object.assign(new Error("unknown model"), { statusCode: 400 });

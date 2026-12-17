@@ -143,7 +143,7 @@ function minimalOf(item: V1ItemPayload) {
 // Drop unused wide fields before crossing the database connection; minimalOf remains the output
 // whitelist, preserving its omission of absent keys and all existing null values.
 function ledgerPayload(minimal: boolean, payload = sql`payload`) {
-  return minimal ? sql`(${payload} - ARRAY['originalTitle', 'summary', 'reason', 'attribution']::text[]) #- '{links,original}'` : payload;
+  return minimal ? sql`(${payload} - ARRAY['originalTitle', 'summary', 'reason', 'attribution', 'tags']::text[]) #- '{links,original}'` : payload;
 }
 
 export interface SnapshotQuery {

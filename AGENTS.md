@@ -14,6 +14,7 @@
 
 - Node.js 24 直接运行 TypeScript，后端没有构建步骤。npm workspaces：`apps/*`、`packages/*`、`industry`、`site`、`modules/*`。
 - 本机运行和 Docker 见 `docs/deploy.md`。
+- 开发完成后运行完整本地 CI 检查：为独立测试库设置 `DATABASE_URL`，然后执行 `npm run ci:local`。准备 Node.js 24、PostgreSQL 17 客户端和 Chromium、WebKit 测试浏览器。指定 `MIGRATION_BASE` 为目标分支；检查使用本地假服务。
 - 改完至少跑：
   ```bash
   npm run typecheck

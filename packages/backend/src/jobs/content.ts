@@ -213,7 +213,8 @@ async function afterFailure(articleId: string, revision: number, error: unknown)
     // Not the article's fault: the same request is in flight, or the budget window is full.
     const seconds = error instanceof BudgetExceededError ? modelRetrySeconds(error) : 60;
     const retryAt = new Date(Date.now() + seconds * 1000);
-    if (isOpenRouterMinuteBudget(error, true) || isFortytwoShortWindowBudget(error)) {
+    if (isOpenRouterMinuteBudget(error, true) || isFortytwoShortWindowBudget(error)
+      || (error instanceof BudgetExceededError && error.service !== "openrouter_paid" && error.retryAfterSeconds <= 90)) {
       // Keep the article in the priority queue when the next minute slot opens, including when
       // the optional batch prefilter could not start. No application-level retry of a sent POST.
       await sql.begin(async tx => {

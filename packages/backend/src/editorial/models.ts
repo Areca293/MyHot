@@ -7,7 +7,7 @@ import { DEFAULTS } from "@aihot/site/models";
 import { sql } from "../db.ts";
 import { serverModules } from "../modules.ts";
 import { MODELS, type ModelSpec } from "../providers/llm.ts";
-import { MANAGED_MODELS, managedDefault, managedFallback, managedFallbacks, managedFreeOnly, managedPurposeAllowed, managedRouting } from "../providers/model-config.ts";
+import { isFallbackOnlyRole, MANAGED_MODELS, managedDefault, managedFallback, managedFallbacks, managedFreeOnly, managedPurposeAllowed, managedRouting } from "../providers/model-config.ts";
 
 export interface Capability {
   /** The step's name on the admin page, with an explanation in full-width brackets if it needs one; alerts use the name alone. */
@@ -29,6 +29,7 @@ export const CAPABILITIES = {
   summarize: { label: "标题摘要（其余文章的标题与摘要）", env: "SUMMARIZE_MODEL", default: DEFAULTS.summarize ?? "default", purposes: ["summarize_article", "structure_summarize_article"] },
   wording: { label: "改用词（标题、摘要、理由用了本站不用的词时，只改这些词）", env: "WORDING_MODEL", default: DEFAULTS.wording ?? "default", purposes: ["mend_wording"], idle: () => !READER_WORDING.length },
   structure: { label: "结构抽取（分类、标签、主体公司、事件事实，不写读者文字）", env: "STRUCTURE_MODEL", default: DEFAULTS.structure ?? "default", purposes: ["structure_article", "structure_summarize_article"] },
+  // Legacy group_* purposes remain only for historical admin usage stats; active Fortytwo purposes live in fortytwo-policy.ts.
   group: { label: "事件归组（编辑灰区仲裁、讨论帖归属、精选新增价值判断）", env: "GROUP_MODEL", default: DEFAULTS.group ?? "default", purposes: ["group_gray", "signal_gray", "selection_value", "independent_echo", "group_article", "group_signal", "group_story", "group_card", "group_review", "group_story_review", "group_card_review"] },
   digest: { label: "事件综述", env: "DIGEST_MODEL", default: DEFAULTS.digest ?? "default", purposes: ["story_digest"] },
   // Dailies are computed by rule; report_lead and report_daily remain for their older receipts.
@@ -110,6 +111,7 @@ export function capabilityAcceptsModel(capability: Capability, model: ModelSpec)
 }
 
 function activeModel(role: string, capability: Capability): boolean {
+  if (isFallbackOnlyRole(role)) return false;
   const managed = Object.hasOwn(MANAGED_MODELS, role);
   return Object.hasOwn(MODELS, role) && (managed ? managedRouting() : !managedFreeOnly())
     && capabilityAcceptsModel(capability, MODELS[role]!);

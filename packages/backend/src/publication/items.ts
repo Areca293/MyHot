@@ -1,6 +1,6 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
-import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
+import { CATEGORY_KEYS, displayTag, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import { STORY_INDEX_MIN_SOURCES, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@aihot/contracts/site";
 import { itemUrl } from "./links.ts";
 import { POLICY, SITE } from "@aihot/site";
@@ -98,10 +98,10 @@ export const FEED_ITEM_COLUMNS = sql`
   CASE WHEN ${cardOriginal} AND p.channel = 'x' THEN a.x_article->>'html' END AS x_article_html`;
 
 /** Public API listings never render article bodies, X media or story metadata. */
-export type ApiItemRow = Pick<ItemRow, "id" | "title" | "original_title" | "summary" | "source_name" | "url" | "published_at" | "discovered_at" | "category" | "score" | "selected" | "reason">;
+export type ApiItemRow = Pick<ItemRow, "id" | "title" | "original_title" | "summary" | "source_name" | "url" | "published_at" | "discovered_at" | "category" | "tags" | "score" | "selected" | "reason">;
 /** `selected` is the machine meaning: the report holds its fact's selected seat (scope.ts seatedCondition). */
 export const API_ITEM_COLUMNS = sql`
-  ${PUBLIC_ITEM_COLUMNS}, p.original_title, p.discovered_at, p.score, (p.selected AND p.seat) AS selected, p.reason`;
+  ${PUBLIC_ITEM_COLUMNS}, p.original_title, p.discovered_at, p.tags, p.score, (p.selected AND p.seat) AS selected, p.reason`;
 export interface V1ItemPayload {
   id: string;
   title: string;
@@ -112,6 +112,7 @@ export interface V1ItemPayload {
   publishedAt: string | null;
   discoveredAt: string;
   category: string | null;
+  tags?: string[];
   score: number | null;
   selected: boolean;
   reason: string | null;
@@ -120,6 +121,7 @@ export interface V1ItemPayload {
 
 export function rowToV1(p: ApiItemRow): V1ItemPayload {
   const aihot = itemUrl(p.id);
+  const tags = displayTags(p.tags).filter((tag) => displayTag(tag) !== null);
   return {
     id: p.id,
     title: p.title,
@@ -130,6 +132,7 @@ export function rowToV1(p: ApiItemRow): V1ItemPayload {
     publishedAt: p.published_at ? p.published_at.toISOString() : null,
     discoveredAt: p.discovered_at.toISOString(),
     category: toPublicApiCategory(p.category),
+    ...(tags.length ? { tags } : {}),
     score: p.score === null ? null : Math.round(Number(p.score)),
     selected: p.selected,
     reason: p.selected ? p.reason : null,

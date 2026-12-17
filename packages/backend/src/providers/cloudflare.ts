@@ -64,6 +64,10 @@ function configurationBlock() {
   return null;
 }
 
+export function cloudflareBlockReason() {
+  return configurationBlock();
+}
+
 export function cloudflareConfig() {
   const blocked = configurationBlock();
   if (blocked) throw new ModelUnavailableError(`Cloudflare translation: ${blocked}`);

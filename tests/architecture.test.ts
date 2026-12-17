@@ -932,6 +932,7 @@ test("paid providers route through receipts and restrict unknown-outcome re-bill
   const transports = new Map([
     [`${BACKEND}/providers/balance-sync.ts`, "accountMetadata"],
     [`${BACKEND}/providers/openrouter.ts`, "metadata"],
+    [`${BACKEND}/providers/openrouter-paid.ts`, "metadata"],
     [`${BACKEND}/providers/fortytwo.ts`, "verifyPrice"],
     [`${BACKEND}/providers/cloudflare.ts`, "checkCloudflareDispatch"],
     [`${BACKEND}/providers/twitter/http.ts`, "request"],

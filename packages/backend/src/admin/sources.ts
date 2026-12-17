@@ -6,6 +6,7 @@ import { SOURCE_DEFAULTS } from "@aihot/site";
 import { SELECTION } from "@aihot/industry/selection";
 import type { AdminSource, AdminSourceCreated, AdminSourceDetail, AdminSourcePreview, AdminSourceRow, AdminSources, BeforeJson, SourceWindow } from "@aihot/contracts/admin";
 import { REPLACEABLE_SOURCE_KINDS } from "@aihot/contracts/admin";
+import { DOMAIN_TAGS } from "@aihot/contracts/taxonomy";
 import { audit, auditHistory, Conflict } from "../audit.ts";
 import { groupingReset } from "../content/provenance.ts";
 import { adminSql as sql, type Db, type Tx } from "../db.ts";
@@ -37,6 +38,9 @@ export interface SourceListFilters {
   health?: string;
   enabled?: "true" | "false";
   mode?: string;
+  domain?: string;
+  sourceTag?: string;
+  tier?: string;
   /** A use of sources a module declares (sources/uses.ts). */
   use?: string;
   page?: number;
@@ -53,13 +57,17 @@ export async function listSources(f: SourceListFilters): Promise<BeforeJson<Admi
   const q = f.q?.trim() ? `%${f.q.trim()}%` : null;
   const [rows, [totals], quality] = await adminReads([
     () => sql<(BeforeJson<Omit<AdminSourceRow, "metrics">> & { created_at: Date })[]>`
-    SELECT s.id, s.name, s.kind, s.tier, s.selection_class, s.participation_mode, s.uses, s.enabled, s.health, s.fail_count, s.interval_minutes,
+    SELECT s.id, s.name, s.kind, s.tier, s.tags, s.selection_class, s.participation_mode, s.uses, s.enabled, s.health, s.fail_count, s.interval_minutes,
            s.last_ok_at, s.last_fetch_at, s.last_error, (s.tier = 'T1') AS first_party, s.next_fetch_at, s.icon_url, s.updated_at, s.created_at
     FROM sources s
       WHERE (${q}::text IS NULL OR name ILIKE ${q} OR id ILIKE ${q} OR config::text ILIKE ${q})
         AND (${f.kind ?? null}::text IS NULL OR kind = ${f.kind ?? null})
         AND (${f.health ?? null}::text IS NULL OR health = ${f.health ?? null})
         AND (${f.mode ?? null}::text IS NULL OR participation_mode = ${f.mode ?? null})
+        AND (${f.tier ?? null}::text IS NULL OR tier = ${f.tier ?? null})
+        AND (${f.sourceTag ?? null}::text IS NULL OR ${f.sourceTag ?? null} = ANY(s.tags))
+        ${f.domain === "pending" ? sql`AND NOT s.tags && ${DOMAIN_TAGS}::text[]`
+          : f.domain ? sql`AND ${f.domain} = ANY(s.tags)` : sql``}
         AND (${f.use ?? null}::text IS NULL OR ${f.use ?? null} = ANY(uses))
         AND (${f.enabled ?? null}::text IS NULL OR enabled = (${f.enabled ?? null} = 'true'))
     ORDER BY s.enabled DESC, CASE s.health WHEN 'failing' THEN 0 WHEN 'degraded' THEN 1 ELSE 2 END, s.name, s.id`,

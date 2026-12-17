@@ -53,20 +53,28 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
   const rows = await sql<BeforeJson<AdminBudget>[]>`
     SELECT b.service, b.per_minute, b.per_hour, b.per_day, b.note, b.updated_at,
            (SELECT count(*)::int FROM receipt_attempts a
-            WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > now() - interval '1 minute'
+            WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > clock_timestamp() - interval '1 minute'
               AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
-              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent') AS used_minute,
+              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
+              AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_minute,
            (SELECT count(*)::int FROM receipt_attempts a
-            WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > now() - interval '1 hour'
+            WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > clock_timestamp() - interval '1 hour'
               AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
-              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent') AS used_hour,
+              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
+              AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_hour,
            (SELECT count(*)::int FROM receipt_attempts a
-            WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > now() - interval '1 day'
+            WHERE a.service = b.service AND a.origin = 'live'
+              AND a.started_at >= CASE
+                WHEN b.service = 'gemini' THEN date_trunc('day', clock_timestamp() AT TIME ZONE 'America/Los_Angeles') AT TIME ZONE 'America/Los_Angeles'
+                WHEN b.service IN ('openrouter', 'openrouter_paid', 'cloudflare') THEN date_trunc('day', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+                ELSE clock_timestamp() - interval '1 day'
+              END
               AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
-              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent') AS used_day
+              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
+              AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_day
     FROM budgets b
     WHERE b.service <> ALL(${RETIRED_BUDGET_SERVICES}::text[])
       AND (${activeServices.length === 0} OR b.service = ANY(${activeServices}::text[]))

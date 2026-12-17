@@ -8,7 +8,12 @@ export const HEALTH_LABEL: Record<string, Text> = { ok: L("正常", "Healthy"), 
 export const VISIBILITY_LABEL: Record<string, Text> = { public: L("公开", "Public"), "summary-only": L("仅摘要", "Summary only"), withdrawn: L("已下架", "Withdrawn") };
 export const FEEDBACK_STATUS: Record<string, Text> = { new: L("新反馈", "New"), triaged: L("处理中", "In review"), replied: L("已回复", "Replied"), resolved: L("已解决", "Resolved"), spam: L("垃圾信息", "Spam") };
 export const FEEDBACK_KIND: Record<string, Text> = { bug: L("漏洞", "Bug"), suggestion: L("建议", "Suggestion"), question: L("提问", "Question"), other: L("其他", "Other") };
-export const TIER_LABEL: Record<string, Text> = { T1: "T1", T1_5: "T1.5", T2: "T2", EXCLUDE_MP: L("排除公众号", "Exclude WeChat accounts") };
+export const TIER_LABEL: Record<string, Text> = {
+  T1: L("T1 · 官方一手", "T1 · Official first-party"),
+  T1_5: L("T1.5 · 官方账号与准官方", "T1.5 · Official or affiliated accounts"),
+  T2: L("T2 · 媒体与个人", "T2 · Media and individuals"),
+  EXCLUDE_MP: L("排除公众号", "Exclude WeChat accounts"),
+};
 
 const CLASS_EN: Record<string, string> = { ecosystem: "Ecosystem and infrastructure", leaderboard: "Benchmark leaderboard" };
 export const SELECTION_CLASS_LABEL: Record<string, Text> = Object.fromEntries(

@@ -11,6 +11,7 @@ import { ChoiceTick, Sheet, sheetChoice } from "../../components/ui/Sheet";
 import { Wordmark } from "@aihot/site/brand/Logo.tsx";
 import { BarButton, PhoneBar } from "../../components/shell/PhoneBar";
 import { openSearch } from "../search/SearchOverlay";
+import { createLocalStore } from "../../lib/local-state";
 import { feedListPath } from "../../lib/seo";
 import { Link, useNavigate } from "../../lib/link";
 import { localizePath, pagePath, useLocale, useT, type Locale } from "../../lib/i18n";
@@ -35,12 +36,54 @@ function filterKey(category: CategoryKey | null, channel: ChannelKey): string {
   return channel === "firstParty" || channel === "x" ? channel : (category ?? "all");
 }
 
+// Only hide shortcuts. Direct links and the phone's filter still reach every category.
+const hiddenFilters = createLocalStore<string[]>("myhot-hidden-feed-filters", (raw) =>
+  Array.isArray(raw) ? raw.filter((key) => key === "firstParty" || CATEGORY_KEYS.some(k => k === key)) : [], []);
+
 /** Desktop: the filter as a row of tabs beside the search field. */
 export function CategoryTabs({ base, category, channel = "all", layoutId, className = "" }: { base: string; category: CategoryKey | null; channel?: ChannelKey; layoutId: string; className?: string }) {
   const [params] = useSearchParams();
+  const [sheet, setSheet] = useState(false);
   const t = useT();
-  const items = filterOptions(base, params, t("全部", "All"), useLocale()).map((o) => ({ ...o, prefetchOnPress: true }));
-  return <PillTabs items={items} active={filterKey(category, channel)} layoutId={layoutId} label={t("筛选", "Filter")} className={className} />;
+  const locale = useLocale();
+  const active = filterKey(category, channel);
+  const navigate = useNavigate();
+  const hidden = hiddenFilters.use();
+  const choices = filterOptions(base, params, t("全部", "All"), locale);
+  const items = choices.filter(o => o.key === active || !hidden.includes(o.key)).map(o => ({ ...o, prefetchOnPress: true }));
+  const title = t("自定义分类栏", "Customize filters");
+  function toggle(key: string, show: boolean) {
+    const current = hiddenFilters.fresh();
+    hiddenFilters.save(show ? current.filter(k => k !== key) : [...current, key]);
+    if (!show && key === active) navigate(choices[0]!.to, { replace: true, preventScrollReset: true });
+  }
+  return (
+    <div className={`flex min-w-0 items-center gap-1.5 ${className}`}>
+      <PillTabs items={items} active={active} layoutId={layoutId} label={t("筛选", "Filter")} pinFirst className="min-w-0" />
+      <button type="button" aria-label={title} aria-haspopup="dialog" title={title} onClick={() => setSheet(true)}
+        className="grid size-[42px] shrink-0 place-items-center rounded-full bg-well text-ink-3 ring-1 ring-inset ring-line-soft hover:text-ink touch:size-11">
+        <IconFilter size={18} />
+      </button>
+      <Sheet open={sheet} onClose={() => setSheet(false)} title={title} centered>
+        <div className="mx-4 flex items-center justify-between gap-3 text-ui-label text-ink-3">
+          {t("勾选分类栏中显示的项目", "Choose which tabs to show")}
+          <button type="button" onClick={() => hiddenFilters.save([])} disabled={!hidden.length}
+            className="min-h-11 shrink-0 font-medium text-accent disabled:text-ink-4">{t("全选", "Show all")}</button>
+        </div>
+        <ul className="mx-4 divide-y divide-line-soft">
+          {choices.slice(1).map(({ key, label }) => (
+            <li key={key}>
+              <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-ui-body-sm text-ink hover:text-accent">
+                {label}
+                <input type="checkbox" className="size-4 shrink-0 accent-[var(--accent)]" checked={!hidden.includes(key)}
+                  onChange={event => toggle(key, event.target.checked)} />
+              </label>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
+    </div>
+  );
 }
 
 /**

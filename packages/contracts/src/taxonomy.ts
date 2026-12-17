@@ -1,7 +1,7 @@
 // Public vocabularies shared by the website, the API and the worker. The categories themselves belong to
 // the industry pack (industry/taxonomy.ts); their keys are external identities (URLs, API, RSS) and never change.
 // How the public API, RSS and MCP differ from the website is the site's (site/site.ts PUBLIC_CATEGORIES).
-import { CATEGORIES, TAG_DISPLAY } from "@aihot/industry/taxonomy";
+import { CATEGORIES, DOMAINS, SOURCE_TAGS, TAG_DISPLAY } from "@aihot/industry/taxonomy";
 import { CATEGORY_EN, TAG_EN, TOPIC_EN } from "@aihot/industry/english";
 import { PUBLIC_CATEGORIES } from "@aihot/site";
 import { needsEnglish } from "./english.ts";
@@ -55,7 +55,16 @@ export function isChannelKey(value: unknown): value is ChannelKey {
 
 /** Reader-facing display label for an article tag; null hides internal-only tags from public cards and chips. */
 export function displayTag(tag: string): string | null {
+  const domain = DOMAINS.find((entry) => entry.tag === tag);
+  if (domain) return domain.label;
   return hasOwn(TAG_DISPLAY, tag) ? TAG_DISPLAY[tag]! : tag;
+}
+
+export const DOMAIN_TAGS = DOMAINS.map(({ tag }) => tag);
+export const domainTags = (tags: readonly string[]) => tags.filter((tag) => DOMAIN_TAGS.some((domain) => domain === tag));
+export function sourceTagLabel(tag: string, lang: Lang): string {
+  const type = SOURCE_TAGS.find((entry) => entry.tag === tag);
+  return type ? (lang === "en" ? type.en : type.label) : displayTagIn(tag, lang) ?? tag;
 }
 
 /** Article ids. Also the local-data import validation pattern. */
@@ -77,6 +86,10 @@ export function channelLabel(key: ChannelKey, lang: Lang): string {
 
 /** displayTag in the reader's language. */
 export function displayTagIn(tag: string, lang: Lang): string | null {
+  if (lang === "en") {
+    const domain = DOMAINS.find((entry) => entry.tag === tag);
+    if (domain) return domain.en;
+  }
   const shown = displayTag(tag);
   if (shown === null || lang === "zh") return shown;
   return TAG_EN[shown] ?? TAG_EN[tag] ?? (needsEnglish(shown) ? null : shown);

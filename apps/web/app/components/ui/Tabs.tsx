@@ -69,7 +69,7 @@ const SIZES = {
  * options evenly across the available width.
  */
 export function PillTabs({
-  items, active, onSelect, layoutId, size = "md", label, fill = false, className = "",
+  items, active, onSelect, layoutId, size = "md", label, fill = false, pinFirst = false, className = "",
 }: {
   items: TabItem[];
   active: string;
@@ -79,6 +79,8 @@ export function PillTabs({
   size?: keyof typeof SIZES;
   label?: string;
   fill?: boolean;
+  /** Keep the reset option in view while the other choices scroll. */
+  pinFirst?: boolean;
   className?: string;
 }) {
   const links = items.some((t) => t.to);
@@ -87,6 +89,31 @@ export function PillTabs({
   // gliding when the reader chooses one half hidden at the edge.
   const row = useRef<HTMLDivElement>(null);
   const first = useRef(true);
+  useEffect(() => {
+    const box = row.current;
+    if (!pinFirst || !box) return;
+    // Fade only clipped edges, leaving the first and last fully visible tabs intact.
+    const edges = () => {
+      const left = box.scrollLeft > 1 ? "20px" : "0px";
+      const right = box.scrollWidth - box.clientWidth - box.scrollLeft > 1 ? "20px" : "0px";
+      box.style.maskImage = `linear-gradient(to right, transparent, black ${left}, black calc(100% - ${right}), transparent)`;
+    };
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return;
+      const before = box.scrollLeft;
+      box.scrollLeft += event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1);
+      if (box.scrollLeft !== before) event.preventDefault();
+    };
+    const observer = new ResizeObserver(edges);
+    observer.observe(box);
+    box.addEventListener("scroll", edges);
+    box.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      box.removeEventListener("scroll", edges);
+      box.removeEventListener("wheel", wheel);
+    };
+  }, [pinFirst, items.length]);
   useEffect(() => {
     const box = row.current;
     const tab = box?.querySelector<HTMLElement>('[aria-current="page"], [aria-selected="true"]');
@@ -99,44 +126,54 @@ export function PillTabs({
     const right = at + tab.offsetWidth + edge - box.clientWidth;
     const to = box.scrollLeft > left ? left : box.scrollLeft < right ? right : null;
     if (to !== null) box.scrollTo({ left: to, behavior: opened ? "auto" : scrollBehavior() });
-  }, [active]);
+  }, [active, items.length]);
   // The option already shown, pressed again, leaves the page as it is: following the same address would load the
   // list again from its top and lose what was scrolled to.
   const { pathname, search } = useLocation();
   const locale = useLocale();
   const here = `${pathname}${search}`;
+  const options = items.map((t) => {
+    const on = t.key === active;
+    const inner = (
+      <>
+        {on && <Thumb id={layoutId} />}
+        <span className="relative inline-flex items-center gap-1">
+          {t.label}
+          {t.count !== undefined && t.count !== null && <span className={`num text-[0.86em] font-normal ${on ? "text-ink-3" : "text-ink-4"}`}>{t.count}</span>}
+        </span>
+      </>
+    );
+    const cls = `relative inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-full font-medium outline-offset-1 press ${SIZES[size]} ${on ? "text-ink" : "text-ink-3 hover:text-ink"}`;
+    const TabLink = t.prefetchOnPress ? IntentLink : Link;
+    return t.to ? (
+      <TabLink key={t.key} to={t.to} rel={t.rel} replace={t.replace} preventScrollReset={!t.resetScroll} aria-current={on ? "page" : undefined} onClick={on && localizePath(t.to, locale) === here ? (e) => e.preventDefault() : undefined} className={cls}>
+        {inner}
+      </TabLink>
+    ) : (
+      <button key={t.key} type="button" role="tab" aria-selected={on} onClick={() => onSelect?.(t.key)} className={cls}>
+        {inner}
+      </button>
+    );
+  });
   return (
-    <div ref={row} className={`scrollbar-none max-w-full overflow-x-auto ${fill ? "w-full" : ""} ${className}`}>
+    <div ref={pinFirst ? undefined : row} className={`scrollbar-none max-w-full overflow-x-auto ${fill ? "w-full" : ""} ${className}`}>
       <Track
         data-pill-track=""
         aria-label={label}
         role={links ? undefined : "tablist"}
-        className={`${fill ? "grid w-full" : "inline-flex w-max"} gap-0.5 rounded-full bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`}
+        className={`${fill ? "grid w-full" : pinFirst ? "flex w-fit max-w-full" : "inline-flex w-max"} gap-0.5 rounded-full bg-well p-0.5 lg:p-[3px] ring-1 ring-inset ring-line-soft`}
         style={fill ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : undefined}
       >
-        {items.map((t) => {
-          const on = t.key === active;
-          const inner = (
-            <>
-              {on && <Thumb id={layoutId} />}
-              <span className="relative inline-flex items-center gap-1">
-                {t.label}
-                {t.count !== undefined && t.count !== null && <span className={`num text-[0.86em] font-normal ${on ? "text-ink-3" : "text-ink-4"}`}>{t.count}</span>}
-              </span>
-            </>
-          );
-          const cls = `relative inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-full font-medium outline-offset-1 press ${SIZES[size]} ${on ? "text-ink" : "text-ink-3 hover:text-ink"}`;
-          const TabLink = t.prefetchOnPress ? IntentLink : Link;
-          return t.to ? (
-            <TabLink key={t.key} to={t.to} rel={t.rel} replace={t.replace} preventScrollReset={!t.resetScroll} aria-current={on ? "page" : undefined} onClick={on && localizePath(t.to, locale) === here ? (e) => e.preventDefault() : undefined} className={cls}>
-              {inner}
-            </TabLink>
-          ) : (
-            <button key={t.key} type="button" role="tab" aria-selected={on} onClick={() => onSelect?.(t.key)} className={cls}>
-              {inner}
-            </button>
-          );
-        })}
+        {pinFirst ? (
+          <>
+            {options[0]}
+            {options.length > 1 && (
+              <div ref={row} className="scrollbar-none -my-[3px] flex min-w-0 gap-0.5 overflow-x-auto overscroll-x-contain px-0.5 py-[3px]">
+                {options.slice(1)}
+              </div>
+            )}
+          </>
+        ) : options}
       </Track>
     </div>
   );

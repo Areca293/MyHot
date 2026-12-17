@@ -1,4 +1,7 @@
-import { useAdminT } from "../../features/admin/locale";
+import { sourceTagLabel } from "@aihot/contracts/taxonomy";
+import { SOURCE_TAGS } from "@aihot/industry/taxonomy";
+import { DomainBadges, DomainOptions } from "../../features/admin/taxonomy";
+import { useAdminLocale, useAdminT } from "../../features/admin/locale";
 import { L } from "../../lib/i18n";
 import { SITE } from "@aihot/site";
 import { Form, useSearchParams } from "react-router";
@@ -8,7 +11,7 @@ import type { AdminSources } from "@aihot/contracts/admin";
 import { SELECTION } from "@aihot/industry/selection";
 import { adminGet } from "../../lib/admin.server";
 import { pct, useAdminFormats } from "../../features/admin/format";
-import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL } from "../../features/admin/labels";
+import { HEALTH_LABEL, KIND_LABEL, MODE_LABEL, TIER_LABEL } from "../../features/admin/labels";
 import { AdminPage, Badge, Button, ButtonLink, Card, Dot, Empty, FilterChips, healthTone, Input, Pager, ReasonDialog, Select, Stat, Time } from "../../features/admin/ui";
 import { FetchRing, SourceFunnel, SourceWindowPicker, sourcePath } from "../../features/admin/source-quality";
 import { useAdminAction } from "../../features/admin/action";
@@ -68,6 +71,7 @@ function AutoSelect({ displayLabel, className = "", children, ...props }: React.
 export default function Sources({ loaderData }: Route.ComponentProps) {
   const { num } = useAdminFormats();
   const tr = useAdminT();
+  const locale = useAdminLocale();
   const { rows, totals, summary, page, window, hasMore, useLabels } = loaderData;
   const [sp] = useSearchParams();
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -121,7 +125,7 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
         <div className="space-y-2.5 border-b border-line p-3.5">
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <Form method="get" className="w-full sm:max-w-sm" preventScrollReset>
-              {["kind", "health", "mode", "use", "window", "sort", "dir", "preset"].map((k) => sp.get(k) && <input key={k} type="hidden" name={k} value={sp.get(k)!} />)}
+              {["kind", "health", "mode", "use", "window", "sort", "dir", "preset", "domain", "sourceTag", "tier"].map((k) => sp.get(k) && <input key={k} type="hidden" name={k} value={sp.get(k)!} />)}
               <Input name="q" defaultValue={sp.get("q") ?? ""} placeholder={tr("名称、ID 或地址", "Name, ID or URL")} aria-label={tr("搜索信源", "Search sources")} />
             </Form>
             <FilterChips param="health" options={[{ value: "", label: tr("全部", "All") }, { value: "failing", label: tr("失败", "Failing") }, { value: "degraded", label: tr("不稳定", "Unstable") }, { value: "paused", label: tr("暂停", "Paused") }]} />
@@ -146,6 +150,32 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
             >
               <option value="">{tr("全部参与方式", "All participation modes")}</option>
               {Object.entries(MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}
+            </AutoSelect>
+            <AutoSelect
+              aria-label={tr("领域", "Domain")}
+              displayLabel={sp.get("domain") === "pending" ? tr("领域待识别", "Domain pending") : sp.get("domain") ? sourceTagLabel(sp.get("domain")!, locale) : tr("全部领域", "All domains")}
+              value={sp.get("domain") ?? ""}
+              onChange={(e) => pick("domain", e.target.value)}
+            >
+              <DomainOptions />
+            </AutoSelect>
+            <AutoSelect
+              aria-label={tr("发布渠道", "Release channel")}
+              displayLabel={sp.get("sourceTag") ? sourceTagLabel(sp.get("sourceTag")!, locale) : tr("全部发布渠道", "All release channels")}
+              value={sp.get("sourceTag") ?? ""}
+              onChange={(e) => pick("sourceTag", e.target.value)}
+            >
+              <option value="">{tr("全部发布渠道", "All release channels")}</option>
+              {SOURCE_TAGS.map(({ tag }) => <option key={tag} value={tag}>{sourceTagLabel(tag, locale)}</option>)}
+            </AutoSelect>
+            <AutoSelect
+              aria-label={tr("等级", "Tier")}
+              displayLabel={sp.get("tier") ? tr(TIER_LABEL[sp.get("tier")!] ?? sp.get("tier")!) : tr("全部等级", "All tiers")}
+              value={sp.get("tier") ?? ""}
+              onChange={(e) => pick("tier", e.target.value)}
+            >
+              <option value="">{tr("全部等级", "All tiers")}</option>
+              {Object.entries(TIER_LABEL).map(([key, label]) => <option key={key} value={key}>{tr(label)}</option>)}
             </AutoSelect>
             <AutoSelect
               aria-label={tr("排序指标", "Sort by")}
@@ -275,9 +305,9 @@ export default function Sources({ loaderData }: Route.ComponentProps) {
                     <Badge>{tr(KIND_LABEL[r.kind] ?? r.kind)}</Badge>
                     <Badge tone={r.participation_mode === "editorial" ? "accent" : "muted"}>{tr(MODE_LABEL[r.participation_mode] ?? r.participation_mode)}</Badge>
                     {r.uses.map((u) => <Badge key={u} tone="info">{useLabels[u] ?? u}</Badge>)}
-                    <Badge tone="info">{r.tier.replace("_", ".")}</Badge>
+                    <Badge tone="info">{tr(TIER_LABEL[r.tier] ?? r.tier)}</Badge>
+                    <DomainBadges tags={r.tags} source />
                     {r.selection_class && <Badge tone="muted">{SELECTION.classes[r.selection_class]?.label ?? r.selection_class}</Badge>}
-                    {r.first_party && <Badge tone="ok">{tr("一手", "First-party")}</Badge>}
                     {r.participation_mode === "hot_signal"
                       ? <Badge tone="info">{tr("热点", "Trending")} {num(r.metrics.contribution.stories)}</Badge>
                       : <Badge tone={r.metrics.qualityTier === "S" || r.metrics.qualityTier === "A" ? "ok" : "muted"} title={tr(`评分 ${r.metrics.qualityScore}`, `Score ${r.metrics.qualityScore}`)}>{tr("质量", "Quality")} {r.metrics.qualityTier}</Badge>}

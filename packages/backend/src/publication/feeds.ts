@@ -8,7 +8,7 @@
 import { inLanguage, L, type Locale } from "@aihot/contracts/i18n";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { REPORT_NAMES, REPORT_NAMES_EN, type ReportKind } from "@aihot/contracts/reports";
-import { feedCategoryLabelIn, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
+import { displayTagIn, domainTags, feedCategoryLabelIn, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import { EDITION_WHEN, REPORTS, SITE, subjectAfter } from "@aihot/site";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
@@ -122,7 +122,7 @@ ${items.join("\n")}
 `;
 }
 
-type FeedRow = { stripped_images?: string[] | null } & Pick<ItemRow, "id" | "title" | "summary" | "reason" | "url" | "category" | "published_at" | "source_name"> &
+type FeedRow = { stripped_images?: string[] | null } & Pick<ItemRow, "id" | "title" | "summary" | "reason" | "url" | "category" | "tags" | "published_at" | "source_name"> &
   Partial<Pick<ItemRow, "channel" | "x_post" | "x_article" | "zh_text" | "quoted_zh" | "language"> & {
     syndicate: boolean; body_text: string | null; body_html: string | null; cover: Cover | null; tr_html: string | null; tr_complete: boolean | null;
   }>;
@@ -179,6 +179,8 @@ function itemXml(r: FeedRow, includeContent: boolean, lang: FeedLanguage): strin
   const description = `${summary}<p>🔗 <a href="${escapeXml(r.url)}">${lang === "en" ? "Read the original" : "阅读原文"}</a></p>\n<p>via ${escapeXml(SITE.name)} · <a href="${aihot}">${aihot}</a></p>`;
   const publicCategory = toPublicApiCategory(r.category);
   const category = publicCategory ? `\n      <category>${escapeXml(feedCategoryLabelIn(publicCategory, lang))}</category>` : "";
+  const domains = domainTags(r.tags).map((tag) => `
+      <category domain="urn:myhot:domain">${escapeXml(displayTagIn(tag, lang) ?? tag)}</category>`).join("");
   let content = "";
   if (includeContent && r.syndicate) {
     const html = fullContent(r, aihot, lang);
@@ -188,7 +190,7 @@ function itemXml(r: FeedRow, includeContent: boolean, lang: FeedLanguage): strin
   return `    <item>
       <title>${cdata(r.title)}</title>
       <link>${aihot}</link>
-      <description>${cdata(description)}</description>${content}${category}${pubDate}
+      <description>${cdata(description)}</description>${content}${category}${domains}${pubDate}
       <guid isPermaLink="false">${escapeXml(r.id)}</guid>
       <author>${escapeXml(AUTHOR)} (${escapeXml(r.source_name)})</author>
     </item>`;
@@ -221,7 +223,7 @@ export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKe
       SELECT p.article_id FROM publications p WHERE ${scope} AND ${readerReady(lang)}
       ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC LIMIT ${ITEMS_KEPT}
     )
-    SELECT ${PUBLIC_ITEM_COLUMNS}, p.reason
+    SELECT ${PUBLIC_ITEM_COLUMNS}, p.reason, p.tags
       ${includeContent ? sql`, p.channel, p.syndicate, a.language, a.x_post, a.x_article,
         CASE WHEN p.channel = 'x' THEN tr.body_text END AS zh_text, qt.text_zh AS quoted_zh,
         a.body_text, a.body_html, a.cover, tr.body_html AS tr_html, tr.complete AS tr_complete` : sql``}

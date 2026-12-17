@@ -4,6 +4,7 @@ import { forEachConcurrent, guardedFetch, requireOk } from "../lib/http-fetch.ts
 
 export const HACKER_NEWS_ADAPTER = "hacker_news";
 const API = "https://hacker-news.firebaseio.com/v0/";
+const ALGOLIA_API = "https://hn.algolia.com/api/v1/search_by_date";
 const ItemId = z.number().int().positive();
 const Item = z.object({
   id: ItemId, type: z.string(), by: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
@@ -40,10 +41,29 @@ async function readItems(read: HnRead, ids: number[]) {
   return items;
 }
 
-export async function hackerNewsStories(read: HnRead) {
-  const [recent, top] = await Promise.all([read("newstories"), read("topstories")]);
-  // New submissions with few votes often never reach the front page. The top list also catches active older threads.
-  const ids = [...new Set([...z.array(ItemId).parse(recent).slice(0, 500), ...z.array(ItemId).parse(top).slice(0, 100)])];
+async function algoliaRecentStoryIds(sinceSec: number): Promise<number[]> {
+  const pages = await Promise.all([0, 1, 2].map(async (page) => {
+    try {
+      const url = `${ALGOLIA_API}?tags=story&numericFilters=${encodeURIComponent(`created_at_i>${sinceSec},points>=30`)}&hitsPerPage=100&page=${page}`;
+      const body = requireOk(await guardedFetch(url, { timeoutMs: 8_000, maxBytes: 512_000, maxRedirects: 0 }), `HN Algolia page ${page}`).text();
+      const parsed = JSON.parse(body) as { hits?: Array<{ objectID?: string }> };
+      return (parsed.hits ?? []).map((h) => Number(h.objectID)).filter((id) => Number.isInteger(id) && id > 0);
+    } catch {
+      return [];
+    }
+  }));
+  return pages.flat();
+}
+
+export async function hackerNewsStories(read: HnRead, opts: { sinceSec?: number } = {}) {
+  const [recent, top, archive] = await Promise.all([
+    read("newstories"),
+    read("topstories"),
+    read === readHackerNews && opts.sinceSec ? algoliaRecentStoryIds(opts.sinceSec) : Promise.resolve([]),
+  ]);
+  // New submissions cover ~12h and topstories rotates out active threads before the 48h heat window ends;
+  // Algolia fills the full 48h window of high-engagement stories while Firebase stays the source of truth.
+  const ids = [...new Set([...z.array(ItemId).parse(recent).slice(0, 500), ...z.array(ItemId).parse(top).slice(0, 100), ...archive])];
   const stories: HnStory[] = [];
   const removed: number[] = [];
   for (const item of await readItems(read, ids)) {
