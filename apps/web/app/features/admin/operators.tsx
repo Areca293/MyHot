@@ -214,7 +214,7 @@ export function Operators({ overview }: { overview: AdminProvidersOverview }) {
               <span
                 key={`${model.role}:${model.id}`}
                 title={model.role}
-                className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-ui-caption-sm [overflow-wrap:anywhere] ${model.active ? "border-line bg-bg-sunk text-ink" : "border-line/60 bg-surface text-ink-4"}`}
+                className={`inline-flex max-w-full items-center gap-1 rounded-mark border px-1.5 py-0.5 font-mono text-ui-caption-sm [overflow-wrap:anywhere] ${model.active ? "border-line bg-bg-sunk text-ink" : "border-line/60 bg-surface text-ink-4"}`}
               >
                 {model.id}
                 {model.vision && <span className="font-sans text-ink-3">· {tr("文本+看图", "text+vision")}</span>}
