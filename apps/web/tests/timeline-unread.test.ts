@@ -301,6 +301,32 @@ for (const zone of ["Europe/Dublin", "Asia/Shanghai"]) {
 }
 
 
+test("readers can hide multiple desktop shortcuts without losing All or phone filters", async (t) => {
+  const page = await chrome.newPage({ viewport: { width: 1024, height: 768 } });
+  t.after(() => page.close());
+  await visit(page, origin + "/zh");
+  const filters = page.getByRole("navigation", { name: "筛选", exact: true });
+  const customize = page.getByRole("button", { name: "自定义分类栏" });
+  const sheet = page.getByRole("dialog", { name: "自定义分类栏" });
+  await customize.click();
+  await sheet.getByRole("checkbox", { name: "软件发布" }).uncheck();
+  await sheet.getByRole("checkbox", { name: "一手" }).uncheck();
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect(filters.getByRole("link", { name: /软件发布|一手/ })).toHaveCount(0);
+  await filters.getByRole("link", { name: "安全公告" }).scrollIntoViewIfNeeded();
+  await expect(filters.getByRole("link", { name: "全部", exact: true })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByRole("button", { name: "筛选", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("link", { name: "软件发布" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await customize.click();
+  await sheet.getByRole("button", { name: "全选" }).click();
+  await page.keyboard.press("Escape");
+  await expect(filters.getByRole("link", { name: /软件发布|一手/ })).toHaveCount(2);
+});
+
 test("the feed omits the X choice on desktop and phone while existing links still open", async (t) => {
   const page = await chrome.newPage();
   t.after(() => page.close());
