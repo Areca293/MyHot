@@ -35,6 +35,17 @@ const mixedMediaCard = feedItem({
   media: [failedMedia, ...validMedia, preview("slow", "稍后失效"), preview("fifth", "第五张")],
 });
 const failedMediaCard = feedItem({ id: "failed-media", title: "配图全部失效", media: [failedMedia] });
+const legacyCard = (id: string, title: string) => {
+  const url = `/media-fixture/${id}.svg`;
+  const publishedAt = "2024-05-15T08:00:00.000Z";
+  return feedItem({
+    id, title, publishedAt, timelineAt: publishedAt,
+    media: [{
+      kind: "image", url, fullUrl: url, srcSet: `${url}?preview 336w, ${url} 720w`,
+      width: null, height: null, alt: null, poster: null,
+    }],
+  });
+};
 const detail = itemDetail({id:item.id,title:item.title,originalTitle:'Fixture article'});
 const codeSource='import json\n\nwith open("data.json") as file:\n    data = json.load(file)\n\nfor record in data:\n    print(record["title"])\n';
 const readerBody=Array.from({length:30},(_,i)=>`<p>阅读段落 ${i}：先阅读文章，再查看后面的代码和图片。正文保持可读，图片和代码在需要时增强。</p>`).join('')
@@ -68,6 +79,13 @@ const api=fakeApi((url,res,req)=>{
     return { filters: { channel: "all", category: null, tag: null, q: "media-card", tab: "time" },
       items: [mediaCard, { ...item, id: "text-only", title: "Text-only release" }, failedMediaCard, mixedMediaCard],
       page: 1, pageCount: 1, total: 2, todayCountAnchors: [Date.parse(at)], freshness: at };
+  }
+  if (p === "/api/site/zh/pool" && url.searchParams.get("q") === "legacy-media") {
+    return {
+      filters: { channel: "all", category: null, tag: null, q: "legacy-media", tab: "time" },
+      items: [legacyCard("slow", "旧文章坏图"), legacyCard("slow-ok", "旧文章好图")],
+      page: 1, pageCount: 1, total: 2, todayCountAnchors: [], freshness: at,
+    };
   }
   if (["/api/site/zh/items/partial-gallery", "/api/site/zh/items/failed-gallery", "/api/site/zh/items/video-gallery"].includes(p)) {
     const partial = p.endsWith("/partial-gallery");
@@ -430,7 +448,7 @@ async function stubBrokenImages(page: Page) {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (url.pathname.startsWith("/media-fixture/")) {
-      if (url.pathname.endsWith("/slow.svg")) await slow.promise;
+      if (/\/slow(?:-ok)?\.svg$/.test(url.pathname)) await slow.promise;
       if (/(?:missing|poster|slow)\.svg$/.test(url.pathname)) return route.fulfill({ status: 502, body: "Upstream image unavailable" });
       return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="teal"/></svg>' });
     }
@@ -463,6 +481,45 @@ test("feed removes failed thumbnail rows and opens only the loaded, displayed im
   await page.keyboard.press("Escape");
   await expect(second).toBeFocused();
   await expect(card.getByAltText(/坏图|稍后失效|第五张/)).toHaveCount(0);
+});
+
+test("legacy thumbnails without dimensions stay collapsed while loading and reveal only successful images", async () => {
+  for (const browser of [chrome, safari]) {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce" });
+    const { releaseScripts, failSlowImage: releaseImages } = await stubBrokenImages(page);
+    try {
+      const requested = Promise.all(["slow", "slow-ok"].map((id) =>
+        page.waitForRequest((request) => new URL(request.url()).pathname === `/media-fixture/${id}.svg`, { timeout: 5000 })));
+      releaseScripts();
+      await page.goto(origin + "/zh/all?q=legacy-media", { waitUntil: "domcontentloaded" });
+      await requested;
+      const broken = page.getByRole("article").filter({ hasText: "旧文章坏图" });
+      const valid = page.getByRole("article").filter({ hasText: "旧文章好图" });
+      await expect(broken.locator("button:has(img)")).toBeAttached();
+      await expect(broken.locator("button:has(img)")).toBeHidden();
+      await expect(valid.locator("button:has(img)")).toBeHidden();
+      releaseImages();
+      await expect(broken.locator("button:has(img)")).toHaveCount(0);
+      await expect(valid.locator("button:has(img)")).toBeVisible();
+      await valid.getByRole("button", { name: "查看图片", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "图片", exact: true })).toBeVisible();
+    } finally {
+      releaseImages();
+      await page.close();
+    }
+  }
+  const noScript = await chrome.newPage({ javaScriptEnabled: false });
+  try {
+    const { releaseScripts, failSlowImage: releaseImages } = await stubBrokenImages(noScript);
+    releaseScripts();
+    releaseImages();
+    await noScript.goto(origin + "/zh/all?q=legacy-media");
+    const valid = noScript.getByRole("article").filter({ hasText: "旧文章好图" }).locator('img[src="/media-fixture/slow-ok.svg"]');
+    await expect(valid).toBeVisible();
+    await expect.poll(() => valid.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  } finally {
+    await noScript.close();
+  }
 });
 
 test("the detail gallery removes failed tiles and leaves a playable link after a poster fails", async (t) => {

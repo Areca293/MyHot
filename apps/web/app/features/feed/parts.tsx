@@ -39,15 +39,24 @@ export function MediaThumbs({ media, className = "" }: { media: MediaView[]; cla
   const t = useT();
   const { shown, open, preview, lightbox } = useMediaPreviews(media, 4);
   if (shown.length === 0) return null;
-  const single = shown.length === 1;
+  // Old articles can have a preview URL without its dimensions. Keep those images fetchable
+  // near the card for lazy loading, without reserving a blank thumbnail while they load.
+  const thumbnails = shown.map((entry) => ({
+    ...entry,
+    pending: entry.status !== "loaded" && !(entry.item.width && entry.item.height),
+  }));
+  const visible = thumbnails.filter(({ pending }) => !pending).length;
+  const single = (visible || shown.length) === 1;
   return (
     <>
-    <div className={`flex gap-1.5 overflow-hidden ${className}`}>
-      {shown.map(({ item: m, key, status }) => {
+    <div className={`gap-1.5 ${className} ${visible ? "relative flex overflow-hidden" : "absolute noscript:relative noscript:flex noscript:overflow-hidden"}`}>
+      {thumbnails.map(({ item: m, key, status, pending }) => {
         const Wrapper = m.kind === "image" ? "button" : "span";
+        const layout = pending ? "invisible pointer-events-none absolute w-[112px] noscript:visible noscript:relative"
+          : single ? "relative max-w-[240px]" : "relative w-[112px] min-w-0";
         return (
-        <Wrapper key={key} {...(m.kind === "image" ? { type: "button" as const, disabled: status !== "loaded", "aria-label": t(`查看图片${m.alt ? `：${m.alt}` : ""}`, `View image${m.alt ? `: ${m.alt}` : ""}`), onClick: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); open(key); } } : {})} className={`relative ${m.kind === "image" ? "z-10 cursor-zoom-in" : ""} overflow-hidden rounded-control border border-line-soft bg-bg-sunk ${single ? "max-w-[240px]" : "w-[112px] min-w-0"}`}>
-          <Picture {...preview(key)} src={m.poster ?? m.url} srcSet={m.srcSet} sizes={single ? `${m.width && m.height ? Math.min(240, Math.ceil(112 * m.width / m.height)) : 240}px` : "112px"} width={m.width ?? undefined} height={m.height ?? undefined} alt={m.alt ?? ""} loading="lazy" decoding="async" className={`h-[112px] object-cover ${single ? "w-auto max-w-[240px]" : "w-full"}`} />
+        <Wrapper key={key} {...(m.kind === "image" ? { type: "button" as const, disabled: status !== "loaded", "aria-label": t(`查看图片${m.alt ? `：${m.alt}` : ""}`, `View image${m.alt ? `: ${m.alt}` : ""}`), onClick: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); open(key); } } : {})} className={`${layout} ${m.kind === "image" ? "z-10 cursor-zoom-in" : ""} overflow-hidden rounded-control border border-line-soft bg-bg-sunk`}>
+          <Picture {...preview(key)} src={m.poster ?? m.url} srcSet={m.srcSet} sizes={single ? `${m.width && m.height ? Math.min(240, Math.ceil(112 * m.width / m.height)) : 240}px` : "112px"} width={m.width ?? undefined} height={m.height ?? undefined} alt={m.alt ?? ""} loading="lazy" decoding="async" className={`h-[112px] object-cover ${single && !pending ? "w-auto max-w-[240px]" : "w-full"}`} />
           {m.kind === "video" && (
             <span className="absolute inset-0 grid place-items-center" aria-hidden="true">
               <span className="grid size-8 place-items-center rounded-full bg-black/55 text-white">
