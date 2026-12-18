@@ -57,17 +57,24 @@ export async function storedHotRanking(db: Db = sql): Promise<HotRanking | null>
   return { id: row.id, computedAt: row.computed_at.toISOString(), ruleVersion: row.rule_version, entries: row.entries, coverage: row.evidence };
 }
 
-export const HOT_RULE_VERSION = "heat-v2-weighted-sublinear";
+export const HOT_RULE_VERSION = "heat-v3-fair-weighted";
 /** Evidence counts while its source time is this recent (grouping looks back as far for discussion posts). */
 export const HEAT_WINDOW_HOURS = 48;
 const HALF_LIFE_HOURS = 24;
 const MIN_PARTICIPANTS = 2;
-/** Weight of one independent editorial source vs direct KOL/media signals and per-community comment threads. */
-const EDITORIAL_WEIGHT = 2.2;
+/**
+ * Strict information-value ordering:
+ *   editorial article (2.5) > direct KOL/media signal (1.0) > 1st forum comment (slope 0.6) > Nth forum comment.
+ * All forum commenters (HN, Lobsters, Lemmy, V2EX) share one pooled sublinear curve so cross-posting
+ * the same link to three similar forums cannot multiply heat 3x; distinct communities only grant a
+ * modest capped diversity bonus (+10% for 2 communities, +20% max for 3+).
+ */
+const EDITORIAL_WEIGHT = 2.5;
 const DIRECT_SIGNAL_WEIGHT = 1.0;
-/** Sublinear per-community diminishing returns: SCALE * ln(1 + SLOPE * sumDecayedCommenters). */
-const COMMUNITY_SCALE = 4.2;
-const COMMUNITY_SLOPE = 0.45;
+const FORUM_SCALE = 3.0;
+const FORUM_SLOPE = 0.20;
+const FORUM_DIVERSITY_STEP = 0.10;
+const FORUM_DIVERSITY_MAX_STEPS = 2;
 
 interface HeatRow {
   story_id: number;
@@ -199,6 +206,8 @@ export async function heatRows(at: Date, behind: string[] = [], storyIds?: numbe
   const decayPrev = sql`power(0.5, extract(epoch FROM (${prev}::timestamptz - last_prev)) / 3600.0 / ${HALF_LIFE_HOURS})`;
   const comparable = sql`(NOT behind AND NOT late)`;
   const directWeight = sql`CASE WHEN editorial THEN ${EDITORIAL_WEIGHT}::double precision ELSE ${DIRECT_SIGNAL_WEIGHT}::double precision END`;
+  const forumHeat = (sumCol: string, commCol: string) =>
+    sql`CASE WHEN ${sql.unsafe(sumCol)} > 0 THEN ${FORUM_SCALE}::double precision * ln(1.0 + ${FORUM_SLOPE}::double precision * ${sql.unsafe(sumCol)}::double precision) * (1.0 + ${FORUM_DIVERSITY_STEP}::double precision * LEAST(GREATEST(${sql.unsafe(commCol)} - 1, 0), ${FORUM_DIVERSITY_MAX_STEPS})::double precision) ELSE 0::double precision END`;
   return sql<HeatRow[]>`
     WITH obs AS (
       SELECT story_id, participant_key,
@@ -213,32 +222,21 @@ export async function heatRows(at: Date, behind: string[] = [], storyIds?: numbe
       WHERE observed_at > ${prevFrom} AND observed_at <= ${at}
         ${storyIds ? sql`AND story_id = ANY(${storyIds}::bigint[])` : sql``}
       GROUP BY story_id, participant_key
-    ), buckets AS (
-      SELECT story_id, community,
-        CASE WHEN community IS NULL
-          THEN coalesce(sum(${directWeight} * ${decayNow}) FILTER (WHERE last_at IS NOT NULL), 0)
-          ELSE ${COMMUNITY_SCALE} * ln(1.0 + ${COMMUNITY_SLOPE} * coalesce(sum(${decayNow}) FILTER (WHERE last_at IS NOT NULL), 0))
-        END AS heat,
-        CASE WHEN community IS NULL
-          THEN coalesce(sum(${directWeight} * ${decayPrev}) FILTER (WHERE last_prev IS NOT NULL), 0)
-          ELSE ${COMMUNITY_SCALE} * ln(1.0 + ${COMMUNITY_SLOPE} * coalesce(sum(${decayPrev}) FILTER (WHERE last_prev IS NOT NULL), 0))
-        END AS heat_prev,
-        CASE WHEN community IS NULL
-          THEN coalesce(sum(${directWeight} * ${decayNow}) FILTER (WHERE last_at IS NOT NULL AND ${comparable}), 0)
-          ELSE ${COMMUNITY_SCALE} * ln(1.0 + ${COMMUNITY_SLOPE} * coalesce(sum(${decayNow}) FILTER (WHERE last_at IS NOT NULL AND ${comparable}), 0))
-        END AS heat_obs,
-        CASE WHEN community IS NULL
-          THEN coalesce(sum(${directWeight} * ${decayPrev}) FILTER (WHERE last_prev IS NOT NULL AND ${comparable}), 0)
-          ELSE ${COMMUNITY_SCALE} * ln(1.0 + ${COMMUNITY_SLOPE} * coalesce(sum(${decayPrev}) FILTER (WHERE last_prev IS NOT NULL AND ${comparable}), 0))
-        END AS heat_prev_obs
-      FROM obs
-      GROUP BY story_id, community
-    ), scored AS (
-      SELECT story_id, sum(heat) AS heat, sum(heat_prev) AS heat_prev, sum(heat_obs) AS heat_obs, sum(heat_prev_obs) AS heat_prev_obs
-      FROM buckets GROUP BY story_id
-    ), counts AS (
+    ), agg AS (
       SELECT story_id,
         count(*) FILTER (WHERE last_at IS NOT NULL) AS participants,
+        coalesce(sum(${directWeight} * ${decayNow}) FILTER (WHERE community IS NULL AND last_at IS NOT NULL), 0) AS direct_now,
+        coalesce(sum(${decayNow}) FILTER (WHERE community IS NOT NULL AND last_at IS NOT NULL), 0) AS forum_now,
+        count(DISTINCT community) FILTER (WHERE community IS NOT NULL AND last_at IS NOT NULL) AS comms_now,
+        coalesce(sum(${directWeight} * ${decayPrev}) FILTER (WHERE community IS NULL AND last_prev IS NOT NULL), 0) AS direct_prev,
+        coalesce(sum(${decayPrev}) FILTER (WHERE community IS NOT NULL AND last_prev IS NOT NULL), 0) AS forum_prev,
+        count(DISTINCT community) FILTER (WHERE community IS NOT NULL AND last_prev IS NOT NULL) AS comms_prev,
+        coalesce(sum(${directWeight} * ${decayNow}) FILTER (WHERE community IS NULL AND last_at IS NOT NULL AND ${comparable}), 0) AS direct_obs,
+        coalesce(sum(${decayNow}) FILTER (WHERE community IS NOT NULL AND last_at IS NOT NULL AND ${comparable}), 0) AS forum_obs,
+        count(DISTINCT community) FILTER (WHERE community IS NOT NULL AND last_at IS NOT NULL AND ${comparable}) AS comms_obs,
+        coalesce(sum(${directWeight} * ${decayPrev}) FILTER (WHERE community IS NULL AND last_prev IS NOT NULL AND ${comparable}), 0) AS direct_prev_obs,
+        coalesce(sum(${decayPrev}) FILTER (WHERE community IS NOT NULL AND last_prev IS NOT NULL AND ${comparable}), 0) AS forum_prev_obs,
+        count(DISTINCT community) FILTER (WHERE community IS NOT NULL AND last_prev IS NOT NULL AND ${comparable}) AS comms_prev_obs,
         count(*) FILTER (WHERE last_at IS NOT NULL AND behind) AS behind_participants,
         count(*) FILTER (WHERE (last_at IS NOT NULL OR last_prev IS NOT NULL) AND NOT ${comparable}) AS uncomparable,
         count(*) FILTER (WHERE first_at > ${prev}) AS recent6h,
@@ -247,9 +245,14 @@ export async function heatRows(at: Date, behind: string[] = [], storyIds?: numbe
       FROM obs GROUP BY story_id
       HAVING count(*) FILTER (WHERE last_at IS NOT NULL) > 0
     )
-    SELECT c.story_id, st.public_id::text AS public_id, st.title, st.first_report_at, st.latest_at,
-           c.participants, s.heat, s.heat_prev, s.heat_obs, s.heat_prev_obs, c.behind_participants, c.uncomparable, c.recent6h, c.editorial_participants, c.signal_participants
-    FROM counts c JOIN scored s ON s.story_id = c.story_id JOIN stories st ON st.id = c.story_id
+    SELECT a.story_id, st.public_id::text AS public_id, st.title, st.first_report_at, st.latest_at,
+           a.participants,
+           (a.direct_now + ${forumHeat("a.forum_now", "a.comms_now")}) AS heat,
+           (a.direct_prev + ${forumHeat("a.forum_prev", "a.comms_prev")}) AS heat_prev,
+           (a.direct_obs + ${forumHeat("a.forum_obs", "a.comms_obs")}) AS heat_obs,
+           (a.direct_prev_obs + ${forumHeat("a.forum_prev_obs", "a.comms_prev_obs")}) AS heat_prev_obs,
+           a.behind_participants, a.uncomparable, a.recent6h, a.editorial_participants, a.signal_participants
+    FROM agg a JOIN stories st ON st.id = a.story_id
     WHERE st.merged_into IS NULL`;
 }
 
@@ -482,19 +485,24 @@ export async function heatSeries(storyId: number, now = new Date(), days = 7): P
   }
   const series = hours.map((hour) => {
     let directHeat = 0;
-    const communitySums = new Map<string, number>();
+    let forumSum = 0;
+    const communities = new Set<string>();
     let participants = 0;
     for (const entry of grouped.values()) {
       let last = -Infinity;
       for (const t of entry.times) if (t <= hour && t > hour - HEAT_WINDOW_HOURS * 3600_000 && t > last) last = t;
       if (last === -Infinity) continue;
       const decay = 0.5 ** ((hour - last) / 3600_000 / HALF_LIFE_HOURS);
-      if (entry.community) communitySums.set(entry.community, (communitySums.get(entry.community) ?? 0) + decay);
-      else directHeat += (entry.editorial ? EDITORIAL_WEIGHT : DIRECT_SIGNAL_WEIGHT) * decay;
+      if (entry.community) {
+        forumSum += decay;
+        communities.add(entry.community);
+      } else {
+        directHeat += (entry.editorial ? EDITORIAL_WEIGHT : DIRECT_SIGNAL_WEIGHT) * decay;
+      }
       participants += 1;
     }
-    let heat = directHeat;
-    for (const sum of communitySums.values()) heat += COMMUNITY_SCALE * Math.log(1 + COMMUNITY_SLOPE * sum);
+    const diversity = 1 + FORUM_DIVERSITY_STEP * Math.min(Math.max(communities.size - 1, 0), FORUM_DIVERSITY_MAX_STEPS);
+    const heat = directHeat + (forumSum > 0 ? FORUM_SCALE * Math.log(1 + FORUM_SLOPE * forumSum) * diversity : 0);
     return { hour: new Date(hour), heat: heatIndex(heat), participants };
   });
   return series.some((p) => p.heat > 0) ? series : [];
