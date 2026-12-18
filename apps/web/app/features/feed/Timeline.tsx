@@ -139,7 +139,7 @@ export function TimelineSlot({ at, sameTime = false, children, fresh = false, de
           <span className="absolute -bottom-[41px] left-[10.5px] top-[29px] w-px bg-line-strong group-last/slot:hidden" />
           <span
             className={sameTime
-              ? "absolute left-[8.5px] top-[26.5px] size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] transition-[transform,background-color] group-hover/slot:scale-[1.2] group-hover/slot:bg-accent"
+              ? "absolute left-[8.5px] top-[26.5px] size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] transition-[scale,background-color] group-hover/slot:scale-[1.2] group-hover/slot:bg-accent"
               : "absolute left-[7.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-transform group-hover/slot:scale-[1.15]"}
           />
         </span>
