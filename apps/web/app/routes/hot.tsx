@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useLoaderData } from "react-router";
 import type { Route } from "./+types/hot";
 import { IntentLink } from "../components/ui/IntentLink";
@@ -18,6 +19,7 @@ import { Faces } from "../features/hot/Faces";
 import { Delta } from "../features/hot/Delta";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import { Picture } from "../components/ui/Picture";
+import { imageFailureProps } from "../lib/image-load";
 import { navUp } from "../components/shell/nav";
 import { scrollBehavior } from "../lib/motion";
 import { foldTo } from "../lib/disclosure";
@@ -156,7 +158,9 @@ function HeatPanel({ e }: { e: HotEntryView }) {
 function Lead({ e }: { e: HotEntryView }) {
   const t = useT();
   const locale = useLocale();
-  const panel = !e.cover && e.spark.filter((v) => v !== null).length >= 3;
+  const [brokenCover, setBrokenCover] = useState<string | null>(null);
+  const cover = e.cover?.url === brokenCover ? null : e.cover;
+  const panel = !cover && e.spark.filter((v) => v !== null).length >= 3;
   return (
     <article className="card card-hover group relative flex flex-col overflow-hidden p-5 sm:p-6">
       <div className="flex items-center gap-2.5">
@@ -164,16 +168,16 @@ function Lead({ e }: { e: HotEntryView }) {
         <Badges e={e} />
         <Delta trend={e.trend} pct={e.trendPct} className="ml-auto" />
       </div>
-      <div className={`mt-4 grid gap-5 ${e.cover || panel ? "xl:grid-cols-[minmax(0,1fr)_minmax(0,0.72fr)] xl:gap-7" : ""}`}>
+      <div className={`mt-4 grid gap-5 ${cover || panel ? "xl:grid-cols-[minmax(0,1fr)_minmax(0,0.72fr)] xl:gap-7" : ""}`}>
         <div className="min-w-0">
           <h2 className="text-ui-heading-plus font-bold leading-[1.4] tracking-[-0.01em] text-ink sm:text-ui-heading-lg-md lg:text-ui-title-1 lg:leading-[1.38]">
             <StoryLink e={e} className="group-hover:text-accent" />
           </h2>
           {e.summary && <p className="mt-3 line-clamp-3 text-ui-body-sm leading-[1.75] text-ink-3">{shortAddresses(e.summary)}</p>}
         </div>
-        {e.cover ? (
+        {cover ? (
           <div className="order-first overflow-hidden well rounded-panel xl:order-none">
-            <Picture src={e.cover.url} srcSet={e.cover.srcSet} sizes="(min-width: 1280px) calc(28vw - 96px), (min-width: 1024px) calc(58vw - 180px), (min-width: 640px) 568px, calc(100vw - 74px)" width={e.cover.width ?? undefined} height={e.cover.height ?? undefined} alt="" loading="eager" fetchPriority="high" decoding="async" className="aspect-[16/9] size-full object-cover transition-transform duration-(--dur-move) group-hover:scale-[1.02] xl:aspect-[16/10]" />
+            <Picture {...imageFailureProps(() => setBrokenCover(cover.url))} src={cover.url} srcSet={cover.srcSet} sizes="(min-width: 1280px) calc(28vw - 96px), (min-width: 1024px) calc(58vw - 180px), (min-width: 640px) 568px, calc(100vw - 74px)" width={cover.width ?? undefined} height={cover.height ?? undefined} alt="" loading="eager" fetchPriority="high" decoding="async" className="aspect-[16/9] size-full object-cover transition-transform duration-(--dur-move) group-hover:scale-[1.02] xl:aspect-[16/10]" />
           </div>
         ) : (
           panel && <HeatPanel e={e} />

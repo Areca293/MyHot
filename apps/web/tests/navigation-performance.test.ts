@@ -14,9 +14,10 @@
 // - a month opened on one kind shows up on the next as its own list, or the page falls to the error boundary.
 import assert from "node:assert/strict";
 import { before, after, test } from "node:test";
-import { chromium, webkit, expect, type Browser } from "@playwright/test";
+import { chromium, webkit, expect, type Browser, type Page } from "@playwright/test";
 import { ENGLISH } from "@aihot/contracts/english";
 import type { ReportDetail } from "@aihot/contracts/reports";
+import type { MediaView } from "@aihot/contracts/site";
 import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const item = feedItem({id:'navigation-fixture',title:'性能检查文章'});
@@ -25,6 +26,15 @@ const mediaCard = { ...item, title: "Illustrated release",
   media: [{ url: sourceIcon, kind: "image" as const, width: 16, height: 16, alt: "Chart", poster: null }] };
 const videoCard = { ...item, id: "video-release", title: "Video release",
   media: [{ url: sourceIcon, kind: "video" as const, width: 16, height: 16, alt: "Demo video", poster: sourceIcon }] };
+const preview = (file: string, alt: string): MediaView =>
+  ({ url: `/media-fixture/${file}.svg`, alt, kind: "image", width: 320, height: 180, poster: null });
+const failedMedia = preview("missing", "坏图");
+const validMedia = [preview("first", "第一张"), preview("second", "第二张")];
+const mixedMediaCard = feedItem({
+  id: "mixed-media", title: "部分配图失效",
+  media: [failedMedia, ...validMedia, preview("slow", "稍后失效"), preview("fifth", "第五张")],
+});
+const failedMediaCard = feedItem({ id: "failed-media", title: "配图全部失效", media: [failedMedia] });
 const detail = itemDetail({id:item.id,title:item.title,originalTitle:'Fixture article'});
 const codeSource='import json\n\nwith open("data.json") as file:\n    data = json.load(file)\n\nfor record in data:\n    print(record["title"])\n';
 const readerBody=Array.from({length:30},(_,i)=>`<p>阅读段落 ${i}：先阅读文章，再查看后面的代码和图片。正文保持可读，图片和代码在需要时增强。</p>`).join('')
@@ -56,8 +66,36 @@ const api=fakeApi((url,res,req)=>{
   }
   if ((p === "/api/site/zh/pool" || p === "/api/site/pool") && url.searchParams.get("q") === "media-card") {
     return { filters: { channel: "all", category: null, tag: null, q: "media-card", tab: "time" },
-      items: [mediaCard, { ...item, id: "text-only", title: "Text-only release" }],
+      items: [mediaCard, { ...item, id: "text-only", title: "Text-only release" }, failedMediaCard, mixedMediaCard],
       page: 1, pageCount: 1, total: 2, todayCountAnchors: [Date.parse(at)], freshness: at };
+  }
+  if (["/api/site/zh/items/partial-gallery", "/api/site/zh/items/failed-gallery", "/api/site/zh/items/video-gallery"].includes(p)) {
+    const partial = p.endsWith("/partial-gallery");
+    const video = p.endsWith("/video-gallery");
+    const postUrl = `${url.origin}/post`;
+    return itemDetail({
+      id: p.split("/").at(-1)!, title: "画廊与引用检查", channel: "x", links: { original: postUrl },
+      x: {
+        authorName: "Fixture", handle: "fixture", avatarUrl: null, article: true,
+        media: video ? [{ ...failedMedia, kind: "video", poster: "/media-fixture/poster.svg" }]
+          : partial ? [failedMedia, validMedia[0]!] : [failedMedia],
+        quoted: partial ? {
+          authorName: "Quoted", handle: "quoted", url: postUrl, translationHtml: null,
+          html: '<p>保留引用正文。</p><figure><img src="/media-fixture/missing.svg" alt="引用坏图"><figcaption>引用图注</figcaption></figure>',
+        } : null,
+      },
+    });
+  }
+  if (p === "/api/site/zh/items/failed-body-images") {
+    const html = '<figure id="failed-figure"><picture><source srcset="/media-fixture/missing.svg"><img src="/media-fixture/missing.svg" alt="正文坏图"></picture><figcaption>坏图图注</figcaption></figure>'
+      + '<p id="failed-paragraph"><a href="#article"><img src="/media-fixture/slow.svg" alt="正文稍后失效"></a></p>'
+      + '<p>保留正文和同段图片。<img src="/media-fixture/missing.svg" alt="同段坏图"><img src="/media-fixture/first.svg" alt="正文第一张"></p>'
+      + '<figure><img src="/media-fixture/missing.svg" alt="同图组坏图"><img src="/media-fixture/second.svg" alt="正文第二张"><figcaption>保留图注</figcaption></figure>'
+      + '<table><tr><td>保留表格</td></tr></table><pre><code>print(42)</code></pre>';
+    return itemDetail({
+      id: "failed-body-images", title: "正文配图检查",
+      body: { zh: html, original: null, zhKind: "original", complete: true },
+    });
   }
   if (p === "/api/site/timeline") return {
     filters: { channel: "all", category: url.searchParams.get("category"), tag: null },
@@ -88,7 +126,7 @@ const api=fakeApi((url,res,req)=>{
   if(p===failing){res.statusCode=503;return {code:'unavailable'};}
   if(p==='/api/site/zh/search/suggestions')return {topics:[{slug:'openai',name:'OpenAI',group:'company'}],hot:[{rank:1,title:'建议版本 '+suggestionsVersion,to:'/zh/story/fixture'}]};
   if(p==='/api/site/zh/topics')return {groups:[],topics:[{slug:'openai',name:'OpenAI',group:'company',definition:'Fixture',brand:null,total:0,recent:0,indexable:false,latest:null}]};
-  if(p==='/api/site/zh/hot')return {computedAt:at,windowHours:48,entries:[{rank:1,story:{publicId:'fixture',title:'建议版本 '+suggestionsVersion},heat:10,trend:'flat',trendPct:0,badges:[],participantCount:0,sourceCount:0,sourceNames:[],participants:[],spark:[],summary:null,latest:null,cover:null}]};
+  if(p==='/api/site/zh/hot')return {computedAt:at,windowHours:48,entries:[{rank:1,story:{publicId:'fixture',title:'建议版本 '+suggestionsVersion},heat:10,trend:'flat',trendPct:0,badges:[],participantCount:0,sourceCount:0,sourceNames:[],participants:[],spark:[1, 2, 3],summary:null,latest:null,cover:failedMedia}]};
   if(p==='/api/site/zh/timeline'){
     res.setHeader('X-Accel-Expires','@'+(Math.floor(Date.now()/1000)+ttl));
     const category=url.searchParams.get('category');
@@ -125,7 +163,17 @@ const api=fakeApi((url,res,req)=>{
     {key:'2026-10-02',issueNumber:3,title:'日报 10月2日'},{key:'2026-09-30',issueNumber:4}];
   if(p==='/api/site/zh/reports/daily/months/2026-09')return {items:[{key:'2026-09-30',issueNumber:4,title:'九月三十日的标题'}]};
   const kind=p.match(/^\/api\/site(?:\/zh)?\/reports\/(daily|weekly|monthly)\/latest-page$/)?.[1] as 'daily'|'weekly'|'monthly'|undefined;
-  if(kind){const r=report(kind);return {report:r,index:kind==='daily'&&p.includes("/zh/")?dailyIndex:[{key:r.key,issueNumber:1,title:r.title}]};}
+  if(kind){
+    const r=report(kind);
+    if (kind === "daily" && p.includes("/zh/")) {
+      r.cover = { ...failedMedia, caption: "封面图注" };
+      r.flashes = [{
+        itemId: null, title: "简讯样本", summary: null, sourceName: "Fixture", sourceUrl: "/zh",
+        sourceIconUrl: null, firstParty: false, publishedAt: at, available: true,
+      }];
+    }
+    return {report:r,index:kind==='daily'&&p.includes("/zh/")?dailyIndex:[{key:r.key,issueNumber:1,title:r.title}]};
+  }
 });
 
 before(async()=>{
@@ -372,6 +420,111 @@ test("news cards display and open original thumbnails on desktop and phone", asy
     await expect(topCard.getByRole("img", { name: "Chart" })).toBeInViewport();
     await expect(page.getByRole("article").filter({ hasText: "Video release" }).getByRole("img", { name: "Demo video" })).toBeInViewport();
     await expect(page.getByRole("article").filter({ hasText: "Text-only release" }).getByRole("img", { name: "Chart" })).toHaveCount(0);
+  }
+});
+
+async function stubBrokenImages(page: Page) {
+  const slow = Promise.withResolvers<void>();
+  const scripts = Promise.withResolvers<void>();
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname.startsWith("/media-fixture/")) {
+      if (url.pathname.endsWith("/slow.svg")) await slow.promise;
+      if (/(?:missing|poster|slow)\.svg$/.test(url.pathname)) return route.fulfill({ status: 502, body: "Upstream image unavailable" });
+      return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="teal"/></svg>' });
+    }
+    if (route.request().resourceType() === "script") await scripts.promise;
+    return route.continue();
+  });
+  return { releaseScripts: () => scripts.resolve(), failSlowImage: () => slow.resolve() };
+}
+
+test("feed removes failed thumbnail rows and opens only the loaded, displayed images", async (t) => {
+  const page = await chrome.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: "reduce" });
+  const { releaseScripts, failSlowImage } = await stubBrokenImages(page);
+  t.after(async () => { releaseScripts(); failSlowImage(); await page.close(); });
+  await page.goto(origin + "/zh/all?q=media-card", { waitUntil: "commit" });
+  const failed = page.getByRole("article").filter({ hasText: "配图全部失效" }).getByAltText("坏图");
+  await expect.poll(() => failed.evaluate((img: HTMLImageElement) => img.complete && !img.naturalWidth)).toBe(true);
+  const row = await failed.evaluateHandle((img) => img.closest("button")?.parentElement);
+  releaseScripts();
+  await expect.poll(() => row.evaluate((el) => el?.isConnected)).toBe(false);
+
+  const card = page.getByRole("article").filter({ hasText: "部分配图失效" });
+  const second = card.getByRole("button", { name: /第二张/ });
+  await expect(card.getByAltText("稍后失效")).toBeAttached();
+  await second.click();
+  const viewer = page.getByRole("dialog", { name: "图片 2 / 2" });
+  await expect(viewer.getByRole("img", { name: "第二张" })).toBeVisible();
+  failSlowImage();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("dialog").getByRole("img", { name: "第一张" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(second).toBeFocused();
+  await expect(card.getByAltText(/坏图|稍后失效|第五张/)).toHaveCount(0);
+});
+
+test("the detail gallery removes failed tiles and leaves a playable link after a poster fails", async (t) => {
+  const page = await chrome.newPage({ reducedMotion: "reduce" });
+  const { releaseScripts, failSlowImage } = await stubBrokenImages(page);
+  t.after(async () => { releaseScripts(); failSlowImage(); await page.close(); });
+  await page.goto(origin + "/zh/items/failed-gallery", { waitUntil: "commit" });
+  const failed = page.getByAltText("坏图");
+  await expect.poll(() => failed.evaluate((img: HTMLImageElement) => img.complete && !img.naturalWidth)).toBe(true);
+  const grid = await failed.evaluateHandle((img) => img.closest("button")?.parentElement);
+  releaseScripts();
+  await expect.poll(() => grid.evaluate((el) => el?.isConnected)).toBe(false);
+
+  await visit(page, origin + "/zh/items/partial-gallery");
+  await expect(page.getByText("保留引用正文。")).toBeVisible();
+  await expect(page.getByText("引用图注")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /坏图/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /查看大图.*第一张/ }).click();
+  await expect(page.getByRole("dialog", { name: "图片", exact: true }).getByRole("img", { name: "第一张" })).toBeVisible();
+
+  await visit(page, origin + "/zh/items/video-gallery");
+  const video = page.getByRole("link", { name: "打开原推播放视频" });
+  await expect(video).toBeVisible();
+  await expect(video.locator("img")).toHaveCount(0);
+  await expect(video).toHaveAttribute("href", /\/post$/);
+});
+
+test("body image failures remove empty wrappers and keep valid siblings and lightbox order", async (t) => {
+  const page = await chrome.newPage({ reducedMotion: "reduce" });
+  const { releaseScripts, failSlowImage } = await stubBrokenImages(page);
+  t.after(async () => { releaseScripts(); failSlowImage(); await page.close(); });
+  await page.goto(origin + "/zh/items/failed-body-images", { waitUntil: "commit" });
+  await expect.poll(() => page.getByAltText("正文坏图").evaluate((img: HTMLImageElement) => img.complete && !img.naturalWidth)).toBe(true);
+  releaseScripts();
+  await expect(page.locator("#failed-figure")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /正文第二张/ })).toBeVisible();
+  await expect(page.locator("#failed-paragraph")).toBeAttached();
+  failSlowImage();
+  await expect(page.locator("#failed-paragraph")).toHaveCount(0);
+  await expect(page.getByAltText(/坏图/)).toHaveCount(0);
+  for (const text of ["保留正文和同段图片。", "保留图注", "保留表格", "print(42)"]) {
+    await expect(page.getByText(text, { exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: /正文第二张/ }).click();
+  await expect(page.getByRole("dialog", { name: "图片 2 / 2" }).getByRole("img", { name: "正文第二张" })).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("dialog", { name: "图片 1 / 2" }).getByRole("img", { name: "正文第一张" })).toBeVisible();
+});
+
+test("failed trending and report covers retire their wrappers after hydration", async (t) => {
+  for (const [path, name] of [["/zh/hot", "24 小时热度"], ["/zh/daily", "Fixture report"]] as const) {
+    const page = await chrome.newPage({ reducedMotion: "reduce" });
+    const { releaseScripts, failSlowImage } = await stubBrokenImages(page);
+    t.after(async () => { releaseScripts(); failSlowImage(); await page.close(); });
+    await page.goto(origin + path, { waitUntil: "commit" });
+    const cover = page.locator('img[src="/media-fixture/missing.svg"]');
+    await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.complete && !img.naturalWidth), { message: path }).toBe(true);
+    const frame = await cover.evaluateHandle((img) => img.parentElement);
+    releaseScripts();
+    await expect.poll(() => frame.evaluate((el) => el?.isConnected)).toBe(false);
+    await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("封面图注", { exact: false })).toHaveCount(0);
   }
 });
 

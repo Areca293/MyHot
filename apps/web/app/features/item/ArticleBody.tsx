@@ -2,8 +2,9 @@
 // hydration: code blocks get a head with the language and a copy button and are coloured on demand,
 // and pictures that are not links open in the viewer, stepping through the body's pictures.
 import { useEffect, useRef, useState } from "react";
-import { Lightbox, type LightboxImage } from "../../components/ui/Lightbox";
+import { Lightbox } from "../../components/ui/Lightbox";
 import { copyText } from "../../lib/clipboard";
+import { observeBodyImages } from "../../lib/image-load";
 import { translator, useLocale, type Locale } from "../../lib/i18n";
 
 function fullImageUrl(preview: string, signature?: string): string {
@@ -16,11 +17,13 @@ function fullImageUrl(preview: string, signature?: string): string {
 
 /** Pictures worth enlarging: not inside a link, not tiny icons. */
 function canZoom(img: HTMLImageElement): boolean {
-  return !img.closest("a") && !(img.naturalWidth && img.naturalWidth < 120);
+  return !img.closest("a") && img.naturalWidth >= 120;
 }
 
 function zoomable(root: HTMLElement): HTMLImageElement[] {
-  return [...root.querySelectorAll<HTMLImageElement>("img")].filter(canZoom);
+  return [...root.querySelectorAll("img")].filter((img) =>
+    canZoom(img) && img.getClientRects().length > 0 && getComputedStyle(img).visibility === "visible"
+  );
 }
 
 function enhanceCode(root: HTMLElement, locale: Locale): () => void {
@@ -121,8 +124,9 @@ function enhanceCode(root: HTMLElement, locale: Locale): () => void {
 export function ArticleBody({ html, bodyKey }: { html: string; bodyKey?: string }) {
   const locale = useLocale();
   const ref = useRef<HTMLDivElement>(null);
-  const [images, setImages] = useState<LightboxImage[]>([]);
-  const [open, setOpen] = useState<number | null>(null);
+  const [viewer, setViewer] = useState<{ html: string; images: HTMLImageElement[]; active: HTMLImageElement | null } | null>(null);
+  const images = viewer?.html === html ? viewer.images : [];
+  const index = viewer?.active ? images.indexOf(viewer.active) : -1;
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
@@ -141,17 +145,23 @@ export function ArticleBody({ html, bodyKey }: { html: string; bodyKey?: string 
         img.removeAttribute("aria-label");
       }
     };
-    for (const img of root.querySelectorAll("img")) mark(img);
-    const onLoad = (e: Event) => {
-      if (e.target instanceof HTMLImageElement) mark(e.target);
-    };
+    const cleanImages = observeBodyImages(root, mark, (img) => {
+      setViewer((prev) => prev?.images.includes(img) ? {
+        ...prev,
+        images: prev.images.filter((image) => image !== img),
+        active: prev.active === img ? null : prev.active,
+      } : prev);
+    });
     // A first play can arrive before the background encoder has finished.
     const onVideoError = (event: Event) => {
       const video = event.target;
       if (!(video instanceof HTMLVideoElement) || !video.dataset.fullSig) return;
       const image = document.createElement("img");
       image.alt = video.getAttribute("aria-label") ?? "";
-      image.onload = () => video.replaceWith(image);
+      image.onload = () => {
+        video.replaceWith(image);
+        mark(image);
+      };
       // If the original is too large to serve, keep the poster and let the reader try playback again.
       image.onerror = () => video.replaceWith(video.cloneNode(true));
       image.src = fullImageUrl(video.poster, video.dataset.fullSig);
@@ -160,23 +170,20 @@ export function ArticleBody({ html, bodyKey }: { html: string; bodyKey?: string 
       const img = e.target instanceof HTMLImageElement ? e.target : null;
       if (!img || !img.classList.contains("zoomable")) return;
       const list = zoomable(root);
-      const index = list.indexOf(img);
-      if (index < 0) return;
+      if (!list.includes(img)) return;
       e.preventDefault();
-      setImages(list.map((i) => ({ src: fullImageUrl(i.src, i.dataset.fullSig), alt: i.alt })));
-      setOpen(index);
+      setViewer({ html, images: list, active: img });
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Enter" || e.key === " ") showImage(e);
     };
     root.addEventListener("error", onVideoError, true);
-    root.addEventListener("load", onLoad, true);
     root.addEventListener("click", showImage);
     root.addEventListener("keydown", onKeyDown);
     return () => {
       cleanCode();
+      cleanImages();
       root.removeEventListener("error", onVideoError, true);
-      root.removeEventListener("load", onLoad, true);
       root.removeEventListener("click", showImage);
       root.removeEventListener("keydown", onKeyDown);
     };
@@ -184,7 +191,13 @@ export function ArticleBody({ html, bodyKey }: { html: string; bodyKey?: string 
   return (
     <>
       <div ref={ref} data-article-body={bodyKey} className="prose" dangerouslySetInnerHTML={{ __html: html }} />
-      <Lightbox images={images} index={open} onIndex={setOpen} onClose={() => setOpen(null)} origin={(i) => (ref.current ? zoomable(ref.current)[i] : null)} />
+      <Lightbox
+        images={images.map((img) => ({ src: fullImageUrl(img.src, img.dataset.fullSig), alt: img.alt }))}
+        index={index < 0 ? null : index}
+        onIndex={(i) => setViewer((prev) => prev && { ...prev, active: prev.images[i] ?? null })}
+        onClose={() => setViewer((prev) => prev && { ...prev, active: null })}
+        origin={(i) => images[i]}
+      />
     </>
   );
 }
