@@ -21,6 +21,7 @@
     "sanitize-html": "2.18.1",
     "satori": "0.33.5",
     "sharp": "0.35.5",
+    "tldts": "7.4.16",
     "turndown": "7.2.4",
     "undici": "8.12.3",
     "uqr": "0.1.3",

@@ -8,6 +8,7 @@ import { crc32 } from "node:zlib";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
+import { Agent, buildConnector, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { ENGLISH } from "@aihot/contracts/english";
 import { SITE } from "@aihot/site";
 
@@ -26,6 +27,7 @@ let failureHits = 0;
 let refusalHits = 0;
 let animationHits = 0;
 let goneGifReads = 0;
+const hotlinkHits = new Map<string, (string | undefined)[]>();
 const png = await sharp({ create: { width: 800, height: 400, channels: 3, background: "#176b75" } }).png().toBuffer();
 const separator = await sharp({ create: { width: 2920, height: 10, channels: 3, background: "#176b75" } }).png().toBuffer();
 // A photo-like JPEG (gradients and soft shapes) that AVIF encodes in far fewer bytes at the same sharpness.
@@ -43,6 +45,26 @@ for (let at = overBudgetGif.indexOf(descriptor); at !== -1; at = overBudgetGif.i
   overBudgetGif.writeUInt16LE(11000, at + 7);
 }
 const server = createServer(async (req, res) => {
+  if (req.url?.startsWith("/hotlink/")) {
+    const referrers = hotlinkHits.get(req.url) ?? [];
+    referrers.push(req.headers.referer);
+    hotlinkHits.set(req.url, referrers);
+    const required = req.url.endsWith("/forbidden") ? "http://www.publisher.test/" : "http://i.publisher.test/";
+    if (req.headers.referer !== required) {
+      res.writeHead(req.url.endsWith("/unauthorized") ? 401 : 403, { "content-type": "application/xml" });
+      return res.end("<Error>Access denied</Error>");
+    }
+    if (req.url.endsWith("/error-page")) {
+      res.writeHead(200, { "content-type": "image/png" });
+      return res.end("<html>Access denied</html>");
+    }
+    if (req.url.endsWith("/redirect")) {
+      res.writeHead(302, { location: "http://other.test/redirect-target" });
+      return res.end();
+    }
+    res.writeHead(200, { "content-type": "image/png" });
+    return res.end(png);
+  }
   if (req.url === "/separator.png") { res.writeHead(200, { "content-type": "image/png" }); return res.end(separator); }
   if (req.url === "/large-source.gif") {
     res.writeHead(200, { "content-type": "image/gif" });
@@ -481,6 +503,53 @@ test("an image server's own errors are cached for at most a minute and never bey
   }
 });
 
+test("the signed proxy recovers hotlink images and keeps failed fallbacks out of the image cache", async () => {
+  const { default: Fastify } = await import("fastify");
+  const { registerMedia } = await import("../apps/api/src/routes/media.ts");
+  const { signature } = await import("@aihot/backend/media/imgproxy");
+  const app = Fastify();
+  registerMedia(app);
+  const previous = getGlobalDispatcher();
+  const connect = buildConnector({});
+  const port = new URL(base).port;
+  // Keep the HTTP Host and Referer of a publisher while routing every socket to the local stub.
+  const dispatcher = new Agent({
+    connect: (options, callback) => connect({ ...options, hostname: "127.0.0.1", port }, callback),
+  });
+  setGlobalDispatcher(dispatcher);
+  const exp = String(Math.floor(Date.now() / 1000) + 86400);
+  const request = (pathname: string, mode = "card") => {
+    const u = "http://i.publisher.test" + pathname;
+    return app.inject({ url: `/api/img-proxy?${new URLSearchParams({ u, mode, exp, sig: signature(u, mode, exp) })}` });
+  };
+  const attempts = [undefined, "http://www.publisher.test/", "http://i.publisher.test/"];
+  try {
+    for (const pathname of ["/hotlink/forbidden", "/hotlink/unauthorized"]) {
+      for (const mode of ["card", "full"]) {
+        const reply = await request(pathname, mode);
+        assert.equal(reply.statusCode, 200);
+        assert.match(String(reply.headers["content-type"]), /^image\//);
+        assert.ok((await sharp(reply.rawPayload).metadata()).width);
+      }
+      assert.deepEqual(hotlinkHits.get(pathname), pathname.endsWith("/forbidden") ? attempts.slice(0, 2) : attempts,
+        "renditions share the recovered original");
+    }
+    for (const pathname of ["/hotlink/error-page", "/hotlink/redirect"]) {
+      const hits = imageHits;
+      const reply = await request(pathname);
+      assert.equal(reply.statusCode, 502);
+      assert.match(String(reply.headers["cache-control"]), /max-age=21600, s-maxage=21600$/);
+      assert.equal((await request(pathname, "full")).statusCode, 502);
+      assert.deepEqual(hotlinkHits.get(pathname), attempts);
+      assert.equal(imageHits, hits, "the Referer request cannot follow a cross-origin redirect");
+    }
+  } finally {
+    setGlobalDispatcher(previous);
+    await dispatcher.close();
+    await app.close();
+  }
+});
+
 // 10-20..10-28 three images openai.com refused (403) were fetched about 1,400 times each and missing goodfire.com
 // ones 4,352 times: a minute's failure is asked for again by every edge node, every minute readers open the page.
 test("an image its server refuses or no longer has is not asked for again for hours", async (t) => {
@@ -500,7 +569,7 @@ test("an image its server refuses or no longer has is not asked for again for ho
       t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * 3600_000 });
       assert.equal((await app.inject({ url: request })).statusCode, 502);
       t.mock.timers.reset();
-      assert.equal(refusalHits, hits + 1, `${url} is fetched once within the hours its failure is kept`);
+      assert.equal(refusalHits, hits + (url.endsWith("/refused") ? 2 : 1), "only the 403 gets a Referer retry before caching the failure");
     }
   } finally {
     t.mock.timers.reset();

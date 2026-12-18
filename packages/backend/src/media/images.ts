@@ -11,7 +11,7 @@ import sharp, { type Metadata, type Sharp } from "sharp";
 import { config } from "../config.ts";
 import { guardedFetch, HttpStatusError, type GuardedResponse } from "../lib/http-fetch.ts";
 import { sha256 } from "../lib/ids.ts";
-import { originalImageSource } from "../lib/image-url.ts";
+import { imageReferers, originalImageSource } from "../lib/image-url.ts";
 import { AVIF_MODE_SUFFIX } from "@aihot/contracts/site";
 import { IMAGE_WIDTHS, AVIF_MODES } from "./renditions.ts";
 import { GIF_VIDEO_MODE, isGifUrl, X_VIDEO_MODE } from "./imgproxy.ts";
@@ -350,8 +350,6 @@ function original(url: string, maxBytes = PROXY_MAX_BYTES, preferGif = false): P
 }
 
 async function fetchOriginal(url: string, maxBytes: number, preferGif = false): Promise<GuardedResponse> {
-  const allowed = upstreamAllowed();
-  if (!allowed.ok) throw new ImageBudgetExceeded(allowed.reason);
   const video = isXVideoUrl(url);
   // Request image/gif ahead of WebP/AVIF for .gif URLs so auto-format CDNs do not convert GIFs to
   // WebP/AVIF before animation handling or FFmpeg MP4 transcoding runs.
@@ -359,15 +357,35 @@ async function fetchOriginal(url: string, maxBytes: number, preferGif = false): 
     : preferGif ? "image/gif,image/*;q=0.8"
     : "image/avif,image/webp,image/*,*/*;q=0.8";
   const source = originalImageSource(url);
-  const res = await guardedFetch(source, {
-    timeoutMs: 20_000, maxBytes,
-    headers: { accept },
-    ...(video || source !== url ? { redirectPolicy: "same-origin" as const } : {}),
-  });
-  recordUpstream(res.body.length);
-  if (res.status !== 200) throw new HttpStatusError(res.status, `upstream ${res.status}`);
-  if (res.body.length > PROXY_MAX_BYTES && res.body.toString("ascii", 0, 3) !== "GIF") throw new Error("large preview source is not GIF");
-  return res;
+  const fetchAttempt = async (target: string, referer?: string) => {
+    const allowed = upstreamAllowed();
+    if (!allowed.ok) throw new ImageBudgetExceeded(allowed.reason);
+    const res = await guardedFetch(target, {
+      timeoutMs: 20_000, maxBytes,
+      headers: referer ? { accept, referer } : { accept },
+      ...(referer || video || source !== url ? { redirectPolicy: "same-origin" as const } : {}),
+    });
+    recordUpstream(res.body.length);
+    if (res.status === 200 && res.body.length > PROXY_MAX_BYTES && res.body.toString("ascii", 0, 3) !== "GIF") throw new Error("large preview source is not GIF");
+    return res;
+  };
+  const first = await fetchAttempt(source);
+  if (first.status === 200) return first;
+  if (!video && (first.status === 401 || first.status === 403)) {
+    // Retry the already-guarded final URL and keep the inferred Referer on that origin.
+    for (const referer of imageReferers(first.url)) {
+      try {
+        const retry = await fetchAttempt(first.url, referer);
+        if (retry.status !== 200) continue;
+        // A hotlink error page can return 200. Verify the bytes before sharing the original.
+        await stillRendition(retry.body, retry.headers.get("content-type") ?? "", "full", true);
+        return retry;
+      } catch (error) {
+        if (error instanceof ImageBudgetExceeded) throw error;
+      }
+    }
+  }
+  throw new HttpStatusError(first.status, `upstream ${first.status}`);
 }
 
 /**
