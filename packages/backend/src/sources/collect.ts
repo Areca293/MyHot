@@ -27,8 +27,10 @@ import { FetchError, type Candidate, type SourceRow } from "./types.ts";
 import { readsWhole, usePace } from "./uses.ts";
 import { pageFetchable } from "../content/extract.ts";
 import { fetchArticleCover, hasPicture, type Cover } from "../content/cover.ts";
+import { collectCommunityDiscussions } from "../events/community.ts";
 import { collectHackerNews } from "../events/hacker-news.ts";
 import { collectTwitter } from "./twitter/collect.ts";
+import { COMMUNITY_ADAPTERS, isCommunityAdapter } from "./community.ts";
 import { HACKER_NEWS_ADAPTER } from "./hacker-news.ts";
 
 export interface CollectResult {
@@ -464,7 +466,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     // WeChat accounts and external sources are reported rather than polled here.
     return { sourceId, status: "skipped", found: 0, created: 0, revised: 0 };
   }
-  if (source.kind === "json_list" && source.config.adapter === HACKER_NEWS_ADAPTER && source.participation_mode !== "hot_signal") {
+  if (source.kind === "json_list" && (source.config.adapter === HACKER_NEWS_ADAPTER || isCommunityAdapter(source.config.adapter)) && source.participation_mode !== "hot_signal") {
     return { sourceId, status: "skipped", found: 0, created: 0, revised: 0 };
   }
 
@@ -493,6 +495,12 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     if (unsupported.length) throw new FetchError(`unsupported config: ${unsupported.join(", ")}`);
     if (source.kind === "json_list" && source.config.adapter === HACKER_NEWS_ADAPTER) {
       const { created, ...detail } = await collectHackerNews(sourceId);
+      const cursor = { ...source.cursor, lastOkAt: new Date().toISOString() };
+      await sql.begin((tx) => recordFetch(tx, sourceId, runId, { found: detail.matched, created, detail, cursor, startedAt }));
+      return { sourceId, status: "ok", found: detail.matched, created, revised: 0 };
+    }
+    if (source.kind === "json_list" && isCommunityAdapter(source.config.adapter)) {
+      const { created, ...detail } = await collectCommunityDiscussions(sourceId);
       const cursor = { ...source.cursor, lastOkAt: new Date().toISOString() };
       await sql.begin((tx) => recordFetch(tx, sourceId, runId, { found: detail.matched, created, detail, cursor, startedAt }));
       return { sourceId, status: "ok", found: detail.matched, created, revised: 0 };
@@ -860,7 +868,7 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
         count(*) FILTER (WHERE discovered_at > now() - interval '14 days') AS fortnight
       FROM articles WHERE NOT backfill AND discovered_at > now() - interval '30 days' GROUP BY source_id
     ) output ON output.source_id = s.id WHERE s.enabled AND s.kind IN ('rss', 'web_list', 'json_list', 'x_search')
-      AND NOT (s.kind = 'x_search' AND s.config ? 'twitter') AND s.config->>'adapter' IS DISTINCT FROM ${HACKER_NEWS_ADAPTER}`;
+      AND NOT (s.kind = 'x_search' AND s.config ? 'twitter') AND coalesce(s.config->>'adapter', '') <> ALL(${[HACKER_NEWS_ADAPTER, ...COMMUNITY_ADAPTERS]}::text[])`;
   const targets = rows.map(r => {
     const perDay = Number(r.per_day);
     // Free first-party (T1) editorial HTTP feeds/listings are polled every 10 minutes so official announcements

@@ -3,6 +3,7 @@ import { serverModules } from "../modules.ts";
 // know would otherwise fall back silently to the generic parse (menus and sentence fragments as
 // articles, dates never found).
 import { isValidPublisherPrefix } from "../content/provenance.ts";
+import { isCommunityAdapter } from "./community.ts";
 import { HACKER_NEWS_ADAPTER } from "./hacker-news.ts";
 import { twitterAccount } from "./twitter/accounts.ts";
 import type { SourceRow } from "./types.ts";
@@ -68,7 +69,7 @@ function utcInstant(value: unknown): boolean {
 
 /** The config entries a source of this kind would ignore or cannot run, e.g. ["adapter=site_cards", "detail.titleFoo"]. */
 export function unsupportedConfig(kind: SourceRow["kind"], config: Record<string, unknown>): string[] {
-  if (kind === "json_list" && config.adapter === HACKER_NEWS_ADAPTER) {
+  if (kind === "json_list" && (config.adapter === HACKER_NEWS_ADAPTER || isCommunityAdapter(config.adapter))) {
     return Object.keys(config).filter((key) => key !== "adapter");
   }
   const allowed = new Set(KEYS[kind] ?? []);
