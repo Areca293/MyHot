@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isNonArticleImage, originalImageSource } from "../packages/backend/src/lib/image-url.ts";
+import { imageReferers, isNonArticleImage, originalImageSource } from "../packages/backend/src/lib/image-url.ts";
 import { readable } from "../packages/backend/src/content/readable.ts";
 import { sanitizeBody, widestCandidate } from "../packages/backend/src/content/sanitize.ts";
 import { proxiedImage, proxyBodyImages } from "../packages/backend/src/media/imgproxy.ts";
@@ -15,6 +15,24 @@ test("Baseten diagrams use the declared picture without treating other optimizer
     wrap(asset.replace("104802", "104803")), wrap(asset.replace("www.datocms-assets.com", "example.org")),
     wrap(asset + "&crop=faces"), wrap(encodeURIComponent(asset)), asset,
   ]) assert.equal(originalImageSource(other), other);
+});
+
+test("hotlink Referers stay on the image's origin or its own registrable domain", () => {
+  for (const [assetHost, siteHost] of [
+    ["i.publisher.com", "www.publisher.com"],
+    ["img.publisher.com.cn", "www.publisher.com.cn"],
+    ["cdn.publisher.cn", "www.publisher.cn"],
+    ["static2.publisher.co.uk", "www.publisher.co.uk"],
+  ]) {
+    assert.deepEqual(imageReferers(`https://${assetHost}/image.png?token=private#fragment`), [
+      `https://${siteHost}/`, `https://${assetHost}/`,
+    ]);
+  }
+  for (const origin of ["https://i.github.io", "https://img.blogspot.com", "https://user.github.io", "http://127.0.0.1:8080"]) {
+    assert.deepEqual(imageReferers(`${origin}/a.png`), [`${origin}/`]);
+  }
+  assert.deepEqual(imageReferers("https://i.cdn.vendor.com/a.png"), ["https://i.cdn.vendor.com/"]);
+  assert.deepEqual(imageReferers("data:image/png;base64,abc"), []);
 });
 
 test("YouTube embed, /v/, and youtu.be pages are not article images", () => {

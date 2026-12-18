@@ -116,7 +116,7 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
  * One dated slot: the time, the rail (desktop) and the item. As on the original timeline, the rail is a
  * 1px line from this node's centre to the next one's, so the day reads as one continuous thread.
  */
-export function TimelineSlot({ at, children, fresh = false, delay = 0, dataKey }: { at: string; children: React.ReactNode; fresh?: boolean; delay?: number; dataKey?: string }) {
+export function TimelineSlot({ at, sameTime = false, children, fresh = false, delay = 0, dataKey }: { at: string; sameTime?: boolean; children: React.ReactNode; fresh?: boolean; delay?: number; dataKey?: string }) {
   const clock = useLocalClock();
   return (
     <li
@@ -126,12 +126,22 @@ export function TimelineSlot({ at, children, fresh = false, delay = 0, dataKey }
     >
       {/* Phones: the row without the rail (the item shows its time); a hairline between rows. */}
       <div className="grid grid-cols-[minmax(0,1fr)] border-b border-line-soft py-3.5 group-last/slot:border-b-0 lg:grid-cols-[64px_22px_minmax(0,1fr)] lg:border-b-0 lg:py-0 lg:pb-3 lg:group-last/slot:pb-0">
-        <time dateTime={at} className="mono hidden text-ink-3 lg:block lg:pt-[17px] lg:text-ui-caption-lg lg:font-semibold lg:leading-6">
-          {clock.time(at)}
-        </time>
+        {sameTime ? (
+          <span className="hidden lg:block">
+            <time dateTime={at} className="sr-only">{clock.time(at)}</time>
+          </span>
+        ) : (
+          <time dateTime={at} className="mono hidden text-ink-3 lg:block lg:pt-[17px] lg:text-ui-caption-lg lg:font-semibold lg:leading-6">
+            {clock.time(at)}
+          </time>
+        )}
         <span aria-hidden="true" className="relative hidden lg:block">
           <span className="absolute -bottom-[41px] left-[10.5px] top-[29px] w-px bg-line-strong group-last/slot:hidden" />
-          <span className="absolute left-[7.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-transform group-hover/slot:scale-[1.15]" />
+          <span
+            className={sameTime
+              ? "absolute left-[8.5px] top-[26.5px] size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] transition-[scale,background-color] group-hover/slot:scale-[1.2] group-hover/slot:bg-accent"
+              : "absolute left-[7.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-transform group-hover/slot:scale-[1.15]"}
+          />
         </span>
         {children}
       </div>
@@ -406,11 +416,12 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
             <DayHeader day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={false} />
             <Collapse open={!collapsed}>
                 <ol className="lg:pt-1">
-                  {cards.map((c) => {
+                  {cards.map((c, index) => {
                     const fresh = freshKeys.has(c.key);
                     const delay = fresh ? Math.min(order++, STAGGER_MAX) * STAGGER_MS : 0;
+                    const sameTime = index > 0 && clock.time(c.anchorAt) === clock.time(cards[index - 1]!.anchorAt);
                     return (
-                      <TimelineSlot key={c.key} dataKey={c.key} at={c.anchorAt} fresh={fresh} delay={delay}>
+                      <TimelineSlot key={c.key} dataKey={c.key} at={c.anchorAt} sameTime={sameTime} fresh={fresh} delay={delay}>
                         <FeedItem item={c.item} group={c.group} developments={c.developments} filters={filters} read={readSet.has(c.item.id) && !(unreadOnly && unreadMember(c))} onOpen={markRead} at={c.anchorAt} />
                       </TimelineSlot>
                     );

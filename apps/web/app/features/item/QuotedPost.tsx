@@ -1,9 +1,11 @@
 // The post an X item quotes, as X shows it under the post: who wrote it, what they said and a way to
 // it. The item's own text and translation often only make sense next to it.
+import { useEffect, useRef } from "react";
 import type { QuotedPostView, XPostView } from "@aihot/contracts/site";
 import { shortAddresses } from "@aihot/contracts/addresses";
 import { IconArrowUpRight, IconChevronRight } from "../../components/icons";
 import { useT } from "../../lib/i18n";
+import { observeBodyImages } from "../../lib/image-load";
 
 function Author({ quoted }: { quoted: Pick<QuotedPostView, "authorName" | "handle"> }) {
   const t = useT();
@@ -23,8 +25,12 @@ function Author({ quoted }: { quoted: Pick<QuotedPostView, "authorName" | "handl
 export function QuotedPost({ quoted, original = false }: { quoted: QuotedPostView; original?: boolean }) {
   const t = useT();
   const zh = original ? null : quoted.translationHtml;
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (ref.current) return observeBodyImages(ref.current);
+  }, [quoted.html, zh]);
   return (
-    <figure className="mt-6 rounded-tile border border-line px-4 py-3.5">
+    <figure ref={ref} className="mt-6 rounded-tile border border-line px-4 py-3.5">
       <figcaption className="flex flex-wrap items-baseline gap-x-1.5 text-ui-label">
         <Author quoted={quoted} />
       </figcaption>

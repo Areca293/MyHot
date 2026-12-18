@@ -1,5 +1,6 @@
 // Reject non-content images at ingestion and public reads: extracted bodies can mislabel tracking
 // endpoints and video pages as illustrations. Existing saved bodies follow the same rule.
+import { getDomain } from "tldts";
 import { isVideoPageUrl } from "./video-url.ts";
 
 const TRACKING_HOSTS = new Set([
@@ -16,6 +17,17 @@ export function originalImageSource(url: string): string {
   const asset = new URL(url).searchParams.get("url");
   if (!asset || !/^https:\/\/www\.datocms-assets\.com\/104802\/\d+-[\w.-]+\.png\?auto=format&w=1200$/.test(asset)) return url;
   return url === `${prefix}${encodeURIComponent(asset)}&w=3840&q=75` ? asset : url;
+}
+
+/** Root URLs only. Infer a publisher host from common asset subdomains within one registrable domain. */
+export function imageReferers(url: string): string[] {
+  const { protocol, hostname, origin, port } = new URL(url);
+  if (protocol !== "https:" && protocol !== "http:") return [];
+  const domain = getDomain(hostname, { allowPrivateDomains: true });
+  const subdomain = domain && hostname.endsWith(`.${domain}`) ? hostname.slice(0, -domain.length - 1) : "";
+  const sameOrigin = `${origin}/`;
+  if (!domain || port || !/^(?:i|img|images?|cdn|static)\d*$/.test(subdomain)) return [sameOrigin];
+  return [`${protocol}//www.${domain}/`, sameOrigin];
 }
 
 export function isNonArticleImage(src: string, width?: string, height?: string): boolean {

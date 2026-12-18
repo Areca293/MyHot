@@ -22,7 +22,7 @@ type RateLimit = {
   delayMs: number;
 };
 
-const providerKey = (route: OpenRouterRoute) => PREFIX + "provider." + route.provider;
+const providerKey = (route: OpenRouterRoute) => PREFIX + "provider." + route.provider.split("/")[0]!;
 const modelKey = (route: OpenRouterRoute) => PREFIX + "model." + encodeURIComponent(route.id);
 const routeKeys = (route: OpenRouterRoute) => [providerKey(route), modelKey(route)];
 
@@ -30,7 +30,7 @@ const seconds = (value: unknown) => {
   const parsed = typeof value === "number" || typeof value === "string" && /^\d{1,9}(?:\.\d{1,6})?$/.test(value) ? Number(value) : NaN;
   return Number.isFinite(parsed) && parsed >= 0 ? Math.min(MAX_DELAY_MS / 1000, parsed) : null;
 };
-const knownProvider = (value: unknown) => typeof value === "string" && /^(?:Baidu(?: Qianfan)?|Nvidia|Google AI Studio)$/i.test(value) ? value : null;
+const knownProvider = (value: unknown) => typeof value === "string" && /^(?:Baidu(?: Qianfan)?|Decart|Nvidia|Google AI Studio)$/i.test(value) ? value : null;
 
 /** Read the error body in memory. Upstream `raw` can contain prompts or secrets, so save its signal only. */
 export function openRouterRateLimit(body: unknown, headers: Headers, now = Date.now()): RateLimit {

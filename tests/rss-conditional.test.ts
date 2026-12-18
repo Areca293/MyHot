@@ -8,7 +8,7 @@ import { sql, closeDb } from '@aihot/backend/db';
 import { getBoss, stopBoss } from '@aihot/backend/jobs/queue';
 import { shutdownSignal } from '@aihot/backend/lib/shutdown';
 import { collectFindings } from '@aihot/backend/operations/alerts';
-import { collectSource, scheduleDueSources } from '@aihot/backend/sources/collect';
+import { collectSource, nextStaggeredFetchAt, scheduleDueSources } from '@aihot/backend/sources/collect';
 import { sourceHealth } from '@aihot/backend/sources/health';
 import { previewSource } from '@aihot/backend/admin/sources';
 
@@ -285,4 +285,35 @@ test('sourceHealth preserves exact 7-day failure ratios across skipped 304 polls
   } finally {
     await sql`DELETE FROM sources WHERE id = ${ratioId}`;
   }
+});
+
+test('nextStaggeredFetchAt fans clumped sources across their interval and stays phase-locked across cron ticks', () => {
+  const start = Date.parse('2026-12-18T16:19:00.000Z');
+  const intervalMin = 60;
+  const intervalMs = intervalMin * 60_000;
+  const maxEarlyMs = 5 * 60_000;
+  const maxLateMs = Math.floor(intervalMs * 0.25);
+
+  const ids = Array.from({ length: 60 }, (_, i) => `stagger-src-${i}`);
+  let times = ids.map(() => start);
+  for (let cycle = 0; cycle < 4; cycle++) {
+    times = ids.map((id, i) => {
+      const next = nextStaggeredFetchAt(id, intervalMin, times[i]!);
+      const delay = next.getTime() - times[i]!;
+      assert.ok(delay >= intervalMs - maxEarlyMs && delay <= intervalMs + maxLateMs, `cycle ${cycle} delay out of bounds: ${delay}ms`);
+      return next.getTime();
+    });
+  }
+  const distinctMinutes = new Set(times.map((t) => Math.floor(t / 60_000) % intervalMin));
+  assert.ok(distinctMinutes.size >= 30, `60 clumped hourly sources should fan out across many distinct minutes, got ${distinctMinutes.size}`);
+
+  // Once aligned, a 40s cron + fetch lag snaps back to the exact phase slot (one interval later).
+  for (let i = 0; i < 10; i++) {
+    const aligned = times[i]!;
+    const afterLag = nextStaggeredFetchAt(ids[i]!, intervalMin, aligned + 40_000).getTime();
+    assert.equal(afterLag, aligned + intervalMs, 'aligned source snaps back to its exact phase slot');
+  }
+
+  // 1-minute sources keep exact 1-minute spacing without stagger.
+  assert.equal(nextStaggeredFetchAt('one-min', 1, start).getTime(), start + 60_000);
 });

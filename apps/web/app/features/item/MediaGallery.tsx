@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
 import type { MediaView } from "@aihot/contracts/site";
 import { IconPlay } from "../../components/icons";
 import { Lightbox } from "../../components/ui/Lightbox";
 import { Picture } from "../../components/ui/Picture";
+import { useMediaPreviews } from "../../components/ui/media-previews";
 import { useT } from "../../lib/i18n";
 
 /** A round play mark over a video's still. */
@@ -22,22 +22,21 @@ function PlayMark() {
  */
 export function MediaGallery({ media, postUrl }: { media: MediaView[]; postUrl: string }) {
   const t = useT();
-  const [open, setOpen] = useState<number | null>(null);
-  const grid = useRef<HTMLDivElement>(null);
-  const shown = media.slice(0, 9);
-  const images = shown.filter((m) => m.kind !== "video");
+  const { shown, open, preview, lightbox } = useMediaPreviews(media, 9, true);
+  if (!shown.length) return null;
   const single = shown.length === 1;
   const tile = `group relative overflow-hidden rounded-tile border border-line-soft bg-bg-sunk ${single ? "max-w-[420px]" : "aspect-[16/10]"}`;
   return (
     <>
-      <div ref={grid} className={`mt-5 grid gap-2 ${single ? "grid-cols-1" : shown.length === 2 || shown.length === 4 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"}`}>
-        {shown.map((m, i) => {
+      <div className={`mt-5 grid gap-2 ${single ? "grid-cols-1" : shown.length === 2 || shown.length === 4 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"}`}>
+        {shown.map(({ item: m, key, status }, i) => {
           const hero = i === 0;
           const baseSizes = single
             ? "(min-width: 460px) 420px, calc(100vw - 32px)"
             : "(min-width: 800px) 248px, (min-width: 640px) calc(33.333vw - 19px), calc(50vw - 24px)";
-          const img = (
+          const img = status !== "failed" && (
             <Picture
+              {...preview(key)}
               src={m.poster ?? m.url}
               srcSet={m.srcSet}
               sizes={hero ? baseSizes : `auto, ${baseSizes}`}
@@ -51,20 +50,19 @@ export function MediaGallery({ media, postUrl }: { media: MediaView[]; postUrl: 
               style={single && m.width && m.height ? { aspectRatio: `${m.width} / ${m.height}` } : undefined}
             />
           );
-          const imageIndex = m.kind === "video" ? -1 : images.indexOf(m);
           return m.kind === "video" ? (
-            <a key={`${m.url}#${i}`} href={postUrl} target="_blank" rel="noopener noreferrer" aria-label={t("打开原推播放视频", "Play the video on X")} className={tile}>
+            <a key={key} href={postUrl} target="_blank" rel="noopener noreferrer" aria-label={t("打开原推播放视频", "Play the video on X")} className={`${tile}${single && !img ? " aspect-[16/10]" : ""}`}>
               {img}
               <PlayMark />
             </a>
           ) : (
-            <button key={`${m.url}#${i}`} type="button" onClick={() => setOpen(imageIndex)} aria-label={m.alt ? t(`查看大图：${m.alt}`, `View full size: ${m.alt}`) : t("查看大图", "View full size")} className={`${tile} cursor-zoom-in`}>
+            <button key={key} type="button" disabled={status !== "loaded"} onClick={() => open(key)} aria-label={m.alt ? t(`查看大图：${m.alt}`, `View full size: ${m.alt}`) : t("查看大图", "View full size")} className={`${tile} cursor-zoom-in`}>
               {img}
             </button>
           );
         })}
       </div>
-      <Lightbox images={images.map((m) => ({ src: m.fullUrl ?? m.url, alt: m.alt }))} index={open} onIndex={setOpen} onClose={() => setOpen(null)} origin={(i) => grid.current?.querySelectorAll("button")[i]} />
+      <Lightbox {...lightbox} />
     </>
   );
 }

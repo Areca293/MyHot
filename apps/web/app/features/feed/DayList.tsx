@@ -36,8 +36,8 @@ export function DayList({ items, rows, todayCount: fixedTodayCount = null, today
         <section key={`${day}:${i}`} aria-label={day}>
           <DayHeader day={day} today={today} count={day === today ? todayCount : null} aside={i === 0 ? headerAside : undefined} />
           <ol className="lg:pt-1">
-            {list.map(({ it, row, at }) => (
-              <TimelineSlot key={it.id} at={at}>
+            {list.map(({ it, row, at }, index) => (
+              <TimelineSlot key={it.id} at={at} sameTime={index > 0 && clock.time(at) === clock.time(list[index - 1]!.at)}>
                 <FeedItem item={it} group={row?.group} developments={row?.developments} read={readSet.has(it.id)} onOpen={markRead} showTags tagTopics={tagTopics} currentTopicSlug={currentTopicSlug} at={at} />
               </TimelineSlot>
             ))}

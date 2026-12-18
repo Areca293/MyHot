@@ -4293,6 +4293,51 @@
       "tags": [
         "媒体"
       ]
+    },
+    {
+      "id": "lobsters-discussions",
+      "name": "Lobsters 讨论",
+      "kind": "json_list",
+      "config": {
+        "adapter": "lobsters"
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "lemmy-discussions",
+      "name": "Lemmy 科技讨论",
+      "kind": "json_list",
+      "config": {
+        "adapter": "lemmy"
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "v2ex-discussions",
+      "name": "V2EX 讨论",
+      "kind": "json_list",
+      "config": {
+        "adapter": "v2ex"
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
     }
   ],
   "githubReleases": [

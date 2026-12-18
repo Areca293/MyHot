@@ -90,6 +90,7 @@ async function windowUsage(db: Db, model: ManagedModel, now: Date | string) {
       FROM receipt_attempts
       WHERE origin = 'live' AND (service = ${model.service} ${legacy})
         AND (error IS NULL OR error NOT LIKE 'connect failed:%')
+        AND NOT coalesce(service = 'openrouter' AND status = 'failed' AND usage#>>'{openrouter,status}' = 'rejected' AND error LIKE 'openrouter HTTP 400:%', false)
         AND usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'
         AND started_at >= least(${day}, ${minute}) AND started_at <= ${timestamp}
     )
@@ -125,11 +126,15 @@ export async function modelQuotaClock(db: Db) {
 /** Called under the receipt transaction's provider lock, immediately before inserting the attempt. */
 export async function reserveModelQuota(tx: Db, model: ManagedModel, usage: Reservation, priority: boolean): Promise<void> {
   const { now, exact } = await modelQuotaClock(tx);
-  const [paused] = await tx<{ until: number }[]>`
-    SELECT max((value->>'until')::bigint)::float8 AS until FROM settings
+  const [paused] = await tx<{ until: number; shared: boolean }[]>`
+    SELECT max((value->>'until')::bigint)::float8 AS until,
+           coalesce(bool_or(key = ${coolKey(model, true)} AND (value->>'until')::bigint > ${now.getTime()}), false) AS shared
+    FROM settings
     WHERE key IN (${coolKey(model)}, ${coolKey(model, true)})
       AND (${model.service !== "openrouter"} OR value->>'reason' = 'provider configuration')`;
-  if (paused?.until > now.getTime()) throw deferred(model, "provider cooldown", new Date(paused.until), now);
+  if (paused?.until > now.getTime()) {
+    throw deferred(model, paused.shared ? "provider cooldown" : "model cooldown", new Date(paused.until), now);
+  }
   const tokens = usage.estimated_prompt_tokens + (model.service === "groq" ? usage.estimated_completion_tokens : 0);
   const sharedScope = { label: "shared", shared: true, limits: [readLimits(sharedEnv(model))] };
   const scopes = model.service === "openrouter" || model.service === "openrouter_paid" ? [sharedScope]

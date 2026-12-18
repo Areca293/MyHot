@@ -18,6 +18,18 @@ export const OPENROUTER_ROUTES = [
     role: "openrouter-gemma-free", id: "google/gemma-4-31b-it:free", provider: "google-ai-studio", schema: false, context: 262_144, output: 32_768,
     ledger: { id: "google/gemma-4-31b-it-20260402:free", provider: "Google AI Studio" },
   },
+  {
+    role: "openrouter-nemotron-super-free", id: "nvidia/nemotron-3.5-super-vl:free", provider: "nvidia", schema: true, context: 1_000_000, output: 131_072,
+    ledger: { id: "nvidia/nemotron-3.5-super-vl-20261015:free", provider: "Nvidia" },
+  },
+  {
+    role: "openrouter-nemotron-lightning-free", id: "nvidia/nemotron-3.5-lightning:free", provider: "nvidia/nvfp4", schema: false, context: 1_000_000, output: 65_536,
+    ledger: { id: "nvidia/nemotron-3.5-lightning-20260807:free", provider: "Nvidia" },
+  },
+  {
+    role: "openrouter-gemma-26b-free", id: "google/gemma-4-26b-a4b-it:free", provider: "google-ai-studio", schema: false, context: 262_144, output: 32_768,
+    ledger: { id: "google/gemma-4-26b-a4b-it-20260403:free", provider: "Google AI Studio" },
+  },
 ] as const;
 export type OpenRouterRoute = (typeof OPENROUTER_ROUTES)[number];
 
@@ -26,8 +38,19 @@ export function openRouterRoute(id: unknown): OpenRouterRoute | undefined {
 }
 
 export function enabledOpenRouterBackups(): OpenRouterRoute[] {
-  const allowed = new Set((process.env.OPENROUTER_FALLBACK_MODELS ?? "").split(",").map(model => model.trim()));
-  return OPENROUTER_ROUTES.filter(route => route.role !== OPENROUTER_ROLE && allowed.has(route.id));
+  const byId = new Map<string, OpenRouterRoute>(
+    OPENROUTER_ROUTES.filter(route => route.role !== OPENROUTER_ROLE).map(route => [route.id, route]),
+  );
+  const seen = new Set<string>();
+  const out: OpenRouterRoute[] = [];
+  for (const raw of (process.env.OPENROUTER_FALLBACK_MODELS ?? "").split(",")) {
+    const id = raw.trim();
+    const route = byId.get(id);
+    if (!route || seen.has(id)) continue;
+    seen.add(id);
+    out.push(route);
+  }
+  return out;
 }
 
 export function unknownOpenRouterBackups(): string[] {

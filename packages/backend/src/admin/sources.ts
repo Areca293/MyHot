@@ -19,6 +19,8 @@ import { JINA_PREFIX, stripJinaPrefix } from "../providers/jina.ts";
 import { fetchJsonList } from "../sources/json-list.ts";
 import { fetchRss } from "../sources/rss.ts";
 import { assertSupportedConfig, UnsupportedConfig } from "../sources/config-keys.ts";
+import { matchCommunityThreads } from "../events/community.ts";
+import { isCommunityAdapter } from "../sources/community.ts";
 import { HACKER_NEWS_ADAPTER } from "../sources/hacker-news.ts";
 import { matchHackerNews } from "../events/hacker-news.ts";
 import { applyUsePace, enrichDetails, listingEntries, listingIntervalFloor, PAID_LISTING_FLOOR, storedDetails } from "../sources/collect.ts";
@@ -156,6 +158,15 @@ export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "conf
       ms: Math.round(performance.now() - started), count: matches.length,
       items: matches.slice(0, 20).map(({ item }) => ({
         title: item.title, url: item.url, publishedAt: new Date(item.time * 1000).toISOString(), excerpt: "",
+      })),
+    };
+  }
+  if (source.kind === "json_list" && isCommunityAdapter(source.config.adapter)) {
+    const { matches } = await matchCommunityThreads(source.config.adapter);
+    return {
+      ms: Math.round(performance.now() - started), count: matches.length,
+      items: matches.slice(0, 20).map(({ thread }) => ({
+        title: thread.title, url: thread.url ?? thread.discussionUrl, publishedAt: thread.createdAt.toISOString(), excerpt: "",
       })),
     };
   }
@@ -317,7 +328,7 @@ const PUBLICATION_FIELDS: string[] = ["kind", "participation_mode", "site_fullte
 
 /** Replacing a working collector requires the fields its replacement needs to produce articles. */
 function assertReplacementConfig(kind: string, config: Record<string, unknown>): void {
-  if (kind === "json_list" && config.adapter === HACKER_NEWS_ADAPTER) return;
+  if (kind === "json_list" && (config.adapter === HACKER_NEWS_ADAPTER || isCommunityAdapter(config.adapter))) return;
   const address = kind === "rss" ? config.feedUrl : config.url;
   try {
     const url = new URL(String(address ?? ""));
@@ -348,6 +359,7 @@ const CreateSchema = z
 /** The address a source collects from, used to find duplicates before creating one. */
 export function sourceIdentity(kind: string, config: Record<string, unknown>): string | null {
   if (kind === "json_list" && config.adapter === HACKER_NEWS_ADAPTER) return "hacker-news:official";
+  if (kind === "json_list" && isCommunityAdapter(config.adapter)) return `community:${config.adapter}`;
   const raw = (config.feedUrl ?? config.url ?? config.listUrl ?? config.endpoint ?? null) as string | null;
   if (kind === "x_search") {
     const handle = xHandle(config);
@@ -404,8 +416,8 @@ export async function createSource(input: unknown, actor: string, nextFetchAt = 
 }
 
 function assertSourceParticipation(kind: string, config: Record<string, unknown>, participation: string) {
-  if (kind === "json_list" && config.adapter === HACKER_NEWS_ADAPTER && participation === "editorial") {
-    throw new UnsupportedConfig("Hacker News 讨论只可用于热度或隔离");
+  if (kind === "json_list" && (config.adapter === HACKER_NEWS_ADAPTER || isCommunityAdapter(config.adapter)) && participation === "editorial") {
+    throw new UnsupportedConfig("社区讨论源只可用于热度或隔离");
   }
 }
 

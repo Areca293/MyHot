@@ -27,8 +27,10 @@ import { FetchError, type Candidate, type SourceRow } from "./types.ts";
 import { readsWhole, usePace } from "./uses.ts";
 import { pageFetchable } from "../content/extract.ts";
 import { fetchArticleCover, hasPicture, type Cover } from "../content/cover.ts";
+import { collectCommunityDiscussions } from "../events/community.ts";
 import { collectHackerNews } from "../events/hacker-news.ts";
 import { collectTwitter } from "./twitter/collect.ts";
+import { COMMUNITY_ADAPTERS, isCommunityAdapter } from "./community.ts";
 import { HACKER_NEWS_ADAPTER } from "./hacker-news.ts";
 
 export interface CollectResult {
@@ -395,18 +397,55 @@ function unchangedHeartbeatMs(source: Pick<SourceRow, "interval_minutes" | "part
   return Math.min(hotLimitMs, editorialLimitMs);
 }
 
+const STAGGER_MAX_EARLY_MS = 5 * 60_000;
+const STAGGER_MAX_LATE_MS = 30 * 60_000;
+
+/**
+ * Deterministic phase inside [0, intervalMs) for a source (or X shard), so sources sharing an
+ * interval spread across the full polling cycle instead of waking up in the same minute.
+ */
+export function sourcePhaseMs(key: string, intervalMinutes: number): number {
+  const minutes = Math.max(1, Math.round(intervalMinutes));
+  if (minutes <= 1) return 0;
+  const intervalMs = minutes * 60_000;
+  return parseInt(sha256(key).slice(0, 8), 16) % intervalMs;
+}
+
+/**
+ * Computes the next scheduled fetch time, smoothly converging each source onto its deterministic
+ * phase slot `k * intervalMs + phaseMs`.
+ *
+ * - Never pulls earlier than min(5m, 15% of interval), preserving cadence floors and absorbing
+ *   1-minute cron ticks plus normal fetch duration without losing phase lock.
+ * - Steps forward at most min(30m, 25% of interval) per cycle so clumped sources fan out across
+ *   the full interval within a few runs without skipping a cycle.
+ */
+export function nextStaggeredFetchAt(key: string, intervalMinutes: number, nowMs = Date.now()): Date {
+  const minutes = Math.max(1, Math.round(intervalMinutes));
+  const intervalMs = minutes * 60_000;
+  const rawNext = nowMs + intervalMs;
+  if (minutes <= 1) return new Date(rawNext);
+  const phase = sourcePhaseMs(key, minutes);
+  const rem = ((rawNext - phase) % intervalMs + intervalMs) % intervalMs;
+  const maxEarlyMs = Math.min(STAGGER_MAX_EARLY_MS, Math.floor(intervalMs * 0.15));
+  if (rem <= maxEarlyMs) return new Date(rawNext - rem);
+  const forward = intervalMs - rem;
+  const maxLateMs = Math.min(STAGGER_MAX_LATE_MS, Math.floor(intervalMs * 0.25));
+  return new Date(rawNext + Math.min(forward, maxLateMs));
+}
+
 /**
  * The end of a fetch run, on the run and on its source. Success marks the source healthy and due again
- * one interval later. A failure counts toward "failing" (5 in a row); the source's own failure waits longer
- * after each one, up to six hours or the normal interval when longer; the provider's waits one interval. A full budget waits 15 minutes and
- * counts nothing.
+ * one interval later (phase-staggered when nextFetchAt is supplied). A failure counts toward "failing"
+ * (5 in a row); the source's own failure waits longer after each one, up to six hours or the normal
+ * interval when longer; the provider's waits one interval. A full budget waits 15 minutes and counts nothing.
  */
 async function recordFetch(
   db: Db,
   sourceId: string,
   runId: number | null,
   run: { found: number; created: number; detail: object | null; startedAt?: Date; owner?: unknown }
-    & ({ cursor: Record<string, unknown> } | { error: string; cause: FailureCause }),
+    & ({ cursor: Record<string, unknown>; nextFetchAt?: Date } | { error: string; cause: FailureCause }),
 ): Promise<void> {
   const fields = "error" in run ? { ...run.detail, failureScope: run.cause } : run.detail;
   const detail = fields ? db.json(fields as never) : null;
@@ -421,10 +460,11 @@ async function recordFetch(
         detail = nullif(coalesce(detail,'{}'::jsonb) || coalesce(${detail}::jsonb,'{}'::jsonb),'{}'::jsonb) WHERE id = ${runId} AND status = 'running'`;
       if (!changed.count) return;
     }
+    const nextFetchAt = run.nextFetchAt ?? null;
     await db`
       UPDATE sources SET last_fetch_at = now(), last_ok_at = now(), fail_count = 0, last_error = NULL,
         health = CASE WHEN enabled THEN 'ok' ELSE 'paused' END, cursor = ${db.json(run.cursor as never)}, updated_at = now(),
-        next_fetch_at = now() + make_interval(mins => interval_minutes)
+        next_fetch_at = coalesce(${nextFetchAt}, now() + make_interval(mins => interval_minutes))
       WHERE id = ${sourceId}`;
     return;
   }
@@ -464,7 +504,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     // WeChat accounts and external sources are reported rather than polled here.
     return { sourceId, status: "skipped", found: 0, created: 0, revised: 0 };
   }
-  if (source.kind === "json_list" && source.config.adapter === HACKER_NEWS_ADAPTER && source.participation_mode !== "hot_signal") {
+  if (source.kind === "json_list" && (source.config.adapter === HACKER_NEWS_ADAPTER || isCommunityAdapter(source.config.adapter)) && source.participation_mode !== "hot_signal") {
     return { sourceId, status: "skipped", found: 0, created: 0, revised: 0 };
   }
 
@@ -494,7 +534,15 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     if (source.kind === "json_list" && source.config.adapter === HACKER_NEWS_ADAPTER) {
       const { created, ...detail } = await collectHackerNews(sourceId);
       const cursor = { ...source.cursor, lastOkAt: new Date().toISOString() };
-      await sql.begin((tx) => recordFetch(tx, sourceId, runId, { found: detail.matched, created, detail, cursor, startedAt }));
+      const nextFetchAt = nextStaggeredFetchAt(source.id, source.interval_minutes);
+      await sql.begin((tx) => recordFetch(tx, sourceId, runId, { found: detail.matched, created, detail, cursor, startedAt, nextFetchAt }));
+      return { sourceId, status: "ok", found: detail.matched, created, revised: 0 };
+    }
+    if (source.kind === "json_list" && isCommunityAdapter(source.config.adapter)) {
+      const { created, ...detail } = await collectCommunityDiscussions(sourceId);
+      const cursor = { ...source.cursor, lastOkAt: new Date().toISOString() };
+      const nextFetchAt = nextStaggeredFetchAt(source.id, source.interval_minutes);
+      await sql.begin((tx) => recordFetch(tx, sourceId, runId, { found: detail.matched, created, detail, cursor, startedAt, nextFetchAt }));
       return { sourceId, status: "ok", found: detail.matched, created, revised: 0 };
     }
     let candidates: CollectionCandidate[];
@@ -590,10 +638,10 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
       const nowMs = Date.now();
       const intervalMs = Math.max(1, source.interval_minutes) * 60_000;
       const marginMs = Math.min(60_000, intervalMs / 2);
+      const targetNext = nextStaggeredFetchAt(source.id, source.interval_minutes, nowMs);
       const needsHeartbeat = nowMs - source.last_ok_at!.getTime() >= unchangedHeartbeatMs(source);
       const needsNextFetch = !source.next_fetch_at
-        || source.next_fetch_at.getTime() < nowMs + intervalMs - marginMs
-        || source.next_fetch_at.getTime() > nowMs + intervalMs + marginMs;
+        || Math.abs(source.next_fetch_at.getTime() - targetNext.getTime()) > marginMs;
       if (needsHeartbeat) {
         const flushedSkipped = skippedOkCounts.get(sourceId)?.get(fetchDay);
         const heartbeatDetail = { ...flushedSkipped, ...(notModified ? { notModified } : {}) };
@@ -602,7 +650,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
             VALUES (${sourceId}, ${startedAt}, now(), 'ok', ${found}, 0, ${tx.json(heartbeatDetail)})`;
           if (needsNextFetch) {
             await tx`UPDATE sources SET last_fetch_at = now(), last_ok_at = now(),
-              next_fetch_at = now() + make_interval(mins => interval_minutes) WHERE id = ${sourceId}`;
+              next_fetch_at = ${targetNext} WHERE id = ${sourceId}`;
           } else {
             // Pure HOT update: leaves both indexed next_fetch_at and cursor JSONB untouched.
             await tx`UPDATE sources SET last_fetch_at = now(), last_ok_at = now() WHERE id = ${sourceId}`;
@@ -611,7 +659,7 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
         consumeSkippedOk(sourceId, fetchDay, flushedSkipped);
       } else {
         if (needsNextFetch) {
-          await sql`UPDATE sources SET next_fetch_at = now() + make_interval(mins => interval_minutes) WHERE id = ${sourceId}`;
+          await sql`UPDATE sources SET next_fetch_at = ${targetNext} WHERE id = ${sourceId}`;
         }
         recordSkippedOk(sourceId, fetchDay, notModified);
       }
@@ -624,8 +672,9 @@ export async function collectSource(sourceId: string, opts: { force?: boolean; x
     const owner = runId === null ? await runOwner() : undefined;
     const flushedSkipped = skippedOkCounts.get(sourceId)?.get(fetchDay);
     const runDetail = { ...detail, ...flushedSkipped, ...(notModified ? { notModified } : {}) };
+    const nextFetchAt = nextStaggeredFetchAt(source.id, source.interval_minutes);
     await sql.begin(async (tx) => {
-      await recordFetch(tx, sourceId, runId, { found, created, detail: runDetail, cursor: nextCursor, startedAt, owner });
+      await recordFetch(tx, sourceId, runId, { found, created, detail: runDetail, cursor: nextCursor, startedAt, owner, nextFetchAt });
       if (learnedXUserId) {
         await tx`UPDATE sources SET config = jsonb_set(config, '{xUserId}', to_jsonb(${learnedXUserId}::text)) WHERE id = ${sourceId} AND config->>'xUserId' IS NULL`;
       }
@@ -860,7 +909,7 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
         count(*) FILTER (WHERE discovered_at > now() - interval '14 days') AS fortnight
       FROM articles WHERE NOT backfill AND discovered_at > now() - interval '30 days' GROUP BY source_id
     ) output ON output.source_id = s.id WHERE s.enabled AND s.kind IN ('rss', 'web_list', 'json_list', 'x_search')
-      AND NOT (s.kind = 'x_search' AND s.config ? 'twitter') AND s.config->>'adapter' IS DISTINCT FROM ${HACKER_NEWS_ADAPTER}`;
+      AND NOT (s.kind = 'x_search' AND s.config ? 'twitter') AND coalesce(s.config->>'adapter', '') <> ALL(${[HACKER_NEWS_ADAPTER, ...COMMUNITY_ADAPTERS]}::text[])`;
   const targets = rows.map(r => {
     const perDay = Number(r.per_day);
     // Free first-party (T1) editorial HTTP feeds/listings are polled every 10 minutes so official announcements
