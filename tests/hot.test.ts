@@ -373,18 +373,20 @@ test("computeHotRanking skips duplicate rows on pure time-decay ticks, refreshes
   assert.equal(await countRows(), 3);
 });
 
-test("editorial coverage outweighs single-community comment spikes and multi-community resonance beats one-forum concentration", async () => {
+test("fair heat ordering: editorial > direct signal > 1st forum comment, and splitting across forums cannot beat stronger coverage", async () => {
   const hnId = `${T}-hn-sub`;
   const lobId = `${T}-lob-sub`;
+  const lemId = `${T}-lem-sub`;
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, config, created_at, next_fetch_at)
     VALUES (${hnId}, 'HN', 'json_list', 'T2', 'hot_signal', '{"adapter":"hacker_news"}', '2099-01-01', '2100-01-01'),
-           (${lobId}, 'Lobsters', 'json_list', 'T2', 'hot_signal', '{"adapter":"lobsters"}', '2099-01-01', '2100-01-01')`;
+           (${lobId}, 'Lobsters', 'json_list', 'T2', 'hot_signal', '{"adapter":"lobsters"}', '2099-01-01', '2100-01-01'),
+           (${lemId}, 'Lemmy', 'json_list', 'T2', 'hot_signal', '{"adapter":"lemmy"}', '2099-01-01', '2100-01-01')`;
 
-  const attachCommunity = async (storyId: number, anchorId: string, sourceId: string, prefix: "hn" | "lobsters", count: number) => {
+  const attachCommunity = async (storyId: number, anchorId: string, sourceId: string, prefix: "hn" | "lobsters" | "lemmy", count: number) => {
     const at = new Date(AT.getTime() - H);
     for (let i = 1; i <= count; i++) {
       const id = `${T}-${prefix}-${storyId}-${i}`;
-      const raw = prefix === "hn" ? { hackerNews: { articleId: anchorId } } : { community: { platform: "lobsters", articleId: anchorId } };
+      const raw = prefix === "hn" ? { hackerNews: { articleId: anchorId } } : { community: { platform: prefix, articleId: anchorId } };
       await sql`INSERT INTO articles (id, source_id, identity_key, url, title, author, discovered_at, timeline_at, raw)
         VALUES (${id}, ${sourceId}, ${`${prefix}:item:${id}`}, ${`https://example.org/${id}`}, ${id}, ${`user_${i}`}, ${at}, ${at}, ${sql.json(raw)})`;
       await sql`INSERT INTO story_signals (story_id, article_id, participant_key, source_id, kind, observed_at)
@@ -392,30 +394,57 @@ test("editorial coverage outweighs single-community comment spikes and multi-com
     }
   };
 
-  // Story A: 1 editorial + 40 HN commenters (single-forum spike).
+  // Invariant 1: 1 editorial > 1 direct KOL/media signal > 1st anonymous forum comment.
+  const sEd1 = await story();
+  const edAnchor = await signal(sEd1, await source("inv-ed"), 1);
+  const sSig1 = await story();
+  await signal(sSig1, await source("inv-sig", { mode: "hot_signal" }), 1, { role: null, kind: "signal" });
+  const sForum1 = await story();
+  const forumAnchor = await signal(sForum1, await source("inv-f-ed"), 1);
+  await attachCommunity(sForum1, forumAnchor, hnId, "hn", 1);
+  const [rEd1, rSig1, rForum1] = await Promise.all([rowOf(sEd1), rowOf(sSig1), rowOf(sForum1)]);
+  assert.ok(rEd1 && rSig1 && rForum1);
+  const firstCommentContribution = Number(rForum1.heat) - Number(rEd1.heat);
+  assert.ok(Number(rEd1.heat) > Number(rSig1.heat), "1 editorial source outweighs 1 direct signal");
+  assert.ok(Number(rSig1.heat) > firstCommentContribution && firstCommentContribution > 0, "1 direct signal outweighs 1st anonymous forum comment");
+  void edAnchor;
+
+  // Invariant 2: 1 editorial + 39 commenters split across 3 similar forums MUST NOT beat 3 editorial + 66 single-forum commenters.
+  const storySplit3 = await story();
+  const anchorSplit = await signal(storySplit3, await source("ed-s1"), 1);
+  await attachCommunity(storySplit3, anchorSplit, hnId, "hn", 13);
+  await attachCommunity(storySplit3, anchorSplit, lobId, "lobsters", 13);
+  await attachCommunity(storySplit3, anchorSplit, lemId, "lemmy", 13);
+
+  const storyBigger = await story();
+  const anchorBigger = await signal(storyBigger, await source("ed-big1"), 1);
+  await signal(storyBigger, await source("ed-big2"), 1);
+  await signal(storyBigger, await source("ed-big3"), 1);
+  await attachCommunity(storyBigger, anchorBigger, hnId, "hn", 66);
+
+  // Invariant 3: 7 editorial outlets clearly outweigh 1 editorial + 40 HN commenters.
   const storySingleForum = await story();
   const anchorA = await signal(storySingleForum, await source("ed-a1"), 1);
   await attachCommunity(storySingleForum, anchorA, hnId, "hn", 40);
 
-  // Story B: 6 editorial sources + 20 HN + 20 Lobsters (same 40 commenters, spread across two communities + multi-outlet reporting).
-  const storyMulti = await story();
-  const anchorB = await signal(storyMulti, await source("ed-b1"), 1);
-  for (let i = 2; i <= 6; i++) await signal(storyMulti, await source(`ed-b${i}`), 1);
-  await attachCommunity(storyMulti, anchorB, hnId, "hn", 20);
-  await attachCommunity(storyMulti, anchorB, lobId, "lobsters", 20);
-
-  // Story C: 7 editorial sources without any forum comments.
   const storyEditorialOnly = await story();
   for (let i = 1; i <= 7; i++) await signal(storyEditorialOnly, await source(`ed-c${i}`), 1);
 
-  const [a, b, c] = await Promise.all([rowOf(storySingleForum), rowOf(storyMulti), rowOf(storyEditorialOnly)]);
-  assert.ok(a && b && c);
-  assert.ok(Number(b.heat) > Number(a.heat) * 1.5, "multi-outlet + multi-community story clearly outranks single-source HN spike");
-  assert.ok(Number(c.heat) > Number(a.heat), "7 independent editorial outlets are not dwarfed by a 1-source HN thread");
-  assert.equal(Number(b.signal_participants), 40, "both HN and Lobsters verified authors count as independent participants");
+  // Invariant 4: same 40 commenters across 2 forums gets a modest diversity bonus over 1 forum, and withdrawal clears them.
+  const storyTwoForums = await story();
+  const anchorTwo = await signal(storyTwoForums, await source("ed-two1"), 1);
+  await attachCommunity(storyTwoForums, anchorTwo, hnId, "hn", 20);
+  await attachCommunity(storyTwoForums, anchorTwo, lobId, "lobsters", 20);
 
-  // Withdrawing the backing editorial anchor removes its Lobsters signals as well.
-  await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${anchorB}`;
-  const bAfter = await rowOf(storyMulti);
-  assert.equal(Number(bAfter?.signal_participants), 0);
+  const [split, bigger, single, edOnly, two] = await Promise.all([
+    rowOf(storySplit3), rowOf(storyBigger), rowOf(storySingleForum), rowOf(storyEditorialOnly), rowOf(storyTwoForums),
+  ]);
+  assert.ok(split && bigger && single && edOnly && two);
+  assert.ok(Number(bigger.heat) > Number(split.heat), "3 editorial + 66 HN beats 1 editorial + 39 split across 3 forums");
+  assert.ok(Number(edOnly.heat) > Number(single.heat), "7 independent editorial outlets outweigh 1-source HN thread");
+  assert.ok(Number(two.heat) > Number(single.heat) && Number(two.heat) < Number(single.heat) * 1.15, "2-community corroboration gives a modest bounded bonus");
+  assert.equal(Number(two.signal_participants), 40);
+
+  await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${anchorTwo}`;
+  assert.equal(await rowOf(storyTwoForums), undefined);
 });
