@@ -86,20 +86,25 @@ function queryEntityTag(q: string): string | null {
   return topic ? `entity:${topic.entityId}` : null;
 }
 
+function poolFilters(f: PoolQuery) {
+  const range = f.day ? sql`AND p.timeline_at >= ${new Date(f.day.start)} AND p.timeline_at < ${new Date(f.day.end)}` : sql``;
+  return sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)} ${range}`;
+}
+
 /** The listed items under the filters, up to the pages the pool offers. */
 async function listedCount(f: PoolQuery, now: Date): Promise<number> {
   return Number(one(await sql<{ n: number }[]>`
     SELECT count(*) AS n FROM (SELECT 1 FROM publications p WHERE ${browsedCondition(now)}
-      ${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)} LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}) t`).n);
+      ${poolFilters(f)} LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}) t`).n);
 }
 
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
-const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.lang]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
+const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.lang, f.day]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
 
 type PoolMetaQuery = { filters: PoolQuery; now: Date };
 
 async function readPoolMeta({ filters: f, now }: PoolMetaQuery) {
-  const filters = sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)}`;
+  const filters = poolFilters(f);
   // Include local dates up to 26 hours either side, including DST changes.
   const dayWindow = 26 * 3_600_000;
   return one(await sql<{ today_anchors: number[]; updated_at: Date | null }[]>`
@@ -108,7 +113,7 @@ async function readPoolMeta({ filters: f, now }: PoolMetaQuery) {
       (SELECT max(p.updated_at) FROM publications p WHERE p.eligible) AS updated_at`);
 }
 
-const poolMeta = cachedByKey(({ filters: f, now }: PoolMetaQuery) => JSON.stringify([Math.floor(now.getTime() / 60_000), f.channel, f.category, f.tag, f.lang]),
+const poolMeta = cachedByKey(({ filters: f, now }: PoolMetaQuery) => JSON.stringify([Math.floor(now.getTime() / 60_000), f.channel, f.category, f.tag, f.lang, f.day]),
   readPoolMeta, { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected, requireListen: true });
 
 registerLocalCacheInvalidator((scope) => {
@@ -128,7 +133,7 @@ export interface PoolQuery extends TimelineFilters {
 
 // Identical searches share their read before taking search capacity.
 const searchPool = sharedSearch(
-  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page, q.lang]),
+  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page, q.lang, q.day]),
   queryPool, (q) => !!q.q?.trim(),
 );
 
@@ -142,7 +147,8 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const tab = q && query.tab === "relevance" ? "relevance" : "time";
   const terms = q ? searchTerms(q) : [];
   const entityTag = q ? queryEntityTag(q) : null;
-  const filters = sql`${channelCondition(query.channel)} ${categoryCondition(query.category)} ${tagCondition(query.tag)} AND ${readerReady(query.lang)}`;
+  const filters = poolFilters(query);
+  const scope = { channel: query.channel, category: query.category, tag: query.tag, ...(query.day && { day: query.day }) };
   const offset = (page - 1) * POOL_PAGE_SIZE;
   const cap = POOL_MAX_PAGES * POOL_PAGE_SIZE;
 
@@ -166,7 +172,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       lang: query.lang,
       entityTag,
       tab,
-      filters: { channel: query.channel, category: query.category, tag: query.tag },
+      filters: scope,
       now,
       offset,
       limit: POOL_PAGE_SIZE,
@@ -190,7 +196,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const holders = await seatHolders(rows, now);
   const items = rows.map((r) => (holders.has(r.id) ? { ...toFeedItemSummary(r), reason: null, sameEvent: holders.get(r.id)! } : toFeedItemSummary(r)));
   return {
-    filters: { channel: query.channel, category: query.category, tag: query.tag, q, tab },
+    filters: { ...scope, q, tab },
     items,
     tagTopics: tagTopics([...new Set(items.flatMap((i) => i.tags))]),
     page,

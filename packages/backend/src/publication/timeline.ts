@@ -49,7 +49,7 @@ function filterSql(q: TimelineQuery) {
 }
 
 function binding(q: TimelineQuery): string {
-  return queryBinding({ c: q.channel, k: q.category, t: q.tag, ...(q.lang === "en" ? { l: q.lang } : {}) });
+  return queryBinding({ c: q.channel, k: q.category, t: q.tag, ...(q.day && { day: q.day }), ...(q.lang === "en" ? { l: q.lang } : {}) });
 }
 
 /**
@@ -70,7 +70,7 @@ async function groupPool(q: TimelineQuery, now: Date, factIds: number[]) {
  * standalone item) with their anchor times, newest first. Timeline pages and day counts share these
  * anchors until publication changes.
  */
-const groupedAnchors = cachedByKey((q: TimelineQuery) => `${q.lang ?? "canonical"}:${binding(q)}`, (q: TimelineQuery) => queryGroupedAnchors(q, new Date()), { freshMs: 5_000, connectedFreshMs: 30_000, maxStaleMs: 60_000, maxKeys: 50, listenHealthy: isCacheNotifyConnected });
+const groupedAnchors = cachedByKey((q: TimelineQuery) => `${q.lang ?? "canonical"}:${binding({ ...q, day: undefined })}`, (q: TimelineQuery) => queryGroupedAnchors(q, new Date()), { freshMs: 5_000, connectedFreshMs: 30_000, maxStaleMs: 60_000, maxKeys: 50, listenHealthy: isCacheNotifyConnected });
 
 registerLocalCacheInvalidator((scope) => {
   if (matchesCacheScope(scope, ["lists"])) {
@@ -156,7 +156,10 @@ export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineRespo
   }
 
   // A given clock (tests, replays) reads afresh.
-  const grouped = q.now ? await queryGroupedAnchors(q, now) : await groupedAnchors(q);
+  const all = q.now ? await queryGroupedAnchors(q, now) : await groupedAnchors(q);
+  // Filter after folding: a later report must never move its event into a different day.
+  const { day } = q;
+  const grouped = day ? all.filter(g => g.anchor >= day.start && g.anchor < day.end) : all;
   const start = after ? grouped.findIndex((g) => g.anchor < after!.a || (g.anchor === after!.a && g.gk < after!.g)) : 0;
   const groups = start < 0 ? [] : grouped.slice(start, start + limit + 1);
 
@@ -170,7 +173,7 @@ export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineRespo
 
   const last = page[page.length - 1];
   const nextCursor = hasMore && last ? encodeCursor(CURSOR, { a: last.anchor, g: last.gk, b: bind }) : null;
-  return { filters: { channel: q.channel, category: q.category, tag: q.tag }, cards, nextCursor, dayCounts, dayCountAnchors: timelineDayAnchors(grouped, page.map(row => ({ anchor_at: new Date(row.anchor) }))) };
+  return { filters: { channel: q.channel, category: q.category, tag: q.tag, ...(day && { day }) }, cards, nextCursor, dayCounts, dayCountAnchors: timelineDayAnchors(grouped, page.map(row => ({ anchor_at: new Date(row.anchor) }))) };
 }
 
 /**

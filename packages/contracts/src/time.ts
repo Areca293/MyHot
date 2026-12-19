@@ -151,6 +151,22 @@ export function monthRange(label: string): { start: string; end: string } | null
   return { start: `${label}-01`, end: `${label}-${String(d.getUTCDate()).padStart(2, "0")}` };
 }
 
+/** Reader-local day, bounded by two local midnights. Offsets east of UTC can differ across DST. */
+export interface FeedDay {
+  date: string;
+  offset: string;
+  start: number;
+  end: number;
+}
+
+export function feedDay(date: string, offset = "0"): FeedDay | undefined {
+  if (!isValidDate(date) || !/^-?\d{1,3}(,-?\d{1,3})?$/.test(offset)) return;
+  const [first, last = first] = offset.split(",").map(Number) as [number, number?];
+  if (Math.max(Math.abs(first), Math.abs(last)) > 840 || Math.abs(last - first) > 180) return;
+  const utc = Date.parse(`${date}T00:00:00Z`);
+  return { date, offset, start: utc - first * 60_000, end: utc + 86_400_000 - last * 60_000 };
+}
+
 export function isValidDate(date: string): boolean {
   const hit = VALID_DATE_CACHE.get(date);
   if (hit !== undefined) return hit;

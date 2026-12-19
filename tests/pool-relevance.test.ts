@@ -1,6 +1,7 @@
 // Relevance rewrites must keep every term mandatory across direct/body fields, retain the
 // title and whole-company boosts, deduplicate company/text matches, and preserve filters,
 // release scope, literal LIKE characters, tie ordering and empty-page totals.
+import { feedDay } from "@aihot/contracts/time";
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -31,6 +32,19 @@ async function add(suffix: string, direct: string, body: string, options: {
       ${options.visibility ?? "public"}, ${options.future ? new Date(+now + 60_000) : at}, ${direct})`;
   if (!options.noSearchRow) await sql`INSERT INTO pool_search (article_id, direct, body) VALUES (${id(suffix)}, ${direct}, ${body})`;
 }
+
+test("local day bounds apply before pagination and both search orderings", async () => {
+  const day = feedDay("2025-12-31", "480")!;
+  const age = (+now - day.end) / 1000;
+  await add("start", "localday", "", { age: age + 86400, tags: [T] });
+  await add("end", "localday", "", { age, tags: [T] });
+  await add("before", "localday", "", { age: age + 86401, tags: [T] });
+  for (const q of [null, "localday"]) for (const tab of ["time", "relevance"] as const) {
+    const data = await loadPool({ ...query(""), q, tab, tag: T, day });
+    assert.deepEqual(data.items.map(item => item.id), [id("start")]);
+    assert.equal(data.total, 1);
+  }
+});
 
 test("short and multi-term relevance keep cross-field AND and deterministic score ties", async () => {
   await add("title", "zx qy", "zx qy", { title: "ZX QY", age: 100 });

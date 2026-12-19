@@ -8,7 +8,7 @@ import { inLanguage, type Locale } from "@aihot/contracts/i18n";
 import { ARTICLE_ID_PATTERN, isCategoryKey, isChannelKey, type CategoryKey } from "@aihot/contracts/taxonomy";
 import { isReportKey, isReportKind, type ReportIndexResponse, type ReportLatestPage, type ReportNavigationResponse } from "@aihot/contracts/reports";
 import { STORY_INDEX_MIN_SOURCES, type SearchSuggestions, type SiteContact, type TimelineFilters } from "@aihot/contracts/site";
-import { monthRange } from "@aihot/contracts/time";
+import { feedDay, monthRange } from "@aihot/contracts/time";
 import { InvalidCursorError } from "@aihot/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail, pendingEditionOriginal } from "@aihot/backend/publication/detail";
 import { itemUrl } from "@aihot/backend/publication/links";
@@ -58,6 +58,12 @@ function parseFilters(q: Record<string, string>): TimelineFilters {
   return { channel, category: category as CategoryKey | null, tag };
 }
 
+function parseFeedFilters(q: Record<string, string>): TimelineFilters {
+  const day = q.day === undefined ? undefined : feedDay(q.day, q.offset);
+  if (!day && (q.day !== undefined || q.offset !== undefined)) throw new BadRequest("invalid day");
+  return { ...parseFilters(q), ...(day && { day }) };
+}
+
 
 export function registerSite(app: FastifyInstance) {
   app.get("/api/site/contact", siteHandler(async (req, reply) => {
@@ -99,9 +105,9 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
 
   app.get(`${base}/timeline`, siteHandler(async (req, reply) => {
     const q = looseQuery(req);
-    const filters = parseFilters(q);
+    const filters = parseFeedFilters(q);
     const limit = clampedInt(q.limit, 1, 40, 20);
-    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !q.cursor;
+    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !filters.day && !q.cursor;
     const [data, hot] = await Promise.all([
       loadTimeline({ ...filters, lang, cursor: q.cursor || null, limit }),
       unfiltered ? loadHotStrip(lang) : null,
@@ -114,7 +120,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
 
   app.get(`${base}/pool`, siteHandler(async (req, reply) => {
     const q = looseQuery(req);
-    const filters = parseFilters(q);
+    const filters = parseFeedFilters(q);
     const page = clampedInt(q.page, 1, 50, 1);
     const search = q.q?.trim() ? q.q.trim().slice(0, 200) : null;
     const tab = q.tab === "relevance" ? "relevance" : "time";

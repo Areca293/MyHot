@@ -1183,6 +1183,7 @@ const compareTimeDesc = (a: { timeline_ms: number; id: string }, b: { timeline_m
   (b.timeline_ms !== a.timeline_ms ? b.timeline_ms - a.timeline_ms : (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
 function matchesTimelineFilters(t1: ReadonlySet<string>, pub: DocRow, f: TimelineFilters): boolean {
+  if (f.day && (pub.timeline_ms < f.day.start || pub.timeline_ms >= f.day.end)) return false;
   if (f.channel && f.channel !== "all") {
     if (f.channel === "firstParty") { if (!t1.has(pub.source_id)) return false; }
     else if (pub.channel !== f.channel) return false;
@@ -1194,6 +1195,7 @@ function makeSlotFilter(c: DiskCorpus, f: TimelineFilters, nowMs: number, requir
   const ch = f.channel && f.channel !== "all" ? f.channel : null;
   const catCode = f.category ? (c.categoryToCode.get(f.category) ?? -1) : 0;
   return (s: number) => {
+    if (f.day && (c.docTimelineMs[s]! < f.day.start || c.docTimelineMs[s]! >= f.day.end)) return false;
     if (!isListedSlot(c, s, nowMs) || (requirePool && !(c.docFlags[s]! & FLAG_HAS_POOL))) return false;
     if (ch !== null) {
       if (ch === "firstParty") { if (!c.t1SourceFlag[c.docSource[s]!]) return false; }

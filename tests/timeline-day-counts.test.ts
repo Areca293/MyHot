@@ -1,4 +1,4 @@
-import { beijingDate } from "@aihot/contracts/time";
+import { beijingDate, feedDay } from "@aihot/contracts/time";
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
@@ -93,6 +93,13 @@ test("real grouped timeline pagination keeps whole-day counts across midnight", 
     if (!cursor) break;
   }
   assert.deepEqual(seen, groups.map(group => group.key));
+  const day = feedDay("2024-02-29", "480")!;
+  const filter = { channel: "all" as const, category: null, tag: T, now, day };
+  const first = await loadTimeline(filter);
+  const second = await loadTimeline({ ...filter, cursor: first.nextCursor });
+  assert.deepEqual([...first.cards, ...second.cards].map(c => c.key), groups.filter(g => g.anchor >= midnight).map(g => g.key));
+  assert.equal(second.nextCursor, null);
+  await assert.rejects(loadTimeline({ ...filter, day: undefined, cursor: first.nextCursor }), /cursor/);
   const empty = await loadTimeline({ channel: "all", category: null, tag: `${T}-empty`, now });
   assert.deepEqual([empty.cards, empty.dayCountAnchors, empty.nextCursor], [[], {}, null]);
 });
