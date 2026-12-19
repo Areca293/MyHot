@@ -81,6 +81,7 @@ export function PullToRefresh() {
       distance = 0;
       busy = true;
       place(TRIGGER, false);
+      window.dispatchEvent(new Event("aihot:pull-refresh"));
       void Promise.all([
         revalidate.current().catch(() => {}),
         new Promise<void>((resolve) => setTimeout(resolve, MIN_SPIN_MS)),

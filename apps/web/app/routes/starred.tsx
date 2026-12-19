@@ -79,13 +79,22 @@ export default function StarredPage() {
   const starredIds = starred.map((s) => s.id).join(",");
   const checked = useRef(new Set<string>());
   const localeRequest = useRef<AbortController | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  useEffect(() => {
+    const onRefresh = () => {
+      setRemoved([]);
+      setRefreshTick((n) => n + 1);
+    };
+    window.addEventListener("aihot:pull-refresh", onRefresh);
+    return () => window.removeEventListener("aihot:pull-refresh", onRefresh);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     localeRequest.current = controller;
     checked.current = new Set();
     setAvailability({});
     return () => controller.abort();
-  }, [locale]);
+  }, [locale, refreshTick]);
 
   useEffect(() => {
     if (!mounted || !starredIds) return;
@@ -104,7 +113,7 @@ export default function StarredPage() {
           for (const id of batch) fetched.delete(id);
         });
     }
-  }, [mounted, starredIds, locale]);
+  }, [mounted, starredIds, locale, refreshTick]);
 
   // Back from an item: the list renders only after mounting (it lives in this browser), so the
   // position comes back once it is there, by the same card anchor the other lists use.
