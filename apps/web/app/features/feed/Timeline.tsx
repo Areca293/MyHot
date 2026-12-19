@@ -1,7 +1,7 @@
 // The 精选 home's day-grouped feed: a time rail with cards on desktop, rows under grey day bars on phones.
 // Keeps its place across back navigation and loads further pages. There is no "new items" prompt:
 // readers refresh for the latest head — on phones also by tapping the tab again. The paged lists
-// (DayList) share its day header and slot.
+// (DayList) share its day header and rows.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigation } from "react-router";
 import { Collapse } from "../../components/ui/Presence";
@@ -69,35 +69,57 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
   );
 }
 
-/**
- * One dated slot: the time, the rail (desktop) and the item. As on the original timeline, the rail is a
- * 1px line from this node's centre to the next one's, so the day reads as one continuous thread.
- */
-export function TimelineSlot({ at, sameTime = false, children, fresh = false, delay = 0, dataKey }: { at: string; sameTime?: boolean; children: React.ReactNode; fresh?: boolean; delay?: number; dataKey?: string }) {
+interface TimelineRow {
+  key: string;
+  at: string;
+  delay?: number;
+  content: React.ReactNode;
+}
+
+/** One sticky marker per consecutive minute. Its containing block extends through the
+ * last card of the run, including cards appended on the next page. */
+export function TimelineRows({ rows }: { rows: TimelineRow[] }) {
   const clock = useLocalClock();
+  const runs: { minute: string; entries: TimelineRow[] }[] = [];
+  for (const row of rows) {
+    const minute = clock.time(row.at);
+    const last = runs.at(-1);
+    if (last?.minute === minute) last.entries.push(row);
+    else runs.push({ minute, entries: [row] });
+  }
   return (
-    <li
-      data-card-key={dataKey}
-      className={`group/slot bleed touch:has-[a:active]:bg-bg-sunk/70 lg:mx-0 lg:px-0 lg:touch:has-[a:active]:bg-transparent ${fresh ? "animate-fade-up" : ""}`}
-      style={fresh ? { animationDelay: `${delay}ms` } : undefined}
-    >
-      {/* Phones: the row without the rail (the item shows its time); a hairline between rows. */}
-      <div className="relative grid grid-cols-[minmax(0,1fr)] border-b border-line-soft py-3.5 group-last/slot:border-b-0 lg:grid-cols-[86px_minmax(0,1fr)] lg:border-b-0 lg:py-0 lg:pb-3 lg:group-last/slot:pb-0">
-        <span aria-hidden="true" className="absolute -bottom-[29px] left-[74.5px] top-[29px] hidden w-px bg-line-strong lg:block group-last/slot:hidden" />
-        {/* The grid row ends with the card. Only the marker moves, below the sticky h-11 date bar. */}
-        <span className="sticky top-[calc(var(--bar-h)+2.75rem)] hidden h-[41px] self-start pt-[17px] lg:block">
-          <time dateTime={at} className={sameTime ? "sr-only" : "mono block text-ui-caption-lg font-semibold leading-6 text-ink-3"}>
-            {clock.time(at)}
-          </time>
-          <span aria-hidden="true"
-            className={sameTime
-              ? "absolute left-[72.5px] top-[26.5px] size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] transition-[scale,background-color] group-hover/slot:scale-[1.2] group-hover/slot:bg-accent"
-              : "absolute left-[71.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-[scale] group-hover/slot:scale-[1.15]"}
-          />
-        </span>
-        {children}
-      </div>
-    </li>
+    <div className="lg:pt-1">
+      {runs.map(({ minute, entries }, run) => (
+        <div key={entries[0]!.key} className="group/minute relative">
+          <div className={`pointer-events-none absolute left-0 top-0 z-[1] hidden w-[86px] lg:block ${run === runs.length - 1 ? "bottom-0" : "bottom-3"}`}>
+            <div className="sticky top-[calc(var(--bar-h)+2.75rem)] h-[41px] pt-[17px]">
+              <time dateTime={entries[0]!.at} className="mono block text-ui-caption-lg font-semibold leading-6 text-ink-3">{minute}</time>
+              <span aria-hidden="true" className="absolute left-[71.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-[scale] group-hover/minute:scale-[1.15]" />
+            </div>
+          </div>
+          <ol>
+            {entries.map(({ key, at, delay, content }, index) => {
+              const last = key === rows.at(-1)!.key;
+              return (
+                <li key={key} data-card-key={key}
+                  className={`bleed touch:has-[a:active]:bg-bg-sunk/70 lg:mx-0 lg:px-0 lg:touch:has-[a:active]:bg-transparent ${delay !== undefined ? "animate-fade-up" : ""}`}
+                  style={delay !== undefined ? { animationDelay: `${delay}ms` } : undefined}>
+                  <div className={`relative grid grid-cols-[minmax(0,1fr)] py-3.5 lg:py-0 lg:pl-[86px] ${last ? "" : "border-b border-line-soft lg:border-b-0 lg:pb-3"}`}>
+                    {!last && <span aria-hidden="true" className="absolute -bottom-[29px] left-[74.5px] top-[29px] hidden w-px bg-line-strong lg:block" />}
+                    {index > 0 && (
+                      <span className="absolute left-[72.5px] top-[26.5px] hidden size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] lg:block">
+                        <time className="sr-only" dateTime={at}>{minute}</time>
+                      </span>
+                    )}
+                    {content}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -200,18 +222,12 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
           <section key={day} aria-label={day} className="lg:mb-1">
             <DayHeader calendar day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={false} />
             <Collapse open={!collapsed}>
-                <ol className="lg:pt-1">
-                  {cards.map((c, index) => {
-                    const fresh = freshKeys.has(c.key);
-                    const delay = fresh ? Math.min(order++, STAGGER_MAX) * STAGGER_MS : 0;
-                    const sameTime = index > 0 && clock.time(c.anchorAt) === clock.time(cards[index - 1]!.anchorAt);
-                    return (
-                      <TimelineSlot key={c.key} dataKey={c.key} at={c.anchorAt} sameTime={sameTime} fresh={fresh} delay={delay}>
-                        <FeedItem item={c.item} group={c.group} developments={c.developments} filters={filters} read={readSet.has(c.item.id) && !(unreadOnly && unreadMember(c))} onOpen={markRead} at={c.anchorAt} />
-                      </TimelineSlot>
-                    );
-                  })}
-                </ol>
+              <TimelineRows rows={cards.map(c => ({
+                key: c.key,
+                at: c.anchorAt,
+                delay: freshKeys.has(c.key) ? Math.min(order++, STAGGER_MAX) * STAGGER_MS : undefined,
+                content: <FeedItem item={c.item} group={c.group} developments={c.developments} filters={filters} read={readSet.has(c.item.id) && !(unreadOnly && unreadMember(c))} onOpen={markRead} at={c.anchorAt} />,
+              }))} />
             </Collapse>
           </section>
         );

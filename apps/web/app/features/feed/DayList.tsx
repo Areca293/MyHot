@@ -7,7 +7,7 @@ import type { FeedItemSummary, TopicPageRow } from "@aihot/contracts/site";
 import { IconChevronRight } from "../../components/icons";
 import { byDay, useLocalClock, useReaderToday } from "../../lib/format";
 import { markRead, useReadSet } from "../../lib/local-state";
-import { DayHeader, TimelineSlot } from "./Timeline";
+import { DayHeader, TimelineRows } from "./Timeline";
 import { useFeedCounts } from "./feed-counts";
 import { FeedItem } from "./FeedItem";
 import { useT } from "../../lib/i18n";
@@ -36,13 +36,11 @@ export function DayList({ items, rows, folding, headerAside, tagTopics, currentT
         const key = `${day}:${i}`;
         const collapsed = folding?.collapsed.includes(key);
         const cards = (
-          <ol className="lg:pt-1">
-            {list.map(({ it, row, at }, index) => (
-              <TimelineSlot key={it.id} dataKey={it.id} at={at} sameTime={index > 0 && clock.time(at) === clock.time(list[index - 1]!.at)}>
-                <FeedItem item={it} group={row?.group} developments={row?.developments} read={readSet.has(it.id)} onOpen={markRead} showTags tagTopics={tagTopics} currentTopicSlug={currentTopicSlug} at={at} />
-              </TimelineSlot>
-            ))}
-          </ol>
+          <TimelineRows rows={list.map(({ it, row, at }) => ({
+            key: it.id,
+            at,
+            content: <FeedItem item={it} group={row?.group} developments={row?.developments} read={readSet.has(it.id)} onOpen={markRead} showTags tagTopics={tagTopics} currentTopicSlug={currentTopicSlug} at={at} />,
+          }))} />
         );
         return (
           <section key={key} aria-label={day}>

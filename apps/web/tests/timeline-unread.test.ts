@@ -376,30 +376,17 @@ test("desktop timeline suppresses repeated same-minute rail labels and restores 
   await page.setViewportSize({ width: 1280, height: 900 });
   await visit(page, `${origin}/zh`);
 
-  const visibleRailTimes = async () =>
-    page.locator("li[data-card-key]").evaluateAll((items) =>
-      items.map((li) => {
-        const key = li.getAttribute("data-card-key");
-        const time = li.querySelector(":scope > div > time, :scope > div > span > time");
-        const box = time?.getBoundingClientRect();
-        return { key, visible: Boolean(box && box.width > 1 && box.height > 1), text: time?.textContent?.trim() ?? "" };
-      }),
-    );
+  const times = page.locator("section").filter({ hasText: "第一页文章乙" }).locator("time:visible");
+  const visibleLabels = () => times.evaluateAll(labels => labels.filter(label => label.getBoundingClientRect().width > 1).map(label => label.textContent));
+  await expect(times).toHaveCount(2);
+  const minute = await times.first().textContent();
+  assert.deepEqual(await times.allTextContents(), [minute, minute], "each item retains an accessible timestamp");
+  assert.deepEqual(await visibleLabels(), [minute]);
 
-  // c1 and c2 share the exact same minute: only c1 displays the rail timestamp.
-  const initial = await visibleRailTimes();
-  assert.equal(initial[0]?.key, "c1");
-  assert.equal(initial[0]?.visible, true);
-  assert.equal(initial[1]?.key, "c2");
-  assert.equal(initial[1]?.visible, false);
-  assert.equal(initial[1]?.text, initial[0]?.text, "screen-reader time stays present");
-
-  // Filtering out read c1 promotes c2 to the first visible item of that minute, restoring its rail timestamp.
   await page.getByRole("button", { name: "只看未读" }).click();
-  await expect(page.locator("li[data-card-key='c1']")).toHaveCount(0);
-  const filtered = await visibleRailTimes();
-  assert.equal(filtered[0]?.key, "c2");
-  assert.equal(filtered[0]?.visible, true);
+  await expect(page.getByText("第一页文章甲")).toHaveCount(0);
+  await expect(times).toHaveCount(1);
+  assert.deepEqual(await visibleLabels(), [minute]);
 });
 
 for (const all of [false, true]) for (const phone of [false, true]) {
@@ -429,6 +416,15 @@ for (const all of [false, true]) for (const phone of [false, true]) {
     const reads = calendarReads.slice(start);
     assert.equal(reads.length, 1);
     assert.equal(reads[0]!.searchParams.get(all ? "page" : "cursor"), "2");
+    if (!phone) {
+      const railTime = (date: string) => page.getByRole("region", { name: date }).locator("time:visible").first();
+      await articles.nth(12).evaluate(el => el.scrollIntoView({ block: "center" }));
+      await expect(articles.first()).not.toBeInViewport();
+      await expect(railTime("2026-10-30")).toBeInViewport();
+      await articles.nth(24).evaluate(el => el.scrollIntoView({ block: "center" }));
+      await expect(railTime("2026-10-30")).not.toBeInViewport();
+      await expect(railTime("2026-10-28")).toBeInViewport();
+    }
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("Collapse Today").press("Enter");
     await expect(articles).toHaveCount(18);
