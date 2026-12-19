@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { redirect, useLoaderData, useNavigation, useSearchParams } from "react-router";
+import { redirect, useLoaderData, useLocation, useNavigation, useSearchParams } from "react-router";
 import type { Route } from "./+types/all";
 import type { PoolResponse } from "@aihot/contracts/site";
 import { displayTagIn } from "@aihot/contracts/taxonomy";
@@ -10,6 +10,8 @@ import { pageReuse } from "../lib/page-reuse";
 import { feedListPath, filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
 import { ActiveFilters, CategoryTabs, FeedBar, FilterButton, SearchField, TagClear } from "../features/feed/Filters";
 import { PillTabs } from "../components/ui/Tabs";
+import { FeedEnd, newEntries, useFeedState } from "../features/feed/FeedPaging";
+import { isCrawlerUserAgent, useHydrated } from "../lib/hydration";
 import { DayList, Pagination } from "../features/feed/DayList";
 import { EmptyState } from "../components/ui/Page";
 import { IconSearch } from "../components/icons";
@@ -80,6 +82,7 @@ function pageHref(params: URLSearchParams, page: number) {
 }
 
 export default function AllPage() {
+  const location = useLocation();
   const clock = useLocalClock();
   const { data } = useLoaderData<typeof loader>();
   const [params] = useSearchParams();
@@ -185,11 +188,44 @@ export default function AllPage() {
             </EmptyState>
           </div>
         ) : (
-          <DayList items={data.items} todayCountAnchors={f.q ? undefined : data.todayCountAnchors} tagTopics={data.tagTopics} />
+          <PoolList key={location.pathname + location.search} initial={data} />
         )}
       </div>
-      <Pagination page={data.page} pageCount={data.pageCount} href={(p) => pageHref(params, p)} />
-      {data.page >= 50 && <p className="mt-4 text-center text-ui-caption text-ink-4">{t("最多提供 50 页，更早的内容请使用搜索或主题页。", "Only the first 50 pages are shown. For older news, use Search or Topics.")}</p>}
+    </div>
+  );
+}
+
+function PoolList({ initial }: { initial: Route.ComponentProps["loaderData"]["data"] }) {
+  const t = useT();
+  const locale = useLocale();
+  const [params] = useSearchParams();
+  const hydrated = useHydrated();
+  const [{ list }, setState] = useFeedState(initial);
+  const { q, tab } = list.filters;
+  const next = list.page < list.pageCount ? listPath(apiIn("/pool", locale), {
+    ...filterParams(list.filters), q, tab: q && tab === "relevance" ? tab : null, page: list.page + 1,
+  }) : null;
+  function append(page: PoolResponse) {
+    if (page.page !== list.page + 1) throw new Error("Unexpected pool page");
+    const added = newEntries(list.items, page.items, item => item.id);
+    setState(prev => ({
+      ...prev,
+      list: {
+        ...prev.list, page: page.page, pageCount: page.pageCount,
+        items: [...prev.list.items, ...added],
+        tagTopics: { ...prev.list.tagTopics, ...page.tagTopics },
+      },
+    }));
+  }
+  return (
+    <div>
+      <DayList items={list.items} todayCountAnchors={list.filters.q ? undefined : list.todayCountAnchors} tagTopics={list.tagTopics} />
+      {hydrated && !isCrawlerUserAgent() ? (
+        <FeedEnd<PoolResponse> initial={initial} empty={!list.items.length} onPage={append} url={next} />
+      ) : (
+        <Pagination page={list.page} pageCount={list.pageCount} href={(p) => pageHref(params, p)} />
+      )}
+      {list.page >= 50 && <p className="mt-4 text-center text-ui-caption text-ink-4">{t("最多提供 50 页，更早的内容请使用搜索或主题页。", "Only the first 50 pages are shown. For older news, use Search or Topics.")}</p>}
     </div>
   );
 }

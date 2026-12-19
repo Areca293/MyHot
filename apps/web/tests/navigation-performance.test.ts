@@ -165,7 +165,7 @@ const api=fakeApi((url,res,req)=>{
       return {filters:{channel:'all',category:null,tag:null,q:'OpenAI',tab},items,page:1,pageCount:1,total:3,todayCount:0,freshness:at};
     }
     const page=Number(url.searchParams.get('page')||1);
-    return {filters:{channel:'all',category:null,tag:null,q:null,tab:'time'},items:[{...item,title:'全部第 '+page+' 页'}],page,pageCount:3,total:3,todayCountAnchors: [Date.parse(at)],freshness:at};
+    return {filters:{channel:'all',category:null,tag:null,q:null,tab:'time'},items:[{...item,id:page===1?item.id:'next-'+page,title:'全部第 '+page+' 页'}],page,pageCount:3,total:3,todayCountAnchors: [Date.parse(at)],freshness:at};
   }
   if(p==='/api/site/zh/items/navigation-fixture')return detail;
   if(p==='/api/site/zh/items/navigation-fixture/original')return {...detail,body:{zh:null,original:'<p>Original fixture</p>',zhKind:null,complete:true},bodyLanguage:'original'};
@@ -274,9 +274,12 @@ test('SSR all-pages and report kinds return offline with their own content',asyn
   const context=await chrome.newContext();const page=await context.newPage();
   try{
     await visit(page,origin+'/zh/all');
-    await page.locator('a[href="/zh/all?page=2"]').first().click();
+    await expect(page.getByRole('link',{name:'全部第 3 页',exact:true})).toBeVisible();
     await expect(page.getByRole('link',{name:'全部第 2 页',exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'全部第 1 页',exact:true}).click();
+    await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
     await context.setOffline(true);await page.goBack();
+    await expect(page.getByRole('link',{name:'全部第 3 页',exact:true})).toBeVisible({timeout:1500});
     await expect(page.getByRole('link',{name:'全部第 1 页',exact:true})).toBeVisible({timeout:1500});
     await context.setOffline(false);await visit(page,origin+'/zh/daily');
     await page.getByRole('link',{name:'周报',exact:true}).click();

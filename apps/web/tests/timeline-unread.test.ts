@@ -1,6 +1,5 @@
 // Failure modes fixed before adding the timeline's reader-side unread filter (issue #185):
-// - a page whose cards are all read shows nothing and stops, instead of paging on and handing the
-//   rest back to the button;
+// - a page whose cards are all read shows nothing and stops instead of paging on;
 // - a failed page is not offered for retry, or retrying loses the filter;
 // - a reading group disappears because its representative is read, or a fully read one stays;
 // - returning to the list drops the filter, or an ordinary card survives it.
@@ -225,19 +224,13 @@ test("with everything read and no more pages, the filter says so instead of look
   }
 });
 
-test("all-read pages stop at the automatic bound and can continue manually without changing local records", async () => {
+test("all-read pages continue automatically beyond three batches without changing local records", async () => {
   const context = await readerWith(["boundary-1", "boundary-2", "boundary-3", "boundary-4"]);
   const page = await context.newPage();
   try {
     await visit(page, `${origin}/zh?tag=boundary`);
     const raw = await page.evaluate(() => localStorage.getItem("aihot-read-items"));
     await page.getByRole("button", { name: "只看未读" }).click();
-    const more = page.getByRole("button", { name: "加载更多", exact: true });
-    await expect(more).toBeVisible();
-    await more.click();
-    await expect(more).toBeVisible();
-    await expect(page.getByText("这批精选都读过了", { exact: true })).toBeVisible();
-    await more.click();
     await expect(page.getByRole("link", { name: "批次 5", exact: true })).toBeVisible();
     assert.equal(await page.evaluate(() => localStorage.getItem("aihot-read-items")), raw);
   } finally { await context.close(); }

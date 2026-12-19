@@ -2,7 +2,7 @@
 // Keeps its place across back navigation and loads further pages. There is no "new items" prompt:
 // readers refresh for the latest head — on phones also by tapping the tab again. The paged lists
 // (DayList) share its day header and slot.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigation } from "react-router";
 import { Collapse } from "../../components/ui/Presence";
 import { ToggleChip } from "../../components/ui/Controls";
@@ -10,36 +10,20 @@ import type { TimelineCard, TimelineFilters, TimelineResponse } from "@aihot/con
 import { FeedItem } from "./FeedItem";
 import { IconChevronDown } from "../../components/icons";
 import { SITE } from "@aihot/site";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
 import { EmptyState } from "../../components/ui/Page";
 import { byDay, formatCount, readerDayLabel, weekdayLong, weekdayShort, useLocalClock, useReaderToday } from "../../lib/format";
 import { apiIn, useLocale, useT } from "../../lib/i18n";
-import { isCrawlerUserAgent, isHydrated } from "../../lib/hydration";
+import { FeedEnd, newEntries, useFeedState } from "./FeedPaging";
 import { MOTION } from "../../lib/motion";
 import { getReadIds, markRead, setUnreadOnly, useReadSet, useUnreadOnly } from "../../lib/local-state";
 import { filterParams, listPath } from "../../lib/seo";
-import { isReload, readSnapshot, restoreAnchor, saveSnapshot, useSaveOnLeave } from "../../lib/restore";
 
-const AUTO_BATCHES = 3;
 // A loaded page's cards rise in one after another, this far apart, the later ones together.
 const STAGGER_MS = 30;
 const STAGGER_MAX = 8;
 
-interface ListState {
-  version: 3;
-  cards: TimelineCard[];
-  nextCursor: string | null;
-  dayCountAnchors: Record<string, number[]>;
-  collapsed: string[];
-  batches: number;
-}
-
 /** What this browser has read, now. */
 const readNow = () => new Set(getReadIds());
-
-function fromResponse(r: TimelineResponse): ListState {
-  return { version: 3, cards: r.cards, nextCursor: r.nextCursor, dayCountAnchors: r.dayCountAnchors, collapsed: [], batches: 1 };
-}
 
 /**
  * Sticky day header under the phone bar: a quiet row on desktop, a grey full-width bar on phones. `aside`
@@ -156,149 +140,31 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   const navigation = useNavigation();
   const readSet = useReadSet();
   const unreadOnly = useUnreadOnly();
-  const historyKey = location.key;
-
-  // Back navigation (client side): restore synchronously from the snapshot. A full reload restores
-  // after hydration so the first client render matches the server HTML.
-  const [state, setState] = useState<ListState>(() => {
-    if (isHydrated()) {
-      const snap = readSnapshot<ListState>(historyKey);
-      if (snap?.data.version === 3 && snap.data.cards.length > 0) return snap.data;
-    }
-    return fromResponse(initial);
-  });
-  const restoredRef = useRef(false);
-  // 只看未读: what had been read when this visit began (see unreadVisible below).
+  const [state, setState] = useFeedState(initial);
+  const { list } = state;
   const [readBefore, setReadBefore] = useState<Set<string> | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadError, setLoadError] = useState(false);
   const [freshKeys, setFreshKeys] = useState<Set<string>>(() => new Set());
   const freshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(freshTimer.current), []);
-  const stateRef = useRef(state);
-  stateRef.current = state;
 
-  // Filters (i.e. the loader data) changed. A page still loading for the old filters is cancelled, and a
-  // response that arrives anyway is dropped (it belongs to another list and cursor). Back or forward to a
-  // filter already visited restores what that history entry had loaded and folded; a new one starts over.
-  const filterKey = listPath(api, filterParams(filters));
-  const lastFilterKey = useRef(filterKey);
-  const pageRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => pageRequest.current?.abort(), []);
-  useLayoutEffect(() => {
-    if (lastFilterKey.current !== filterKey) {
-      lastFilterKey.current = filterKey;
-      pageRequest.current?.abort();
-      pageRequest.current = null;
-      setLoadingMore(false);
-      setLoadError(false);
-      const snap = readSnapshot<ListState>(historyKey);
-      if (snap?.data.version === 3 && snap.data.cards.length > 0) {
-        setState(snap.data);
-        restoreAnchor(snap.anchor, snap.scrollY);
-      } else {
-        setState(fromResponse(initial));
-      }
-      setReadBefore(readNow());
-    }
-  }, [filterKey, initial, historyKey]);
-
-  // The same list with new data (the tab tapped again at the top, or the brand tapped): start over from
-  // the fresh head. A change of filters is handled above.
-  const lastData = useRef({ initial, filterKey });
-  useLayoutEffect(() => {
-    const prev = lastData.current;
-    lastData.current = { initial, filterKey };
-    if (prev.initial === initial || prev.filterKey !== filterKey) return;
-    pageRequest.current?.abort();
-    pageRequest.current = null;
-    setLoadingMore(false);
-    setLoadError(false);
-    setState(fromResponse(initial));
-    setReadBefore(readNow());
-  }, [initial, filterKey]);
-
-  useLayoutEffect(() => {
-    if (restoredRef.current) return;
-    restoredRef.current = true;
-    const snap = readSnapshot<ListState>(historyKey);
-    if (!isHydrated()) {
-      // A full load keeps the server's fresh list when the reader reloaded; after a back/forward
-      // that reloaded the document, it restores the saved list and position.
-      if (snap?.data.version === 3 && snap.data.cards.length > 0 && !isReload()) {
-        setState(snap.data);
-        requestAnimationFrame(() => restoreAnchor(snap.anchor, snap.scrollY));
-      }
+  function append(page: TimelineResponse, reset: boolean) {
+    if (page.nextCursor === list.nextCursor) throw new Error("Timeline cursor did not advance");
+    if (reset) {
+      setState(prev => ({ ...prev, list: page, collapsed: [] }));
       return;
     }
-    if (snap?.data.version === 3 && snap.data.cards.length > 0) restoreAnchor(snap.anchor, snap.scrollY);
-  }, [historyKey]);
-
-  // Save the snapshot whenever we leave this history entry.
-  useEffect(() => {
-    if (navigation.state === "loading" && navigation.location && navigation.location.key !== historyKey) {
-      saveSnapshot(historyKey, stateRef.current);
-    }
-  }, [navigation.state, navigation.location, historyKey]);
-  useSaveOnLeave(historyKey, () => stateRef.current);
-
-  const loadMore = useCallback(async () => {
-    const s = stateRef.current;
-    if (!s.nextCursor || pageRequest.current) return;
-    const key = listPath(api, filterParams(filters));
-    const controller = new AbortController();
-    pageRequest.current = controller;
-    const current = () => lastFilterKey.current === key && !controller.signal.aborted;
-    setLoadingMore(true);
-    setLoadError(false);
-    try {
-      const res = await fetch(listPath(api, { ...filterParams(filters), cursor: s.nextCursor }), { signal: controller.signal });
-      if (res.status === 400) {
-        // Cursor no longer fits: start over from the head.
-        const head = await fetch(key, { signal: controller.signal });
-        if (!head.ok) throw new Error(String(head.status));
-        if (current()) setState(fromResponse((await head.json()) as TimelineResponse));
-        return;
-      }
-      if (!res.ok) throw new Error(String(res.status));
-      const page = (await res.json()) as TimelineResponse;
-      if (!current()) return;
-      setState((prev) => {
-        const seen = new Set(prev.cards.map((c) => c.key));
-        const added = page.cards.filter((c) => !seen.has(c.key));
-        setFreshKeys(new Set(added.map((c) => c.key)));
-        // They arrive once: a day folded and opened again, or the unread filter toggled, shows them without replaying it.
-        clearTimeout(freshTimer.current);
-        freshTimer.current = setTimeout(() => setFreshKeys(new Set()), STAGGER_MS * STAGGER_MAX + MOTION.move + 100);
-        return {
-          ...prev,
-          cards: [...prev.cards, ...added],
-          nextCursor: page.nextCursor,
-          dayCountAnchors: { ...prev.dayCountAnchors, ...page.dayCountAnchors },
-          batches: prev.batches + 1,
-        };
-      });
-    } catch {
-      if (current()) setLoadError(true);
-    } finally {
-      if (pageRequest.current === controller) {
-        pageRequest.current = null;
-        setLoadingMore(false);
-      }
-    }
-  }, [filters]);
-
-  // Auto-load a few batches when the sentinel nears the viewport, then hand over to a button.
-  const sentinel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !state.nextCursor || state.batches >= AUTO_BATCHES || isCrawlerUserAgent()) return;
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) void loadMore();
-    }, { rootMargin: "900px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [state.nextCursor, state.batches, loadMore]);
+    const added = newEntries(list.cards, page.cards, card => card.key);
+    setFreshKeys(new Set(added.map(card => card.key)));
+    clearTimeout(freshTimer.current);
+    freshTimer.current = setTimeout(() => setFreshKeys(new Set()), STAGGER_MS * STAGGER_MAX + MOTION.move + 100);
+    setState(prev => ({
+      ...prev,
+      list: {
+        ...page, cards: [...prev.list.cards, ...added],
+        dayCountAnchors: { ...prev.list.dayCountAnchors, ...page.dayCountAnchors },
+      },
+    }));
+  }
 
   const clock = useLocalClock();
   const today = useReaderToday();
@@ -308,7 +174,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   // What it hides is what had been read when the list opened (or was refreshed, or the filter turned on): a card
   // read on this visit stays where it is, drawn as read, so opening one (in this tab or a new one) does not pull
   // the list from under the reader. Coming back to the list is a new visit: the report just read is gone.
-  useEffect(() => setReadBefore(readNow()), []);
+  useEffect(() => setReadBefore(readNow()), [initial]);
   const hidden = readBefore ?? readSet;
   const unreadVisible = useCallback(
     (card: TimelineCard) => !hidden.has(card.item.id) || (card.group?.memberIds?.some((id) => !hidden.has(id)) ?? false),
@@ -316,54 +182,25 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   );
   const unreadMember = (card: TimelineCard) => card.group?.memberIds?.some((id) => !readSet.has(id)) ?? false;
   const days = useMemo(
-    () => byDay(unreadOnly ? state.cards.filter(unreadVisible) : state.cards, (c) => c.anchorAt, clock.date),
-    [state.cards, unreadOnly, unreadVisible, clock],
+    () => byDay(unreadOnly ? list.cards.filter(unreadVisible) : list.cards, (c) => c.anchorAt, clock.date),
+    [list.cards, unreadOnly, unreadVisible, clock],
   );
 
   const dayCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const anchors of Object.values(state.dayCountAnchors ?? {})) {
+    for (const anchors of Object.values(list.dayCountAnchors ?? {})) {
       for (const anchor of anchors) {
         const day = clock.date(anchor);
         counts.set(day, (counts.get(day) ?? 0) + 1);
       }
     }
     return counts;
-  }, [state.dayCountAnchors, clock]);
-
-  const visibleCount = useMemo(() => days.reduce((n, d) => n + d.entries.length, 0), [days]);
-  // With the filter on, a page whose cards are all read would show nothing: keep paging until
-  // something is visible. It stops at the list's own automatic bound and leaves the rest to the
-  // button, so loading keeps a clear edge and a manual way to continue.
-  useEffect(() => {
-    if (!unreadOnly || visibleCount > 0 || loadingMore || loadError) return;
-    if (!state.nextCursor || state.batches >= AUTO_BATCHES) return;
-    void loadMore();
-  }, [unreadOnly, visibleCount, loadingMore, loadError, state.nextCursor, state.batches, loadMore]);
-
-  // With 只看未读 on and cards on show, one press of 加载更多 keeps loading until something unread shows up or the
-  // list ends (a few pages at most), so a press over pages that were all read is never answered by nothing. With
-  // none on show, the list says the pages were all read and each press loads one more.
-  const chase = useRef<{ from: number; left: number } | null>(null);
-  const pressMore = () => {
-    chase.current = unreadOnly && visibleCount > 0 ? { from: visibleCount, left: 4 } : null;
-    void loadMore();
-  };
-  useEffect(() => {
-    const c = chase.current;
-    if (!c || loadingMore) return;
-    if (loadError || !state.nextCursor || visibleCount > c.from || c.left <= 0) {
-      chase.current = null;
-      return;
-    }
-    c.left -= 1;
-    void loadMore();
-  }, [visibleCount, loadingMore, loadError, state.nextCursor, loadMore]);
+  }, [list.dayCountAnchors, clock]);
 
   const toggleDay = (day: string) => {
     // Folded from inside (its date bar stuck at the top), the day is first brought back to its start, so the bar
     // stays where the reader pressed it and the days after rise to meet it.
-    if (!stateRef.current.collapsed.includes(day)) {
+    if (!state.collapsed.includes(day)) {
       const section = document.querySelector<HTMLElement>(`section[aria-label="${day}"]`);
       const bar = section?.firstElementChild;
       if (section && bar instanceof HTMLElement) {
@@ -389,18 +226,10 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
       {/* Desktop puts it on the first date row; phones, and a list the filter left empty, keep its own row. */}
       <div className={`mb-2 flex justify-end ${days.length ? "lg:hidden" : ""}`}>{unreadToggle}</div>
 
-      {days.length === 0 && !loadingMore && (
+      {days.length === 0 && !list.nextCursor && (
         <div className="lg:card">
           {unreadOnly ? (
-            state.nextCursor ? (
-              <EmptyState title={t("这批精选都读过了", "You've read all of these")}>
-                {loadError
-                  ? t("加载更早内容失败，点下方重试按钮继续查看。", "Couldn't load older picks. Try again below.")
-                  : t("点下方“加载更多”，继续看更早的未读精选。", "Use “Load more” below for older unread picks.")}
-              </EmptyState>
-            ) : (
-              <EmptyState title={t("没有未读的精选内容", "No unread top picks")}>{t("关掉「只看未读」可以看到全部内容。", "Turn off “Unread only” to see everything.")}</EmptyState>
-            )
+            <EmptyState title={t("没有未读的精选内容", "No unread top picks")}>{t("关掉「只看未读」可以看到全部内容。", "Turn off “Unread only” to see everything.")}</EmptyState>
           ) : (
             <EmptyState title={t("这个筛选下还没有精选内容", "No top picks match this filter yet")}>{t("换个类别看看，或者去全部动态里找找。", `Try another category, or browse All ${SITE.subject} News.`)}</EmptyState>
           )}
@@ -432,35 +261,11 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
         );
       })}
 
-      <div ref={sentinel} aria-hidden="true" />
-      <FeedEnd loading={loadingMore} error={loadError} hasMore={!!state.nextCursor} manual={state.batches >= AUTO_BATCHES} empty={visibleCount === 0} onMore={pressMore} />
-    </div>
-  );
-}
-
-/** The foot of a paged list: loading, retry, "加载更多" after a few automatic pages, or the end. */
-function FeedEnd({ loading, error, hasMore, manual, empty, onMore }: { loading: boolean; error: boolean; hasMore: boolean; manual: boolean; empty: boolean; onMore: () => void }) {
-  const t = useT();
-  return (
-    // One height for every state, so the page does not move as the foot turns from loading to the button or the end.
-    <div className="flex min-h-[84px] items-center justify-center">
-      {loading ? (
-        <span className="anim-fade-in inline-flex items-center gap-2 text-ui-caption-lg text-ink-4">
-          <RingMark className="size-4 text-accent" spinning /> {t("加载中…", "Loading…")}
-        </span>
-      ) : error ? (
-        <button type="button" onClick={onMore} className="anim-fade-in press h-11 rounded-full border border-hot/30 px-4 text-ui-label text-hot hover:bg-hot-soft lg:h-9 touch:h-11">
-          {t("加载失败，重试", "Couldn't load. Retry")}
-        </button>
-      ) : hasMore ? (
-        manual && (
-          <button type="button" onClick={onMore} className="anim-fade-in press h-11 rounded-full border border-line-strong bg-surface px-5 text-ui-label font-medium text-ink-2 hover:border-ink-4 hover:text-ink lg:h-9 touch:h-11">
-            {t("加载更多", "Load more")}
-          </button>
-        )
-      ) : (
-        !empty && <span className="text-ui-caption text-ink-4">{t("已经到底了", "That's everything")}</span>
-      )}
+      <FeedEnd<TimelineResponse>
+        url={list.nextCursor ? listPath(api, { ...filterParams(filters), cursor: list.nextCursor }) : null}
+        resetUrl={listPath(api, filterParams(filters))}
+        initial={initial} empty={!days.length} onPage={append}
+      />
     </div>
   );
 }
