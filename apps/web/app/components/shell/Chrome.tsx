@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
+import { useLocation, useSearchParams } from "react-router";
 import { IconArrowUp } from "../icons";
 import { MOTION, scrollBehavior } from "../../lib/motion";
-import { useT } from "../../lib/i18n";
+import { pagePath, useT } from "../../lib/i18n";
+import { useNavigate } from "../../lib/link";
+import { feedListPath } from "../../lib/seo";
 
 /**
  * Set by the tab bar as the reader taps the tab they are on at the top: the refresh that follows shows the line at
@@ -55,16 +58,21 @@ function scrollPageToTop() {
   }
 }
 
-/** Round "back to top" button once the reader has scrolled a screen or so (desktop; on phones the tab bar does it). */
+/** Round "back to top" button centered at the bottom once scrolled or viewing an earlier feed date (desktop). */
 export function BackToTop() {
   const t = useT();
-  const [shown, setShown] = useState(false);
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const base = pagePath(location.pathname);
+  const feedReset = (base === "/" || base === "/all") && (params.has("day") || params.has("page"));
+  const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     // Read once a frame at most: the scroll fires far more often than the button can change.
     let frame = 0;
     const update = () => {
       frame = 0;
-      setShown(window.scrollY > window.innerHeight * 1.2);
+      setScrolled(window.scrollY > window.innerHeight * 1.2);
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -76,16 +84,23 @@ export function BackToTop() {
       window.removeEventListener("scroll", onScroll);
     };
   }, []);
+  const shown = scrolled || feedReset;
+  function goTop() {
+    if (feedReset) navigate(feedListPath(base, params, { day: null, offset: null, page: null }));
+    scrollPageToTop();
+  }
   return (
-    <button
-      type="button"
-      aria-label={t("回到顶部", "Back to top")}
-      onClick={scrollPageToTop}
-      className={`fixed bottom-[max(24px,env(safe-area-inset-bottom))] right-[max(24px,env(safe-area-inset-right))] z-30 hidden size-11 items-center justify-center rounded-full border border-line bg-surface text-ink-2 shadow-[var(--shadow-soft)] transition-[opacity,translate,scale,color] hover:text-ink active:scale-[0.97] lg:flex ${
-        shown ? "translate-y-0 opacity-100 duration-(--dur-move)" : "pointer-events-none translate-y-2 opacity-0 duration-(--dur-leave)"
-      }`}
-    >
-      <IconArrowUp size={18} />
-    </button>
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(max(24px,env(safe-area-inset-bottom))+var(--chinese-hint-cover,0px))] z-30 hidden justify-center lg:left-[calc(4rem+env(safe-area-inset-left))] lg:right-[env(safe-area-inset-right)] lg:flex wide:left-[calc(180px+env(safe-area-inset-left))]">
+      <button
+        type="button"
+        aria-label={t("回到顶部", "Back to top")}
+        onClick={goTop}
+        className={`flex size-[46px] items-center justify-center rounded-full border border-line bg-surface text-ink-2 shadow-[var(--shadow-soft)] transition-[opacity,translate,scale,color] hover:text-ink active:scale-[0.97] ${
+          shown ? "pointer-events-auto translate-y-0 opacity-100 duration-(--dur-move)" : "pointer-events-none translate-y-2 opacity-0 duration-(--dur-leave)"
+        }`}
+      >
+        <IconArrowUp size={19} />
+      </button>
+    </div>
   );
 }

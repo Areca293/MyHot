@@ -18,7 +18,7 @@ const serverTab = () => null;
  */
 export function TabBar() {
   const screen = useScreen();
-  const { pathname: address, key } = useLocation();
+  const { pathname: address, search, key } = useLocation();
   // Tabs name the pages' paths; a Chinese page's address carries /zh in front.
   const pathname = pagePath(address);
   const revalidator = useRevalidator();
@@ -55,6 +55,7 @@ export function TabBar() {
               onClick={(event) => {
                 if (!on || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 if (pathname !== tab.to) return markBack();
+                if (new URLSearchParams(search).has("day")) return;
                 event.preventDefault();
                 if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: scrollBehavior() });
                 else if (revalidator.state === "idle") {

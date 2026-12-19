@@ -528,11 +528,21 @@ for (const all of [false, true]) for (const phone of [false, true]) {
     await expect(articles.first()).toContainText("Report 2026-10-28");
     await expect(articles).toHaveCount(18);
 
-    // Selecting Today returns cleanly to the head URL without day=.
-    await button("Oct 28").click();
-    await select("2026-10-30");
-    await expect(articles.first()).toContainText("Report 2026-10-30");
-    await expect(page).not.toHaveURL(/day=/);
+    if (!phone) {
+      // Back to top on an earlier date returns directly to Today's top instead of the jumped date's top.
+      const backToTop = page.getByRole("button", { name: "Back to top", exact: true });
+      await expect(backToTop).toHaveCSS("opacity", "1");
+      await backToTop.click();
+      await expect(articles.first()).toContainText("Report 2026-10-30");
+      await expect(page).not.toHaveURL(/day=/);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
+    } else {
+      // Selecting Today returns cleanly to the head URL without day=.
+      await button("Oct 28").click();
+      await select("2026-10-30");
+      await expect(articles.first()).toContainText("Report 2026-10-30");
+      await expect(page).not.toHaveURL(/day=/);
+    }
   });
 }
 
