@@ -82,22 +82,17 @@ export function TimelineSlot({ at, sameTime = false, children, fresh = false, de
       style={fresh ? { animationDelay: `${delay}ms` } : undefined}
     >
       {/* Phones: the row without the rail (the item shows its time); a hairline between rows. */}
-      <div className="grid grid-cols-[minmax(0,1fr)] border-b border-line-soft py-3.5 group-last/slot:border-b-0 lg:grid-cols-[64px_22px_minmax(0,1fr)] lg:border-b-0 lg:py-0 lg:pb-3 lg:group-last/slot:pb-0">
-        {sameTime ? (
-          <span className="hidden lg:block">
-            <time dateTime={at} className="sr-only">{clock.time(at)}</time>
-          </span>
-        ) : (
-          <time dateTime={at} className="mono hidden text-ink-3 lg:block lg:pt-[17px] lg:text-ui-caption-lg lg:font-semibold lg:leading-6">
+      <div className="relative grid grid-cols-[minmax(0,1fr)] border-b border-line-soft py-3.5 group-last/slot:border-b-0 lg:grid-cols-[86px_minmax(0,1fr)] lg:border-b-0 lg:py-0 lg:pb-3 lg:group-last/slot:pb-0">
+        <span aria-hidden="true" className="absolute -bottom-[29px] left-[74.5px] top-[29px] hidden w-px bg-line-strong lg:block group-last/slot:hidden" />
+        {/* The grid row ends with the card. Only the marker moves, below the sticky h-11 date bar. */}
+        <span className="sticky top-[calc(var(--bar-h)+2.75rem)] hidden h-[41px] self-start pt-[17px] lg:block">
+          <time dateTime={at} className={sameTime ? "sr-only" : "mono block text-ui-caption-lg font-semibold leading-6 text-ink-3"}>
             {clock.time(at)}
           </time>
-        )}
-        <span aria-hidden="true" className="relative hidden lg:block">
-          <span className="absolute -bottom-[41px] left-[10.5px] top-[29px] w-px bg-line-strong group-last/slot:hidden" />
-          <span
+          <span aria-hidden="true"
             className={sameTime
-              ? "absolute left-[8.5px] top-[26.5px] size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] transition-[scale,background-color] group-hover/slot:scale-[1.2] group-hover/slot:bg-accent"
-              : "absolute left-[7.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-transform group-hover/slot:scale-[1.15]"}
+              ? "absolute left-[72.5px] top-[26.5px] size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] transition-[scale,background-color] group-hover/slot:scale-[1.2] group-hover/slot:bg-accent"
+              : "absolute left-[71.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-[scale] group-hover/slot:scale-[1.15]"}
           />
         </span>
         {children}
