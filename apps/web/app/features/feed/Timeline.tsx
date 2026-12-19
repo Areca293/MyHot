@@ -14,7 +14,7 @@ import { SITE } from "@aihot/site";
 import { EmptyState } from "../../components/ui/Page";
 import { byDay, formatCount, readerDayLabel, weekdayLong, weekdayShort, useLocalClock, useReaderToday } from "../../lib/format";
 import { apiIn, useLocale, useT } from "../../lib/i18n";
-import { FeedEnd, newEntries, useFeedState } from "./FeedPaging";
+import { capturePrependAnchor, FeedEnd, FeedStart, newEntries, useFeedState, useRestorePrependAnchor, type PrependAnchor } from "./FeedPaging";
 import { MOTION } from "../../lib/motion";
 import { getReadIds, markRead, setUnreadOnly, useReadSet, useUnreadOnly } from "../../lib/local-state";
 import { filterParams, listPath } from "../../lib/seo";
@@ -135,10 +135,15 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   const [readBefore, setReadBefore] = useState<Set<string> | null>(null);
   const [freshKeys, setFreshKeys] = useState<Set<string>>(() => new Set());
   const freshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const prependAnchor = useRef<PrependAnchor | null>(null);
   useEffect(() => () => clearTimeout(freshTimer.current), []);
+  useRestorePrependAnchor(prependAnchor, list.cards);
+
+  const baseParams = filterParams({ ...filters, day: undefined });
 
   function append(page: TimelineResponse, reset: boolean) {
-    if (page.nextCursor === list.nextCursor) throw new Error("Timeline cursor did not advance");
+    if (!reset && page.nextCursor === list.nextCursor) throw new Error("Timeline cursor did not advance");
     if (reset) {
       setState(prev => ({ ...prev, list: page, collapsed: [] }));
       return;
@@ -150,8 +155,31 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
     setState(prev => ({
       ...prev,
       list: {
-        ...page, cards: [...prev.list.cards, ...added],
+        ...prev.list,
+        nextCursor: page.nextCursor,
+        cards: [...prev.list.cards, ...added],
+        dayCounts: { ...prev.list.dayCounts, ...page.dayCounts },
         dayCountAnchors: { ...prev.list.dayCountAnchors, ...page.dayCountAnchors },
+      },
+    }));
+  }
+
+  function prepend(page: TimelineResponse, reset: boolean, source: "scroll" | "click") {
+    if (!reset && page.prevCursor === list.prevCursor) throw new Error("Timeline cursor did not advance");
+    if (reset) {
+      setState(prev => ({ ...prev, list: page, collapsed: [] }));
+      return;
+    }
+    prependAnchor.current = capturePrependAnchor(containerRef.current, source);
+    const added = newEntries(list.cards, page.cards, card => card.key);
+    setState(prev => ({
+      ...prev,
+      list: {
+        ...prev.list,
+        prevCursor: page.prevCursor ?? null,
+        cards: [...added, ...prev.list.cards],
+        dayCounts: { ...page.dayCounts, ...prev.list.dayCounts },
+        dayCountAnchors: { ...page.dayCountAnchors, ...prev.list.dayCountAnchors },
       },
     }));
   }
@@ -197,16 +225,19 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   // (a switch that lands at once does not flash).
   const switching = navigation.state === "loading" && !!navigation.location && navigation.location.pathname === location.pathname && navigation.location.search !== location.search;
   return (
-    <div className={`relative transition-opacity ${switching ? "opacity-55 delay-150" : ""}`}>
+    <div ref={containerRef} className={`relative transition-opacity ${switching ? "opacity-55 delay-150" : ""}`}>
       {/* Desktop puts it on the first date row; phones, and a list the filter left empty, keep its own row. */}
       <div className={`mb-2 flex justify-end ${days.length ? "lg:hidden" : ""}`}>{unreadToggle}</div>
 
-      {days.length === 0 && filters.day && <DayHeader calendar day={filters.day.date} today={today} count={0} />}
+      <FeedStart<TimelineResponse>
+        url={list.prevCursor ? listPath(api, { ...baseParams, before: list.prevCursor }) : null}
+        resetUrl={listPath(api, baseParams)}
+        initial={initial} onPage={prepend}
+      />
+
       {days.length === 0 && !list.nextCursor && (
         <div className="lg:card">
-          {filters.day && !list.cards.length ? (
-            <EmptyState title={t("当天没有符合筛选条件的精选", "No matching picks on this date")}>{t("请选择其他日期或更换筛选条件。", "Try another date or change your filters.")}</EmptyState>
-          ) : unreadOnly ? (
+          {unreadOnly ? (
             <EmptyState title={t("没有未读的精选内容", "No unread top picks")}>{t("关掉「只看未读」可以看到全部内容。", "Turn off “Unread only” to see everything.")}</EmptyState>
           ) : (
             <EmptyState title={t("这个筛选下还没有精选内容", "No top picks match this filter yet")}>{t("换个类别看看，或者去全部动态里找找。", `Try another category, or browse All ${SITE.subject} News.`)}</EmptyState>
@@ -234,8 +265,8 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
       })}
 
       <FeedEnd<TimelineResponse>
-        url={list.nextCursor ? listPath(api, { ...filterParams(filters), cursor: list.nextCursor }) : null}
-        resetUrl={listPath(api, filterParams(filters))}
+        url={list.nextCursor ? listPath(api, { ...baseParams, cursor: list.nextCursor }) : null}
+        resetUrl={listPath(api, baseParams)}
         initial={initial} empty={!days.length} onPage={append}
       />
     </div>

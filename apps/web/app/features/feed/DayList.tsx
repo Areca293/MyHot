@@ -29,11 +29,14 @@ export function DayList({ items, rows, folding, headerAside, tagTopics, currentT
     return { it, row, at: row?.anchorAt ?? it.timelineAt };
   }), (entry) => entry.at, clock.date), [items, rows, clock]);
   const counts = useFeedCounts(folding && today ? days.map(({ day }) => day) : []);
+  const seen = new Map<string, number>();
   return (
     <div>
       {days.map(({ day, entries: list }, i) => {
-        // Relevance can split a day into several runs. Each run folds independently.
-        const key = `${day}:${i}`;
+        // Relevance can split a day into several runs; chronological prepends keep each day's key stable.
+        const occ = seen.get(day) ?? 0;
+        seen.set(day, occ + 1);
+        const key = occ ? `${day}:${occ}` : day;
         const collapsed = folding?.collapsed.includes(key);
         const cards = (
           <TimelineRows rows={list.map(({ it, row, at }) => ({
