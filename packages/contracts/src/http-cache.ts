@@ -132,7 +132,7 @@ export function rewriteCacheControl(lifetime: ParsedCacheLifetime, nowMs: number
 }
 
 const LIST_AND_STORY_PATH = /^\/(?:zh(?:\.data)?$|_\.data$|(?:zh\/)?(?:$|all(?:\/|\.data|$)|hot(?:\/|\.data|$)|stories(?:\/|\.data|$)|story\/|topics(?:\/|\.data|$)|feed|sitemap))/;
-const LIST_AND_STORY_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:items|timeline|pool|hot(?:-topics)?|stories|groups|topics|selected|search[-/]suggestions|stats|agent\/(?:latest|search|hot|stories))(?:\/|$)/;
+const LIST_AND_STORY_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:items|timeline|pool|feed-counts|hot(?:-topics)?|stories|groups|topics|selected|search[-/]suggestions|stats|agent\/(?:latest|search|hot|stories))(?:\/|$)/;
 const HOT_PATH = /^\/(?:zh\/)?hot(?:\/|\.data|$)/;
 const HOT_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:hot(?:-topics)?|search[-/]suggestions|agent\/hot)(?:\/|$)/;
 const REPORT_PATH = /^\/(?:zh\/)?(?:daily|weekly|monthly|feed\/(?:daily|weekly|monthly)|sitemap)(?:\/|\.data|\.xml|$)/;
@@ -232,9 +232,9 @@ const SITE_QUERYLESS = /^\/(?:contact|stats|topics|hot|free-tokens(?:\/ended)?|s
 const FOLLOWUP_PARAMS = new Set(["exclude"]);
 const GROUP_PARAMS = new Set(["also", "channel", "category", "tag"]);
 const ITEM_DETAIL = /^\/items\/(?!availability$)[^/]+$/;
-const HOME_PARAMS = new Set(["channel", "category", "tag", "q"]);
-const POOL_PARAMS = new Set([...HOME_PARAMS, "tab", "page"]);
-const TIMELINE_PARAMS = new Set(["channel", "category", "tag", "limit", "cursor"]);
+const HOME_PARAMS = new Set(["channel", "category", "tag", "q", "day", "offset"]);
+const POOL_PARAMS = new Set([...HOME_PARAMS, "tab", "page", "cursor", "before"]);
+const TIMELINE_PARAMS = new Set(["channel", "category", "tag", "limit", "cursor", "before", "day", "offset"]);
 const AGENT_PARAMS = new Set(["tab"]);
 const PAGE_PARAM = new Set(["page"]);
 const TRACKING_PARAM = /^(?:utm_.*|fbclid|gclid|spm|from|ref|_routes)$/i;

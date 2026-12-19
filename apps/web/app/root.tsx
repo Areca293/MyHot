@@ -20,7 +20,7 @@ import { useHydrated, useHydratedFlag } from "./lib/hydration";
 import { titled } from "./lib/seo";
 import { webModules } from "./site-modules";
 import { Link } from "./lib/link";
-import { feedPath, localeOf, translator, useLocale, useT } from "./lib/i18n";
+import { feedPath, localeOf, pagePath, translator, useLocale, useT } from "./lib/i18n";
 
 const Noop = (): ReactNode => null;
 const PullToRefresh = lazy(() =>
@@ -29,10 +29,16 @@ const PullToRefresh = lazy(() =>
     .catch(() => ({ default: Noop })),
 );
 
-function isStandaloneDisplay(): boolean {
-  return typeof window !== "undefined"
-    && (window.matchMedia("(display-mode: standalone)").matches
-      || (navigator as Navigator & { standalone?: boolean }).standalone === true);
+/** Pull-to-refresh is enabled only on 精选, 全部动态, 热点榜, AI日报 (daily/weekly/monthly) and 收藏. */
+function supportsPullToRefresh(pathname: string): boolean {
+  const path = pagePath(pathname);
+  return path === "/"
+    || path === "/all"
+    || path === "/hot"
+    || path === "/starred"
+    || path === "/daily" || path.startsWith("/daily/")
+    || path === "/weekly" || path.startsWith("/weekly/")
+    || path === "/monthly" || path.startsWith("/monthly/");
 }
 
 export const links: Route.LinksFunction = () => [
@@ -97,6 +103,7 @@ export function meta({ error, location }: Route.MetaArgs) {
 
 /** Sidebar, main column and phone tab bar around a page (or an error). */
 function SiteShell({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
   const navigation = useNavigation();
   const revalidator = useRevalidator();
   const asked = revalidator.state === "loading" && refreshAsked.current;
@@ -122,7 +129,7 @@ function SiteShell({ children }: { children: ReactNode }) {
       </main>
       <TabBar />
       {interactive && <SearchOverlay />}
-      {interactive && isStandaloneDisplay() && <Suspense fallback={null}><PullToRefresh /></Suspense>}
+      {interactive && supportsPullToRefresh(pathname) && <Suspense fallback={null}><PullToRefresh /></Suspense>}
       <BackToTop />
       <ChineseHint />
     </div>

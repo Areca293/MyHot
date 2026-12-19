@@ -15,6 +15,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { CATEGORY_KEYS, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import type { TimelineFilters } from "@aihot/contracts/site";
+import { type FeedDay, localDayEnd } from "@aihot/contracts/time";
 import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
@@ -1182,7 +1183,10 @@ const isSeatedAt = (p: DocRow, nowMs: number) => p.visibility === "public" && p.
 const compareTimeDesc = (a: { timeline_ms: number; id: string }, b: { timeline_ms: number; id: string }) =>
   (b.timeline_ms !== a.timeline_ms ? b.timeline_ms - a.timeline_ms : (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
-function matchesTimelineFilters(t1: ReadonlySet<string>, pub: DocRow, f: TimelineFilters): boolean {
+type SearchFilters = Omit<TimelineFilters, "day"> & { day?: { start: number; end: number } };
+
+function matchesTimelineFilters(t1: ReadonlySet<string>, pub: DocRow, f: SearchFilters): boolean {
+  if (f.day && (pub.timeline_ms < f.day.start || pub.timeline_ms >= f.day.end)) return false;
   if (f.channel && f.channel !== "all") {
     if (f.channel === "firstParty") { if (!t1.has(pub.source_id)) return false; }
     else if (pub.channel !== f.channel) return false;
@@ -1190,10 +1194,11 @@ function matchesTimelineFilters(t1: ReadonlySet<string>, pub: DocRow, f: Timelin
   return (!f.category || pub.category === f.category) && (!f.tag || hasTag(pub.tags, f.tag));
 }
 
-function makeSlotFilter(c: DiskCorpus, f: TimelineFilters, nowMs: number, requirePool: boolean): (slot: number) => boolean {
+function makeSlotFilter(c: DiskCorpus, f: SearchFilters, nowMs: number, requirePool: boolean): (slot: number) => boolean {
   const ch = f.channel && f.channel !== "all" ? f.channel : null;
   const catCode = f.category ? (c.categoryToCode.get(f.category) ?? -1) : 0;
   return (s: number) => {
+    if (f.day && (c.docTimelineMs[s]! < f.day.start || c.docTimelineMs[s]! >= f.day.end)) return false;
     if (!isListedSlot(c, s, nowMs) || (requirePool && !(c.docFlags[s]! & FLAG_HAS_POOL))) return false;
     if (ch !== null) {
       if (ch === "firstParty") { if (!c.t1SourceFlag[c.docSource[s]!]) return false; }
@@ -1285,16 +1290,31 @@ export async function searchListedBySubstrings(
   }
 }
 
+export interface SearchJump {
+  day?: FeedDay;
+  after?: { a: number; g: string };
+  before?: { a: number; g: string };
+}
+
+export interface SearchPoolResult {
+  ids: string[];
+  total: number;
+  hasMore?: boolean;
+  hasPrev?: boolean;
+  firstAnchor?: { id: string; at: number } | null;
+  lastAnchor?: { id: string; at: number } | null;
+}
+
 export async function searchPoolIds(
   db: Db,
-  opts: { lang?: Locale; terms: readonly string[]; entityTag: string | null; tab: "time" | "relevance"; filters: TimelineFilters; now: Date; offset: number; limit: number; cap: number },
-): Promise<{ ids: string[]; total: number }> {
+  opts: { lang?: Locale; terms: readonly string[]; entityTag: string | null; tab: "time" | "relevance"; filters: SearchFilters; now: Date; offset: number; limit: number; cap: number; onMatch?: (at: number) => void; jump?: SearchJump },
+): Promise<SearchPoolResult> {
   const c = acquireHandle(await syncCorpus(db));
   try { return await searchPoolCorpus(c, opts); } finally { releaseHandle(c); }
 }
 
-async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoolIds>[1]) {
-  const compiled = compileTerms(opts.terms), nowMs = opts.now.getTime(), ov = snapshotOverlay(c), isTime = opts.tab === "time";
+async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoolIds>[1]): Promise<SearchPoolResult> {
+  const compiled = compileTerms(opts.terms), nowMs = opts.now.getTime(), ov = snapshotOverlay(c), isTime = opts.tab === "time" || Boolean(opts.jump);
   const slotPred = makeSlotFilter(c, opts.filters, nowMs, !isTime && opts.entityTag === null);
   const { slots: baseSlots, anyBodyMask } = candidateBaseSlots(
     c, compiled, opts.entityTag, ov.enOverrides, ov.allowedOverride, ov.overriddenSlots, isTime, slotPred,
@@ -1302,7 +1322,11 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
 
   if (isTime) {
     const deltas = ov.deltas.filter((p) => isListedAt(p, nowMs) && matchesTimelineFilters(ov.t1Sources, p, opts.filters)).sort(compareTimeDesc);
+    const jump = opts.jump;
     const ids: string[] = [], needEnd = opts.offset + opts.limit;
+    const above: Array<{ id: string; at: number }> = [];
+    const page: Array<{ id: string; at: number }> = [];
+    let sawAbove = false, sawBelowBefore = false;
     let total = 0, di = 0;
     const nextBase = createChunkedReader<DocRow>(
       baseSlots, (start, n) => fetchSlotChunk(c.stmts.getPoolBatch, c.stmts.getPoolSingle, baseSlots, start, n),
@@ -1323,9 +1347,69 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
         pageHit = matchesDirect(pub.search_text);
         countHit = pub.has_pool === 1 ? (pub.pool_direct == null ? pageHit : matchesDirect(pub.pool_direct)) : false;
       }
-      if (pageHit && ids.length < needEnd) ids.push(pub.id);
+      if (pageHit) opts.onMatch?.(pub.timeline_ms);
       if (countHit && total < opts.cap) total += 1;
-      if (ids.length >= needEnd && total >= opts.cap) break;
+      if (jump) {
+        if (pageHit) {
+          if (jump.before) {
+            if (pub.timeline_ms > jump.before.a || (pub.timeline_ms === jump.before.a && pub.id > jump.before.g)) {
+              above.push({ id: pub.id, at: pub.timeline_ms });
+            } else {
+              sawBelowBefore = true;
+            }
+          } else if (jump.after) {
+            if (pub.timeline_ms < jump.after.a || (pub.timeline_ms === jump.after.a && pub.id < jump.after.g)) {
+              if (page.length <= opts.limit) page.push({ id: pub.id, at: pub.timeline_ms });
+            } else {
+              sawAbove = true;
+            }
+          } else if (jump.day) {
+            if (pub.timeline_ms >= jump.day.end) {
+              sawAbove = true;
+              if (page.length === 0) above.push({ id: pub.id, at: pub.timeline_ms });
+            } else {
+              if (above.length) above.length = 0;
+              if (page.length <= opts.limit) page.push({ id: pub.id, at: pub.timeline_ms });
+            }
+          }
+        }
+        if (jump.before && sawBelowBefore && total >= opts.cap) break;
+        if (!jump.before && page.length > opts.limit && total >= opts.cap) break;
+      } else {
+        if (pageHit && ids.length < needEnd) ids.push(pub.id);
+        if (ids.length >= needEnd && total >= opts.cap) break;
+      }
+    }
+    if (jump) {
+      let slice: Array<{ id: string; at: number }>;
+      let hasMore = false;
+      let hasPrev = false;
+      if (jump.before) {
+        hasPrev = above.length > opts.limit;
+        hasMore = sawBelowBefore;
+        slice = above.slice(Math.max(0, above.length - opts.limit));
+      } else if (page.length > 0) {
+        hasMore = page.length > opts.limit;
+        hasPrev = sawAbove;
+        slice = page.slice(0, opts.limit);
+      } else if (jump.day && above.length > 0) {
+        const bound = localDayEnd(above[above.length - 1]!.at, jump.day.offset);
+        let start = above.findIndex(entry => entry.at < bound);
+        if (start < 0) start = above.length - 1;
+        slice = above.slice(start, start + opts.limit);
+        hasMore = start + opts.limit < above.length;
+        hasPrev = start > 0;
+      } else {
+        slice = [];
+      }
+      return {
+        ids: slice.map(s => s.id),
+        total,
+        hasMore,
+        hasPrev,
+        firstAnchor: slice[0] ?? null,
+        lastAnchor: slice[slice.length - 1] ?? null,
+      };
     }
     return { ids: ids.slice(opts.offset, opts.offset + opts.limit), total };
   }
@@ -1349,6 +1433,7 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
       }
     }
     if (!allMatched && !hasSubject) return;
+    if (opts.onMatch) return opts.onMatch(pub.timeline_ms);
     const titleScore = compiled.reduce((sum, { text }) => sum + (pub.title_lower.includes(text) || enTitle?.includes(text) ? 6 : 0), 0);
     scored.push({
       id: pub.id, rel: (allMatched ? partScore : 0) + titleScore + (hasSubject ? 10 : 0),

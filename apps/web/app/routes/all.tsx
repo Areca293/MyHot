@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { redirect, useLoaderData, useNavigation, useSearchParams } from "react-router";
+import { useEffect, useRef } from "react";
+import { redirect, useLoaderData, useLocation, useNavigation, useSearchParams } from "react-router";
 import type { Route } from "./+types/all";
 import type { PoolResponse } from "@aihot/contracts/site";
 import { displayTagIn } from "@aihot/contracts/taxonomy";
@@ -7,9 +7,11 @@ import { SEO_TITLES, SITE, subjectAfter } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
 import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
-import { feedListPath, filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
+import { feedListPath, filterKeep, filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
 import { ActiveFilters, CategoryTabs, FeedBar, FilterButton, SearchField, TagClear } from "../features/feed/Filters";
 import { PillTabs } from "../components/ui/Tabs";
+import { capturePrependAnchor, FeedEnd, FeedStart, newEntries, useFeedState, useRestorePrependAnchor, type PrependAnchor } from "../features/feed/FeedPaging";
+import { isCrawlerUserAgent, useHydrated } from "../lib/hydration";
 import { DayList, Pagination } from "../features/feed/DayList";
 import { EmptyState } from "../components/ui/Page";
 import { IconSearch } from "../components/icons";
@@ -43,8 +45,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   // Past the last page of what there is: the last page, with the same search and filters.
   if (data.total > 0 && data.page > data.pageCount) throw redirect(localizePath(pageHref(url.searchParams, data.pageCount), locale));
   // Only searches display the site-wide update time. An unrelated publication must not
-  // change a filtered list's validator. Searches, in turn, never show the daily count.
-  const pageData = q ? { ...data, todayCount: null } : { ...data, freshness: null };
+  // change a filtered list's validator.
+  const pageData = q ? data : { ...data, freshness: null };
   return cachedPage(60, { data: pageData }, upstream);
 }
 
@@ -80,6 +82,7 @@ function pageHref(params: URLSearchParams, page: number) {
 }
 
 export default function AllPage() {
+  const location = useLocation();
   const clock = useLocalClock();
   const { data } = useLoaderData<typeof loader>();
   const [params] = useSearchParams();
@@ -88,9 +91,8 @@ export default function AllPage() {
   const locale = useLocale();
   const f = data.filters;
   const busy = navigation.state === "loading" && !!navigation.location && pagePath(navigation.location.pathname) === "/all";
-  const { channel, category } = filterParams(f);
   // A new search from here keeps the list's filter and, for a search, the chosen order (as the phone search does).
-  const keep = { channel, category, tab: f.q && params.get("tab") === "relevance" ? "relevance" : null };
+  const keep = { ...filterKeep(f), tab: f.q && params.get("tab") === "relevance" ? "relevance" : null };
   const searchTabHref = (tab: "time" | "relevance") => feedListPath("/all", params, { tab: tab === "relevance" ? tab : null });
   const shownTag = f.tag ? displayTagIn(f.tag, locale) : null;
   const filtered = f.channel !== "all" || !!f.category || !!f.tag;
@@ -185,11 +187,88 @@ export default function AllPage() {
             </EmptyState>
           </div>
         ) : (
-          <DayList items={data.items} todayCountAnchors={f.q ? undefined : data.todayCountAnchors} tagTopics={data.tagTopics} />
+          <PoolList key={location.pathname + location.search} initial={data} />
         )}
       </div>
-      <Pagination page={data.page} pageCount={data.pageCount} href={(p) => pageHref(params, p)} />
-      {data.page >= 50 && <p className="mt-4 text-center text-ui-caption text-ink-4">{t("最多提供 50 页，更早的内容请使用搜索或主题页。", "Only the first 50 pages are shown. For older news, use Search or Topics.")}</p>}
+    </div>
+  );
+}
+
+function PoolList({ initial }: { initial: Route.ComponentProps["loaderData"]["data"] }) {
+  const t = useT();
+  const locale = useLocale();
+  const [params] = useSearchParams();
+  const hydrated = useHydrated();
+  const { state: { list, collapsed }, setState, toggleDay } = useFeedState(initial);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const prependAnchor = useRef<PrependAnchor | null>(null);
+  useRestorePrependAnchor(prependAnchor, list.items);
+
+  const { q, tab } = list.filters;
+  const api = apiIn("/pool", locale);
+  const baseParams = filterParams({ ...list.filters, day: undefined });
+  const cursorMode = list.nextCursor !== undefined || list.prevCursor !== undefined;
+  const resetUrl = listPath(api, { ...baseParams, q, tab: null });
+  const prev = list.prevCursor ? listPath(api, { ...baseParams, q, tab: null, before: list.prevCursor }) : null;
+  const next = cursorMode
+    ? (list.nextCursor ? listPath(api, { ...baseParams, q, tab: null, cursor: list.nextCursor }) : null)
+    : (list.page < list.pageCount ? listPath(api, {
+      ...baseParams, q, tab: q && tab === "relevance" ? tab : null, page: list.page + 1,
+    }) : null);
+
+  function append(page: PoolResponse, reset: boolean) {
+    if (reset) {
+      setState(prev => ({ ...prev, list: page, collapsed: [] }));
+      return;
+    }
+    if (cursorMode) {
+      if (page.nextCursor === list.nextCursor) throw new Error("Pool cursor did not advance");
+    } else if (page.page !== list.page + 1) {
+      throw new Error("Unexpected pool page");
+    }
+    const added = newEntries(list.items, page.items, item => item.id);
+    setState(prev => ({
+      ...prev,
+      list: {
+        ...prev.list,
+        ...(cursorMode ? { nextCursor: page.nextCursor ?? null } : { page: page.page, pageCount: page.pageCount }),
+        items: [...prev.list.items, ...added],
+        tagTopics: { ...prev.list.tagTopics, ...page.tagTopics },
+      },
+    }));
+  }
+
+  function prepend(page: PoolResponse, reset: boolean, source: "scroll" | "click") {
+    if (!reset && page.prevCursor === list.prevCursor) throw new Error("Pool cursor did not advance");
+    if (reset) {
+      setState(prev => ({ ...prev, list: page, collapsed: [] }));
+      return;
+    }
+    prependAnchor.current = capturePrependAnchor(containerRef.current, source);
+    const added = newEntries(list.items, page.items, item => item.id);
+    setState(prev => ({
+      ...prev,
+      list: {
+        ...prev.list,
+        prevCursor: page.prevCursor ?? null,
+        items: [...added, ...prev.list.items],
+        tagTopics: { ...page.tagTopics, ...prev.list.tagTopics },
+      },
+    }));
+  }
+
+  return (
+    <div ref={containerRef}>
+      {hydrated && !isCrawlerUserAgent() && (
+        <FeedStart<PoolResponse> initial={initial} onPage={prepend} resetUrl={resetUrl} url={prev} />
+      )}
+      <DayList folding={{ collapsed, toggleDay }} items={list.items} tagTopics={list.tagTopics} />
+      {hydrated && !isCrawlerUserAgent() ? (
+        <FeedEnd<PoolResponse> initial={initial} empty={!list.items.length} onPage={append} resetUrl={cursorMode ? resetUrl : undefined} url={next} />
+      ) : (
+        <Pagination page={list.page} pageCount={list.pageCount} href={(p) => pageHref(params, p)} />
+      )}
+      {!cursorMode && list.page >= 50 && <p className="mt-4 text-center text-ui-caption text-ink-4">{t("最多提供 50 页，更早的内容请使用搜索或主题页。", "Only the first 50 pages are shown. For older news, use Search or Topics.")}</p>}
     </div>
   );
 }

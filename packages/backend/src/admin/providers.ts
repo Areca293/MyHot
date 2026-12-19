@@ -11,7 +11,7 @@ import { fortytwoOverview } from "../providers/fortytwo.ts";
 import { FORTYTWO_MODEL, FORTYTWO_ROLE, fortytwoBlockReason } from "../providers/fortytwo-policy.ts";
 import { isFallbackOnlyRole, MANAGED_MODELS, managedCredentials, managedRouting, managedTiers } from "../providers/model-config.ts";
 import { modelQuotaOverview } from "../providers/model-quota.ts";
-import { enabledOpenRouterBackups, OPENROUTER_ROUTES, openRouterBlockReason } from "../providers/openrouter-policy.ts";
+import { enabledOpenRouterBackups, openRouterBlockReason, primaryOpenRouterRoute } from "../providers/openrouter-policy.ts";
 import { openRouterPaidOverview } from "../providers/openrouter-paid.ts";
 import { OPENROUTER_PAID_ROLE, openRouterPaidBlockReason, openRouterPaidModel, openRouterPaidVision } from "../providers/openrouter-paid-policy.ts";
 import { cachedTokensSql, estimatedCharge, freshTokens, priceFor } from "../providers/prices.ts";
@@ -64,7 +64,7 @@ function operatorModels(id: OperatorId): AdminProviderModel[] {
   }
   if (id === "openrouter") {
     const active = managedRouting() && !openRouterBlockReason();
-    return [OPENROUTER_ROUTES[0], ...enabledOpenRouterBackups()].map(route => ({
+    return [primaryOpenRouterRoute(), ...enabledOpenRouterBackups()].map(route => ({
       id: route.id, role: route.role, active,
     }));
   }

@@ -1,9 +1,9 @@
 // Failure modes fixed before adding the timeline's reader-side unread filter (issue #185):
-// - a page whose cards are all read shows nothing and stops, instead of paging on and handing the
-//   rest back to the button;
+// - a page whose cards are all read shows nothing and stops instead of paging on;
 // - a failed page is not offered for retry, or retrying loses the filter;
 // - a reading group disappears because its representative is read, or a fully read one stays;
 // - returning to the list drops the filter, or an ordinary card survives it.
+import { readFilters } from "../app/lib/seo.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, expect, type Browser } from "@playwright/test";
@@ -40,8 +40,44 @@ const datedCards = {
   ],
 };
 
+const calendarReads: URL[] = [];
 const api = fakeApi((url, res) => {
   const p = url.pathname.replace("/api/site/zh/", "/api/site/");
+  if (p === "/api/site/feed-counts") {
+    const days = url.searchParams.get("days")!.split(";").map(d => d.slice(0, 10));
+    return Object.fromEntries(days.map(day => [day, day === "2026-10-29" ? 0 : day === "2026-10-30" ? 44 : 32]));
+  }
+  if ((p === "/api/site/pool" || p === "/api/site/timeline") && url.searchParams.get("tag") === "calendar") {
+    calendarReads.push(url);
+    const filters = readFilters(url.searchParams);
+    const dates = ["2026-10-30", "2026-10-28", "2026-10-25"] as const;
+    const before = url.searchParams.get("before");
+    const cursor = url.searchParams.get("cursor");
+    const jump = Boolean(filters.day || cursor || before);
+    let idx: number;
+    if (before) {
+      idx = Number(before);
+    } else if (cursor) {
+      idx = Number(cursor);
+    } else if (filters.day) {
+      idx = dates.findIndex(d => Date.parse(d + "T08:00:00Z") < filters.day!.end);
+      if (idx < 0) idx = dates.length - 1;
+    } else {
+      idx = Number(url.searchParams.get("page") ?? 1) - 1;
+    }
+    const date = dates[idx] ?? dates[dates.length - 1]!;
+    const cards = Array.from({ length: 18 }, (_, i) =>
+      card(`${date}-${i}`, `Report ${date} #${i}`, date + "T08:00:00Z"));
+    if (!jump && idx === 1) cards.unshift(card("2026-10-30-17", "Report 2026-10-30 #17", "2026-10-30T08:00:00Z"));
+    const nextCursor = idx < dates.length - 1 ? String(idx + 1) : null;
+    const prevCursor = idx > 0 ? String(idx - 1) : null;
+    if (p === "/api/site/pool") return {
+      filters: { ...filters, q: url.searchParams.get("q"), tab: jump ? "time" : (url.searchParams.get("tab") ?? "time") },
+      items: cards.map(c => c.item), page: idx + 1, pageCount: dates.length, total: dates.length * 18, freshness: at,
+      ...(jump && { nextCursor, prevCursor }),
+    };
+    return { filters, cards, nextCursor, prevCursor, hot: null, dayCountAnchors: {} };
+  }
   if (p === "/api/site/topics") return { groups: [], topics: [] };
   if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
   if (p === "/api/site/timeline") {
@@ -225,19 +261,13 @@ test("with everything read and no more pages, the filter says so instead of look
   }
 });
 
-test("all-read pages stop at the automatic bound and can continue manually without changing local records", async () => {
+test("all-read pages continue automatically beyond three batches without changing local records", async () => {
   const context = await readerWith(["boundary-1", "boundary-2", "boundary-3", "boundary-4"]);
   const page = await context.newPage();
   try {
     await visit(page, `${origin}/zh?tag=boundary`);
     const raw = await page.evaluate(() => localStorage.getItem("aihot-read-items"));
     await page.getByRole("button", { name: "只看未读" }).click();
-    const more = page.getByRole("button", { name: "加载更多", exact: true });
-    await expect(more).toBeVisible();
-    await more.click();
-    await expect(more).toBeVisible();
-    await expect(page.getByText("这批精选都读过了", { exact: true })).toBeVisible();
-    await more.click();
     await expect(page.getByRole("link", { name: "批次 5", exact: true })).toBeVisible();
     assert.equal(await page.evaluate(() => localStorage.getItem("aihot-read-items")), raw);
   } finally { await context.close(); }
@@ -362,28 +392,211 @@ test("desktop timeline suppresses repeated same-minute rail labels and restores 
   await page.setViewportSize({ width: 1280, height: 900 });
   await visit(page, `${origin}/zh`);
 
-  const visibleRailTimes = async () =>
-    page.locator("li[data-card-key]").evaluateAll((items) =>
-      items.map((li) => {
-        const key = li.getAttribute("data-card-key");
-        const time = li.querySelector(":scope > div > time, :scope > div > span > time");
-        const box = time?.getBoundingClientRect();
-        return { key, visible: Boolean(box && box.width > 1 && box.height > 1), text: time?.textContent?.trim() ?? "" };
-      }),
-    );
+  const times = page.locator("section").filter({ hasText: "第一页文章乙" }).locator("time:visible");
+  const visibleLabels = () => times.evaluateAll(labels => labels.filter(label => label.getBoundingClientRect().width > 1).map(label => label.textContent));
+  await expect(times).toHaveCount(2);
+  const minute = await times.first().textContent();
+  assert.deepEqual(await times.allTextContents(), [minute, minute], "each item retains an accessible timestamp");
+  assert.deepEqual(await visibleLabels(), [minute]);
 
-  // c1 and c2 share the exact same minute: only c1 displays the rail timestamp.
-  const initial = await visibleRailTimes();
-  assert.equal(initial[0]?.key, "c1");
-  assert.equal(initial[0]?.visible, true);
-  assert.equal(initial[1]?.key, "c2");
-  assert.equal(initial[1]?.visible, false);
-  assert.equal(initial[1]?.text, initial[0]?.text, "screen-reader time stays present");
-
-  // Filtering out read c1 promotes c2 to the first visible item of that minute, restoring its rail timestamp.
   await page.getByRole("button", { name: "只看未读" }).click();
-  await expect(page.locator("li[data-card-key='c1']")).toHaveCount(0);
-  const filtered = await visibleRailTimes();
-  assert.equal(filtered[0]?.key, "c2");
-  assert.equal(filtered[0]?.visible, true);
+  await expect(page.getByText("第一页文章甲")).toHaveCount(0);
+  await expect(times).toHaveCount(1);
+  assert.deepEqual(await visibleLabels(), [minute]);
+});
+
+for (const all of [false, true]) for (const phone of [false, true]) {
+  test(`${all ? "All" : "Picks"} on ${phone ? "phone" : "desktop"} appends once, folds separately and jumps directly to a local date`, async t => {
+    const page = await chrome.newPage({
+      timezoneId: "Europe/Dublin", reducedMotion: "reduce",
+      viewport: phone ? { width: 390, height: 844 } : { width: 1024, height: 768 },
+    });
+    t.after(() => page.close());
+    await page.clock.setFixedTime(new Date("2026-10-30T12:00:00Z"));
+    const base = all ? "/all" : "/";
+    await visit(page, origin + base + "?tag=calendar&category=ai-models" + (all ? "&q=model&tab=relevance" : ""));
+    const articles = page.locator("main article");
+    await expect(articles).toHaveCount(18);
+    await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+    const start = calendarReads.length;
+    const y = await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight - innerHeight - 250);
+      return scrollY;
+    });
+    await expect(articles).toHaveCount(36);
+    assert.equal(await page.evaluate(() => scrollY), y);
+    if (all) {
+      await expect(page.getByRole("region", { name: "2026-10-30" })).toContainText("44 items");
+      await expect(page.getByRole("region", { name: "2026-10-28" })).toContainText("32 items");
+    }
+    const reads = calendarReads.slice(start);
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0]!.searchParams.get(all ? "page" : "cursor"), all ? "2" : "1");
+    if (!phone) {
+      const railTime = (date: string) => page.getByRole("region", { name: date }).locator("time:visible").first();
+      await articles.nth(12).evaluate(el => el.scrollIntoView({ block: "center" }));
+      await expect(articles.first()).not.toBeInViewport();
+      await expect(railTime("2026-10-30")).toBeInViewport();
+      await articles.nth(24).evaluate(el => el.scrollIntoView({ block: "center" }));
+      await expect(railTime("2026-10-30")).not.toBeInViewport();
+      await expect(railTime("2026-10-28")).toBeInViewport();
+      // Every same-minute card renders an always-lit sticky dot without hover-highlight state.
+      const dots = page.getByRole("region", { name: "2026-10-30" }).locator("li span.bg-accent");
+      await expect(dots).toHaveCount(18);
+      await articles.nth(1).hover();
+      assert.equal(await page.locator("li[data-highlight]").count(), 0);
+    }
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Collapse Today").press("Enter");
+    await expect(articles).toHaveCount(18);
+    await expect(page.getByRole("dialog", { name: "Choose date" })).toHaveCount(0);
+    await button("Expand Today").press("Space");
+    await expect(articles).toHaveCount(36);
+    await button("Today").press("Enter");
+    const calendar = page.getByRole("dialog", { name: "Choose date" });
+    await expect(calendar).toBeVisible();
+    await expect(calendar.getByRole("button", { name: "2026-10-30" })).toBeFocused();
+    // Boundary next-month arrow is omitted on the latest month; adjacent-month cells fill the grid.
+    await expect(calendar.getByRole("button", { name: "Next month" })).toHaveCount(0);
+    await expect(calendar.getByRole("button", { name: "2026-09-30" })).toBeVisible();
+    await page.keyboard.press("ArrowLeft");
+    await expect(calendar.getByRole("button", { name: "2026-10-29" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button("Today")).toBeFocused();
+    await button("Today").click();
+    // The date picker leaves the surrounding page interactive.
+    await button("Collapse Today").click();
+    await expect(calendar).toHaveCount(0);
+    await button("Expand Today").click();
+    await button("Today").click();
+    await expect(articles).toHaveCount(36);
+    await expect(calendar.getByRole("button", { name: /^(Today|Yesterday)$/ })).toHaveCount(0);
+    const select = (name: string) => calendar.getByRole("button", { name, exact: true }).click();
+    const browsing = calendarReads.length;
+    // Aircoach-style drill-up: October, 2026 -> Months -> 2026 -> Decade Years (2020 - 2029).
+    await select("October, 2026");
+    await select("Sep");
+    await expect(calendar.getByRole("button", { name: "2026-09-30" })).toBeVisible();
+    await select("September, 2026");
+    await select("2026");
+    await expect(calendar.getByText("2020 - 2029", { exact: true })).toBeVisible();
+    await select("2025");
+    await select("Feb");
+    await expect(calendar.getByRole("button", { name: "2025-02-28" })).toBeVisible();
+    await select("February, 2025");
+    await select("2025");
+    await select("2026");
+    await select("Oct");
+    assert.equal(calendarReads.length, browsing, "browsing years and months does not change the feed");
+    const beforeJump = calendarReads.length;
+    await calendar.getByRole("button", { name: "2026-10-25" }).click();
+    await expect(articles.first()).toContainText("Report 2026-10-25");
+    await expect(articles).toHaveCount(18);
+    // No "All dates" button after jumping; upward loading does not fire until the reader scrolls/clicks up.
+    await expect(page.getByRole("link", { name: "All dates" })).toHaveCount(0);
+    const jump = calendarReads.slice(beforeJump);
+    assert.equal(jump.length, 1);
+    const params = jump[0]!.searchParams;
+    assert.equal(params.get("day"), "2026-10-25");
+    assert.equal(params.get("offset"), "60,0");
+    assert.equal(params.get("category"), "ai-models");
+    assert.equal(params.get(all ? "page" : "cursor"), null);
+    if (all) assert.deepEqual([params.get("q"), params.get("tab")], ["model", null]);
+
+    // Scrolling up at the top of a jumped date prepends newer items and preserves the visual anchor of the first jumped card.
+    const anchorTopBefore = await page.locator('[data-card-key="2026-10-25-0"]').evaluate(el => el.getBoundingClientRect().top);
+    await page.evaluate(() => window.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true })));
+    await expect(articles).toHaveCount(36);
+    await expect(articles.first()).toContainText("Report 2026-10-28");
+    const anchorTopAfter = await page.locator('[data-card-key="2026-10-25-0"]').evaluate(el => el.getBoundingClientRect().top);
+    assert.ok(Math.abs(anchorTopAfter - anchorTopBefore) < 5, `expected anchor top ${anchorTopBefore}, got ${anchorTopAfter}`);
+    assert.ok(await page.evaluate(() => window.scrollY) > 100, "scrollY shifted down to keep the jumped card anchored");
+
+    // Scrolling up toward the top loads the remaining newer page (Today) and hides the upward loader.
+    await page.evaluate(() => window.scrollTo(0, 600));
+    await page.evaluate(() => window.scrollTo(0, 120));
+    await expect(articles).toHaveCount(54);
+    await expect(articles.first()).toContainText("Report 2026-10-30");
+    await expect(page.getByRole("button", { name: "Load newer" })).toHaveCount(0);
+
+    // Clicking an empty date jumps to the nearest available news (Oct 28) instead of an empty screen.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await button("Today").click();
+    const empty = calendar.getByRole("button", { name: "2026-10-29" });
+    await expect(empty).toHaveAccessibleDescription("No news on this date");
+    await empty.click();
+    await expect(articles.first()).toContainText("Report 2026-10-28");
+    await expect(articles).toHaveCount(18);
+
+    if (!phone) {
+      // Back to top on an earlier date returns directly to Today's top instead of the jumped date's top.
+      const backToTop = page.getByRole("button", { name: "Back to top", exact: true });
+      await expect(backToTop).toHaveCSS("opacity", "1");
+      await backToTop.click();
+      await expect(articles.first()).toContainText("Report 2026-10-30");
+      await expect(page).not.toHaveURL(/day=/);
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
+
+      // Pulling down while already settled at the very top refreshes the page data.
+      let refreshed = false;
+      const onRequest = (req: { url: () => string }) => {
+        if (req.url().includes(".data")) refreshed = true;
+      };
+      page.on("request", onRequest);
+      try {
+        await expect.poll(async () => {
+          if (!refreshed) {
+            await page.evaluate(() => {
+              window.dispatchEvent(new WheelEvent("wheel", { deltaY: -140, bubbles: true }));
+              window.dispatchEvent(new WheelEvent("wheel", { deltaY: -140, bubbles: true }));
+            });
+          }
+          return refreshed;
+        }).toBe(true);
+      } finally {
+        page.off("request", onRequest);
+      }
+    } else {
+      // Selecting Today returns cleanly to the head URL without day=.
+      await button("Oct 28").click();
+      await select("2026-10-30");
+      await expect(articles.first()).toContainText("Report 2026-10-30");
+      await expect(page).not.toHaveURL(/day=/);
+    }
+  });
+}
+
+for (const all of [false, true]) test(`${all ? "All" : "Picks"} cancels an outstanding retry when the date changes`, async t => {
+  const page = await chrome.newPage({ timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
+  t.after(() => page.close());
+  await page.clock.setFixedTime(new Date("2026-10-30T12:00:00Z"));
+  const path = all ? "/zh/all" : "/zh";
+  const paging = all ? "page=2" : "cursor=1";
+  let attempts = 0;
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  await page.route("**/api/site/zh/**", async route => {
+    if (!route.request().url().includes(paging)) return route.continue();
+    if (++attempts === 1) return route.fulfill({ status: 503 });
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await visit(page, origin + path + "?tag=calendar");
+  await expect(page.getByRole("button", { name: "今天", exact: true })).toBeVisible();
+  await page.locator("main article").last().scrollIntoViewIfNeeded();
+  const retry = page.getByRole("button", { name: "加载失败，重试" });
+  await expect(retry).toBeVisible();
+  assert.equal(attempts, 1);
+  await retry.press("Enter");
+  await expect(page.getByText("加载中…", { exact: true })).toBeVisible();
+  await expect.poll(() => attempts).toBe(2);
+  const aborted = page.waitForEvent("requestfailed", req => req.url().includes(paging));
+  await page.getByRole("button", { name: "今天", exact: true }).click();
+  await page.getByRole("dialog", { name: "选择日期" }).getByRole("button", { name: "2026-10-25" }).click();
+  await expect(page.locator("main article").first()).toContainText("Report 2026-10-25");
+  release.resolve();
+  await aborted;
+  await expect(page.locator("main article")).toHaveCount(18);
+  await expect(page.locator("main")).not.toContainText("Report 2026-10-28");
 });

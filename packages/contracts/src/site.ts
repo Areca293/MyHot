@@ -1,5 +1,6 @@
 // First-party site API (/api/site/*). Not a public API: it may evolve with the website,
 // but it is served from the same public read layer as v1, RSS and MCP.
+import type { FeedDay } from "./time.ts";
 import type { MentionTarget } from "./mentions.ts";
 import type { CategoryKey, ChannelKey } from "./taxonomy.ts";
 
@@ -155,6 +156,7 @@ export interface HotStripEntry {
 }
 
 export interface TimelineFilters {
+  day?: FeedDay;
   channel: ChannelKey;
   category: CategoryKey | null;
   tag: string | null;
@@ -165,10 +167,13 @@ export interface TimelineResponse {
   dayCounts: Record<string, number>;
   cards: TimelineCard[];
   nextCursor: string | null;
+  prevCursor?: string | null;
   hot: HotStripEntry[] | null;
   /** Complete UTC-day buckets near this page, with one timestamp per timeline card. */
   dayCountAnchors: Record<string, number[]>;
 }
+
+export const FEED_COUNT_BATCH = 42;
 
 export interface PoolResponse {
   filters: TimelineFilters & { q: string | null; tab: "time" | "relevance" };
@@ -178,9 +183,9 @@ export interface PoolResponse {
   page: number;
   pageCount: number;
   total: number;
-  /** Timeline instants that can belong to today in a reader’s time zone. */
-  todayCountAnchors: number[];
   freshness: string;
+  nextCursor?: string | null;
+  prevCursor?: string | null;
 }
 
 export interface OutlineEntry {

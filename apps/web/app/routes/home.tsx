@@ -1,4 +1,4 @@
-import { redirect, useLoaderData } from "react-router";
+import { redirect, useLoaderData, useLocation } from "react-router";
 import { SITE } from "@aihot/site";
 import type { Route } from "./+types/home";
 import type { TimelineResponse } from "@aihot/contracts/site";
@@ -50,6 +50,7 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
 }
 
 export default function Home() {
+  const location = useLocation();
   const { data, filters } = useLoaderData<typeof loader>();
   const t = useT();
   const locale = useLocale();
@@ -72,7 +73,7 @@ export default function Home() {
 
       {data.hot && hotInNav && <HotTopics entries={data.hot} />}
 
-      <Timeline initial={data} filters={data.filters} />
+      <Timeline key={location.pathname + location.search} initial={data} filters={data.filters} />
     </div>
   );
 }

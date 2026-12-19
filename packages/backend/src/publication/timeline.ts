@@ -7,7 +7,7 @@ import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidato
 import type { GroupInfo, GroupReport, TimelineCard, TimelineFilters, TimelineResponse } from "@aihot/contracts/site";
 import type { Locale } from "@aihot/contracts/i18n";
 import { readerReady } from "./reader-copy.ts";
-import { addDays, BEIJING_TIMEZONE, beijingDate, beijingMidnight } from "@aihot/contracts/time";
+import { type FeedDay, addDays, BEIJING_TIMEZONE, beijingDate, beijingMidnight, localDayEnd } from "@aihot/contracts/time";
 import { sql } from "../db.ts";
 import { cachedByKey } from "../lib/cache.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeRow } from "./representative.ts";
@@ -22,6 +22,7 @@ import { compositeCondition, digestStory, evidenceCondition, foldableSelectionCo
 export interface TimelineQuery extends TimelineFilters {
   lang?: Locale;
   cursor?: string | null;
+  before?: string | null;
   limit?: number;
   now?: Date;
 }
@@ -70,7 +71,7 @@ async function groupPool(q: TimelineQuery, now: Date, factIds: number[]) {
  * standalone item) with their anchor times, newest first. Timeline pages and day counts share these
  * anchors until publication changes.
  */
-const groupedAnchors = cachedByKey((q: TimelineQuery) => `${q.lang ?? "canonical"}:${binding(q)}`, (q: TimelineQuery) => queryGroupedAnchors(q, new Date()), { freshMs: 5_000, connectedFreshMs: 30_000, maxStaleMs: 60_000, maxKeys: 50, listenHealthy: isCacheNotifyConnected });
+const groupedAnchors = cachedByKey((q: TimelineQuery) => `${q.lang ?? "canonical"}:${binding({ ...q, day: undefined })}`, (q: TimelineQuery) => queryGroupedAnchors(q, new Date()), { freshMs: 5_000, connectedFreshMs: 30_000, maxStaleMs: 60_000, maxKeys: 50, listenHealthy: isCacheNotifyConnected });
 
 registerLocalCacheInvalidator((scope) => {
   if (matchesCacheScope(scope, ["lists"])) {
@@ -118,6 +119,21 @@ async function queryGroupedAnchors(q: TimelineQuery, now: Date): Promise<Grouped
   return rows.map((r) => ({ gk: r.gk, anchor: r.anchor_at.getTime(), facts: (r.facts ?? []).map(Number), digests: r.digests ?? [] }));
 }
 
+function firstBelow(grouped: readonly { anchor: number }[], bound: number) {
+  let lo = 0, hi = grouped.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (grouped[mid]!.anchor >= bound) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export async function timelineDayCounts(query: TimelineQuery, days: FeedDay[]): Promise<Record<string, number>> {
+  const rows = query.now ? await queryGroupedAnchors(query, query.now) : await groupedAnchors(query);
+  return Object.fromEntries(days.map(day => [day.date, firstBelow(rows, day.start) - firstBelow(rows, day.end)]));
+}
+
 /** Return complete UTC buckets, including adjacent buckets that can share a local day with a card.
  * Two days on either side also cover offset changes (a local day can be longer than 24 hours).
  */
@@ -127,50 +143,85 @@ export function timelineDayAnchors(grouped: readonly { anchor: number }[], page:
     const day = anchor_at.toISOString().slice(0, 10);
     for (let offset = -2; offset <= 2; offset++) days.add(addDays(day, offset));
   }
-  const firstBelow = (bound: number) => {
-    let lo = 0, hi = grouped.length;
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2);
-      if (grouped[mid]!.anchor >= bound) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
   const buckets: Record<string, number[]> = {};
   for (const day of days) {
     const start = Date.parse(`${day}T00:00:00Z`);
-    buckets[day] = grouped.slice(firstBelow(start + 86_400_000), firstBelow(start)).map(({ anchor }) => anchor);
+    buckets[day] = grouped.slice(firstBelow(grouped, start + 86_400_000), firstBelow(grouped, start)).map(({ anchor }) => anchor);
   }
   return buckets;
+}
+
+function countStrictlyNewer(grouped: readonly Grouped[], anchor: number, gk: string) {
+  let lo = 0, hi = grouped.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const cur = grouped[mid]!;
+    if (cur.anchor > anchor || (cur.anchor === anchor && cur.gk > gk)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 export async function loadTimeline(q: TimelineQuery): Promise<Omit<TimelineResponse, "hot">> {
   const now = q.now ?? new Date();
   const limit = Math.min(Math.max(q.limit ?? 20, 1), 40);
   const bind = binding(q);
-  let after: { a: number; g: string } | null = null;
-  if (q.cursor) {
-    const c = decodeCursor<{ a: number; g: string; b: string }>(CURSOR, q.cursor);
-    if ((c.b !== bind && c.b !== binding({ ...q, lang: undefined })) || typeof c.a !== "number" || typeof c.g !== "string") throw new InvalidCursorError("cursor does not match this query");
-    after = { a: c.a, g: c.g };
-  }
+  if (q.cursor && q.before) throw new InvalidCursorError("cursor and before cannot be combined");
+  const decodeBound = (raw: string) => {
+    const c = decodeCursor<{ a: number; g: string; b: string }>(CURSOR, raw);
+    if ((c.b !== bind && c.b !== binding({ ...q, lang: undefined })) || typeof c.a !== "number" || typeof c.g !== "string") {
+      throw new InvalidCursorError("cursor does not match this query");
+    }
+    return { a: c.a, g: c.g };
+  };
+  const after = q.cursor ? decodeBound(q.cursor) : null;
+  const before = q.before ? decodeBound(q.before) : null;
 
   // A given clock (tests, replays) reads afresh.
-  const grouped = q.now ? await queryGroupedAnchors(q, now) : await groupedAnchors(q);
-  const start = after ? grouped.findIndex((g) => g.anchor < after!.a || (g.anchor === after!.a && g.gk < after!.g)) : 0;
-  const groups = start < 0 ? [] : grouped.slice(start, start + limit + 1);
-
-  const page = groups.slice(0, limit);
-  const hasMore = groups.length > limit;
+  const all = q.now ? await queryGroupedAnchors(q, now) : await groupedAnchors(q);
+  let page: Grouped[];
+  let hasMore = false;
+  let hasPrev = false;
+  if (before) {
+    const end = countStrictlyNewer(all, before.a, before.g);
+    const start = Math.max(0, end - limit);
+    page = all.slice(start, end);
+    hasPrev = start > 0;
+    hasMore = end < all.length;
+  } else {
+    let start: number;
+    if (after) {
+      start = all.findIndex((g) => g.anchor < after.a || (g.anchor === after.a && g.gk < after.g));
+    } else if (q.day && all.length > 0) {
+      // Jump to the selected local day in the continuous timeline; dates earlier than every item land on the oldest day.
+      start = firstBelow(all, q.day.end);
+      if (start >= all.length) start = firstBelow(all, localDayEnd(all[all.length - 1]!.anchor, q.day.offset));
+    } else {
+      start = 0;
+    }
+    if (start < 0) {
+      page = [];
+    } else {
+      page = all.slice(start, start + limit);
+      hasMore = start + limit < all.length;
+      hasPrev = start > 0 && page.length > 0;
+    }
+  }
   const cards = await assembleRows(page, q, now);
 
   // Day header counts for the days on this page, over the full grouped set.
   const days = new Set(page.map((g) => beijingDate(g.anchor)));
-  const dayCounts = countTimelineDays(grouped, days);
+  const dayCounts = countTimelineDays(all, days);
 
+  const first = page[0];
   const last = page[page.length - 1];
   const nextCursor = hasMore && last ? encodeCursor(CURSOR, { a: last.anchor, g: last.gk, b: bind }) : null;
-  return { filters: { channel: q.channel, category: q.category, tag: q.tag }, cards, nextCursor, dayCounts, dayCountAnchors: timelineDayAnchors(grouped, page.map(row => ({ anchor_at: new Date(row.anchor) }))) };
+  const prevCursor = hasPrev && first ? encodeCursor(CURSOR, { a: first.anchor, g: first.gk, b: bind }) : null;
+  return {
+    filters: { channel: q.channel, category: q.category, tag: q.tag, ...(q.day && { day: q.day }) },
+    cards, nextCursor, prevCursor, dayCounts,
+    dayCountAnchors: timelineDayAnchors(all, page.map(row => ({ anchor_at: new Date(row.anchor) }))),
+  };
 }
 
 /**

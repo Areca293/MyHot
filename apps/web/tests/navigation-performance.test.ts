@@ -78,13 +78,13 @@ const api=fakeApi((url,res,req)=>{
   if ((p === "/api/site/zh/pool" || p === "/api/site/pool") && url.searchParams.get("q") === "media-card") {
     return { filters: { channel: "all", category: null, tag: null, q: "media-card", tab: "time" },
       items: [mediaCard, { ...item, id: "text-only", title: "Text-only release" }, failedMediaCard, mixedMediaCard],
-      page: 1, pageCount: 1, total: 2, todayCountAnchors: [Date.parse(at)], freshness: at };
+      page: 1, pageCount: 1, total: 2, freshness: at };
   }
   if (p === "/api/site/zh/pool" && url.searchParams.get("q") === "legacy-media") {
     return {
       filters: { channel: "all", category: null, tag: null, q: "legacy-media", tab: "time" },
       items: [legacyCard("slow", "旧文章坏图"), legacyCard("slow-ok", "旧文章好图")],
-      page: 1, pageCount: 1, total: 2, todayCountAnchors: [], freshness: at,
+      page: 1, pageCount: 1, total: 2, freshness: at,
     };
   }
   if (["/api/site/zh/items/partial-gallery", "/api/site/zh/items/failed-gallery", "/api/site/zh/items/video-gallery"].includes(p)) {
@@ -128,7 +128,7 @@ const api=fakeApi((url,res,req)=>{
   if (p === "/api/site/pool" && url.searchParams.get("q") !== "OpenAI") {
     const q = url.searchParams.get("q");
     const items = q === "fixture" ? [{ ...item, title: "English fixture headline", summary: "English fixture summary", reason: null }] : [];
-    return { filters: { channel: "all", category: null, tag: null, q, tab: "time" }, items, page: 1, pageCount: 1, total: items.length, todayCountAnchors: [Date.parse(at)], freshness: at };
+    return { filters: { channel: "all", category: null, tag: null, q, tab: "time" }, items, page: 1, pageCount: 1, total: items.length, freshness: at };
   }
   if (p === "/api/site/items/pending-summary") return {
     ...detail, id: "pending-summary", title: "Original-only headline", summary: null, reason: null,
@@ -162,10 +162,10 @@ const api=fakeApi((url,res,req)=>{
       const first=feedItem({id:'first',title:'First',timelineAt:'2026-09-05T07:00:00Z'});
       const second=feedItem({id:'second',title:'Second',timelineAt:'2026-09-05T06:00:00Z'});
       const items=tab==='relevance'?[first,latest,second]:[latest,first,second];
-      return {filters:{channel:'all',category:null,tag:null,q:'OpenAI',tab},items,page:1,pageCount:1,total:3,todayCount:0,freshness:at};
+      return {filters:{channel:'all',category:null,tag:null,q:'OpenAI',tab},items,page:1,pageCount:1,total:3,freshness:at};
     }
     const page=Number(url.searchParams.get('page')||1);
-    return {filters:{channel:'all',category:null,tag:null,q:null,tab:'time'},items:[{...item,title:'全部第 '+page+' 页'}],page,pageCount:3,total:3,todayCountAnchors: [Date.parse(at)],freshness:at};
+    return {filters:{channel:'all',category:null,tag:null,q:null,tab:'time'},items:[{...item,id:page===1?item.id:'next-'+page,title:'全部第 '+page+' 页'}],page,pageCount:3,total:3,freshness:at};
   }
   if(p==='/api/site/zh/items/navigation-fixture')return detail;
   if(p==='/api/site/zh/items/navigation-fixture/original')return {...detail,body:{zh:null,original:'<p>Original fixture</p>',zhKind:null,complete:true},bodyLanguage:'original'};
@@ -274,9 +274,12 @@ test('SSR all-pages and report kinds return offline with their own content',asyn
   const context=await chrome.newContext();const page=await context.newPage();
   try{
     await visit(page,origin+'/zh/all');
-    await page.locator('a[href="/zh/all?page=2"]').first().click();
+    await expect(page.getByRole('link',{name:'全部第 3 页',exact:true})).toBeVisible();
     await expect(page.getByRole('link',{name:'全部第 2 页',exact:true})).toBeVisible();
+    await page.getByRole('link',{name:'全部第 1 页',exact:true}).click();
+    await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
     await context.setOffline(true);await page.goBack();
+    await expect(page.getByRole('link',{name:'全部第 3 页',exact:true})).toBeVisible({timeout:1500});
     await expect(page.getByRole('link',{name:'全部第 1 页',exact:true})).toBeVisible({timeout:1500});
     await context.setOffline(false);await visit(page,origin+'/zh/daily');
     await page.getByRole('link',{name:'周报',exact:true}).click();

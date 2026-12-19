@@ -220,11 +220,11 @@ test("pool metadata, followups, group reports and ranking refresh together on ar
     const [pool, followups, group, ranking] = await Promise.all([
       loadPool(filters), loadStoryFollowups(storyPublicId), loadGroupReports({ ...filters, factPublicId }), latestHotRanking(),
     ]);
-    return { today: pool.todayCountAnchors.length, followup: followups?.items[0]?.representative.id,
+    return { total: pool.total, followup: followups?.items[0]?.representative.id,
       group: group?.reports[0]?.id, hot: ranking?.entries.map(e => e.representativeItemId) };
   };
-  const visible = { today: 1, followup: id, group: id, hot: [id] };
-  const hidden = { today: 0, followup: undefined, group: undefined, hot: [] };
+  const visible = { total: 1, followup: id, group: id, hot: [id] };
+  const hidden = { total: 0, followup: undefined, group: undefined, hot: [] };
   assert.deepEqual(await read(), visible);
   for (const [visibility, scope, before, after] of [
     ["withdrawn", `article:${id}`, visible, hidden],

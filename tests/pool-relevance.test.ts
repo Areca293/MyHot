@@ -1,11 +1,12 @@
 // Relevance rewrites must keep every term mandatory across direct/body fields, retain the
 // title and whole-company boosts, deduplicate company/text matches, and preserve filters,
 // release scope, literal LIKE characters, tie ordering and empty-page totals.
+import { feedDay } from "@aihot/contracts/time";
 import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
-import { loadPool, searchTerms } from "@aihot/backend/publication/pool";
+import { loadPool, poolDayCounts, searchTerms } from "@aihot/backend/publication/pool";
 import { v1Items } from "@aihot/backend/publication/v1";
 
 const T = `relevance-${tag()}`;
@@ -31,6 +32,31 @@ async function add(suffix: string, direct: string, body: string, options: {
       ${options.visibility ?? "public"}, ${options.future ? new Date(+now + 60_000) : at}, ${direct})`;
   if (!options.noSearchRow) await sql`INSERT INTO pool_search (article_id, direct, body) VALUES (${id(suffix)}, ${direct}, ${body})`;
 }
+
+test("local day jump anchors chronological pool pagination and supports upward loading", async () => {
+  const day = feedDay("2025-12-31", "480")!;
+  const age = (+now - day.end) / 1000;
+  await add("start", "localday", "", { age: age + 86400, tags: [T] });
+  await add("end", "localday", "", { age, tags: [T] });
+  await add("before", "localday", "", { age: age + 86401, tags: [T] });
+  for (const q of [null, "localday"]) {
+    const data = await loadPool({ ...query(""), q, tab: "time", tag: T, day });
+    assert.deepEqual(data.items.map(item => item.id), [id("start"), id("before")]);
+    assert.equal(data.total, 3);
+    assert.equal(data.nextCursor, null);
+    assert.ok(data.prevCursor, "newer item above the jumped day is reachable via before");
+    const newer = await loadPool({ ...query(""), q, tab: "time", tag: T, before: data.prevCursor });
+    assert.deepEqual(newer.items.map(item => item.id), [id("end")]);
+    assert.equal(newer.prevCursor, null);
+    // An empty date older than every matching item lands on the oldest day with news.
+    const ancient = await loadPool({ ...query(""), q, tab: "time", tag: T, day: feedDay("2025-01-01", "480")! });
+    assert.deepEqual(ancient.items.map(item => item.id), [id("before")]);
+    assert.ok(ancient.prevCursor);
+    const days = [day, feedDay("2026-01-01", "480")!, feedDay("2025-12-29", "480")!];
+    assert.deepEqual(await poolDayCounts({ ...query(""), q, tab: "time", tag: T }, days),
+      { "2025-12-31": 1, "2026-01-01": 1, "2025-12-29": 0 });
+  }
+});
 
 test("short and multi-term relevance keep cross-field AND and deterministic score ties", async () => {
   await add("title", "zx qy", "zx qy", { title: "ZX QY", age: 100 });

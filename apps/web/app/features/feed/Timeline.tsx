@@ -1,151 +1,125 @@
 // The 精选 home's day-grouped feed: a time rail with cards on desktop, rows under grey day bars on phones.
 // Keeps its place across back navigation and loads further pages. There is no "new items" prompt:
 // readers refresh for the latest head — on phones also by tapping the tab again. The paged lists
-// (DayList) share its day header and slot.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+// (DayList) share its day header and rows.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigation } from "react-router";
 import { Collapse } from "../../components/ui/Presence";
 import { ToggleChip } from "../../components/ui/Controls";
 import type { TimelineCard, TimelineFilters, TimelineResponse } from "@aihot/contracts/site";
+import { FeedDate } from "./FeedCalendar";
 import { FeedItem } from "./FeedItem";
 import { IconChevronDown } from "../../components/icons";
 import { SITE } from "@aihot/site";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
 import { EmptyState } from "../../components/ui/Page";
 import { byDay, formatCount, readerDayLabel, weekdayLong, weekdayShort, useLocalClock, useReaderToday } from "../../lib/format";
 import { apiIn, useLocale, useT } from "../../lib/i18n";
-import { isCrawlerUserAgent, isHydrated } from "../../lib/hydration";
+import { capturePrependAnchor, FeedEnd, FeedStart, newEntries, useFeedState, useRestorePrependAnchor, type PrependAnchor } from "./FeedPaging";
 import { MOTION } from "../../lib/motion";
 import { getReadIds, markRead, setUnreadOnly, useReadSet, useUnreadOnly } from "../../lib/local-state";
 import { filterParams, listPath } from "../../lib/seo";
-import { isReload, readSnapshot, restoreAnchor, saveSnapshot, useSaveOnLeave } from "../../lib/restore";
 
-const AUTO_BATCHES = 3;
 // A loaded page's cards rise in one after another, this far apart, the later ones together.
 const STAGGER_MS = 30;
 const STAGGER_MAX = 8;
 
-interface ListState {
-  version: 3;
-  cards: TimelineCard[];
-  nextCursor: string | null;
-  dayCountAnchors: Record<string, number[]>;
-  collapsed: string[];
-  batches: number;
-}
-
 /** What this browser has read, now. */
 const readNow = () => new Set(getReadIds());
 
-function fromResponse(r: TimelineResponse): ListState {
-  return { version: 3, cards: r.cards, nextCursor: r.nextCursor, dayCountAnchors: r.dayCountAnchors, collapsed: [], batches: 1 };
-}
-
-/**
- * Sticky day header under the phone bar: a quiet row on desktop, a grey full-width bar on phones. `aside`
- * ends the row; on phones it sits beside the count unless `asideOnPhone` is false (a control: there the
- * whole bar is the fold button).
- */
-export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true }: { day: string; today: string | null; count: number | null; collapsed?: boolean; onToggle?: () => void; aside?: React.ReactNode; asideOnPhone?: boolean }) {
+/** Sticky below the phone bar. Only the two feeds offer date navigation and folding. */
+export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true, calendar = false }: {
+  day: string; today: string | null; count: number | null; collapsed?: boolean; onToggle?: () => void;
+  aside?: React.ReactNode; asideOnPhone?: boolean; calendar?: boolean;
+}) {
   const t = useT();
   const locale = useLocale();
   const date = readerDayLabel(day, today, locale);
-  const weekday = weekdayLong(day, locale);
-  const short = weekdayShort(day, locale);
-  const items = (n: number) => t(<><span className="num">{n}</span> 条</>, <><span className="num">{formatCount(n, "en")}</span> {n === 1 ? "item" : "items"}</>);
-  const fold = collapsed ? t(`展开${date}`, `Expand ${date}`) : t(`收起${date}`, `Collapse ${date}`);
-  const phoneRow = (
-    <>
-      <span className="text-ui-body-sm font-bold text-ink">{date}</span>
-      <span className="text-ui-caption-lg text-ink-4">{short}</span>
-      <span className="ml-auto flex items-center gap-1 text-ui-caption-lg text-ink-4">
-        {asideOnPhone && aside}
-        {count !== null && <span>{items(count)}</span>}
-        {onToggle && <IconChevronDown size={15} className={`turn ${collapsed ? "-rotate-90" : ""}`} />}
-      </span>
-    </>
-  );
+  const items = count === null ? null : t(<><span className="num">{count}</span> 条</>, <><span className="num">{formatCount(count, "en")}</span> {count === 1 ? "item" : "items"}</>);
+  const bar = useRef<HTMLDivElement>(null);
+  function toggle() {
+    // When folded from deep inside a section, keep the header where the reader pressed it.
+    const header = bar.current;
+    const section = header?.closest("section");
+    if (!collapsed && header && section) {
+      const delta = section.getBoundingClientRect().top - header.getBoundingClientRect().top;
+      if (delta < -1) window.scrollBy({ top: delta, behavior: "instant" });
+    }
+    onToggle?.();
+  }
   return (
-    <div className="bleed sticky top-[var(--bar-h)] z-20 bg-daybar lg:mx-0 lg:bg-bg lg:px-0">
-      {/* Phones: a full-width day bar; on the timeline the whole bar folds the day. */}
-      {onToggle ? (
-        <button type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={fold} className="flex h-11 w-full items-center gap-2 text-left lg:hidden">
-          {phoneRow}
-        </button>
-      ) : (
-        <div className="flex h-9 items-center gap-2 lg:hidden">{phoneRow}</div>
+    <div ref={bar} className={`bleed sticky top-[var(--bar-h)] z-20 has-[[role=dialog]]:z-[35] flex items-center gap-2 max-[375px]:gap-1 bg-daybar text-ui-caption-lg text-ink-4 lg:mx-0 lg:h-11 lg:gap-3 lg:bg-bg lg:px-0 lg:text-ui-label ${calendar ? "h-11" : "h-9"}`}>
+      {calendar ? <FeedDate day={day} today={today} label={date} /> : (
+        <h2 className="whitespace-nowrap text-ui-body-sm font-bold text-ink lg:text-ui-heading-sm lg:font-semibold"><time dateTime={day}>{date}</time></h2>
       )}
-      {/* Desktop: date text shares the page's left edge, regardless of how many digits it has. */}
-      <div className="hidden h-11 items-center gap-3 lg:flex">
-        <h2>
-          {onToggle ? (
-            <button type="button" onClick={onToggle} aria-expanded={!collapsed} className="whitespace-nowrap text-left text-ui-heading-sm font-semibold leading-6 text-ink">
-              {date}
-            </button>
-          ) : (
-            <time dateTime={day} className="whitespace-nowrap text-ui-heading-sm font-semibold leading-6 text-ink">{date}</time>
-          )}
-        </h2>
-        {onToggle ? (
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-expanded={!collapsed}
-            aria-label={fold}
-            className="grid size-6 place-items-center justify-self-center rounded-full text-ink-4 transition-colors hover:bg-bg-sunk hover:text-ink touch:size-11"
-          >
-            <IconChevronDown size={14} className={`turn ${collapsed ? "-rotate-90" : ""}`} />
-          </button>
-        ) : null}
-        <span className="text-ui-label text-ink-4">
-          {weekday}
-          {count !== null && (
-            <>
-              {" · "}
-              {items(count)}
-            </>
-          )}
-        </span>
-        {aside && <span className="ml-auto text-ui-caption text-ink-4">{aside}</span>}
-      </div>
+      <span className="lg:hidden">{weekdayShort(day, locale)}</span>
+      <span className="ml-auto flex items-center gap-1 lg:hidden">
+        {asideOnPhone && aside}
+        {items !== null && <span>{items}</span>}
+      </span>
+      {onToggle && (
+        <button type="button" onClick={toggle} aria-expanded={!collapsed}
+          aria-label={collapsed ? t(`展开${date}`, `Expand ${date}`) : t(`收起${date}`, `Collapse ${date}`)}
+          className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-bg-sunk hover:text-ink lg:size-7 touch:size-11">
+          <IconChevronDown size={16} className={`turn ${collapsed ? "-rotate-90" : ""}`} />
+        </button>
+      )}
+      <span className="hidden lg:inline">{weekdayLong(day, locale)}{items !== null && <> · {items}</>}</span>
+      {aside && <span className="ml-auto hidden text-ui-caption lg:inline">{aside}</span>}
     </div>
   );
 }
 
-/**
- * One dated slot: the time, the rail (desktop) and the item. As on the original timeline, the rail is a
- * 1px line from this node's centre to the next one's, so the day reads as one continuous thread.
- */
-export function TimelineSlot({ at, sameTime = false, children, fresh = false, delay = 0, dataKey }: { at: string; sameTime?: boolean; children: React.ReactNode; fresh?: boolean; delay?: number; dataKey?: string }) {
+interface TimelineRow {
+  key: string;
+  at: string;
+  delay?: number;
+  content: React.ReactNode;
+}
+
+/** One sticky timestamp per consecutive minute and one sticky lit dot per card. */
+export function TimelineRows({ rows }: { rows: TimelineRow[] }) {
   const clock = useLocalClock();
+  const runs: { minute: string; entries: TimelineRow[] }[] = [];
+  for (const row of rows) {
+    const minute = clock.time(row.at);
+    const last = runs.at(-1);
+    if (last?.minute === minute) last.entries.push(row);
+    else runs.push({ minute, entries: [row] });
+  }
   return (
-    <li
-      data-card-key={dataKey}
-      className={`group/slot bleed touch:has-[a:active]:bg-bg-sunk/70 lg:mx-0 lg:px-0 lg:touch:has-[a:active]:bg-transparent ${fresh ? "animate-fade-up" : ""}`}
-      style={fresh ? { animationDelay: `${delay}ms` } : undefined}
-    >
-      {/* Phones: the row without the rail (the item shows its time); a hairline between rows. */}
-      <div className="grid grid-cols-[minmax(0,1fr)] border-b border-line-soft py-3.5 group-last/slot:border-b-0 lg:grid-cols-[64px_22px_minmax(0,1fr)] lg:border-b-0 lg:py-0 lg:pb-3 lg:group-last/slot:pb-0">
-        {sameTime ? (
-          <span className="hidden lg:block">
-            <time dateTime={at} className="sr-only">{clock.time(at)}</time>
-          </span>
-        ) : (
-          <time dateTime={at} className="mono hidden text-ink-3 lg:block lg:pt-[17px] lg:text-ui-caption-lg lg:font-semibold lg:leading-6">
-            {clock.time(at)}
-          </time>
-        )}
-        <span aria-hidden="true" className="relative hidden lg:block">
-          <span className="absolute -bottom-[41px] left-[10.5px] top-[29px] w-px bg-line-strong group-last/slot:hidden" />
-          <span
-            className={sameTime
-              ? "absolute left-[8.5px] top-[26.5px] size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] transition-[scale,background-color] group-hover/slot:scale-[1.2] group-hover/slot:bg-accent"
-              : "absolute left-[7.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-transform group-hover/slot:scale-[1.15]"}
-          />
-        </span>
-        {children}
-      </div>
-    </li>
+    <div className="lg:pt-1">
+      {runs.map(({ minute, entries }, run) => (
+        <div key={entries[0]!.key} className="relative">
+          <div className={`pointer-events-none absolute left-0 top-0 z-[1] hidden w-[64px] lg:block ${run === runs.length - 1 ? "bottom-0" : "bottom-3"}`}>
+            <div className="sticky top-[calc(var(--bar-h)+2.75rem)] h-[41px] pt-[17px]">
+              <time dateTime={entries[0]!.at} className="mono block text-ui-caption-lg font-semibold leading-6 text-ink-3">{minute}</time>
+            </div>
+          </div>
+          <ol>
+            {entries.map(({ key, at, delay, content }, index) => {
+              const last = key === rows.at(-1)!.key;
+              return (
+                <li key={key} data-card-key={key}
+                  className={`bleed touch:has-[a:active]:bg-bg-sunk/70 lg:mx-0 lg:px-0 lg:touch:has-[a:active]:bg-transparent ${delay !== undefined ? "animate-fade-up" : ""}`}
+                  style={delay !== undefined ? { animationDelay: `${delay}ms` } : undefined}>
+                  <div className={`relative grid grid-cols-[minmax(0,1fr)] py-3.5 lg:py-0 lg:pl-[86px] ${last ? "" : "border-b border-line-soft lg:border-b-0 lg:pb-3"}`}>
+                    {!last && <span aria-hidden="true" className="absolute -bottom-[29px] left-[74.5px] top-[29px] hidden w-px bg-line-strong lg:block" />}
+                    <div className={`pointer-events-none absolute left-0 top-0 z-[1] hidden w-[86px] lg:block ${last ? "bottom-0" : "bottom-3"}`}>
+                      <div className="sticky top-[calc(var(--bar-h)+2.75rem)] h-[41px]">
+                        <span aria-hidden={index === 0 ? "true" : undefined} className="absolute left-[71.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)]">
+                          {index > 0 && <time className="sr-only" dateTime={at}>{minute}</time>}
+                        </span>
+                      </div>
+                    </div>
+                    {content}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -156,149 +130,59 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   const navigation = useNavigation();
   const readSet = useReadSet();
   const unreadOnly = useUnreadOnly();
-  const historyKey = location.key;
-
-  // Back navigation (client side): restore synchronously from the snapshot. A full reload restores
-  // after hydration so the first client render matches the server HTML.
-  const [state, setState] = useState<ListState>(() => {
-    if (isHydrated()) {
-      const snap = readSnapshot<ListState>(historyKey);
-      if (snap?.data.version === 3 && snap.data.cards.length > 0) return snap.data;
-    }
-    return fromResponse(initial);
-  });
-  const restoredRef = useRef(false);
-  // 只看未读: what had been read when this visit began (see unreadVisible below).
+  const { state, setState, toggleDay } = useFeedState(initial);
+  const { list } = state;
   const [readBefore, setReadBefore] = useState<Set<string> | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadError, setLoadError] = useState(false);
   const [freshKeys, setFreshKeys] = useState<Set<string>>(() => new Set());
   const freshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const prependAnchor = useRef<PrependAnchor | null>(null);
   useEffect(() => () => clearTimeout(freshTimer.current), []);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  useRestorePrependAnchor(prependAnchor, list.cards);
 
-  // Filters (i.e. the loader data) changed. A page still loading for the old filters is cancelled, and a
-  // response that arrives anyway is dropped (it belongs to another list and cursor). Back or forward to a
-  // filter already visited restores what that history entry had loaded and folded; a new one starts over.
-  const filterKey = listPath(api, filterParams(filters));
-  const lastFilterKey = useRef(filterKey);
-  const pageRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => pageRequest.current?.abort(), []);
-  useLayoutEffect(() => {
-    if (lastFilterKey.current !== filterKey) {
-      lastFilterKey.current = filterKey;
-      pageRequest.current?.abort();
-      pageRequest.current = null;
-      setLoadingMore(false);
-      setLoadError(false);
-      const snap = readSnapshot<ListState>(historyKey);
-      if (snap?.data.version === 3 && snap.data.cards.length > 0) {
-        setState(snap.data);
-        restoreAnchor(snap.anchor, snap.scrollY);
-      } else {
-        setState(fromResponse(initial));
-      }
-      setReadBefore(readNow());
-    }
-  }, [filterKey, initial, historyKey]);
+  const baseParams = filterParams({ ...filters, day: undefined });
 
-  // The same list with new data (the tab tapped again at the top, or the brand tapped): start over from
-  // the fresh head. A change of filters is handled above.
-  const lastData = useRef({ initial, filterKey });
-  useLayoutEffect(() => {
-    const prev = lastData.current;
-    lastData.current = { initial, filterKey };
-    if (prev.initial === initial || prev.filterKey !== filterKey) return;
-    pageRequest.current?.abort();
-    pageRequest.current = null;
-    setLoadingMore(false);
-    setLoadError(false);
-    setState(fromResponse(initial));
-    setReadBefore(readNow());
-  }, [initial, filterKey]);
-
-  useLayoutEffect(() => {
-    if (restoredRef.current) return;
-    restoredRef.current = true;
-    const snap = readSnapshot<ListState>(historyKey);
-    if (!isHydrated()) {
-      // A full load keeps the server's fresh list when the reader reloaded; after a back/forward
-      // that reloaded the document, it restores the saved list and position.
-      if (snap?.data.version === 3 && snap.data.cards.length > 0 && !isReload()) {
-        setState(snap.data);
-        requestAnimationFrame(() => restoreAnchor(snap.anchor, snap.scrollY));
-      }
+  function append(page: TimelineResponse, reset: boolean) {
+    if (!reset && page.nextCursor === list.nextCursor) throw new Error("Timeline cursor did not advance");
+    if (reset) {
+      setState(prev => ({ ...prev, list: page, collapsed: [] }));
       return;
     }
-    if (snap?.data.version === 3 && snap.data.cards.length > 0) restoreAnchor(snap.anchor, snap.scrollY);
-  }, [historyKey]);
+    const added = newEntries(list.cards, page.cards, card => card.key);
+    setFreshKeys(new Set(added.map(card => card.key)));
+    clearTimeout(freshTimer.current);
+    freshTimer.current = setTimeout(() => setFreshKeys(new Set()), STAGGER_MS * STAGGER_MAX + MOTION.move + 100);
+    setState(prev => ({
+      ...prev,
+      list: {
+        ...prev.list,
+        nextCursor: page.nextCursor,
+        cards: [...prev.list.cards, ...added],
+        dayCounts: { ...prev.list.dayCounts, ...page.dayCounts },
+        dayCountAnchors: { ...prev.list.dayCountAnchors, ...page.dayCountAnchors },
+      },
+    }));
+  }
 
-  // Save the snapshot whenever we leave this history entry.
-  useEffect(() => {
-    if (navigation.state === "loading" && navigation.location && navigation.location.key !== historyKey) {
-      saveSnapshot(historyKey, stateRef.current);
+  function prepend(page: TimelineResponse, reset: boolean, source: "scroll" | "click") {
+    if (!reset && page.prevCursor === list.prevCursor) throw new Error("Timeline cursor did not advance");
+    if (reset) {
+      setState(prev => ({ ...prev, list: page, collapsed: [] }));
+      return;
     }
-  }, [navigation.state, navigation.location, historyKey]);
-  useSaveOnLeave(historyKey, () => stateRef.current);
-
-  const loadMore = useCallback(async () => {
-    const s = stateRef.current;
-    if (!s.nextCursor || pageRequest.current) return;
-    const key = listPath(api, filterParams(filters));
-    const controller = new AbortController();
-    pageRequest.current = controller;
-    const current = () => lastFilterKey.current === key && !controller.signal.aborted;
-    setLoadingMore(true);
-    setLoadError(false);
-    try {
-      const res = await fetch(listPath(api, { ...filterParams(filters), cursor: s.nextCursor }), { signal: controller.signal });
-      if (res.status === 400) {
-        // Cursor no longer fits: start over from the head.
-        const head = await fetch(key, { signal: controller.signal });
-        if (!head.ok) throw new Error(String(head.status));
-        if (current()) setState(fromResponse((await head.json()) as TimelineResponse));
-        return;
-      }
-      if (!res.ok) throw new Error(String(res.status));
-      const page = (await res.json()) as TimelineResponse;
-      if (!current()) return;
-      setState((prev) => {
-        const seen = new Set(prev.cards.map((c) => c.key));
-        const added = page.cards.filter((c) => !seen.has(c.key));
-        setFreshKeys(new Set(added.map((c) => c.key)));
-        // They arrive once: a day folded and opened again, or the unread filter toggled, shows them without replaying it.
-        clearTimeout(freshTimer.current);
-        freshTimer.current = setTimeout(() => setFreshKeys(new Set()), STAGGER_MS * STAGGER_MAX + MOTION.move + 100);
-        return {
-          ...prev,
-          cards: [...prev.cards, ...added],
-          nextCursor: page.nextCursor,
-          dayCountAnchors: { ...prev.dayCountAnchors, ...page.dayCountAnchors },
-          batches: prev.batches + 1,
-        };
-      });
-    } catch {
-      if (current()) setLoadError(true);
-    } finally {
-      if (pageRequest.current === controller) {
-        pageRequest.current = null;
-        setLoadingMore(false);
-      }
-    }
-  }, [filters]);
-
-  // Auto-load a few batches when the sentinel nears the viewport, then hand over to a button.
-  const sentinel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !state.nextCursor || state.batches >= AUTO_BATCHES || isCrawlerUserAgent()) return;
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) void loadMore();
-    }, { rootMargin: "900px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [state.nextCursor, state.batches, loadMore]);
+    prependAnchor.current = capturePrependAnchor(containerRef.current, source);
+    const added = newEntries(list.cards, page.cards, card => card.key);
+    setState(prev => ({
+      ...prev,
+      list: {
+        ...prev.list,
+        prevCursor: page.prevCursor ?? null,
+        cards: [...added, ...prev.list.cards],
+        dayCounts: { ...page.dayCounts, ...prev.list.dayCounts },
+        dayCountAnchors: { ...page.dayCountAnchors, ...prev.list.dayCountAnchors },
+      },
+    }));
+  }
 
   const clock = useLocalClock();
   const today = useReaderToday();
@@ -308,7 +192,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   // What it hides is what had been read when the list opened (or was refreshed, or the filter turned on): a card
   // read on this visit stays where it is, drawn as read, so opening one (in this tab or a new one) does not pull
   // the list from under the reader. Coming back to the list is a new visit: the report just read is gone.
-  useEffect(() => setReadBefore(readNow()), []);
+  useEffect(() => setReadBefore(readNow()), [initial]);
   const hidden = readBefore ?? readSet;
   const unreadVisible = useCallback(
     (card: TimelineCard) => !hidden.has(card.item.id) || (card.group?.memberIds?.some((id) => !hidden.has(id)) ?? false),
@@ -316,64 +200,20 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   );
   const unreadMember = (card: TimelineCard) => card.group?.memberIds?.some((id) => !readSet.has(id)) ?? false;
   const days = useMemo(
-    () => byDay(unreadOnly ? state.cards.filter(unreadVisible) : state.cards, (c) => c.anchorAt, clock.date),
-    [state.cards, unreadOnly, unreadVisible, clock],
+    () => byDay(unreadOnly ? list.cards.filter(unreadVisible) : list.cards, (c) => c.anchorAt, clock.date),
+    [list.cards, unreadOnly, unreadVisible, clock],
   );
 
   const dayCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const anchors of Object.values(state.dayCountAnchors ?? {})) {
+    for (const anchors of Object.values(list.dayCountAnchors ?? {})) {
       for (const anchor of anchors) {
         const day = clock.date(anchor);
         counts.set(day, (counts.get(day) ?? 0) + 1);
       }
     }
     return counts;
-  }, [state.dayCountAnchors, clock]);
-
-  const visibleCount = useMemo(() => days.reduce((n, d) => n + d.entries.length, 0), [days]);
-  // With the filter on, a page whose cards are all read would show nothing: keep paging until
-  // something is visible. It stops at the list's own automatic bound and leaves the rest to the
-  // button, so loading keeps a clear edge and a manual way to continue.
-  useEffect(() => {
-    if (!unreadOnly || visibleCount > 0 || loadingMore || loadError) return;
-    if (!state.nextCursor || state.batches >= AUTO_BATCHES) return;
-    void loadMore();
-  }, [unreadOnly, visibleCount, loadingMore, loadError, state.nextCursor, state.batches, loadMore]);
-
-  // With 只看未读 on and cards on show, one press of 加载更多 keeps loading until something unread shows up or the
-  // list ends (a few pages at most), so a press over pages that were all read is never answered by nothing. With
-  // none on show, the list says the pages were all read and each press loads one more.
-  const chase = useRef<{ from: number; left: number } | null>(null);
-  const pressMore = () => {
-    chase.current = unreadOnly && visibleCount > 0 ? { from: visibleCount, left: 4 } : null;
-    void loadMore();
-  };
-  useEffect(() => {
-    const c = chase.current;
-    if (!c || loadingMore) return;
-    if (loadError || !state.nextCursor || visibleCount > c.from || c.left <= 0) {
-      chase.current = null;
-      return;
-    }
-    c.left -= 1;
-    void loadMore();
-  }, [visibleCount, loadingMore, loadError, state.nextCursor, loadMore]);
-
-  const toggleDay = (day: string) => {
-    // Folded from inside (its date bar stuck at the top), the day is first brought back to its start, so the bar
-    // stays where the reader pressed it and the days after rise to meet it.
-    if (!stateRef.current.collapsed.includes(day)) {
-      const section = document.querySelector<HTMLElement>(`section[aria-label="${day}"]`);
-      const bar = section?.firstElementChild;
-      if (section && bar instanceof HTMLElement) {
-        const top = section.getBoundingClientRect().top;
-        const stuck = bar.getBoundingClientRect().top;
-        if (top < stuck - 1) window.scrollTo({ top: window.scrollY + top - stuck, behavior: "instant" });
-      }
-    }
-    setState((s) => ({ ...s, collapsed: s.collapsed.includes(day) ? s.collapsed.filter((d) => d !== day) : [...s.collapsed, day] }));
-  };
+  }, [list.dayCountAnchors, clock]);
 
   let order = 0;
   const unreadToggle = (
@@ -385,22 +225,20 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   // (a switch that lands at once does not flash).
   const switching = navigation.state === "loading" && !!navigation.location && navigation.location.pathname === location.pathname && navigation.location.search !== location.search;
   return (
-    <div className={`relative transition-opacity ${switching ? "opacity-55 delay-150" : ""}`}>
+    <div ref={containerRef} className={`relative transition-opacity ${switching ? "opacity-55 delay-150" : ""}`}>
       {/* Desktop puts it on the first date row; phones, and a list the filter left empty, keep its own row. */}
       <div className={`mb-2 flex justify-end ${days.length ? "lg:hidden" : ""}`}>{unreadToggle}</div>
 
-      {days.length === 0 && !loadingMore && (
+      <FeedStart<TimelineResponse>
+        url={list.prevCursor ? listPath(api, { ...baseParams, before: list.prevCursor }) : null}
+        resetUrl={listPath(api, baseParams)}
+        initial={initial} onPage={prepend}
+      />
+
+      {days.length === 0 && !list.nextCursor && (
         <div className="lg:card">
           {unreadOnly ? (
-            state.nextCursor ? (
-              <EmptyState title={t("这批精选都读过了", "You've read all of these")}>
-                {loadError
-                  ? t("加载更早内容失败，点下方重试按钮继续查看。", "Couldn't load older picks. Try again below.")
-                  : t("点下方“加载更多”，继续看更早的未读精选。", "Use “Load more” below for older unread picks.")}
-              </EmptyState>
-            ) : (
-              <EmptyState title={t("没有未读的精选内容", "No unread top picks")}>{t("关掉「只看未读」可以看到全部内容。", "Turn off “Unread only” to see everything.")}</EmptyState>
-            )
+            <EmptyState title={t("没有未读的精选内容", "No unread top picks")}>{t("关掉「只看未读」可以看到全部内容。", "Turn off “Unread only” to see everything.")}</EmptyState>
           ) : (
             <EmptyState title={t("这个筛选下还没有精选内容", "No top picks match this filter yet")}>{t("换个类别看看，或者去全部动态里找找。", `Try another category, or browse All ${SITE.subject} News.`)}</EmptyState>
           )}
@@ -413,54 +251,24 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
         const count = unreadOnly ? cards.length : (dayCounts.get(day) ?? cards.length);
         return (
           <section key={day} aria-label={day} className="lg:mb-1">
-            <DayHeader day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={false} />
+            <DayHeader calendar day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={false} />
             <Collapse open={!collapsed}>
-                <ol className="lg:pt-1">
-                  {cards.map((c, index) => {
-                    const fresh = freshKeys.has(c.key);
-                    const delay = fresh ? Math.min(order++, STAGGER_MAX) * STAGGER_MS : 0;
-                    const sameTime = index > 0 && clock.time(c.anchorAt) === clock.time(cards[index - 1]!.anchorAt);
-                    return (
-                      <TimelineSlot key={c.key} dataKey={c.key} at={c.anchorAt} sameTime={sameTime} fresh={fresh} delay={delay}>
-                        <FeedItem item={c.item} group={c.group} developments={c.developments} filters={filters} read={readSet.has(c.item.id) && !(unreadOnly && unreadMember(c))} onOpen={markRead} at={c.anchorAt} />
-                      </TimelineSlot>
-                    );
-                  })}
-                </ol>
+              <TimelineRows rows={cards.map(c => ({
+                key: c.key,
+                at: c.anchorAt,
+                delay: freshKeys.has(c.key) ? Math.min(order++, STAGGER_MAX) * STAGGER_MS : undefined,
+                content: <FeedItem item={c.item} group={c.group} developments={c.developments} filters={filters} read={readSet.has(c.item.id) && !(unreadOnly && unreadMember(c))} onOpen={markRead} at={c.anchorAt} />,
+              }))} />
             </Collapse>
           </section>
         );
       })}
 
-      <div ref={sentinel} aria-hidden="true" />
-      <FeedEnd loading={loadingMore} error={loadError} hasMore={!!state.nextCursor} manual={state.batches >= AUTO_BATCHES} empty={visibleCount === 0} onMore={pressMore} />
-    </div>
-  );
-}
-
-/** The foot of a paged list: loading, retry, "加载更多" after a few automatic pages, or the end. */
-function FeedEnd({ loading, error, hasMore, manual, empty, onMore }: { loading: boolean; error: boolean; hasMore: boolean; manual: boolean; empty: boolean; onMore: () => void }) {
-  const t = useT();
-  return (
-    // One height for every state, so the page does not move as the foot turns from loading to the button or the end.
-    <div className="flex min-h-[84px] items-center justify-center">
-      {loading ? (
-        <span className="anim-fade-in inline-flex items-center gap-2 text-ui-caption-lg text-ink-4">
-          <RingMark className="size-4 text-accent" spinning /> {t("加载中…", "Loading…")}
-        </span>
-      ) : error ? (
-        <button type="button" onClick={onMore} className="anim-fade-in press h-11 rounded-full border border-hot/30 px-4 text-ui-label text-hot hover:bg-hot-soft lg:h-9 touch:h-11">
-          {t("加载失败，重试", "Couldn't load. Retry")}
-        </button>
-      ) : hasMore ? (
-        manual && (
-          <button type="button" onClick={onMore} className="anim-fade-in press h-11 rounded-full border border-line-strong bg-surface px-5 text-ui-label font-medium text-ink-2 hover:border-ink-4 hover:text-ink lg:h-9 touch:h-11">
-            {t("加载更多", "Load more")}
-          </button>
-        )
-      ) : (
-        !empty && <span className="text-ui-caption text-ink-4">{t("已经到底了", "That's everything")}</span>
-      )}
+      <FeedEnd<TimelineResponse>
+        url={list.nextCursor ? listPath(api, { ...baseParams, cursor: list.nextCursor }) : null}
+        resetUrl={listPath(api, baseParams)}
+        initial={initial} empty={!days.length} onPage={append}
+      />
     </div>
   );
 }

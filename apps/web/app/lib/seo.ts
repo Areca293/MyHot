@@ -5,6 +5,7 @@ import type { MetaDescriptor } from "react-router";
 import { STORY_INDEX_MIN_SOURCES, type StoryDetail, type TimelineFilters } from "@aihot/contracts/site";
 import { REPORT_NAMES, REPORT_NAMES_EN, reportDateLabel, reportDateLabelEn, type ReportDetail } from "@aihot/contracts/reports";
 import { isCategoryKey, isChannelKey, sectionLabelIn, topicName } from "@aihot/contracts/taxonomy";
+import { feedDay } from "@aihot/contracts/time";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
 import { ENGLISH, WAITING_ENGLISH_SECONDS, needsEnglish } from "@aihot/contracts/english";
 import { feedPath, hasEnglish, localizePath, ogPath, translator, type Locale, type Text } from "./i18n.ts";
@@ -70,7 +71,9 @@ export function listPath(path: string, params: Record<string, string | number | 
 export function readFilters(params: URLSearchParams): TimelineFilters {
   const channel = params.get("channel") ?? "all";
   const category = params.get("category");
+  const day = feedDay(params.get("day") ?? "", params.get("offset") ?? undefined);
   return {
+    ...(day && { day }),
     channel: isChannelKey(channel) ? channel : "all",
     category: category && isCategoryKey(category) ? category : null,
     tag: params.get("tag")?.trim() || null,
@@ -79,16 +82,16 @@ export function readFilters(params: URLSearchParams): TimelineFilters {
 
 /** Feed filters as list address parameters: the default channel and unset filters are left out. */
 export function filterParams(f: TimelineFilters) {
-  return { channel: f.channel === "all" ? null : f.channel, category: f.category, tag: f.tag };
+  return { ...filterKeep(f), tag: f.tag };
 }
 
-/** What a search started from a feed keeps of it: its 一手 / category filter (精选, 全部动态 and the phone search alike). */
-export function filterKeep(f: Pick<TimelineFilters, "channel" | "category">): Record<string, string | null> {
-  return { channel: f.channel === "all" ? null : f.channel, category: f.category };
+/** What a search started from a feed keeps of it: its date, 一手 and category filters (精选, 全部动态 and the phone search alike). */
+export function filterKeep(f: Pick<TimelineFilters, "channel" | "category" | "day">): Record<string, string | null> {
+  return { channel: f.channel === "all" ? null : f.channel, category: f.category, day: f.day?.date ?? null, offset: f.day?.offset ?? null };
 }
 
 /** Links in shared feed HTML carry only the destination's filters. Pagination starts over unless requested. */
-export function feedListPath(base: string, params: URLSearchParams, changes: Partial<Record<"q" | "tab" | "page" | "tag" | "category" | "channel", string | number | null>>) {
+export function feedListPath(base: string, params: URLSearchParams, changes: Partial<Record<"q" | "tab" | "day" | "offset" | "page" | "tag" | "category" | "channel", string | number | null>>) {
   const q = base === "/all" ? params.get("q")?.trim().slice(0, 200) : null;
   return listPath(base, {
     ...filterParams(readFilters(params)), q, tab: q && params.get("tab") === "relevance" ? "relevance" : null,
@@ -98,7 +101,7 @@ export function feedListPath(base: string, params: URLSearchParams, changes: Par
 
 /** Filter combinations are browsing views; the unfiltered feed and its archive pages remain indexable. */
 export function hasFeedFilters(filters: TimelineFilters | undefined): boolean {
-  return !!filters && (filters.channel !== "all" || !!filters.category || !!filters.tag);
+  return !!filters && (filters.channel !== "all" || !!filters.category || !!filters.tag || !!filters.day);
 }
 
 /** "Title · Site". */

@@ -7,13 +7,13 @@ import { ENGLISH, readingApi, READER_LANGUAGES, WAITING_ENGLISH_SECONDS } from "
 import { inLanguage, type Locale } from "@aihot/contracts/i18n";
 import { ARTICLE_ID_PATTERN, isCategoryKey, isChannelKey, type CategoryKey } from "@aihot/contracts/taxonomy";
 import { isReportKey, isReportKind, type ReportIndexResponse, type ReportLatestPage, type ReportNavigationResponse } from "@aihot/contracts/reports";
-import { STORY_INDEX_MIN_SOURCES, type SearchSuggestions, type SiteContact, type TimelineFilters } from "@aihot/contracts/site";
-import { monthRange } from "@aihot/contracts/time";
+import { FEED_COUNT_BATCH, STORY_INDEX_MIN_SOURCES, type SearchSuggestions, type SiteContact, type TimelineFilters } from "@aihot/contracts/site";
+import { feedDay, monthRange } from "@aihot/contracts/time";
 import { InvalidCursorError } from "@aihot/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail, pendingEditionOriginal } from "@aihot/backend/publication/detail";
 import { itemUrl } from "@aihot/backend/publication/links";
-import { loadPool, SearchBusyError } from "@aihot/backend/publication/pool";
-import { loadTimeline } from "@aihot/backend/publication/timeline";
+import { loadPool, poolDayCounts, SearchBusyError } from "@aihot/backend/publication/pool";
+import { loadTimeline, timelineDayCounts } from "@aihot/backend/publication/timeline";
 import { loadStoryFollowups } from "@aihot/backend/publication/followups";
 import { loadGroupReports, MAX_ALSO_FACTS } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
@@ -58,6 +58,12 @@ function parseFilters(q: Record<string, string>): TimelineFilters {
   return { channel, category: category as CategoryKey | null, tag };
 }
 
+function parseFeedFilters(q: Record<string, string>): TimelineFilters {
+  const day = q.day === undefined ? undefined : feedDay(q.day, q.offset);
+  if (!day && (q.day !== undefined || q.offset !== undefined)) throw new BadRequest("invalid day");
+  return { ...parseFilters(q), ...(day && { day }) };
+}
+
 
 export function registerSite(app: FastifyInstance) {
   app.get("/api/site/contact", siteHandler(async (req, reply) => {
@@ -99,11 +105,12 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
 
   app.get(`${base}/timeline`, siteHandler(async (req, reply) => {
     const q = looseQuery(req);
-    const filters = parseFilters(q);
+    const filters = parseFeedFilters(q);
+    if (q.cursor && q.before) throw new BadRequest("cursor and before cannot be combined");
     const limit = clampedInt(q.limit, 1, 40, 20);
-    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !q.cursor;
+    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !filters.day && !q.cursor && !q.before;
     const [data, hot] = await Promise.all([
-      loadTimeline({ ...filters, lang, cursor: q.cursor || null, limit }),
+      loadTimeline({ ...filters, lang, cursor: q.cursor || null, before: q.before || null, limit }),
       unfiltered ? loadHotStrip(lang) : null,
     ]);
     // Any cache in front and the home page built from this answer share one absolute deadline.
@@ -112,13 +119,31 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     return send(req, reply, { ...data, cards, hot }, english.timeline, { etagPrefix: "tl", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
+  app.get(`${base}/feed-counts`, siteHandler(async (req, reply) => {
+    const q = looseQuery(req);
+    const filters = { ...parseFilters(q), lang };
+    const tokens = (q.days ?? "").split(";");
+    if (tokens.length > FEED_COUNT_BATCH) throw new BadRequest("too many dates");
+    const days = tokens.map(token => {
+      const [date, offset, extra] = token.split(":");
+      const day = date && feedDay(date, offset);
+      if (!day || !offset || extra !== undefined) throw new BadRequest("invalid day");
+      return day;
+    });
+    if (q.mode !== "all" && q.mode !== "selected") throw new BadRequest("invalid mode");
+    const counts = q.mode === "selected" ? await timelineDayCounts(filters, days)
+      : await poolDayCounts({ ...filters, q: q.q?.trim().slice(0, 200), tab: q.tab === "relevance" ? "relevance" : "time" }, days);
+    return sendJsonWithEtag(req, reply, counts, { etagPrefix: "feed-counts", cacheControl: "public, max-age=60, s-maxage=60" });
+  }));
+
   app.get(`${base}/pool`, siteHandler(async (req, reply) => {
     const q = looseQuery(req);
-    const filters = parseFilters(q);
+    const filters = parseFeedFilters(q);
+    if (q.cursor && q.before) throw new BadRequest("cursor and before cannot be combined");
     const page = clampedInt(q.page, 1, 50, 1);
     const search = q.q?.trim() ? q.q.trim().slice(0, 200) : null;
     const tab = q.tab === "relevance" ? "relevance" : "time";
-    const data = await loadPool({ ...filters, lang, q: search, tab, page });
+    const data = await loadPool({ ...filters, lang, q: search, tab, page, cursor: q.cursor || null, before: q.before || null });
     return send(req, reply, en ? data : { ...data, items: await inChineseItems(data.items) }, english.pool, { etagPrefix: "pool", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 

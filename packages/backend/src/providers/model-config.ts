@@ -2,7 +2,7 @@ import type { ModelPreset } from "@aihot/contracts/site-config";
 import { credential } from "../config.ts";
 import { CLOUDFLARE_ROLE, cloudflareTranslationEnabled, cloudflareTranslationPurpose } from "./cloudflare-policy.ts";
 import { FORTYTWO_CONTEXT, FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_OUTPUT, FORTYTWO_ROLE, fortytwoBlockReason, fortytwoEnabled, fortytwoKey, fortytwoPurposeAllowed } from "./fortytwo-policy.ts";
-import { enabledOpenRouterBackups, OPENROUTER_ENDPOINT, OPENROUTER_ROLE, OPENROUTER_ROUTES, openRouterBlockReason, openRouterKey } from "./openrouter-policy.ts";
+import { enabledOpenRouterBackups, OPENROUTER_ENDPOINT, OPENROUTER_ROUTES, openRouterBlockReason, openRouterKey, primaryOpenRouterRoute } from "./openrouter-policy.ts";
 import {
   OPENROUTER_PAID_ROLE, OPENROUTER_PAID_SERVICE, openRouterPaidBlockReason, openRouterPaidInputLimit,
   openRouterPaidKey, openRouterPaidModel, openRouterPaidOutputLimit, openRouterPaidVision,
@@ -99,7 +99,7 @@ export const FREE_MODEL_IDS = {
 export function managedCredentials(model: ManagedModel, freeOnly = managedFreeOnly()): { baseUrl: string; apiKey: string | null } {
   if (model.service === "fortytwo") return { baseUrl: FORTYTWO_ENDPOINT, apiKey: fortytwoBlockReason() ? null : fortytwoKey() };
   if (model.service === "openrouter") {
-    const enabled = OPENROUTER_ROUTES[0].id === model.model || enabledOpenRouterBackups().some(route => route.id === model.model);
+    const enabled = primaryOpenRouterRoute().id === model.model || enabledOpenRouterBackups().some(route => route.id === model.model);
     return { baseUrl: OPENROUTER_ENDPOINT, apiKey: enabled && !openRouterBlockReason() ? openRouterKey() : null };
   }
   if (model.service === OPENROUTER_PAID_SERVICE) {
@@ -152,7 +152,7 @@ function tierRoles(preferred?: string, purpose?: string, translation = false): s
   const gemini = advanced ? [GEMINI_ADVANCED, GEMINI_LITE, GEMINI_SMALL] : small ? [GEMINI_SMALL, GEMINI_LITE] : [GEMINI_LITE, GEMINI_SMALL];
   const ordered: Record<FreeTierProvider, string[]> = {
     fortytwo: !fortytwoBlockReason() && (!purpose || fortytwoPurposeAllowed(purpose)) ? [FORTYTWO_ROLE] : [],
-    openrouter: !openRouterBlockReason() ? [OPENROUTER_ROLE, ...enabledOpenRouterBackups().map(route => route.role)] : [],
+    openrouter: !openRouterBlockReason() ? [primaryOpenRouterRoute().role, ...enabledOpenRouterBackups().map(route => route.role)] : [],
     gemini, cloudflare: translation && cloudflareTranslationPurpose(purpose ?? "") && cloudflareTranslationEnabled() ? [CLOUDFLARE_ROLE] : [],
     groq: advanced ? [GROQ_ADVANCED] : [GROQ_ROUTINE],
   };
