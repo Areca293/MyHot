@@ -197,7 +197,7 @@ export function FeedStart<T>({ url, initial, onPage, resetUrl }: {
 
   if (!url) return null;
   return (
-    <div role="status" style={{ overflowAnchor: "none" }} className="mb-2 flex min-h-[52px] items-center justify-center">
+    <div role="status" data-feed-has-newer="" style={{ overflowAnchor: "none" }} className="mb-2 flex min-h-[52px] items-center justify-center">
       {status === "loading" ? (
         <span className="anim-fade-in inline-flex items-center gap-2 text-ui-caption-lg text-ink-4">
           <RingMark className="size-4 text-accent" spinning /> {t("加载更新内容…", "Loading newer…")}

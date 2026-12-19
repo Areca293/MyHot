@@ -536,6 +536,26 @@ for (const all of [false, true]) for (const phone of [false, true]) {
       await expect(articles.first()).toContainText("Report 2026-10-30");
       await expect(page).not.toHaveURL(/day=/);
       assert.equal(await page.evaluate(() => window.scrollY), 0);
+
+      // Pulling down while already settled at the very top refreshes the page data.
+      let refreshed = false;
+      const onRequest = (req: { url: () => string }) => {
+        if (req.url().includes(".data")) refreshed = true;
+      };
+      page.on("request", onRequest);
+      try {
+        await expect.poll(async () => {
+          if (!refreshed) {
+            await page.evaluate(() => {
+              window.dispatchEvent(new WheelEvent("wheel", { deltaY: -140, bubbles: true }));
+              window.dispatchEvent(new WheelEvent("wheel", { deltaY: -140, bubbles: true }));
+            });
+          }
+          return refreshed;
+        }).toBe(true);
+      } finally {
+        page.off("request", onRequest);
+      }
     } else {
       // Selecting Today returns cleanly to the head URL without day=.
       await button("Oct 28").click();

@@ -29,12 +29,6 @@ const PullToRefresh = lazy(() =>
     .catch(() => ({ default: Noop })),
 );
 
-function isStandaloneDisplay(): boolean {
-  return typeof window !== "undefined"
-    && (window.matchMedia("(display-mode: standalone)").matches
-      || (navigator as Navigator & { standalone?: boolean }).standalone === true);
-}
-
 export const links: Route.LinksFunction = () => [
   { rel: "icon", href: "/favicon.ico?v=myhot2", sizes: "any" },
   { rel: "icon", type: "image/png", href: "/icon.png?v=myhot2" },
@@ -122,7 +116,7 @@ function SiteShell({ children }: { children: ReactNode }) {
       </main>
       <TabBar />
       {interactive && <SearchOverlay />}
-      {interactive && isStandaloneDisplay() && <Suspense fallback={null}><PullToRefresh /></Suspense>}
+      {interactive && <Suspense fallback={null}><PullToRefresh /></Suspense>}
       <BackToTop />
       <ChineseHint />
     </div>
