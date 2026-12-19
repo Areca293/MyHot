@@ -8,7 +8,7 @@ import { credential } from "../config.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
   enabledOpenRouterBackups, isZero, money, openRouterBlockReason, openRouterConfigured, openRouterKey, openRouterPrice,
-  OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROUTES, openRouterRoute, parseOpenRouterJson, record, requireOpenRouter, type OpenRouterRoute,
+  OPENROUTER_ENDPOINT, OPENROUTER_MODEL, openRouterRoute, parseOpenRouterJson, primaryOpenRouterRoute, record, requireOpenRouter, type OpenRouterRoute,
 } from "./openrouter-policy.ts";
 import { OpenRouterRouteLimitError, assertOpenRouterAvailable, openRouterRateLimit, openRouterThrottleStatus, settleOpenRouterThrottle } from "./openrouter-throttle.ts";
 import { ModelCapacityError } from "./model-quota.ts";
@@ -168,7 +168,7 @@ async function verifyPrice(route: OpenRouterRoute) {
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = clock_timestamp()`;
 }
 
-export async function checkOpenRouterPrice(route: OpenRouterRoute = OPENROUTER_ROUTES[0]): Promise<Price> {
+export async function checkOpenRouterPrice(route: OpenRouterRoute = primaryOpenRouterRoute()): Promise<Price> {
   await prepareOpenRouterPrice(route);
   return sql.begin(async tx => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${LOCK}))`;
@@ -210,7 +210,7 @@ export async function recoverOpenRouterAvailability() {
   if (!prior) return { status: "clear" };
   if (!await mayReleasePriceHold(sql, prior)) return { status: prior.status, attemptId: prior.attemptId };
   let verified: OpenRouterRoute | undefined;
-  for (const route of [OPENROUTER_ROUTES[0], ...enabledOpenRouterBackups()]) {
+  for (const route of [primaryOpenRouterRoute(), ...enabledOpenRouterBackups()]) {
     try { await prepareOpenRouterPrice(route); verified = route; break; }
     catch (error) { if (!(error instanceof ModelUnavailableError)) throw error; }
   }
@@ -404,8 +404,9 @@ export async function resetOpenRouterBilling(attemptId: number): Promise<void> {
 }
 
 export async function openRouterStatus(fetchKey = false, db: Db = sql) {
+  const primary = primaryOpenRouterRoute();
   const [price, billing, [costs], cooldowns, backupPrices, recentRateLimits] = await Promise.all([
-    priceCache(db, OPENROUTER_ROUTES[0]), billingState(db),
+    priceCache(db, primary), billingState(db),
     db`
       SELECT count(*)::int AS attempts,
         count(*) FILTER (WHERE usage#>>'{openrouter,status}' IN ('pending', 'unverified') OR usage->'openrouter' IS NULL)::int AS unverified,
@@ -430,7 +431,7 @@ export async function openRouterStatus(fetchKey = false, db: Db = sql) {
     } catch { keyUsage = "unavailable"; }
   }
   return {
-    model: OPENROUTER_MODEL, configured: openRouterConfigured(), killSwitch: process.env.OPENROUTER_KILL_SWITCH === "true",
+    model: primary.id, configured: openRouterConfigured(), killSwitch: process.env.OPENROUTER_KILL_SWITCH === "true",
     keyConfigured: Boolean(key),
     blocked: openRouterBlockReason(), billing, price,
     priceCacheRemainingSeconds: price ? Math.max(0, Math.floor((price.verifiedAt + ttl() - Date.now()) / 1000)) : 0,

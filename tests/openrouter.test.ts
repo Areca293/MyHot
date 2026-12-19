@@ -1080,3 +1080,95 @@ test("endpoint-incompatible HTTP 400 cools only that model, falls back to the ne
   const overview = (await modelQuotaOverview()).find(row => row.provider === "openrouter");
   assert.equal(overview?.shared.used.rpd, 2);
 });
+
+test("free-tier unusable outputs keep falling back across stronger free models and Tier 4 paid instead of stopping after two weak free routes", async t => {
+  configure(t, {
+    OPENROUTER_MODEL: "nvidia/nemotron-3.5-lightning:free",
+    OPENROUTER_FALLBACK_MODELS: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    GEMINI_API_KEY: "local-gemini-key",
+    GEMINI_FREE_TIER_CONFIRMED: "true",
+    OPENROUTER_PAID_ENABLED: "true",
+    OPENROUTER_PAID_API_KEY: "local-openrouter-paid-unusable-key",
+    OPENROUTER_PAID_MODEL: OPENROUTER_PAID_DEFAULT_MODEL,
+  });
+  t.after(() => {
+    for (const key of [
+      "OPENROUTER_MODEL", "GEMINI_FREE_TIER_CONFIRMED",
+      "OPENROUTER_PAID_ENABLED", "OPENROUTER_PAID_API_KEY", "OPENROUTER_PAID_MODEL",
+    ]) delete process.env[key];
+  });
+
+  const called: string[] = [];
+  let geminiReturnsValid = true;
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    if (input === OPENROUTER_ENDPOINT + "/models") {
+      return Response.json({
+        data: OPENROUTER_ROUTES.map(r => ({ id: r.id, pricing: zeroPrices })),
+      });
+    }
+    if (input.startsWith(OPENROUTER_ENDPOINT + "/models/") && input.endsWith("/endpoints")) {
+      const id = input.slice((OPENROUTER_ENDPOINT + "/models/").length, -"/endpoints".length);
+      const route = OPENROUTER_ROUTES.find(r => r.id === id)!;
+      const fixture = endpoints({
+        model_id: route.id,
+        tag: route.provider,
+        context_length: route.context,
+        max_completion_tokens: route.output,
+        ...(route.schema ? {} : { supported_parameters: ["reasoning", "temperature", "max_tokens"] }),
+      });
+      return Response.json({ data: { ...fixture.data, id: route.id } });
+    }
+    if (input === OPENROUTER_ENDPOINT + "/chat/completions") {
+      const payload = JSON.parse(String(init?.body)) as { model: string };
+      called.push(payload.model);
+      if (payload.model === OPENROUTER_PAID_DEFAULT_MODEL) {
+        return Response.json({
+          id: "gen-paid-rescue",
+          model: OPENROUTER_PAID_DEFAULT_MODEL,
+          choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ value: "paid-rescued" }) } }],
+          usage: { cost: 0.0005, prompt_tokens: 100, completion_tokens: 50 },
+        });
+      }
+      // Both free OpenRouter routes return schema-invalid output (missing required `value` string).
+      return Response.json({
+        id: `gen-bad-${called.length}`,
+        model: payload.model,
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ wrong: 123 }) } }],
+        usage: { cost: 0, prompt_tokens: 100, completion_tokens: 20 },
+      });
+    }
+    if (input.startsWith("https://generativelanguage.googleapis.com/")) {
+      const payload = JSON.parse(String(init?.body)) as { model: string };
+      called.push(payload.model);
+      return Response.json({
+        id: `gem-${called.length}`,
+        model: payload.model,
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify(geminiReturnsValid ? { value: "gemini-rescued" } : { wrong: 123 }) } }],
+        usage: { prompt_tokens: 100, completion_tokens: 20 },
+      });
+    }
+    assert.fail(`Unexpected outbound URL ${input}`);
+  });
+
+  // 1. Selected OPENROUTER_MODEL (lightning) runs first without probing delisted ERNIE;
+  // two free unusable outputs (lightning + ultra) now reach Gemini free instead of failing at 2.
+  const freeRescue = await chatJson({ ...opts("free-unusable-rescue"), model: "openrouter-nemotron-lightning-free" });
+  assert.equal(freeRescue.model, "gemini-flash-lite");
+  assert.equal(freeRescue.data.value, "gemini-rescued");
+  assert.deepEqual(called, [
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "gemini-3.5-flash-lite",
+  ]);
+  assert.equal((await openRouterStatus()).model, "nvidia/nemotron-3.5-lightning:free");
+
+  // 2. When 3 free routes return unusable output and a 4th free route is also unusable, it stops at the 4-free cap (never loops infinitely).
+  called.length = 0;
+  geminiReturnsValid = false;
+  await assert.rejects(
+    chatJson({ ...opts("free-unusable-cap"), model: "openrouter-nemotron-lightning-free" }),
+    /unusable output/,
+  );
+  assert.equal(called.length, 4, "free unusable failovers cap at 4 attempts across distinct free routes");
+  assert.equal(called.includes(OPENROUTER_PAID_DEFAULT_MODEL), false, "cap stops before calling paid after 4 consecutive unusable free outputs");
+});

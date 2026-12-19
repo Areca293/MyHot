@@ -351,9 +351,14 @@ function logUnavailableFallback(service: string | undefined, model: string, purp
 }
 
 const FREE_SHORT_WINDOW_SECONDS = 90;
+const MAX_FREE_UNUSABLE_FAILOVERS = 4;
 
 function isFreeShortWindowBudget(error: BudgetExceededError): boolean {
   return error.service !== OPENROUTER_PAID_SERVICE && error.retryAfterSeconds <= FREE_SHORT_WINDOW_SECONDS;
+}
+
+function isFreeManagedRole(role: string, spec: ModelSpec | undefined): boolean {
+  return Boolean(spec) && (Boolean(MANAGED_MODELS[role]) || spec === cloudflareSpec) && spec!.service !== OPENROUTER_PAID_SERVICE;
 }
 
 async function chatManagedRoutes<S extends z.ZodType>(
@@ -381,6 +386,8 @@ async function chatManagedRoutes<S extends z.ZodType>(
   let deferred: BudgetExceededError | undefined;
   let freeShortWindow: BudgetExceededError | undefined;
   let possiblyBilled: ReceiptUnknownError | ModelOutputError | undefined;
+  let freeUnusable: ModelOutputError | undefined;
+  let freeUnusableCount = 0;
   let last: unknown;
   let fallbackReason = translation && "reason" in translation ? translation.reason : undefined;
   let fallbackFrom = fallbackReason ? "cloudflare" : undefined;
@@ -397,10 +404,21 @@ async function chatManagedRoutes<S extends z.ZodType>(
     } catch (error) {
       const kind = failureKind(error);
       if (!modelCallsEnabled() || shutdownSignal.signal.aborted) throw error;
-      if (error instanceof ReceiptUnknownError || error instanceof ModelOutputError) {
-        // A second output with an ambiguous or unusable result ends this logical request.
+      if (error instanceof ReceiptUnknownError) {
+        // A second ambiguous billing outcome ends this logical request.
         if (possiblyBilled) throw error;
         possiblyBilled = error;
+      } else if (error instanceof ModelOutputError) {
+        if (isFreeManagedRole(role, specFor(role))) {
+          // Free routes cost $0: let stronger free routes or Tier 4 paid rescue schema-unusable outputs
+          // instead of failing permanently after two weak free models, while still bounding retries.
+          freeUnusable = error;
+          freeUnusableCount += 1;
+          if (freeUnusableCount >= MAX_FREE_UNUSABLE_FAILOVERS) throw error;
+        } else {
+          if (possiblyBilled) throw error;
+          possiblyBilled = error;
+        }
       } else if (error instanceof BudgetExceededError) {
         if (isFortytwoShortWindowBudget(error) && !opts.priority) throw error;
         if (error.service === "openrouter" && !(error instanceof OpenRouterRouteLimitError)
@@ -425,7 +443,7 @@ async function chatManagedRoutes<S extends z.ZodType>(
     }
   }
   if (possiblyBilled instanceof ReceiptUnknownError) throw possiblyBilled;
-  if (deferred || possiblyBilled) throw deferred ?? possiblyBilled;
+  if (deferred || possiblyBilled || freeUnusable) throw deferred ?? possiblyBilled ?? freeUnusable;
   if (managedFreeOnly() && process.env.AI_FALLBACK_ENABLED !== "false") {
     throw new BudgetExceededError("ai", last instanceof Error ? `free routes unavailable (${last.message})` : "free routes unavailable", 300);
   }

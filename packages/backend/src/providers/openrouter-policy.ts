@@ -37,9 +37,16 @@ export function openRouterRoute(id: unknown): OpenRouterRoute | undefined {
   return OPENROUTER_ROUTES.find(route => route.id === id);
 }
 
+/** Active primary free route: defaults to OPENROUTER_ROUTES[0], or any registered free route named by OPENROUTER_MODEL. */
+export function primaryOpenRouterRoute(): OpenRouterRoute {
+  const configured = process.env.OPENROUTER_MODEL?.trim();
+  return (configured && openRouterRoute(configured)) || OPENROUTER_ROUTES[0];
+}
+
 export function enabledOpenRouterBackups(): OpenRouterRoute[] {
+  const primary = primaryOpenRouterRoute();
   const byId = new Map<string, OpenRouterRoute>(
-    OPENROUTER_ROUTES.filter(route => route.role !== OPENROUTER_ROLE).map(route => [route.id, route]),
+    OPENROUTER_ROUTES.filter(route => route.role !== primary.role).map(route => [route.id, route]),
   );
   const seen = new Set<string>();
   const out: OpenRouterRoute[] = [];
@@ -54,7 +61,7 @@ export function enabledOpenRouterBackups(): OpenRouterRoute[] {
 }
 
 export function unknownOpenRouterBackups(): string[] {
-  const valid = new Set<string>(OPENROUTER_ROUTES.filter(route => route.role !== OPENROUTER_ROLE).map(route => route.id));
+  const valid = new Set<string>(OPENROUTER_ROUTES.map(route => route.id));
   return [...new Set((process.env.OPENROUTER_FALLBACK_MODELS ?? "").split(",").map(model => model.trim()).filter(Boolean))]
     .filter(id => !valid.has(id));
 }
@@ -72,9 +79,9 @@ export function openRouterBlockReason(): string | null {
   if (!modelCallsEnabled() || process.env.AI_ROUTING_ENABLED !== "true" || process.env.AI_FREE_TIER_ONLY === "false") {
     return "managed free-only routing is required";
   }
-  const configuredModel = process.env.OPENROUTER_MODEL;
+  const configuredModel = process.env.OPENROUTER_MODEL?.trim();
   const configuredBase = credential("models", "OPENROUTER_BASE_URL");
-  if ((configuredModel && configuredModel !== OPENROUTER_MODEL) || (configuredBase && configuredBase.replace(/\/+$/, "") !== OPENROUTER_ENDPOINT)) {
+  if ((configuredModel && !openRouterRoute(configuredModel)) || (configuredBase && configuredBase.replace(/\/+$/, "") !== OPENROUTER_ENDPOINT)) {
     return "only the exact free model and official endpoint are allowed";
   }
   if (process.env.OPENROUTER_WORKSPACE_CONFIRMED !== "true") return "workspace guards, plugins and BYOK need operator verification";
@@ -86,7 +93,7 @@ export function requireOpenRouter(id: unknown): OpenRouterRoute {
   const block = openRouterBlockReason();
   if (block) throw new ModelUnavailableError(`OpenRouter ${block}`);
   const route = openRouterRoute(id);
-  if (!route || (route.role !== OPENROUTER_ROLE && !enabledOpenRouterBackups().includes(route))) {
+  if (!route || (route.role !== primaryOpenRouterRoute().role && !enabledOpenRouterBackups().includes(route))) {
     throw new ModelUnavailableError("OpenRouter request violates the free text-only policy or model is disabled");
   }
   return route;
