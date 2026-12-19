@@ -80,6 +80,25 @@ interface TimelineRow {
  * last card of the run, including cards appended on the next page. */
 export function TimelineRows({ rows }: { rows: TimelineRow[] }) {
   const clock = useLocalClock();
+  // Scrolling can move a card under a stationary mouse. Light a secondary dot
+  // only on actual pointer movement, and release it as soon as the list moves.
+  const hovered = useRef<HTMLLIElement | null>(null);
+  const clearHover = useCallback(() => {
+    if (hovered.current) delete hovered.current.dataset.highlight;
+    hovered.current = null;
+    window.removeEventListener("scroll", clearHover);
+  }, []);
+  useEffect(() => clearHover, [clearHover]);
+  function highlight(event: React.PointerEvent<HTMLLIElement>) {
+    if (event.pointerType !== "mouse") return;
+    const row = event.currentTarget;
+    if (!(event.target instanceof Element && event.target.closest("article"))) return clearHover();
+    if (hovered.current === row) return;
+    clearHover();
+    hovered.current = row;
+    row.dataset.highlight = "";
+    window.addEventListener("scroll", clearHover, { passive: true, once: true });
+  }
   const runs: { minute: string; entries: TimelineRow[] }[] = [];
   for (const row of rows) {
     const minute = clock.time(row.at);
@@ -90,11 +109,13 @@ export function TimelineRows({ rows }: { rows: TimelineRow[] }) {
   return (
     <div className="lg:pt-1">
       {runs.map(({ minute, entries }, run) => (
-        <div key={entries[0]!.key} className="group/minute relative">
+        <div key={entries[0]!.key} className="relative">
           <div className={`pointer-events-none absolute left-0 top-0 z-[1] hidden w-[86px] lg:block ${run === runs.length - 1 ? "bottom-0" : "bottom-3"}`}>
             <div className="sticky top-[calc(var(--bar-h)+2.75rem)] h-[41px] pt-[17px]">
               <time dateTime={entries[0]!.at} className="mono block text-ui-caption-lg font-semibold leading-6 text-ink-3">{minute}</time>
-              <span aria-hidden="true" className="absolute left-[71.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)] transition-[scale] group-hover/minute:scale-[1.15]" />
+              {/* Redraw just the rail above the pinned dot so passing dots merge into it. */}
+              {entries.length > 1 && <span aria-hidden="true" className="absolute left-[68.5px] top-0 h-[29px] w-[13px] bg-bg before:mx-auto before:block before:h-full before:w-px before:bg-line-strong" />}
+              <span aria-hidden="true" className="absolute left-[71.5px] top-[25.5px] size-[7px] rounded-full bg-accent shadow-[0_0_0_4px_var(--bg)]" />
             </div>
           </div>
           <ol>
@@ -102,12 +123,13 @@ export function TimelineRows({ rows }: { rows: TimelineRow[] }) {
               const last = key === rows.at(-1)!.key;
               return (
                 <li key={key} data-card-key={key}
-                  className={`bleed touch:has-[a:active]:bg-bg-sunk/70 lg:mx-0 lg:px-0 lg:touch:has-[a:active]:bg-transparent ${delay !== undefined ? "animate-fade-up" : ""}`}
+                  onPointerMove={index > 0 ? highlight : undefined} onPointerLeave={index > 0 ? clearHover : undefined}
+                  className={`group/row bleed touch:has-[a:active]:bg-bg-sunk/70 lg:mx-0 lg:px-0 lg:touch:has-[a:active]:bg-transparent ${delay !== undefined ? "animate-fade-up" : ""}`}
                   style={delay !== undefined ? { animationDelay: `${delay}ms` } : undefined}>
                   <div className={`relative grid grid-cols-[minmax(0,1fr)] py-3.5 lg:py-0 lg:pl-[86px] ${last ? "" : "border-b border-line-soft lg:border-b-0 lg:pb-3"}`}>
                     {!last && <span aria-hidden="true" className="absolute -bottom-[29px] left-[74.5px] top-[29px] hidden w-px bg-line-strong lg:block" />}
                     {index > 0 && (
-                      <span className="absolute left-[72.5px] top-[26.5px] hidden size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] lg:block">
+                      <span className="absolute left-[72.5px] top-[26.5px] hidden size-[5px] rounded-full bg-line-strong shadow-[0_0_0_4px_var(--bg)] transition-[scale,background-color] group-data-highlight/row:scale-[1.4] group-data-highlight/row:bg-accent lg:block">
                         <time className="sr-only" dateTime={at}>{minute}</time>
                       </span>
                     )}
