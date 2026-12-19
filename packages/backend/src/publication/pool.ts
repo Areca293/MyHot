@@ -1,9 +1,10 @@
 // Public pool (/all) with numeric pages, and search in its two orderings.
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
-import type { FeedDay } from "@aihot/contracts/time";
+import { type FeedDay, localDayEnd } from "@aihot/contracts/time";
 import type { PoolResponse, TimelineFilters } from "@aihot/contracts/site";
 import { one, sql, type Db } from "../db.ts";
 import { cached, cachedByKey, sharedSearch } from "../lib/cache.ts";
+import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
 import {
   categoryCondition, channelCondition, FEED_ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
   type ItemRow,
@@ -87,9 +88,17 @@ function queryEntityTag(q: string): string | null {
   return topic ? `entity:${topic.entityId}` : null;
 }
 
+const POOL_CURSOR = "pl1";
+
+function poolBinding(f: PoolQuery): string {
+  return queryBinding({
+    c: f.channel, k: f.category, t: f.tag, q: f.q?.trim() || null,
+    ...(f.lang === "en" ? { l: f.lang } : {}),
+  });
+}
+
 function poolFilters(f: PoolQuery) {
-  const range = f.day ? sql`AND p.timeline_at >= ${new Date(f.day.start)} AND p.timeline_at < ${new Date(f.day.end)}` : sql``;
-  return sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)} ${range}`;
+  return sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)}`;
 }
 
 /** The listed items under the filters, up to the pages the pool offers. */
@@ -100,7 +109,7 @@ async function listedCount(f: PoolQuery, now: Date): Promise<number> {
 }
 
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
-const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.lang, f.day]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
+const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.lang]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
 
 async function readFreshness() {
   return one(await sql<{ updated_at: Date | null }[]>`SELECT max(p.updated_at) AS updated_at FROM publications p WHERE p.eligible`).updated_at;
@@ -121,12 +130,14 @@ export interface PoolQuery extends TimelineFilters {
   q?: string | null;
   tab?: "time" | "relevance";
   page?: number;
+  cursor?: string | null;
+  before?: string | null;
   now?: Date;
 }
 
 // Identical searches share their read before taking search capacity.
 const searchPool = sharedSearch(
-  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page, q.lang, q.day]),
+  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page, q.lang, q.day, q.cursor, q.before]),
   queryPool, (q) => !!q.q?.trim(),
 );
 
@@ -137,41 +148,140 @@ export function loadPool(query: PoolQuery): Promise<PoolResponse> {
 async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const page = Math.min(Math.max(query.page ?? 1, 1), POOL_MAX_PAGES);
   const q = query.q?.trim() || null;
-  const tab = q && query.tab === "relevance" ? "relevance" : "time";
+  const jump = Boolean(query.day || query.cursor || query.before);
+  const tab = q && !jump && query.tab === "relevance" ? "relevance" : "time";
   const terms = q ? searchTerms(q) : [];
   const entityTag = q ? queryEntityTag(q) : null;
   const filters = poolFilters(query);
   const scope = { channel: query.channel, category: query.category, tag: query.tag, ...(query.day && { day: query.day }) };
+  const bind = poolBinding(query);
+  if (query.cursor && query.before) throw new InvalidCursorError("cursor and before cannot be combined");
+  const decodeBound = (raw: string) => {
+    const c = decodeCursor<{ a: number; g: string; b: string }>(POOL_CURSOR, raw);
+    if ((c.b !== bind && c.b !== poolBinding({ ...query, lang: undefined })) || typeof c.a !== "number" || typeof c.g !== "string") {
+      throw new InvalidCursorError("cursor does not match this query");
+    }
+    return { a: c.a, g: c.g };
+  };
+  const after = query.cursor ? decodeBound(query.cursor) : null;
+  const before = query.before ? decodeBound(query.before) : null;
   const offset = (page - 1) * POOL_PAGE_SIZE;
   const cap = POOL_MAX_PAGES * POOL_PAGE_SIZE;
 
-  const run = async (db: Db) => {
+  const run = async (db: Db): Promise<{ rows: ItemRow[]; total: number; nextCursor?: string | null; prevCursor?: string | null }> => {
     if (!q || terms.length === 0) {
-      // Page ids from the timeline index first, then the joins for those rows only.
-      const [rows, total] = await Promise.all([
-        db<ItemRow[]>`
-          WITH page AS (
-            SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
-            ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
-          SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
-          ORDER BY p.timeline_at DESC, p.article_id DESC`,
-        query.now ? listedCount(query, now) : poolTotal(query),
-      ]);
-      return { rows, total };
+      if (!jump) {
+        // Page ids from the timeline index first, then the joins for those rows only.
+        const [rows, total] = await Promise.all([
+          db<ItemRow[]>`
+            WITH page AS (
+              SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+              ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
+            SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
+            ORDER BY p.timeline_at DESC, p.article_id DESC`,
+          query.now ? listedCount(query, now) : poolTotal(query),
+        ]);
+        return { rows, total };
+      }
+
+      const readTotal = () => (query.now ? listedCount(query, now) : poolTotal(query));
+      if (before) {
+        const boundAt = new Date(before.a);
+        const [rawRows, total] = await Promise.all([
+          db<ItemRow[]>`
+            WITH page AS (
+              SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+                AND (p.timeline_at > ${boundAt} OR (p.timeline_at = ${boundAt} AND p.article_id > ${before.g}))
+              ORDER BY p.timeline_at ASC, p.article_id ASC LIMIT ${POOL_PAGE_SIZE + 1})
+            SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
+            ORDER BY p.timeline_at DESC, p.article_id DESC`,
+          readTotal(),
+        ]);
+        const hasPrev = rawRows.length > POOL_PAGE_SIZE;
+        const rows = hasPrev ? rawRows.slice(rawRows.length - POOL_PAGE_SIZE) : rawRows;
+        const first = rows[0];
+        const last = rows[rows.length - 1];
+        return {
+          rows, total,
+          prevCursor: hasPrev && first ? encodeCursor(POOL_CURSOR, { a: first.timeline_at.getTime(), g: first.id, b: bind }) : null,
+          nextCursor: last ? encodeCursor(POOL_CURSOR, { a: last.timeline_at.getTime(), g: last.id, b: bind }) : null,
+        };
+      }
+
+      if (after) {
+        const boundAt = new Date(after.a);
+        const [rawRows, total] = await Promise.all([
+          db<ItemRow[]>`
+            WITH page AS (
+              SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+                AND (p.timeline_at < ${boundAt} OR (p.timeline_at = ${boundAt} AND p.article_id < ${after.g}))
+              ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE + 1})
+            SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
+            ORDER BY p.timeline_at DESC, p.article_id DESC`,
+          readTotal(),
+        ]);
+        const hasMore = rawRows.length > POOL_PAGE_SIZE;
+        const rows = rawRows.slice(0, POOL_PAGE_SIZE);
+        const first = rows[0];
+        const last = rows[rows.length - 1];
+        return {
+          rows, total,
+          nextCursor: hasMore && last ? encodeCursor(POOL_CURSOR, { a: last.timeline_at.getTime(), g: last.id, b: bind }) : null,
+          prevCursor: first ? encodeCursor(POOL_CURSOR, { a: first.timeline_at.getTime(), g: first.id, b: bind }) : null,
+        };
+      }
+
+      // Jump to the selected local day in the continuous chronological pool; dates before every item land on the oldest day.
+      const fetchBelow = (boundMs: number) => db<ItemRow[]>`
+        WITH page AS (
+          SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+            AND p.timeline_at < ${new Date(boundMs)}
+          ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE + 1})
+        SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
+        ORDER BY p.timeline_at DESC, p.article_id DESC`;
+      let [rawRows, total] = await Promise.all([fetchBelow(query.day!.end), readTotal()]);
+      if (rawRows.length === 0) {
+        const oldest = await db<{ timeline_at: Date }[]>`
+          SELECT p.timeline_at FROM publications p WHERE ${browsedCondition(now)} ${filters}
+          ORDER BY p.timeline_at ASC, p.article_id ASC LIMIT 1`;
+        if (oldest[0]) rawRows = await fetchBelow(localDayEnd(oldest[0].timeline_at.getTime(), query.day!.offset));
+      }
+      const hasMore = rawRows.length > POOL_PAGE_SIZE;
+      const rows = rawRows.slice(0, POOL_PAGE_SIZE);
+      const first = rows[0];
+      const last = rows[rows.length - 1];
+      let hasPrev = false;
+      if (first) {
+        hasPrev = one(await db<{ has_prev: boolean }[]>`
+          SELECT EXISTS(
+            SELECT 1 FROM publications p WHERE ${browsedCondition(now)} ${filters}
+              AND (p.timeline_at > ${first.timeline_at} OR (p.timeline_at = ${first.timeline_at} AND p.article_id > ${first.id}))
+          ) AS has_prev`).has_prev;
+      }
+      return {
+        rows, total,
+        nextCursor: hasMore && last ? encodeCursor(POOL_CURSOR, { a: last.timeline_at.getTime(), g: last.id, b: bind }) : null,
+        prevCursor: hasPrev && first ? encodeCursor(POOL_CURSOR, { a: first.timeline_at.getTime(), g: first.id, b: bind }) : null,
+      };
     }
 
-    const { ids, total } = await searchPoolIds(db, {
+    const searchScope = { channel: query.channel, category: query.category, tag: query.tag };
+    const result = await searchPoolIds(db, {
       terms,
       lang: query.lang,
       entityTag,
       tab,
-      filters: scope,
+      filters: searchScope,
       now,
       offset,
       limit: POOL_PAGE_SIZE,
       cap,
+      ...(jump && { jump: { ...(query.day && { day: query.day }), ...(after && { after }), ...(before && { before }) } }),
     });
-    if (ids.length === 0) return { rows: [] as ItemRow[], total };
+    const { ids, total } = result;
+    const nextCursor = jump ? (result.hasMore && result.lastAnchor ? encodeCursor(POOL_CURSOR, { a: result.lastAnchor.at, g: result.lastAnchor.id, b: bind }) : null) : undefined;
+    const prevCursor = jump ? (result.hasPrev && result.firstAnchor ? encodeCursor(POOL_CURSOR, { a: result.firstAnchor.at, g: result.firstAnchor.id, b: bind }) : null) : undefined;
+    if (ids.length === 0) return { rows: [] as ItemRow[], total, ...(jump && { nextCursor, prevCursor }) };
     const hydrated = await db<ItemRow[]>`
       SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${listedCondition(now)} ${filters}`;
     const byId = new Map(hydrated.map((r) => [r.id, r]));
@@ -179,22 +289,23 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       const row = byId.get(id);
       return row ? [row] : [];
     });
-    return { rows, total };
+    return { rows, total, ...(jump && { nextCursor, prevCursor }) };
   };
 
   const metadata = () => query.now ? readFreshness() : poolFreshness.get();
   const pageAndMeta = (db: Db) => Promise.all([run(db), metadata()] as const);
-  const [{ rows, total }, freshness] = q ? await withSearchCapacity(pageAndMeta) : await pageAndMeta(sql);
+  const [{ rows, total, nextCursor, prevCursor }, freshness] = q ? await withSearchCapacity(pageAndMeta) : await pageAndMeta(sql);
   const holders = await seatHolders(rows, now);
   const items = rows.map((r) => (holders.has(r.id) ? { ...toFeedItemSummary(r), reason: null, sameEvent: holders.get(r.id)! } : toFeedItemSummary(r)));
   return {
     filters: { ...scope, q, tab },
     items,
     tagTopics: tagTopics([...new Set(items.flatMap((i) => i.tags))]),
-    page,
+    page: jump ? 1 : page,
     pageCount: Math.min(POOL_MAX_PAGES, Math.max(1, Math.ceil(total / POOL_PAGE_SIZE))),
     total,
     freshness: (freshness ?? now).toISOString(),
+    ...(jump && { nextCursor: nextCursor ?? null, prevCursor: prevCursor ?? null }),
   };
 }
 

@@ -33,18 +33,27 @@ async function add(suffix: string, direct: string, body: string, options: {
   if (!options.noSearchRow) await sql`INSERT INTO pool_search (article_id, direct, body) VALUES (${id(suffix)}, ${direct}, ${body})`;
 }
 
-test("local day bounds apply before pagination and both search orderings", async () => {
+test("local day jump anchors chronological pool pagination and supports upward loading", async () => {
   const day = feedDay("2025-12-31", "480")!;
   const age = (+now - day.end) / 1000;
   await add("start", "localday", "", { age: age + 86400, tags: [T] });
   await add("end", "localday", "", { age, tags: [T] });
   await add("before", "localday", "", { age: age + 86401, tags: [T] });
-  for (const q of [null, "localday"]) for (const tab of ["time", "relevance"] as const) {
-    const data = await loadPool({ ...query(""), q, tab, tag: T, day });
-    assert.deepEqual(data.items.map(item => item.id), [id("start")]);
-    assert.equal(data.total, 1);
+  for (const q of [null, "localday"]) {
+    const data = await loadPool({ ...query(""), q, tab: "time", tag: T, day });
+    assert.deepEqual(data.items.map(item => item.id), [id("start"), id("before")]);
+    assert.equal(data.total, 3);
+    assert.equal(data.nextCursor, null);
+    assert.ok(data.prevCursor, "newer item above the jumped day is reachable via before");
+    const newer = await loadPool({ ...query(""), q, tab: "time", tag: T, before: data.prevCursor });
+    assert.deepEqual(newer.items.map(item => item.id), [id("end")]);
+    assert.equal(newer.prevCursor, null);
+    // An empty date older than every matching item lands on the oldest day with news.
+    const ancient = await loadPool({ ...query(""), q, tab: "time", tag: T, day: feedDay("2025-01-01", "480")! });
+    assert.deepEqual(ancient.items.map(item => item.id), [id("before")]);
+    assert.ok(ancient.prevCursor);
     const days = [day, feedDay("2026-01-01", "480")!, feedDay("2025-12-29", "480")!];
-    assert.deepEqual(await poolDayCounts({ ...query(""), q, tab, tag: T }, days),
+    assert.deepEqual(await poolDayCounts({ ...query(""), q, tab: "time", tag: T }, days),
       { "2025-12-31": 1, "2026-01-01": 1, "2025-12-29": 0 });
   }
 });

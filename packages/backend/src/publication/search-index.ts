@@ -15,6 +15,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { CATEGORY_KEYS, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import type { TimelineFilters } from "@aihot/contracts/site";
+import { type FeedDay, localDayEnd } from "@aihot/contracts/time";
 import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
@@ -1289,16 +1290,31 @@ export async function searchListedBySubstrings(
   }
 }
 
+export interface SearchJump {
+  day?: FeedDay;
+  after?: { a: number; g: string };
+  before?: { a: number; g: string };
+}
+
+export interface SearchPoolResult {
+  ids: string[];
+  total: number;
+  hasMore?: boolean;
+  hasPrev?: boolean;
+  firstAnchor?: { id: string; at: number } | null;
+  lastAnchor?: { id: string; at: number } | null;
+}
+
 export async function searchPoolIds(
   db: Db,
-  opts: { lang?: Locale; terms: readonly string[]; entityTag: string | null; tab: "time" | "relevance"; filters: SearchFilters; now: Date; offset: number; limit: number; cap: number; onMatch?: (at: number) => void },
-): Promise<{ ids: string[]; total: number }> {
+  opts: { lang?: Locale; terms: readonly string[]; entityTag: string | null; tab: "time" | "relevance"; filters: SearchFilters; now: Date; offset: number; limit: number; cap: number; onMatch?: (at: number) => void; jump?: SearchJump },
+): Promise<SearchPoolResult> {
   const c = acquireHandle(await syncCorpus(db));
   try { return await searchPoolCorpus(c, opts); } finally { releaseHandle(c); }
 }
 
-async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoolIds>[1]) {
-  const compiled = compileTerms(opts.terms), nowMs = opts.now.getTime(), ov = snapshotOverlay(c), isTime = opts.tab === "time";
+async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoolIds>[1]): Promise<SearchPoolResult> {
+  const compiled = compileTerms(opts.terms), nowMs = opts.now.getTime(), ov = snapshotOverlay(c), isTime = opts.tab === "time" || Boolean(opts.jump);
   const slotPred = makeSlotFilter(c, opts.filters, nowMs, !isTime && opts.entityTag === null);
   const { slots: baseSlots, anyBodyMask } = candidateBaseSlots(
     c, compiled, opts.entityTag, ov.enOverrides, ov.allowedOverride, ov.overriddenSlots, isTime, slotPred,
@@ -1306,7 +1322,11 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
 
   if (isTime) {
     const deltas = ov.deltas.filter((p) => isListedAt(p, nowMs) && matchesTimelineFilters(ov.t1Sources, p, opts.filters)).sort(compareTimeDesc);
+    const jump = opts.jump;
     const ids: string[] = [], needEnd = opts.offset + opts.limit;
+    const above: Array<{ id: string; at: number }> = [];
+    const page: Array<{ id: string; at: number }> = [];
+    let sawAbove = false, sawBelowBefore = false;
     let total = 0, di = 0;
     const nextBase = createChunkedReader<DocRow>(
       baseSlots, (start, n) => fetchSlotChunk(c.stmts.getPoolBatch, c.stmts.getPoolSingle, baseSlots, start, n),
@@ -1328,9 +1348,68 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
         countHit = pub.has_pool === 1 ? (pub.pool_direct == null ? pageHit : matchesDirect(pub.pool_direct)) : false;
       }
       if (pageHit) opts.onMatch?.(pub.timeline_ms);
-      if (pageHit && ids.length < needEnd) ids.push(pub.id);
       if (countHit && total < opts.cap) total += 1;
-      if (ids.length >= needEnd && total >= opts.cap) break;
+      if (jump) {
+        if (pageHit) {
+          if (jump.before) {
+            if (pub.timeline_ms > jump.before.a || (pub.timeline_ms === jump.before.a && pub.id > jump.before.g)) {
+              above.push({ id: pub.id, at: pub.timeline_ms });
+            } else {
+              sawBelowBefore = true;
+            }
+          } else if (jump.after) {
+            if (pub.timeline_ms < jump.after.a || (pub.timeline_ms === jump.after.a && pub.id < jump.after.g)) {
+              if (page.length <= opts.limit) page.push({ id: pub.id, at: pub.timeline_ms });
+            } else {
+              sawAbove = true;
+            }
+          } else if (jump.day) {
+            if (pub.timeline_ms >= jump.day.end) {
+              sawAbove = true;
+              if (page.length === 0) above.push({ id: pub.id, at: pub.timeline_ms });
+            } else {
+              if (above.length) above.length = 0;
+              if (page.length <= opts.limit) page.push({ id: pub.id, at: pub.timeline_ms });
+            }
+          }
+        }
+        if (jump.before && sawBelowBefore && total >= opts.cap) break;
+        if (!jump.before && page.length > opts.limit && total >= opts.cap) break;
+      } else {
+        if (pageHit && ids.length < needEnd) ids.push(pub.id);
+        if (ids.length >= needEnd && total >= opts.cap) break;
+      }
+    }
+    if (jump) {
+      let slice: Array<{ id: string; at: number }>;
+      let hasMore = false;
+      let hasPrev = false;
+      if (jump.before) {
+        hasPrev = above.length > opts.limit;
+        hasMore = sawBelowBefore;
+        slice = above.slice(Math.max(0, above.length - opts.limit));
+      } else if (page.length > 0) {
+        hasMore = page.length > opts.limit;
+        hasPrev = sawAbove;
+        slice = page.slice(0, opts.limit);
+      } else if (jump.day && above.length > 0) {
+        const bound = localDayEnd(above[above.length - 1]!.at, jump.day.offset);
+        let start = above.findIndex(entry => entry.at < bound);
+        if (start < 0) start = above.length - 1;
+        slice = above.slice(start, start + opts.limit);
+        hasMore = start + opts.limit < above.length;
+        hasPrev = start > 0;
+      } else {
+        slice = [];
+      }
+      return {
+        ids: slice.map(s => s.id),
+        total,
+        hasMore,
+        hasPrev,
+        firstAnchor: slice[0] ?? null,
+        lastAnchor: slice[slice.length - 1] ?? null,
+      };
     }
     return { ids: ids.slice(opts.offset, opts.offset + opts.limit), total };
   }

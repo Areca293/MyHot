@@ -106,10 +106,11 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
   app.get(`${base}/timeline`, siteHandler(async (req, reply) => {
     const q = looseQuery(req);
     const filters = parseFeedFilters(q);
+    if (q.cursor && q.before) throw new BadRequest("cursor and before cannot be combined");
     const limit = clampedInt(q.limit, 1, 40, 20);
-    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !filters.day && !q.cursor;
+    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !filters.day && !q.cursor && !q.before;
     const [data, hot] = await Promise.all([
-      loadTimeline({ ...filters, lang, cursor: q.cursor || null, limit }),
+      loadTimeline({ ...filters, lang, cursor: q.cursor || null, before: q.before || null, limit }),
       unfiltered ? loadHotStrip(lang) : null,
     ]);
     // Any cache in front and the home page built from this answer share one absolute deadline.
@@ -138,10 +139,11 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
   app.get(`${base}/pool`, siteHandler(async (req, reply) => {
     const q = looseQuery(req);
     const filters = parseFeedFilters(q);
+    if (q.cursor && q.before) throw new BadRequest("cursor and before cannot be combined");
     const page = clampedInt(q.page, 1, 50, 1);
     const search = q.q?.trim() ? q.q.trim().slice(0, 200) : null;
     const tab = q.tab === "relevance" ? "relevance" : "time";
-    const data = await loadPool({ ...filters, lang, q: search, tab, page });
+    const data = await loadPool({ ...filters, lang, q: search, tab, page, cursor: q.cursor || null, before: q.before || null });
     return send(req, reply, en ? data : { ...data, items: await inChineseItems(data.items) }, english.pool, { etagPrefix: "pool", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 

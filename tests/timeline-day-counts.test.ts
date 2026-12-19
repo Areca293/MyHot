@@ -94,14 +94,33 @@ test("real grouped timeline pagination keeps whole-day counts across midnight", 
   }
   assert.deepEqual(seen, groups.map(group => group.key));
   const day = feedDay("2024-02-29", "480")!;
-  const filter = { channel: "all" as const, category: null, tag: T, now, day };
+  const earlierDay = feedDay("2024-02-28", "480")!;
   const counts = await timelineDayCounts({ channel: "all", category: null, tag: T, now }, [day, feedDay("2024-03-01", "480")!]);
   assert.deepEqual(counts, { "2024-02-29": groups.filter(g => g.anchor >= midnight).length, "2024-03-01": 0 });
-  const first = await loadTimeline(filter);
-  const second = await loadTimeline({ ...filter, cursor: first.nextCursor });
-  assert.deepEqual([...first.cards, ...second.cards].map(c => c.key), groups.filter(g => g.anchor >= midnight).map(g => g.key));
-  assert.equal(second.nextCursor, null);
-  await assert.rejects(loadTimeline({ ...filter, day: undefined, cursor: first.nextCursor }), /cursor/);
+  // Jumping to an earlier day lands at that day's position in the continuous timeline and paginates both ways.
+  const jumped = await loadTimeline({ channel: "all", category: null, tag: T, now, day: earlierDay, limit: 10 });
+  const earlierIndex = groups.findIndex(g => g.anchor < earlierDay.end);
+  assert.deepEqual(jumped.cards.map(c => c.key), groups.slice(earlierIndex, earlierIndex + 10).map(g => g.key));
+  assert.ok(jumped.prevCursor, "newer rows exist above the jumped day");
+  assert.ok(jumped.nextCursor, "older rows continue below the jumped day");
+  const downward = await loadTimeline({ channel: "all", category: null, tag: T, now, cursor: jumped.nextCursor, limit: 40 });
+  assert.deepEqual([...jumped.cards, ...downward.cards].map(c => c.key), groups.slice(earlierIndex).map(g => g.key));
+  assert.equal(downward.nextCursor, null);
+  // Scrolling upward via `before` recovers every newer item above the jump in newest-first order.
+  const above: string[] = [];
+  let prev: string | null = jumped.prevCursor ?? null;
+  while (prev) {
+    const up = await loadTimeline({ channel: "all", category: null, tag: T, now, before: prev, limit: 7 });
+    above.unshift(...up.cards.map(c => c.key));
+    prev = up.prevCursor ?? null;
+  }
+  assert.deepEqual(above, groups.slice(0, earlierIndex).map(g => g.key));
+  // Jumping to a date older than every item lands on the oldest day with news rather than an empty page.
+  const ancient = await loadTimeline({ channel: "all", category: null, tag: T, now, day: feedDay("2020-01-01", "480")!, limit: 10 });
+  assert.ok(ancient.cards.length > 0);
+  assert.ok(ancient.prevCursor);
+  await assert.rejects(loadTimeline({ channel: "all", category: null, tag: `${T}-other`, now, cursor: jumped.nextCursor }), /cursor/);
+  await assert.rejects(loadTimeline({ channel: "all", category: null, tag: T, now, cursor: jumped.nextCursor, before: jumped.prevCursor }), /cursor/);
   const empty = await loadTimeline({ channel: "all", category: null, tag: `${T}-empty`, now });
-  assert.deepEqual([empty.cards, empty.dayCountAnchors, empty.nextCursor], [[], {}, null]);
+  assert.deepEqual([empty.cards, empty.dayCountAnchors, empty.nextCursor, empty.prevCursor], [[], {}, null, null]);
 });

@@ -167,6 +167,13 @@ export function feedDay(date: string, offset = "0"): FeedDay | undefined {
   return { date, offset, start: utc - first * 60_000, end: utc + 86_400_000 - last * 60_000 };
 }
 
+/** Exclusive UTC upper bound of the local calendar day containing `instant`, under a `FeedDay` offset. */
+export function localDayEnd(instant: number, offset = "0"): number {
+  const minutes = Number(offset.split(",")[0]) || 0;
+  const date = new Date(instant + minutes * 60_000).toISOString().slice(0, 10);
+  return Math.max(Date.parse(`${date}T00:00:00Z`) + 86_400_000 - minutes * 60_000, instant + 1);
+}
+
 export function isValidDate(date: string): boolean {
   const hit = VALID_DATE_CACHE.get(date);
   if (hit !== undefined) return hit;
