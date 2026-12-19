@@ -3,6 +3,7 @@
 // - a failed page is not offered for retry, or retrying loses the filter;
 // - a reading group disappears because its representative is read, or a fully read one stays;
 // - returning to the list drops the filter, or an ordinary card survives it.
+import { readFilters } from "../app/lib/seo.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, expect, type Browser } from "@playwright/test";
@@ -39,8 +40,24 @@ const datedCards = {
   ],
 };
 
+const calendarReads: URL[] = [];
 const api = fakeApi((url, res) => {
   const p = url.pathname.replace("/api/site/zh/", "/api/site/");
+  if ((p === "/api/site/pool" || p === "/api/site/timeline") && url.searchParams.get("tag") === "calendar") {
+    calendarReads.push(url);
+    const filters = readFilters(url.searchParams);
+    const page = Number(url.searchParams.get("page") ?? url.searchParams.get("cursor") ?? 1);
+    const date = filters.day?.date ?? (page === 1 ? "2026-10-30" : page === 2 ? "2026-10-28" : "2026-10-25");
+    const count = filters.day ? 1 : 3;
+    const cards = date === "2026-10-29" ? [] : Array.from({ length: 18 }, (_, i) =>
+      card(`${date}-${i}`, `Report ${date} #${i}`, date + "T08:00:00Z"));
+    if (!filters.day && page === 2) cards.unshift(card("2026-10-30-17", "Report 2026-10-30 #17", "2026-10-30T08:00:00Z"));
+    if (p === "/api/site/pool") return {
+      filters: { ...filters, q: url.searchParams.get("q"), tab: url.searchParams.get("tab") ?? "time" },
+      items: cards.map(c => c.item), page, pageCount: count, total: count * cards.length, todayCountAnchors: [], freshness: at,
+    };
+    return { filters, cards, nextCursor: page < count ? String(page + 1) : null, hot: null, dayCountAnchors: {} };
+  }
   if (p === "/api/site/topics") return { groups: [], topics: [] };
   if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
   if (p === "/api/site/timeline") {
@@ -379,4 +396,97 @@ test("desktop timeline suppresses repeated same-minute rail labels and restores 
   const filtered = await visibleRailTimes();
   assert.equal(filtered[0]?.key, "c2");
   assert.equal(filtered[0]?.visible, true);
+});
+
+for (const all of [false, true]) for (const phone of [false, true]) {
+  test(`${all ? "All" : "Picks"} on ${phone ? "phone" : "desktop"} appends once, folds separately and jumps directly to a local date`, async t => {
+    const page = await chrome.newPage({
+      timezoneId: "Europe/Dublin", reducedMotion: "reduce",
+      viewport: phone ? { width: 390, height: 844 } : { width: 1024, height: 768 },
+    });
+    t.after(() => page.close());
+    await page.clock.setFixedTime(new Date("2026-10-30T12:00:00Z"));
+    const base = all ? "/all" : "/";
+    await visit(page, origin + base + "?tag=calendar&category=ai-models" + (all ? "&q=model&tab=relevance" : ""));
+    const articles = page.locator("main article");
+    await expect(articles).toHaveCount(18);
+    await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+    const start = calendarReads.length;
+    const y = await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight - innerHeight - 250);
+      return scrollY;
+    });
+    await expect(articles).toHaveCount(36);
+    assert.equal(await page.evaluate(() => scrollY), y);
+    const reads = calendarReads.slice(start);
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0]!.searchParams.get(all ? "page" : "cursor"), "2");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Collapse Today").press("Enter");
+    await expect(articles).toHaveCount(18);
+    await expect(page.getByRole("dialog", { name: "Choose date" })).toHaveCount(0);
+    await button("Expand Today").press("Space");
+    await expect(articles).toHaveCount(36);
+    await button("Today").press("Enter");
+    const calendar = page.getByRole("dialog", { name: "Choose date" });
+    await expect(calendar).toBeVisible();
+    await expect(articles).toHaveCount(36);
+    const before = calendarReads.length;
+    await calendar.getByRole("button", { name: "2026-10-25" }).click();
+    await expect(articles.first()).toContainText("Report 2026-10-25");
+    await expect(articles).toHaveCount(18);
+    const jump = calendarReads.slice(before);
+    assert.equal(jump.length, 1);
+    const params = jump[0]!.searchParams;
+    assert.equal(params.get("day"), "2026-10-25");
+    assert.equal(params.get("offset"), "60,0");
+    assert.equal(params.get("category"), "ai-models");
+    assert.equal(params.get(all ? "page" : "cursor"), null);
+    if (all) assert.deepEqual([params.get("q"), params.get("tab")], ["model", "relevance"]);
+    await button("Oct 25").click();
+    await calendar.getByRole("button", { name: "Yesterday" }).click();
+    await expect(page.getByText(/No matching .* on this date/)).toBeVisible();
+    await expect(articles).toHaveCount(0);
+    await button("Yesterday").click();
+    await calendar.getByRole("button", { name: "Today" }).click();
+    await expect(articles.first()).toContainText("Report 2026-10-30");
+    await expect(page.getByText("That's everything", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "All dates" }).click();
+    await expect(page).not.toHaveURL(/day=/);
+  });
+}
+
+for (const all of [false, true]) test(`${all ? "All" : "Picks"} cancels an outstanding retry when the date changes`, async t => {
+  const page = await chrome.newPage({ timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
+  t.after(() => page.close());
+  await page.clock.setFixedTime(new Date("2026-10-30T12:00:00Z"));
+  const path = all ? "/zh/all" : "/zh";
+  const paging = all ? "page=2" : "cursor=2";
+  let attempts = 0;
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  await page.route("**/api/site/zh/**", async route => {
+    if (!route.request().url().includes(paging)) return route.continue();
+    if (++attempts === 1) return route.fulfill({ status: 503 });
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await visit(page, origin + path + "?tag=calendar");
+  await expect(page.getByRole("button", { name: "今天", exact: true })).toBeVisible();
+  await page.locator("main article").last().scrollIntoViewIfNeeded();
+  const retry = page.getByRole("button", { name: "加载失败，重试" });
+  await expect(retry).toBeVisible();
+  assert.equal(attempts, 1);
+  await retry.press("Enter");
+  await expect(page.getByText("加载中…", { exact: true })).toBeVisible();
+  await expect.poll(() => attempts).toBe(2);
+  const aborted = page.waitForEvent("requestfailed", req => req.url().includes(paging));
+  await page.getByRole("button", { name: "今天", exact: true }).click();
+  await page.getByRole("dialog", { name: "选择日期" }).getByRole("button", { name: "2026-10-25" }).click();
+  await expect(page.locator("main article").first()).toContainText("Report 2026-10-25");
+  release.resolve();
+  await aborted;
+  await expect(page.locator("main article")).toHaveCount(18);
+  await expect(page.locator("main")).not.toContainText("Report 2026-10-28");
 });

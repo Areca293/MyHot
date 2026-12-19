@@ -1,5 +1,6 @@
 // A page of reports grouped by local day with the same rail and rows as the home timeline
 // (全部动态, topics, search results).
+import { Collapse } from "../../components/ui/Presence";
 import { IntentLink } from "../../components/ui/IntentLink";
 import { useMemo } from "react";
 import type { FeedItemSummary, TopicPageRow } from "@aihot/contracts/site";
@@ -10,8 +11,9 @@ import { DayHeader, TimelineSlot } from "./Timeline";
 import { FeedItem } from "./FeedItem";
 import { useT } from "../../lib/i18n";
 
-export function DayList({ items, rows, todayCount: fixedTodayCount = null, todayCountAnchors, headerAside, tagTopics, currentTopicSlug }: {
+export function DayList({ items, rows, folding, todayCount: fixedTodayCount = null, todayCountAnchors, headerAside, tagTopics, currentTopicSlug }: {
   items: FeedItemSummary[];
+  folding?: { collapsed: string[]; toggleDay: (key: string) => void };
   /** Each item's row, as home folds it (topic pages): placed by the row's time, with its counts and developments. */
   rows?: TopicPageRow[];
   todayCount?: number | null;
@@ -31,10 +33,11 @@ export function DayList({ items, rows, todayCount: fixedTodayCount = null, today
     ? todayCountAnchors.filter((anchor) => clock.date(anchor) === today).length : fixedTodayCount, [today, clock, todayCountAnchors, fixedTodayCount]);
   return (
     <div>
-      {days.map(({ day, entries: list }, i) => (
-        // Relevance can split a day into several runs. Keep the key stable when a new report tops the day.
-        <section key={`${day}:${i}`} aria-label={day}>
-          <DayHeader day={day} today={today} count={day === today ? todayCount : null} aside={i === 0 ? headerAside : undefined} />
+      {days.map(({ day, entries: list }, i) => {
+        // Relevance can split a day into several runs. Each run folds independently.
+        const key = `${day}:${i}`;
+        const collapsed = folding?.collapsed.includes(key);
+        const cards = (
           <ol className="lg:pt-1">
             {list.map(({ it, row, at }, index) => (
               <TimelineSlot key={it.id} dataKey={it.id} at={at} sameTime={index > 0 && clock.time(at) === clock.time(list[index - 1]!.at)}>
@@ -42,8 +45,15 @@ export function DayList({ items, rows, todayCount: fixedTodayCount = null, today
               </TimelineSlot>
             ))}
           </ol>
-        </section>
-      ))}
+        );
+        return (
+          <section key={key} aria-label={day}>
+            <DayHeader day={day} today={today} count={day === today ? todayCount : null} aside={i === 0 ? headerAside : undefined}
+              calendar={!!folding} collapsed={collapsed} onToggle={folding ? () => folding.toggleDay(key) : undefined} />
+            {folding ? <Collapse open={!collapsed}>{cards}</Collapse> : cards}
+          </section>
+        );
+      })}
     </div>
   );
 }

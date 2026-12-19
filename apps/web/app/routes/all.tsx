@@ -7,11 +7,12 @@ import { SEO_TITLES, SITE, subjectAfter } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
 import { cachedPage, loadOr404, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
-import { feedListPath, filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
+import { feedListPath, filterKeep, filterParams, hasFeedFilters, itemListLd, listPath, pageMeta, readFilters } from "../lib/seo";
 import { ActiveFilters, CategoryTabs, FeedBar, FilterButton, SearchField, TagClear } from "../features/feed/Filters";
 import { PillTabs } from "../components/ui/Tabs";
 import { FeedEnd, newEntries, useFeedState } from "../features/feed/FeedPaging";
 import { isCrawlerUserAgent, useHydrated } from "../lib/hydration";
+import { DayHeader } from "../features/feed/Timeline";
 import { DayList, Pagination } from "../features/feed/DayList";
 import { EmptyState } from "../components/ui/Page";
 import { IconSearch } from "../components/icons";
@@ -19,7 +20,7 @@ import { PhoneBar } from "../components/shell/PhoneBar";
 import { isPhone, type Screen } from "../components/shell/screens";
 import { openSearch } from "../features/search/SearchOverlay";
 import { addRecentSearch } from "../lib/local-state";
-import { formatCount, useLocalClock } from "../lib/format";
+import { formatCount, useLocalClock, useReaderToday } from "../lib/format";
 import { Link } from "../lib/link";
 import { apiIn, L, localeOf, localizePath, pagePath, translator, useLocale, useT } from "../lib/i18n";
 
@@ -84,6 +85,7 @@ function pageHref(params: URLSearchParams, page: number) {
 export default function AllPage() {
   const location = useLocation();
   const clock = useLocalClock();
+  const today = useReaderToday();
   const { data } = useLoaderData<typeof loader>();
   const [params] = useSearchParams();
   const navigation = useNavigation();
@@ -91,9 +93,8 @@ export default function AllPage() {
   const locale = useLocale();
   const f = data.filters;
   const busy = navigation.state === "loading" && !!navigation.location && pagePath(navigation.location.pathname) === "/all";
-  const { channel, category } = filterParams(f);
   // A new search from here keeps the list's filter and, for a search, the chosen order (as the phone search does).
-  const keep = { channel, category, tab: f.q && params.get("tab") === "relevance" ? "relevance" : null };
+  const keep = { ...filterKeep(f), tab: f.q && params.get("tab") === "relevance" ? "relevance" : null };
   const searchTabHref = (tab: "time" | "relevance") => feedListPath("/all", params, { tab: tab === "relevance" ? tab : null });
   const shownTag = f.tag ? displayTagIn(f.tag, locale) : null;
   const filtered = f.channel !== "all" || !!f.category || !!f.tag;
@@ -162,10 +163,11 @@ export default function AllPage() {
       )}
 
       <div className={`transition-opacity ${busy ? "opacity-55 delay-150" : ""}`}>
+        {data.items.length === 0 && f.day && <DayHeader calendar day={f.day.date} today={today} count={0} />}
         {data.items.length === 0 ? (
           <div className="mt-2 lg:card">
             <EmptyState
-              title={t("没有找到相关内容", "Nothing found")}
+              title={f.day ? t("当天没有符合筛选条件的动态", "No matching news on this date") : t("没有找到相关内容", "Nothing found")}
               action={
                 (f.q && f.tab === "time") || filtered ? (
                   <span className="flex flex-wrap justify-center gap-x-5 gap-y-1">
@@ -200,7 +202,7 @@ function PoolList({ initial }: { initial: Route.ComponentProps["loaderData"]["da
   const locale = useLocale();
   const [params] = useSearchParams();
   const hydrated = useHydrated();
-  const [{ list }, setState] = useFeedState(initial);
+  const { state: { list, collapsed }, setState, toggleDay } = useFeedState(initial);
   const { q, tab } = list.filters;
   const next = list.page < list.pageCount ? listPath(apiIn("/pool", locale), {
     ...filterParams(list.filters), q, tab: q && tab === "relevance" ? tab : null, page: list.page + 1,
@@ -219,7 +221,7 @@ function PoolList({ initial }: { initial: Route.ComponentProps["loaderData"]["da
   }
   return (
     <div>
-      <DayList items={list.items} todayCountAnchors={list.filters.q ? undefined : list.todayCountAnchors} tagTopics={list.tagTopics} />
+      <DayList folding={{ collapsed, toggleDay }} items={list.items} todayCountAnchors={list.filters.q ? undefined : list.todayCountAnchors} tagTopics={list.tagTopics} />
       {hydrated && !isCrawlerUserAgent() ? (
         <FeedEnd<PoolResponse> initial={initial} empty={!list.items.length} onPage={append} url={next} />
       ) : (

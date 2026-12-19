@@ -42,7 +42,10 @@ export function useFeedState<T>(initial: T) {
     if (navigation.state === "loading" && navigation.location.key !== key) saveSnapshot(key, current.current);
   }, [navigation.state, navigation.location, key]);
   useSaveOnLeave(key, () => current.current);
-  return [state, setState] as const;
+  const toggleDay = (key: string) => setState(prev => ({
+    ...prev, collapsed: prev.collapsed.includes(key) ? prev.collapsed.filter(d => d !== key) : [...prev.collapsed, key],
+  }));
+  return { state, setState, toggleDay };
 }
 
 export function newEntries<T>(existing: T[], incoming: T[], key: (entry: T) => string) {

@@ -18,7 +18,7 @@ import { apiIn, useLocale, useT, type Locale, type Translate } from "../../lib/i
 
 /** The reports of the card's fact and of the event's facts folded with it. */
 const reportsUrl = (group: GroupInfo, filters: TimelineFilters | undefined, locale: Locale) =>
-  listPath(apiIn(`/groups/${encodeURIComponent(group.factId)}/reports`, locale), { ...(filters ? filterParams(filters) : {}), also: group.alsoFactIds?.join(",") });
+  listPath(apiIn(`/groups/${encodeURIComponent(group.factId)}/reports`, locale), { ...(filters ? filterParams({ ...filters, day: undefined }) : {}), also: group.alsoFactIds?.join(",") });
 
 const labelOf = (group: GroupInfo, t: Translate) => {
   const others = group.additionalSourceCount;

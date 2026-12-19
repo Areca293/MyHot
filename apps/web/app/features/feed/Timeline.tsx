@@ -7,6 +7,7 @@ import { useLocation, useNavigation } from "react-router";
 import { Collapse } from "../../components/ui/Presence";
 import { ToggleChip } from "../../components/ui/Controls";
 import type { TimelineCard, TimelineFilters, TimelineResponse } from "@aihot/contracts/site";
+import { FeedDate } from "./FeedCalendar";
 import { FeedItem } from "./FeedItem";
 import { IconChevronDown } from "../../components/icons";
 import { SITE } from "@aihot/site";
@@ -25,73 +26,45 @@ const STAGGER_MAX = 8;
 /** What this browser has read, now. */
 const readNow = () => new Set(getReadIds());
 
-/**
- * Sticky day header under the phone bar: a quiet row on desktop, a grey full-width bar on phones. `aside`
- * ends the row; on phones it sits beside the count unless `asideOnPhone` is false (a control: there the
- * whole bar is the fold button).
- */
-export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true }: { day: string; today: string | null; count: number | null; collapsed?: boolean; onToggle?: () => void; aside?: React.ReactNode; asideOnPhone?: boolean }) {
+/** Sticky below the phone bar. Only the two feeds offer date navigation and folding. */
+export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true, calendar = false }: {
+  day: string; today: string | null; count: number | null; collapsed?: boolean; onToggle?: () => void;
+  aside?: React.ReactNode; asideOnPhone?: boolean; calendar?: boolean;
+}) {
   const t = useT();
   const locale = useLocale();
   const date = readerDayLabel(day, today, locale);
-  const weekday = weekdayLong(day, locale);
-  const short = weekdayShort(day, locale);
-  const items = (n: number) => t(<><span className="num">{n}</span> 条</>, <><span className="num">{formatCount(n, "en")}</span> {n === 1 ? "item" : "items"}</>);
-  const fold = collapsed ? t(`展开${date}`, `Expand ${date}`) : t(`收起${date}`, `Collapse ${date}`);
-  const phoneRow = (
-    <>
-      <span className="text-ui-body-sm font-bold text-ink">{date}</span>
-      <span className="text-ui-caption-lg text-ink-4">{short}</span>
-      <span className="ml-auto flex items-center gap-1 text-ui-caption-lg text-ink-4">
-        {asideOnPhone && aside}
-        {count !== null && <span>{items(count)}</span>}
-        {onToggle && <IconChevronDown size={15} className={`turn ${collapsed ? "-rotate-90" : ""}`} />}
-      </span>
-    </>
-  );
+  const items = count === null ? null : t(<><span className="num">{count}</span> 条</>, <><span className="num">{formatCount(count, "en")}</span> {count === 1 ? "item" : "items"}</>);
+  const bar = useRef<HTMLDivElement>(null);
+  function toggle() {
+    // When folded from deep inside a section, keep the header where the reader pressed it.
+    const header = bar.current;
+    const section = header?.closest("section");
+    if (!collapsed && header && section) {
+      const delta = section.getBoundingClientRect().top - header.getBoundingClientRect().top;
+      if (delta < -1) window.scrollBy({ top: delta, behavior: "instant" });
+    }
+    onToggle?.();
+  }
   return (
-    <div className="bleed sticky top-[var(--bar-h)] z-20 bg-daybar lg:mx-0 lg:bg-bg lg:px-0">
-      {/* Phones: a full-width day bar; on the timeline the whole bar folds the day. */}
-      {onToggle ? (
-        <button type="button" onClick={onToggle} aria-expanded={!collapsed} aria-label={fold} className="flex h-11 w-full items-center gap-2 text-left lg:hidden">
-          {phoneRow}
-        </button>
-      ) : (
-        <div className="flex h-9 items-center gap-2 lg:hidden">{phoneRow}</div>
+    <div ref={bar} className={`bleed sticky top-[var(--bar-h)] z-20 flex items-center gap-2 bg-daybar text-ui-caption-lg text-ink-4 lg:mx-0 lg:h-11 lg:gap-3 lg:bg-bg lg:px-0 lg:text-ui-label ${calendar ? "h-11" : "h-9"}`}>
+      {calendar ? <FeedDate day={day} today={today} label={date} /> : (
+        <h2 className="whitespace-nowrap text-ui-body-sm font-bold text-ink lg:text-ui-heading-sm lg:font-semibold"><time dateTime={day}>{date}</time></h2>
       )}
-      {/* Desktop: date text shares the page's left edge, regardless of how many digits it has. */}
-      <div className="hidden h-11 items-center gap-3 lg:flex">
-        <h2>
-          {onToggle ? (
-            <button type="button" onClick={onToggle} aria-expanded={!collapsed} className="whitespace-nowrap text-left text-ui-heading-sm font-semibold leading-6 text-ink">
-              {date}
-            </button>
-          ) : (
-            <time dateTime={day} className="whitespace-nowrap text-ui-heading-sm font-semibold leading-6 text-ink">{date}</time>
-          )}
-        </h2>
-        {onToggle ? (
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-expanded={!collapsed}
-            aria-label={fold}
-            className="grid size-6 place-items-center justify-self-center rounded-full text-ink-4 transition-colors hover:bg-bg-sunk hover:text-ink touch:size-11"
-          >
-            <IconChevronDown size={14} className={`turn ${collapsed ? "-rotate-90" : ""}`} />
-          </button>
-        ) : null}
-        <span className="text-ui-label text-ink-4">
-          {weekday}
-          {count !== null && (
-            <>
-              {" · "}
-              {items(count)}
-            </>
-          )}
-        </span>
-        {aside && <span className="ml-auto text-ui-caption text-ink-4">{aside}</span>}
-      </div>
+      <span className="lg:hidden">{weekdayShort(day, locale)}</span>
+      <span className="ml-auto flex items-center gap-1 lg:hidden">
+        {asideOnPhone && aside}
+        {items !== null && <span>{items}</span>}
+      </span>
+      {onToggle && (
+        <button type="button" onClick={toggle} aria-expanded={!collapsed}
+          aria-label={collapsed ? t(`展开${date}`, `Expand ${date}`) : t(`收起${date}`, `Collapse ${date}`)}
+          className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-bg-sunk hover:text-ink lg:size-7 touch:size-11">
+          <IconChevronDown size={16} className={`turn ${collapsed ? "-rotate-90" : ""}`} />
+        </button>
+      )}
+      <span className="hidden lg:inline">{weekdayLong(day, locale)}{items !== null && <> · {items}</>}</span>
+      {aside && <span className="ml-auto hidden text-ui-caption lg:inline">{aside}</span>}
     </div>
   );
 }
@@ -140,7 +113,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   const navigation = useNavigation();
   const readSet = useReadSet();
   const unreadOnly = useUnreadOnly();
-  const [state, setState] = useFeedState(initial);
+  const { state, setState, toggleDay } = useFeedState(initial);
   const { list } = state;
   const [readBefore, setReadBefore] = useState<Set<string> | null>(null);
   const [freshKeys, setFreshKeys] = useState<Set<string>>(() => new Set());
@@ -197,21 +170,6 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
     return counts;
   }, [list.dayCountAnchors, clock]);
 
-  const toggleDay = (day: string) => {
-    // Folded from inside (its date bar stuck at the top), the day is first brought back to its start, so the bar
-    // stays where the reader pressed it and the days after rise to meet it.
-    if (!state.collapsed.includes(day)) {
-      const section = document.querySelector<HTMLElement>(`section[aria-label="${day}"]`);
-      const bar = section?.firstElementChild;
-      if (section && bar instanceof HTMLElement) {
-        const top = section.getBoundingClientRect().top;
-        const stuck = bar.getBoundingClientRect().top;
-        if (top < stuck - 1) window.scrollTo({ top: window.scrollY + top - stuck, behavior: "instant" });
-      }
-    }
-    setState((s) => ({ ...s, collapsed: s.collapsed.includes(day) ? s.collapsed.filter((d) => d !== day) : [...s.collapsed, day] }));
-  };
-
   let order = 0;
   const unreadToggle = (
     <ToggleChip on={unreadOnly} onToggle={() => { if (!unreadOnly) setReadBefore(readNow()); setUnreadOnly(!unreadOnly); }}>
@@ -226,9 +184,12 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
       {/* Desktop puts it on the first date row; phones, and a list the filter left empty, keep its own row. */}
       <div className={`mb-2 flex justify-end ${days.length ? "lg:hidden" : ""}`}>{unreadToggle}</div>
 
+      {days.length === 0 && filters.day && <DayHeader calendar day={filters.day.date} today={today} count={0} />}
       {days.length === 0 && !list.nextCursor && (
         <div className="lg:card">
-          {unreadOnly ? (
+          {filters.day && !list.cards.length ? (
+            <EmptyState title={t("当天没有符合筛选条件的精选", "No matching picks on this date")}>{t("请选择其他日期或更换筛选条件。", "Try another date or change your filters.")}</EmptyState>
+          ) : unreadOnly ? (
             <EmptyState title={t("没有未读的精选内容", "No unread top picks")}>{t("关掉「只看未读」可以看到全部内容。", "Turn off “Unread only” to see everything.")}</EmptyState>
           ) : (
             <EmptyState title={t("这个筛选下还没有精选内容", "No top picks match this filter yet")}>{t("换个类别看看，或者去全部动态里找找。", `Try another category, or browse All ${SITE.subject} News.`)}</EmptyState>
@@ -242,7 +203,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
         const count = unreadOnly ? cards.length : (dayCounts.get(day) ?? cards.length);
         return (
           <section key={day} aria-label={day} className="lg:mb-1">
-            <DayHeader day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={false} />
+            <DayHeader calendar day={day} today={today} count={count} collapsed={collapsed} onToggle={() => toggleDay(day)} aside={dayIndex === 0 ? unreadToggle : undefined} asideOnPhone={false} />
             <Collapse open={!collapsed}>
                 <ol className="lg:pt-1">
                   {cards.map((c, index) => {
