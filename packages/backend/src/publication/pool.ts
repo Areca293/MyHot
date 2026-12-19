@@ -1,8 +1,9 @@
 // Public pool (/all) with numeric pages, and search in its two orderings.
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
+import type { FeedDay } from "@aihot/contracts/time";
 import type { PoolResponse, TimelineFilters } from "@aihot/contracts/site";
 import { one, sql, type Db } from "../db.ts";
-import { cachedByKey, sharedSearch } from "../lib/cache.ts";
+import { cached, cachedByKey, sharedSearch } from "../lib/cache.ts";
 import {
   categoryCondition, channelCondition, FEED_ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
   type ItemRow,
@@ -101,25 +102,17 @@ async function listedCount(f: PoolQuery, now: Date): Promise<number> {
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
 const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.lang, f.day]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
 
-type PoolMetaQuery = { filters: PoolQuery; now: Date };
-
-async function readPoolMeta({ filters: f, now }: PoolMetaQuery) {
-  const filters = poolFilters(f);
-  // Include local dates up to 26 hours either side, including DST changes.
-  const dayWindow = 26 * 3_600_000;
-  return one(await sql<{ today_anchors: number[]; updated_at: Date | null }[]>`
-    SELECT ARRAY(SELECT extract(epoch FROM p.timeline_at)::float8 * 1000 FROM publications p
-      WHERE ${browsedCondition(now)} AND p.timeline_at BETWEEN ${new Date(now.getTime() - dayWindow)} AND ${new Date(now.getTime() + dayWindow)} ${filters}) AS today_anchors,
-      (SELECT max(p.updated_at) FROM publications p WHERE p.eligible) AS updated_at`);
+async function readFreshness() {
+  return one(await sql<{ updated_at: Date | null }[]>`SELECT max(p.updated_at) AS updated_at FROM publications p WHERE p.eligible`).updated_at;
 }
 
-const poolMeta = cachedByKey(({ filters: f, now }: PoolMetaQuery) => JSON.stringify([Math.floor(now.getTime() / 60_000), f.channel, f.category, f.tag, f.lang, f.day]),
-  readPoolMeta, { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected, requireListen: true });
+const poolFreshness = cached(readFreshness,
+  { freshMs: 30_000, maxStaleMs: 60_000, listenHealthy: isCacheNotifyConnected, requireListen: true });
 
 registerLocalCacheInvalidator((scope) => {
   if (matchesCacheScope(scope, ["lists"])) {
     poolTotal.clear();
-    poolMeta.clear();
+    poolFreshness.clear();
   }
 });
 
@@ -189,10 +182,9 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     return { rows, total };
   };
 
-  const args = { filters: query, now };
-  const metadata = () => query.now ? readPoolMeta(args) : poolMeta(args);
+  const metadata = () => query.now ? readFreshness() : poolFreshness.get();
   const pageAndMeta = (db: Db) => Promise.all([run(db), metadata()] as const);
-  const [{ rows, total }, meta] = q ? await withSearchCapacity(pageAndMeta) : await pageAndMeta(sql);
+  const [{ rows, total }, freshness] = q ? await withSearchCapacity(pageAndMeta) : await pageAndMeta(sql);
   const holders = await seatHolders(rows, now);
   const items = rows.map((r) => (holders.has(r.id) ? { ...toFeedItemSummary(r), reason: null, sameEvent: holders.get(r.id)! } : toFeedItemSummary(r)));
   return {
@@ -202,7 +194,33 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     page,
     pageCount: Math.min(POOL_MAX_PAGES, Math.max(1, Math.ceil(total / POOL_PAGE_SIZE))),
     total,
-    todayCountAnchors: q ? [] : meta.today_anchors,
-    freshness: (meta.updated_at ?? now).toISOString(),
+    freshness: (freshness ?? now).toISOString(),
   };
+}
+
+/** Count complete reader days before the 50-page cutoff. Searches use the same index
+ * and matching rules as the list, without loading articles or sorting by score. */
+export async function poolDayCounts(query: PoolQuery, days: FeedDay[]): Promise<Record<string, number>> {
+  const now = query.now ?? new Date();
+  const q = query.q?.trim();
+  const terms = q ? searchTerms(q) : [];
+  if (q && terms.length) {
+    const range = { start: Math.min(...days.map(d => d.start)), end: Math.max(...days.map(d => d.end)) };
+    const counts = Object.fromEntries(days.map(day => [day.date, 0]));
+    await withSearchCapacity(db => searchPoolIds(db, {
+      terms, entityTag: queryEntityTag(q), lang: query.lang,
+      tab: query.tab ?? "time", filters: { ...query, day: range }, now, offset: 0, limit: 0, cap: Infinity,
+      onMatch(at) {
+        const day = days.find(d => d.start <= at && at < d.end);
+        if (day) counts[day.date]!++;
+      },
+    }));
+    return counts;
+  }
+  const ranges = days.map(d => ({ date: d.date, lo: new Date(d.start).toISOString(), hi: new Date(d.end).toISOString() }));
+  const rows = await sql<{ date: string; n: number }[]>`
+    SELECT d.date, (SELECT count(*)::int FROM publications p
+      WHERE p.timeline_at >= d.lo AND p.timeline_at < d.hi AND ${browsedCondition(now)} ${poolFilters(query)}) AS n
+    FROM jsonb_to_recordset(${sql.json(ranges)}) AS d(date text, lo timestamptz, hi timestamptz)`;
+  return Object.fromEntries(rows.map(row => [row.date, row.n]));
 }

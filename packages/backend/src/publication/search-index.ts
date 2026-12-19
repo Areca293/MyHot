@@ -1182,7 +1182,9 @@ const isSeatedAt = (p: DocRow, nowMs: number) => p.visibility === "public" && p.
 const compareTimeDesc = (a: { timeline_ms: number; id: string }, b: { timeline_ms: number; id: string }) =>
   (b.timeline_ms !== a.timeline_ms ? b.timeline_ms - a.timeline_ms : (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
-function matchesTimelineFilters(t1: ReadonlySet<string>, pub: DocRow, f: TimelineFilters): boolean {
+type SearchFilters = Omit<TimelineFilters, "day"> & { day?: { start: number; end: number } };
+
+function matchesTimelineFilters(t1: ReadonlySet<string>, pub: DocRow, f: SearchFilters): boolean {
   if (f.day && (pub.timeline_ms < f.day.start || pub.timeline_ms >= f.day.end)) return false;
   if (f.channel && f.channel !== "all") {
     if (f.channel === "firstParty") { if (!t1.has(pub.source_id)) return false; }
@@ -1191,7 +1193,7 @@ function matchesTimelineFilters(t1: ReadonlySet<string>, pub: DocRow, f: Timelin
   return (!f.category || pub.category === f.category) && (!f.tag || hasTag(pub.tags, f.tag));
 }
 
-function makeSlotFilter(c: DiskCorpus, f: TimelineFilters, nowMs: number, requirePool: boolean): (slot: number) => boolean {
+function makeSlotFilter(c: DiskCorpus, f: SearchFilters, nowMs: number, requirePool: boolean): (slot: number) => boolean {
   const ch = f.channel && f.channel !== "all" ? f.channel : null;
   const catCode = f.category ? (c.categoryToCode.get(f.category) ?? -1) : 0;
   return (s: number) => {
@@ -1289,7 +1291,7 @@ export async function searchListedBySubstrings(
 
 export async function searchPoolIds(
   db: Db,
-  opts: { lang?: Locale; terms: readonly string[]; entityTag: string | null; tab: "time" | "relevance"; filters: TimelineFilters; now: Date; offset: number; limit: number; cap: number },
+  opts: { lang?: Locale; terms: readonly string[]; entityTag: string | null; tab: "time" | "relevance"; filters: SearchFilters; now: Date; offset: number; limit: number; cap: number; onMatch?: (at: number) => void },
 ): Promise<{ ids: string[]; total: number }> {
   const c = acquireHandle(await syncCorpus(db));
   try { return await searchPoolCorpus(c, opts); } finally { releaseHandle(c); }
@@ -1325,6 +1327,7 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
         pageHit = matchesDirect(pub.search_text);
         countHit = pub.has_pool === 1 ? (pub.pool_direct == null ? pageHit : matchesDirect(pub.pool_direct)) : false;
       }
+      if (pageHit) opts.onMatch?.(pub.timeline_ms);
       if (pageHit && ids.length < needEnd) ids.push(pub.id);
       if (countHit && total < opts.cap) total += 1;
       if (ids.length >= needEnd && total >= opts.cap) break;
@@ -1351,6 +1354,7 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
       }
     }
     if (!allMatched && !hasSubject) return;
+    if (opts.onMatch) return opts.onMatch(pub.timeline_ms);
     const titleScore = compiled.reduce((sum, { text }) => sum + (pub.title_lower.includes(text) || enTitle?.includes(text) ? 6 : 0), 0);
     scored.push({
       id: pub.id, rel: (allMatched ? partScore : 0) + titleScore + (hasSubject ? 10 : 0),

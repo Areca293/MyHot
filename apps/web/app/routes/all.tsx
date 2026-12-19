@@ -46,8 +46,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   // Past the last page of what there is: the last page, with the same search and filters.
   if (data.total > 0 && data.page > data.pageCount) throw redirect(localizePath(pageHref(url.searchParams, data.pageCount), locale));
   // Only searches display the site-wide update time. An unrelated publication must not
-  // change a filtered list's validator. Searches, in turn, never show the daily count.
-  const pageData = q ? { ...data, todayCount: null } : { ...data, freshness: null };
+  // change a filtered list's validator.
+  const pageData = q ? data : { ...data, freshness: null };
   return cachedPage(60, { data: pageData }, upstream);
 }
 
@@ -221,7 +221,7 @@ function PoolList({ initial }: { initial: Route.ComponentProps["loaderData"]["da
   }
   return (
     <div>
-      <DayList folding={{ collapsed, toggleDay }} items={list.items} todayCountAnchors={list.filters.q ? undefined : list.todayCountAnchors} tagTopics={list.tagTopics} />
+      <DayList folding={{ collapsed, toggleDay }} items={list.items} tagTopics={list.tagTopics} />
       {hydrated && !isCrawlerUserAgent() ? (
         <FeedEnd<PoolResponse> initial={initial} empty={!list.items.length} onPage={append} url={next} />
       ) : (

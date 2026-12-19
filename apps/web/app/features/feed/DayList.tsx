@@ -8,16 +8,15 @@ import { IconChevronRight } from "../../components/icons";
 import { byDay, useLocalClock, useReaderToday } from "../../lib/format";
 import { markRead, useReadSet } from "../../lib/local-state";
 import { DayHeader, TimelineSlot } from "./Timeline";
+import { useFeedCounts } from "./feed-counts";
 import { FeedItem } from "./FeedItem";
 import { useT } from "../../lib/i18n";
 
-export function DayList({ items, rows, folding, todayCount: fixedTodayCount = null, todayCountAnchors, headerAside, tagTopics, currentTopicSlug }: {
+export function DayList({ items, rows, folding, headerAside, tagTopics, currentTopicSlug }: {
   items: FeedItemSummary[];
   folding?: { collapsed: string[]; toggleDay: (key: string) => void };
   /** Each item's row, as home folds it (topic pages): placed by the row's time, with its counts and developments. */
   rows?: TopicPageRow[];
-  todayCount?: number | null;
-  todayCountAnchors?: number[];
   headerAside?: React.ReactNode;
   tagTopics?: Record<string, string>;
   currentTopicSlug?: string;
@@ -29,8 +28,7 @@ export function DayList({ items, rows, folding, todayCount: fixedTodayCount = nu
     const row = rows?.[i];
     return { it, row, at: row?.anchorAt ?? it.timelineAt };
   }), (entry) => entry.at, clock.date), [items, rows, clock]);
-  const todayCount = useMemo(() => today && todayCountAnchors
-    ? todayCountAnchors.filter((anchor) => clock.date(anchor) === today).length : fixedTodayCount, [today, clock, todayCountAnchors, fixedTodayCount]);
+  const counts = useFeedCounts(folding && today ? days.map(({ day }) => day) : []);
   return (
     <div>
       {days.map(({ day, entries: list }, i) => {
@@ -48,7 +46,7 @@ export function DayList({ items, rows, folding, todayCount: fixedTodayCount = nu
         );
         return (
           <section key={key} aria-label={day}>
-            <DayHeader day={day} today={today} count={day === today ? todayCount : null} aside={i === 0 ? headerAside : undefined}
+            <DayHeader day={day} today={today} count={counts[day] ?? null} aside={i === 0 ? headerAside : undefined}
               calendar={!!folding} collapsed={collapsed} onToggle={folding ? () => folding.toggleDay(key) : undefined} />
             {folding ? <Collapse open={!collapsed}>{cards}</Collapse> : cards}
           </section>

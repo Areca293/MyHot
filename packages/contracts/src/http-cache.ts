@@ -132,7 +132,7 @@ export function rewriteCacheControl(lifetime: ParsedCacheLifetime, nowMs: number
 }
 
 const LIST_AND_STORY_PATH = /^\/(?:zh(?:\.data)?$|_\.data$|(?:zh\/)?(?:$|all(?:\/|\.data|$)|hot(?:\/|\.data|$)|stories(?:\/|\.data|$)|story\/|topics(?:\/|\.data|$)|feed|sitemap))/;
-const LIST_AND_STORY_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:items|timeline|pool|hot(?:-topics)?|stories|groups|topics|selected|search[-/]suggestions|stats|agent\/(?:latest|search|hot|stories))(?:\/|$)/;
+const LIST_AND_STORY_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:items|timeline|pool|feed-counts|hot(?:-topics)?|stories|groups|topics|selected|search[-/]suggestions|stats|agent\/(?:latest|search|hot|stories))(?:\/|$)/;
 const HOT_PATH = /^\/(?:zh\/)?hot(?:\/|\.data|$)/;
 const HOT_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:hot(?:-topics)?|search[-/]suggestions|agent\/hot)(?:\/|$)/;
 const REPORT_PATH = /^\/(?:zh\/)?(?:daily|weekly|monthly|feed\/(?:daily|weekly|monthly)|sitemap)(?:\/|\.data|\.xml|$)/;

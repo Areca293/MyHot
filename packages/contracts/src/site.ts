@@ -172,6 +172,8 @@ export interface TimelineResponse {
   dayCountAnchors: Record<string, number[]>;
 }
 
+export const FEED_COUNT_BATCH = 40;
+
 export interface PoolResponse {
   filters: TimelineFilters & { q: string | null; tab: "time" | "relevance" };
   items: FeedItemSummary[];
@@ -180,8 +182,6 @@ export interface PoolResponse {
   page: number;
   pageCount: number;
   total: number;
-  /** Timeline instants that can belong to today in a reader’s time zone. */
-  todayCountAnchors: number[];
   freshness: string;
 }
 

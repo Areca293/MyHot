@@ -7,7 +7,7 @@ import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidato
 import type { GroupInfo, GroupReport, TimelineCard, TimelineFilters, TimelineResponse } from "@aihot/contracts/site";
 import type { Locale } from "@aihot/contracts/i18n";
 import { readerReady } from "./reader-copy.ts";
-import { addDays, BEIJING_TIMEZONE, beijingDate, beijingMidnight } from "@aihot/contracts/time";
+import { type FeedDay, addDays, BEIJING_TIMEZONE, beijingDate, beijingMidnight } from "@aihot/contracts/time";
 import { sql } from "../db.ts";
 import { cachedByKey } from "../lib/cache.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeRow } from "./representative.ts";
@@ -118,6 +118,21 @@ async function queryGroupedAnchors(q: TimelineQuery, now: Date): Promise<Grouped
   return rows.map((r) => ({ gk: r.gk, anchor: r.anchor_at.getTime(), facts: (r.facts ?? []).map(Number), digests: r.digests ?? [] }));
 }
 
+function firstBelow(grouped: readonly { anchor: number }[], bound: number) {
+  let lo = 0, hi = grouped.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (grouped[mid]!.anchor >= bound) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export async function timelineDayCounts(query: TimelineQuery, days: FeedDay[]): Promise<Record<string, number>> {
+  const rows = query.now ? await queryGroupedAnchors(query, query.now) : await groupedAnchors(query);
+  return Object.fromEntries(days.map(day => [day.date, firstBelow(rows, day.start) - firstBelow(rows, day.end)]));
+}
+
 /** Return complete UTC buckets, including adjacent buckets that can share a local day with a card.
  * Two days on either side also cover offset changes (a local day can be longer than 24 hours).
  */
@@ -127,19 +142,10 @@ export function timelineDayAnchors(grouped: readonly { anchor: number }[], page:
     const day = anchor_at.toISOString().slice(0, 10);
     for (let offset = -2; offset <= 2; offset++) days.add(addDays(day, offset));
   }
-  const firstBelow = (bound: number) => {
-    let lo = 0, hi = grouped.length;
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2);
-      if (grouped[mid]!.anchor >= bound) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
   const buckets: Record<string, number[]> = {};
   for (const day of days) {
     const start = Date.parse(`${day}T00:00:00Z`);
-    buckets[day] = grouped.slice(firstBelow(start + 86_400_000), firstBelow(start)).map(({ anchor }) => anchor);
+    buckets[day] = grouped.slice(firstBelow(grouped, start + 86_400_000), firstBelow(grouped, start)).map(({ anchor }) => anchor);
   }
   return buckets;
 }

@@ -6,14 +6,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { pagePath, useT } from "../../lib/i18n";
 import { Link, useNavigate } from "../../lib/link";
 import { feedListPath } from "../../lib/seo";
-
-// Use each local midnight independently. On a clock change, the day need not last 24 hours.
-function dayOffset(day: string) {
-  const offset = (date: string) => (Date.parse(date + "T00:00:00Z") - Date.parse(date + "T00:00:00")) / 60_000;
-  const start = offset(day);
-  const end = offset(addDays(day, 1));
-  return start === end ? String(start) : `${start},${end}`;
-}
+import { dayOffset } from "./feed-counts";
 
 export function FeedDate({ day, today, label }: { day: string; today: string | null; label: string }) {
   const t = useT();

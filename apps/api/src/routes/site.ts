@@ -7,13 +7,13 @@ import { ENGLISH, readingApi, READER_LANGUAGES, WAITING_ENGLISH_SECONDS } from "
 import { inLanguage, type Locale } from "@aihot/contracts/i18n";
 import { ARTICLE_ID_PATTERN, isCategoryKey, isChannelKey, type CategoryKey } from "@aihot/contracts/taxonomy";
 import { isReportKey, isReportKind, type ReportIndexResponse, type ReportLatestPage, type ReportNavigationResponse } from "@aihot/contracts/reports";
-import { STORY_INDEX_MIN_SOURCES, type SearchSuggestions, type SiteContact, type TimelineFilters } from "@aihot/contracts/site";
+import { FEED_COUNT_BATCH, STORY_INDEX_MIN_SOURCES, type SearchSuggestions, type SiteContact, type TimelineFilters } from "@aihot/contracts/site";
 import { feedDay, monthRange } from "@aihot/contracts/time";
 import { InvalidCursorError } from "@aihot/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail, pendingEditionOriginal } from "@aihot/backend/publication/detail";
 import { itemUrl } from "@aihot/backend/publication/links";
-import { loadPool, SearchBusyError } from "@aihot/backend/publication/pool";
-import { loadTimeline } from "@aihot/backend/publication/timeline";
+import { loadPool, poolDayCounts, SearchBusyError } from "@aihot/backend/publication/pool";
+import { loadTimeline, timelineDayCounts } from "@aihot/backend/publication/timeline";
 import { loadStoryFollowups } from "@aihot/backend/publication/followups";
 import { loadGroupReports, MAX_ALSO_FACTS } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
@@ -116,6 +116,23 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     reply.header("X-Accel-Expires", `@${Math.floor(Date.now() / 1000) + 60}`);
     const cards = en ? data.cards : await inChineseRows(data.cards);
     return send(req, reply, { ...data, cards, hot }, english.timeline, { etagPrefix: "tl", cacheControl: "public, max-age=60, s-maxage=60" });
+  }));
+
+  app.get(`${base}/feed-counts`, siteHandler(async (req, reply) => {
+    const q = looseQuery(req);
+    const filters = { ...parseFilters(q), lang };
+    const tokens = (q.days ?? "").split(";");
+    if (tokens.length > FEED_COUNT_BATCH) throw new BadRequest("too many dates");
+    const days = tokens.map(token => {
+      const [date, offset, extra] = token.split(":");
+      const day = date && feedDay(date, offset);
+      if (!day || !offset || extra !== undefined) throw new BadRequest("invalid day");
+      return day;
+    });
+    if (q.mode !== "all" && q.mode !== "selected") throw new BadRequest("invalid mode");
+    const counts = q.mode === "selected" ? await timelineDayCounts(filters, days)
+      : await poolDayCounts({ ...filters, q: q.q?.trim().slice(0, 200), tab: q.tab === "relevance" ? "relevance" : "time" }, days);
+    return sendJsonWithEtag(req, reply, counts, { etagPrefix: "feed-counts", cacheControl: "public, max-age=60, s-maxage=60" });
   }));
 
   app.get(`${base}/pool`, siteHandler(async (req, reply) => {

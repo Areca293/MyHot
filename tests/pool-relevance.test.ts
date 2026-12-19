@@ -6,7 +6,7 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
-import { loadPool, searchTerms } from "@aihot/backend/publication/pool";
+import { loadPool, poolDayCounts, searchTerms } from "@aihot/backend/publication/pool";
 import { v1Items } from "@aihot/backend/publication/v1";
 
 const T = `relevance-${tag()}`;
@@ -43,6 +43,9 @@ test("local day bounds apply before pagination and both search orderings", async
     const data = await loadPool({ ...query(""), q, tab, tag: T, day });
     assert.deepEqual(data.items.map(item => item.id), [id("start")]);
     assert.equal(data.total, 1);
+    const days = [day, feedDay("2026-01-01", "480")!, feedDay("2025-12-29", "480")!];
+    assert.deepEqual(await poolDayCounts({ ...query(""), q, tab, tag: T }, days),
+      { "2025-12-31": 1, "2026-01-01": 1, "2025-12-29": 0 });
   }
 });
 

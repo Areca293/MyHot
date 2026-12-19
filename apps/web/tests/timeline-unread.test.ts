@@ -43,6 +43,10 @@ const datedCards = {
 const calendarReads: URL[] = [];
 const api = fakeApi((url, res) => {
   const p = url.pathname.replace("/api/site/zh/", "/api/site/");
+  if (p === "/api/site/feed-counts") {
+    const days = url.searchParams.get("days")!.split(";").map(d => d.slice(0, 10));
+    return Object.fromEntries(days.map(day => [day, day === "2026-10-29" ? 0 : day === "2026-10-30" ? 44 : 32]));
+  }
   if ((p === "/api/site/pool" || p === "/api/site/timeline") && url.searchParams.get("tag") === "calendar") {
     calendarReads.push(url);
     const filters = readFilters(url.searchParams);
@@ -54,7 +58,7 @@ const api = fakeApi((url, res) => {
     if (!filters.day && page === 2) cards.unshift(card("2026-10-30-17", "Report 2026-10-30 #17", "2026-10-30T08:00:00Z"));
     if (p === "/api/site/pool") return {
       filters: { ...filters, q: url.searchParams.get("q"), tab: url.searchParams.get("tab") ?? "time" },
-      items: cards.map(c => c.item), page, pageCount: count, total: count * cards.length, todayCountAnchors: [], freshness: at,
+      items: cards.map(c => c.item), page, pageCount: count, total: count * cards.length, freshness: at,
     };
     return { filters, cards, nextCursor: page < count ? String(page + 1) : null, hot: null, dayCountAnchors: {} };
   }
@@ -418,6 +422,10 @@ for (const all of [false, true]) for (const phone of [false, true]) {
     });
     await expect(articles).toHaveCount(36);
     assert.equal(await page.evaluate(() => scrollY), y);
+    if (all) {
+      await expect(page.getByRole("region", { name: "2026-10-30" })).toContainText("44 items");
+      await expect(page.getByRole("region", { name: "2026-10-28" })).toContainText("32 items");
+    }
     const reads = calendarReads.slice(start);
     assert.equal(reads.length, 1);
     assert.equal(reads[0]!.searchParams.get(all ? "page" : "cursor"), "2");
