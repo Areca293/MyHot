@@ -51,7 +51,7 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
       {calendar ? <FeedDate day={day} today={today} label={date} /> : (
         <h2 className="whitespace-nowrap text-ui-body-sm font-bold text-ink lg:text-ui-heading-sm lg:font-semibold"><time dateTime={day}>{date}</time></h2>
       )}
-      <span className="lg:hidden max-[375px]:[a+&]:hidden">{weekdayShort(day, locale)}</span>
+      <span className="lg:hidden">{weekdayShort(day, locale)}</span>
       <span className="ml-auto flex items-center gap-1 lg:hidden">
         {asideOnPhone && aside}
         {items !== null && <span>{items}</span>}

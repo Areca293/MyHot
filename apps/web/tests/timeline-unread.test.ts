@@ -50,17 +50,33 @@ const api = fakeApi((url, res) => {
   if ((p === "/api/site/pool" || p === "/api/site/timeline") && url.searchParams.get("tag") === "calendar") {
     calendarReads.push(url);
     const filters = readFilters(url.searchParams);
-    const page = Number(url.searchParams.get("page") ?? url.searchParams.get("cursor") ?? 1);
-    const date = filters.day?.date ?? (page === 1 ? "2026-10-30" : page === 2 ? "2026-10-28" : "2026-10-25");
-    const count = filters.day ? 1 : 3;
-    const cards = date === "2026-10-29" ? [] : Array.from({ length: 18 }, (_, i) =>
+    const dates = ["2026-10-30", "2026-10-28", "2026-10-25"] as const;
+    const before = url.searchParams.get("before");
+    const cursor = url.searchParams.get("cursor");
+    const jump = Boolean(filters.day || cursor || before);
+    let idx: number;
+    if (before) {
+      idx = Number(before);
+    } else if (cursor) {
+      idx = Number(cursor);
+    } else if (filters.day) {
+      idx = dates.findIndex(d => Date.parse(d + "T08:00:00Z") < filters.day!.end);
+      if (idx < 0) idx = dates.length - 1;
+    } else {
+      idx = Number(url.searchParams.get("page") ?? 1) - 1;
+    }
+    const date = dates[idx] ?? dates[dates.length - 1]!;
+    const cards = Array.from({ length: 18 }, (_, i) =>
       card(`${date}-${i}`, `Report ${date} #${i}`, date + "T08:00:00Z"));
-    if (!filters.day && page === 2) cards.unshift(card("2026-10-30-17", "Report 2026-10-30 #17", "2026-10-30T08:00:00Z"));
+    if (!jump && idx === 1) cards.unshift(card("2026-10-30-17", "Report 2026-10-30 #17", "2026-10-30T08:00:00Z"));
+    const nextCursor = idx < dates.length - 1 ? String(idx + 1) : null;
+    const prevCursor = idx > 0 ? String(idx - 1) : null;
     if (p === "/api/site/pool") return {
-      filters: { ...filters, q: url.searchParams.get("q"), tab: url.searchParams.get("tab") ?? "time" },
-      items: cards.map(c => c.item), page, pageCount: count, total: count * cards.length, freshness: at,
+      filters: { ...filters, q: url.searchParams.get("q"), tab: jump ? "time" : (url.searchParams.get("tab") ?? "time") },
+      items: cards.map(c => c.item), page: idx + 1, pageCount: dates.length, total: dates.length * 18, freshness: at,
+      ...(jump && { nextCursor, prevCursor }),
     };
-    return { filters, cards, nextCursor: page < count ? String(page + 1) : null, hot: null, dayCountAnchors: {} };
+    return { filters, cards, nextCursor, prevCursor, hot: null, dayCountAnchors: {} };
   }
   if (p === "/api/site/topics") return { groups: [], topics: [] };
   if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
@@ -415,7 +431,7 @@ for (const all of [false, true]) for (const phone of [false, true]) {
     }
     const reads = calendarReads.slice(start);
     assert.equal(reads.length, 1);
-    assert.equal(reads[0]!.searchParams.get(all ? "page" : "cursor"), "2");
+    assert.equal(reads[0]!.searchParams.get(all ? "page" : "cursor"), all ? "2" : "1");
     if (!phone) {
       const railTime = (date: string) => page.getByRole("region", { name: date }).locator("time:visible").first();
       await articles.nth(12).evaluate(el => el.scrollIntoView({ block: "center" }));
@@ -424,6 +440,11 @@ for (const all of [false, true]) for (const phone of [false, true]) {
       await articles.nth(24).evaluate(el => el.scrollIntoView({ block: "center" }));
       await expect(railTime("2026-10-30")).not.toBeInViewport();
       await expect(railTime("2026-10-28")).toBeInViewport();
+      // Every same-minute card renders an always-lit sticky dot without hover-highlight state.
+      const dots = page.getByRole("region", { name: "2026-10-30" }).locator("li span.bg-accent");
+      await expect(dots).toHaveCount(18);
+      await articles.nth(1).hover();
+      assert.equal(await page.locator("li[data-highlight]").count(), 0);
     }
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("Collapse Today").press("Enter");
@@ -435,6 +456,9 @@ for (const all of [false, true]) for (const phone of [false, true]) {
     const calendar = page.getByRole("dialog", { name: "Choose date" });
     await expect(calendar).toBeVisible();
     await expect(calendar.getByRole("button", { name: "2026-10-30" })).toBeFocused();
+    // Boundary next-month arrow is omitted on the latest month; adjacent-month cells fill the grid.
+    await expect(calendar.getByRole("button", { name: "Next month" })).toHaveCount(0);
+    await expect(calendar.getByRole("button", { name: "2026-09-30" })).toBeVisible();
     await page.keyboard.press("ArrowLeft");
     await expect(calendar.getByRole("button", { name: "2026-10-29" })).toBeFocused();
     await page.keyboard.press("Escape");
@@ -449,40 +473,65 @@ for (const all of [false, true]) for (const phone of [false, true]) {
     await expect(calendar.getByRole("button", { name: /^(Today|Yesterday)$/ })).toHaveCount(0);
     const select = (name: string) => calendar.getByRole("button", { name, exact: true }).click();
     const browsing = calendarReads.length;
-    await select("October");
-    await select("September");
+    // Aircoach-style drill-up: October, 2026 -> Months -> 2026 -> Decade Years (2020 - 2029).
+    await select("October, 2026");
+    await select("Sep");
     await expect(calendar.getByRole("button", { name: "2026-09-30" })).toBeVisible();
+    await select("September, 2026");
     await select("2026");
+    await expect(calendar.getByText("2020 - 2029", { exact: true })).toBeVisible();
     await select("2025");
-    await select("February");
+    await select("Feb");
     await expect(calendar.getByRole("button", { name: "2025-02-28" })).toBeVisible();
+    await select("February, 2025");
     await select("2025");
     await select("2026");
-    await select("October");
+    await select("Oct");
     assert.equal(calendarReads.length, browsing, "browsing years and months does not change the feed");
-    const before = calendarReads.length;
+    const beforeJump = calendarReads.length;
     await calendar.getByRole("button", { name: "2026-10-25" }).click();
     await expect(articles.first()).toContainText("Report 2026-10-25");
     await expect(articles).toHaveCount(18);
-    const jump = calendarReads.slice(before);
+    // No "All dates" button after jumping; upward loading does not fire until the reader scrolls/clicks up.
+    await expect(page.getByRole("link", { name: "All dates" })).toHaveCount(0);
+    const jump = calendarReads.slice(beforeJump);
     assert.equal(jump.length, 1);
     const params = jump[0]!.searchParams;
     assert.equal(params.get("day"), "2026-10-25");
     assert.equal(params.get("offset"), "60,0");
     assert.equal(params.get("category"), "ai-models");
     assert.equal(params.get(all ? "page" : "cursor"), null);
-    if (all) assert.deepEqual([params.get("q"), params.get("tab")], ["model", "relevance"]);
-    await button("Oct 25").click();
+    if (all) assert.deepEqual([params.get("q"), params.get("tab")], ["model", null]);
+
+    // Scrolling up at the top of a jumped date prepends newer items and preserves the visual anchor of the first jumped card.
+    const anchorTopBefore = await page.locator('[data-card-key="2026-10-25-0"]').evaluate(el => el.getBoundingClientRect().top);
+    await page.evaluate(() => window.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true })));
+    await expect(articles).toHaveCount(36);
+    await expect(articles.first()).toContainText("Report 2026-10-28");
+    const anchorTopAfter = await page.locator('[data-card-key="2026-10-25-0"]').evaluate(el => el.getBoundingClientRect().top);
+    assert.ok(Math.abs(anchorTopAfter - anchorTopBefore) < 5, `expected anchor top ${anchorTopBefore}, got ${anchorTopAfter}`);
+    assert.ok(await page.evaluate(() => window.scrollY) > 100, "scrollY shifted down to keep the jumped card anchored");
+
+    // Scrolling up toward the top loads the remaining newer page (Today) and hides the upward loader.
+    await page.evaluate(() => window.scrollTo(0, 600));
+    await page.evaluate(() => window.scrollTo(0, 120));
+    await expect(articles).toHaveCount(54);
+    await expect(articles.first()).toContainText("Report 2026-10-30");
+    await expect(page.getByRole("button", { name: "Load newer" })).toHaveCount(0);
+
+    // Clicking an empty date jumps to the nearest available news (Oct 28) instead of an empty screen.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await button("Today").click();
     const empty = calendar.getByRole("button", { name: "2026-10-29" });
     await expect(empty).toHaveAccessibleDescription("No news on this date");
     await empty.click();
-    await expect(page.getByText(/No matching .* on this date/)).toBeVisible();
-    await expect(articles).toHaveCount(0);
-    await button("Yesterday").click();
+    await expect(articles.first()).toContainText("Report 2026-10-28");
+    await expect(articles).toHaveCount(18);
+
+    // Selecting Today returns cleanly to the head URL without day=.
+    await button("Oct 28").click();
     await select("2026-10-30");
     await expect(articles.first()).toContainText("Report 2026-10-30");
-    await expect(page.getByText("That's everything", { exact: true })).toBeVisible();
-    await page.getByRole("link", { name: "All dates" }).click();
     await expect(page).not.toHaveURL(/day=/);
   });
 }
@@ -492,7 +541,7 @@ for (const all of [false, true]) test(`${all ? "All" : "Picks"} cancels an outst
   t.after(() => page.close());
   await page.clock.setFixedTime(new Date("2026-10-30T12:00:00Z"));
   const path = all ? "/zh/all" : "/zh";
-  const paging = all ? "page=2" : "cursor=2";
+  const paging = all ? "page=2" : "cursor=1";
   let attempts = 0;
   const release = Promise.withResolvers<void>();
   t.after(() => release.resolve());

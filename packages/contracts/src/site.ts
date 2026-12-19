@@ -173,7 +173,7 @@ export interface TimelineResponse {
   dayCountAnchors: Record<string, number[]>;
 }
 
-export const FEED_COUNT_BATCH = 40;
+export const FEED_COUNT_BATCH = 42;
 
 export interface PoolResponse {
   filters: TimelineFilters & { q: string | null; tab: "time" | "relevance" };
