@@ -47,7 +47,7 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
     onToggle?.();
   }
   return (
-    <div ref={bar} className={`bleed sticky top-[var(--bar-h)] z-20 flex items-center gap-2 max-[375px]:gap-1 bg-daybar text-ui-caption-lg text-ink-4 lg:mx-0 lg:h-11 lg:gap-3 lg:bg-bg lg:px-0 lg:text-ui-label ${calendar ? "h-11" : "h-9"}`}>
+    <div ref={bar} className={`bleed sticky top-[var(--bar-h)] z-20 has-[[role=dialog]]:z-[35] flex items-center gap-2 max-[375px]:gap-1 bg-daybar text-ui-caption-lg text-ink-4 lg:mx-0 lg:h-11 lg:gap-3 lg:bg-bg lg:px-0 lg:text-ui-label ${calendar ? "h-11" : "h-9"}`}>
       {calendar ? <FeedDate day={day} today={today} label={date} /> : (
         <h2 className="whitespace-nowrap text-ui-body-sm font-bold text-ink lg:text-ui-heading-sm lg:font-semibold"><time dateTime={day}>{date}</time></h2>
       )}
