@@ -4,7 +4,7 @@ import { sha256 } from "../lib/ids.ts";
 import { collapseWhitespace } from "../lib/text.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { chatJson, MODELS } from "../providers/llm.ts";
-import { aiInt, MANAGED_MODELS, managedFallback } from "../providers/model-config.ts";
+import { aiInt, MANAGED_MODELS, managedFallback, managedFallbacks } from "../providers/model-config.ts";
 import { estimateModelInput, modelBatchHeadroom, ModelCapacityError } from "../providers/model-quota.ts";
 import { BudgetExceededError, completeReceipt, failureKind, ProviderRejectedError, ReceiptBusyError } from "../providers/receipts.ts";
 import type { AnalyzeInputArticle } from "./input.ts";
@@ -174,13 +174,21 @@ export async function warmPrefilterBatch(articles: AnalyzeInputArticle[]): Promi
   const headroom = spec ? await modelBatchHeadroom(spec) : Infinity;
   const maxInput = Math.min(aiInt("AI_BATCH_INPUT_TOKENS", 16_000), spec?.inputLimit ?? Infinity);
   const overhead = estimateModelInput(BATCH_SYSTEM + JSON.stringify(z.toJSONSchema(BatchWire))) + 256;
+  const hasFallbacks = managedFallbacks(model, undefined, "prefilter_batch").length > 0;
+  // When a low-TPM primary (e.g. Groq free 8k TPM) has fresh headroom, size batches to fit input + output
+  // inside its minute budget so it handles them directly; when saturated and fallbacks exist, pack normally
+  // and let chatJson route overflow batches straight to OpenRouter/Gemini without a 60s stall.
+  const fitHeadroom = Boolean(spec) && headroom < maxInput && headroom >= overhead + 1_200;
   const batches: Item[][] = [];
   let input = overhead;
   for (const item of items) {
     const size = estimateModelInput(JSON.stringify({ id: item.id, anchor: item.anchor, material: item.material }));
     if (size + overhead > maxInput) continue;
     const current = batches.at(-1);
-    if (!current || current.length >= prefilterBatchSize() || input + size > maxInput || (current.length + 1) * 224 + (spec?.reasoningTokens ?? 0) > (spec?.outputLimit ?? Infinity)) {
+    const nextCount = current ? current.length + 1 : 1;
+    const nextInput = current ? input + size : overhead + size;
+    const exceedsHeadroom = fitHeadroom && current && nextInput + nextCount * 224 > headroom;
+    if (!current || current.length >= prefilterBatchSize() || input + size > maxInput || exceedsHeadroom || nextCount * 224 + (spec?.reasoningTokens ?? 0) > (spec?.outputLimit ?? Infinity)) {
       batches.push([item]);
       input = overhead + size;
     } else {
@@ -220,7 +228,7 @@ export async function warmPrefilterBatch(articles: AnalyzeInputArticle[]): Promi
     }
   }
   for (const batch of batches) {
-    if (spec && headroom < maxInput && headroom < overhead + estimateModelInput(JSON.stringify(batch.slice(0, 2).map(item => item.material)))) {
+    if (!hasFallbacks && spec && headroom < maxInput && headroom < overhead + estimateModelInput(JSON.stringify(batch.slice(0, 2).map(item => item.material)))) {
       const error = new BudgetExceededError(spec.service, "minute token headroom", 60);
       const ids = new Set(batch.map(item => item.id));
       for (const member of missing) if (ids.has(member.item.id)) failures.set(member.articleId, error);
