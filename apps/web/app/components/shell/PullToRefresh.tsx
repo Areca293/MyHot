@@ -1,16 +1,16 @@
-// Pulling down while already at the very top of a page reloads its data, with the ring mark turning
-// as it is pulled and spinning while it loads. Works for both touch drag and desktop trackpad/wheel
-// overscroll at top, while yielding to upward feed loading when newer items exist above a jumped date.
+// Pulling down while already at the very top of a page reloads its data with a continuously
+// spinning theme-colored ring. Works for both touch drag and desktop trackpad/wheel overscroll
+// at top, while yielding to upward feed loading when newer items exist above a jumped date.
 import { useEffect, useRef, useState } from "react";
 import { useRevalidator } from "react-router";
+import { MOTION } from "../../lib/motion";
 
-const TRIGGER = 64; // pulled this far (after resistance), letting go reloads
-const MAX = 120; // the mark never comes further than this, however far the gesture goes
-const GIVE = 0.7; // touch rubber-band resistance
-const WHEEL_GIVE = 0.45; // desktop wheel/trackpad rubber-band resistance
+const TRIGGER = 60; // pull distance where refresh triggers and rests without jumping back up
+const GIVE = 0.65; // touch pull damping (~100px finger drag reaches TRIGGER)
+const WHEEL_THRESHOLD = 180; // cumulative upward wheel delta needed to trigger refresh
 const TOP_SETTLE_MS = 400; // pause at top after scrolling up so inertia never triggers a refresh
-const WHEEL_END_MS = 180; // wheel gesture end debounce
-const MIN_SPIN_MS = 360; // keep the ring spinning long enough to read on fast reloads
+const WHEEL_END_MS = 180; // retract an incomplete wheel pull after the gesture pauses
+const MIN_SPIN_MS = 500; // keep the ring visibly spinning on fast reloads
 const COOLDOWN_MS = 800; // brief pause after refresh completes
 
 function hasBlockedAncestor(target: EventTarget | null): boolean {
@@ -33,19 +33,18 @@ export function PullToRefresh() {
   const revalidate = useRef(revalidator.revalidate);
   revalidate.current = revalidator.revalidate;
   const holder = useRef<HTMLDivElement>(null);
-  const turner = useRef<HTMLSpanElement>(null);
-  const [loading, setLoading] = useState(false);
+  const [spinning, setSpinning] = useState(false);
 
   useEffect(() => {
     const el = holder.current;
-    const mark = turner.current;
-    if (!el || !mark) return;
+    if (!el) return;
     let start: { x: number; y: number } | null = null;
     let pulling = false;
     let distance = 0;
     let busy = false;
     let wheelPull = 0;
     let wheelTimer: ReturnType<typeof setTimeout> | undefined;
+    let hideSpinTimer: ReturnType<typeof setTimeout> | undefined;
     let topReady = window.scrollY <= 0;
     let topReadyTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -58,32 +57,35 @@ export function PullToRefresh() {
       }, delayMs);
     };
 
-    // The mark follows the gesture directly (no transition, no re-render per move); let go, it eases home.
+    // Keep spinning continuously from the moment it pulls down until after it finishes sliding away.
     const place = (pull: number, follow: boolean) => {
+      clearTimeout(hideSpinTimer);
+      hideSpinTimer = undefined;
       el.style.transition = follow ? "none" : "";
       el.style.translate = `0 ${pull - 44}px`;
       el.style.opacity = pull === 0 && !busy ? "0" : "1";
-      mark.style.transition = follow ? "none" : "";
-      if (busy) return;
-      const progress = Math.min(1, pull / TRIGGER);
-      mark.style.rotate = `${progress * 300}deg`;
-      mark.style.opacity = String(0.35 + progress * 0.65);
-      mark.style.scale = progress >= 1 ? "1.08" : "";
+      if (pull > 0 || busy) {
+        setSpinning(true);
+      } else {
+        hideSpinTimer = setTimeout(() => {
+          hideSpinTimer = undefined;
+          setSpinning(false);
+        }, MOTION.move);
+      }
     };
 
     const runRefresh = () => {
       clearTimeout(wheelTimer);
+      wheelTimer = undefined;
       wheelPull = 0;
-      place(TRIGGER, false);
-      mark.style.scale = "";
+      distance = 0;
       busy = true;
-      setLoading(true);
+      place(TRIGGER, false);
       void Promise.all([
         revalidate.current().catch(() => {}),
         new Promise<void>((resolve) => setTimeout(resolve, MIN_SPIN_MS)),
       ]).finally(() => {
         busy = false;
-        setLoading(false);
         armTopAfter(COOLDOWN_MS);
         place(0, false);
       });
@@ -134,8 +136,8 @@ export function PullToRefresh() {
         if (!start || dy < 8 || !canPullAtTop(e.target)) return;
         pulling = true;
       }
-      e.preventDefault(); // the page stays put while the mark comes down
-      distance = MAX * (1 - Math.exp((-Math.max(0, dy - 8) * GIVE) / MAX));
+      e.preventDefault(); // the page stays put while the ring comes down
+      distance = Math.min(TRIGGER, Math.max(0, dy - 8) * GIVE);
       place(distance, true);
     };
 
@@ -158,16 +160,18 @@ export function PullToRefresh() {
       if (!topReady || !canPullAtTop(e.target)) return;
       const step = e.deltaMode === 1 ? -e.deltaY * 16 : e.deltaMode === 2 ? -e.deltaY * window.innerHeight : -e.deltaY;
       wheelPull += step;
-      distance = MAX * (1 - Math.exp((-wheelPull * WHEEL_GIVE) / MAX));
+      if (wheelPull >= WHEEL_THRESHOLD) {
+        runRefresh();
+        return;
+      }
+      distance = (wheelPull / WHEEL_THRESHOLD) * TRIGGER;
       place(distance, true);
       clearTimeout(wheelTimer);
       wheelTimer = setTimeout(() => {
         wheelTimer = undefined;
-        const reached = distance >= TRIGGER;
         wheelPull = 0;
         distance = 0;
-        if (reached && !busy && canPullAtTop(null)) runRefresh();
-        else if (!busy) place(0, false);
+        if (!busy) place(0, false);
       }, WHEEL_END_MS);
     };
 
@@ -179,6 +183,7 @@ export function PullToRefresh() {
     document.addEventListener("touchcancel", onCancel);
     return () => {
       clearTimeout(wheelTimer);
+      clearTimeout(hideSpinTimer);
       clearTimeout(topReadyTimer);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("wheel", onWheel);
@@ -196,11 +201,9 @@ export function PullToRefresh() {
       className="pointer-events-none fixed inset-x-0 top-[calc(var(--bar-h)+env(safe-area-inset-top))] z-30 flex -translate-y-11 justify-center opacity-0 transition-[opacity,translate] duration-(--dur-move) lg:left-[calc(4rem+env(safe-area-inset-left))] lg:right-[env(safe-area-inset-right)] wide:left-[calc(180px+env(safe-area-inset-left))]"
     >
       <span className="grid size-9 place-items-center rounded-full bg-surface text-accent shadow-[var(--shadow-soft)] ring-1 ring-line-soft">
-        <span ref={turner} className="flex transition-[scale,rotate,opacity] duration-(--dur-move)">
-          <svg viewBox="0 0 24 24" className={`size-5 ${loading ? "animate-spin" : ""}`} aria-hidden="true">
-            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeDasharray="42 15" />
-          </svg>
-        </span>
+        <svg viewBox="0 0 24 24" className={`size-5 ${spinning ? "animate-spin" : ""}`} aria-hidden="true">
+          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeDasharray="42 15" />
+        </svg>
       </span>
     </div>
   );
