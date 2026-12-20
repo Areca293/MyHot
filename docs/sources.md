@@ -59,6 +59,14 @@
 | 数据与训练 | Interconnects、Ahead of AI、PyTorch Blog |
 | 安全对齐 | Anthropic Engineering、IEEE Spectrum · AI、Epoch AI Publications |
 | MCP 与工具调用 | Model Context Protocol Blog、LangChain Blog、DeepSeek API Changelog |
+| 芯片与算力 | NVIDIA Technical Blog、AMD ROCm Blog、SemiAnalysis |
+| 推理加速与服务 | vLLM Blog、NVIDIA Technical Blog |
+| 编程智能体 | OpenAI Codex Releases、Cursor Changelog、GitHub Copilot Changelog |
+| 智能体记忆与上下文 | LangChain Blog、LanceDB Blog、OpenRouter Blog |
+| 强化学习 | PyTorch Blog、Hugging Face Blog |
+| 模型压缩与量化 | [TorchAO](https://github.com/pytorch/ao/releases)、[Compressed Tensors](https://github.com/vllm-project/compressed-tensors/releases) |
+| 向量检索与嵌入 | Pinecone Blog、Weaviate Blog、LanceDB Blog |
+| AI 科学发现 | Google DeepMind、Google Research、Epoch AI Publications |
 
 | 内容类型 | 主要信源 |
 |---|---|
@@ -71,10 +79,16 @@
 | 现象与趋势 | WIRED · AI、MIT Technology Review · AI、The Register · AI and ML |
 | 行业动态 | TechCrunch · AI、The Verge · AI、The Register · AI and ML |
 | 政策监管 | European Commission · AI Act News、WIRED · AI、The Register · AI and ML |
+| 软件版本发布 | PyTorch、LangGraph 等项目发布页 |
+| 技能包与用法 | Anthropic Skills · Updates、OpenAI Skills · Updates |
+| 漏洞与修复公告 | CISA Advisories、Debian Security Advisories |
+| 融资与并购、财报与上市 | Crunchbase News · AI、TechCrunch · AI |
+| 定价与配额 | OpenRouter Blog、OpenAI News、GitHub Copilot Changelog |
+| 工程实践与复盘 | Anthropic Engineering、Cloudflare Blog、Databricks Blog |
 
 现有 Docker 站点升级后可运行 `docker compose exec -T worker node scripts/seed.ts` 导入缺少的信源。导入后，自动调度开始抓取。可在 `/about#how` 的采集区查看公开信源数量，在后台“信源”页核对每个来源的最近采集结果。
 
-本项目的[扩展信源目录](../industry/additional-sources.json)包含 171 个公开 RSS 或 Atom、5 个官网列表和 782 个 GitHub 项目发布页，覆盖 AI、计算机技术、开源项目与 Agent 技能。开源发布归入现有“生态与基础设施”类别，保留原有评分流程。同一发布方的频道和仓库按已知归属合并计热。扩展目录从实际导入时刻收集有可核对发布日期的条目，首次检查分散在 12 分钟内。重新执行导入会保留已有配置和起点。扩展目录使用直接公开请求，GitHub 发布页每四小时轮询，其他扩展信源每 45 到 90 分钟轮询。站内与订阅全文保持关闭。
+本项目的[扩展信源目录](../industry/additional-sources.json)包含 203 个 RSS 或 Atom 订阅、5 个网页列表、19 个 JSON 接口和 195 个 GitHub 项目发布页，覆盖 AI、计算机技术、开源项目与 Agent 技能。开源发布归入现有“生态与基础设施”类别，保留原有评分流程。同一发布方的频道和仓库按已知归属合并计热。扩展目录从实际导入时刻收集有可核对发布日期的条目，首次检查分散在 12 分钟内。重新执行导入会保留已有配置和起点。扩展目录使用直接公开请求，GitHub 发布页每四小时轮询，其他扩展信源每 45 到 90 分钟轮询。站内与订阅全文保持关闭。
 
 后台分别按等级、技术领域和发布渠道筛选信源。“生态与基础设施”是精选门槛所用的信源类别。领域和发布渠道标签由 [目录归类](../industry/source-domains.ts) 在导入时添加，或按 [分类升级步骤](deploy.md#分类升级与既有数据) 回填已有信源。仓库发布源可标为开源生态，具体技术领域依据项目或频道主题补充。信源标签不决定单篇文章的主分类。
 

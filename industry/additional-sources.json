@@ -4750,6 +4750,11 @@
       "signal_group_id": "pydantic"
     },
     {
+      "repository": "pytorch/ao",
+      "name": "TorchAO",
+      "signal_group_id": "pytorch"
+    },
+    {
       "repository": "pytorch/pytorch",
       "name": "PyTorch",
       "signal_group_id": "pytorch"
@@ -4803,6 +4808,11 @@
     {
       "repository": "vespa-engine/vespa",
       "signal_group_id": "vespa-engine"
+    },
+    {
+      "repository": "vllm-project/compressed-tensors",
+      "name": "Compressed Tensors",
+      "signal_group_id": "vllm-project"
     },
     {
       "repository": "vllm-project/vllm",
