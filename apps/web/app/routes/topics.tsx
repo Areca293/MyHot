@@ -33,6 +33,12 @@ function groupIn(g: TopicGroup, locale: Locale): TopicGroup {
   return en ? { ...g, name: en.name, blurb: en.blurb } : g;
 }
 
+// A single pick makes a topic worth browsing. Search engines keep the stricter indexing threshold.
+function directoryTopics(topics: TopicSummary[]) {
+  const populated = topics.filter(topic => topic.total > 0);
+  return populated.length ? populated : topics;
+}
+
 export function meta({ loaderData, location }: Route.MetaArgs) {
   const locale = localeOf(location.pathname);
   const t = translator(locale);
@@ -41,8 +47,8 @@ export function meta({ loaderData, location }: Route.MetaArgs) {
   const { groups, topics } = loaderData;
   const by = t(groups.map((g) => g.name).join("、"), namesEn(groups.map((g) => groupIn(g, locale).name)));
   const indexed = topics.filter((topic) => topic.indexable);
-  const shown = indexed.length > 0 ? indexed : topics;
-  const named = indexed.slice(0, 6).map((topic) => topicName(topic.slug, topic.name, locale).split(" / ")[0]).join(t("、", ", "));
+  const shown = directoryTopics(topics);
+  const named = shown.slice(0, 6).map((topic) => topicName(topic.slug, topic.name, locale).split(" / ")[0]).join(t("、", ", "));
   const base = siteUrl();
   // The page builds its structured data itself: addresses in its language.
   const url = (path: string) => `${base}${localizePath(path, locale)}`;
@@ -132,9 +138,7 @@ export default function TopicsPage() {
   const t = useT();
   const locale = useLocale();
   const { groups, topics } = useLoaderData<typeof loader>();
-  const indexed = topics.filter((topic) => topic.indexable);
-  // Show only topics meeting the quality gate; fall back to all topics on an empty/fresh install.
-  const visible = indexed.length > 0 ? indexed : topics;
+  const visible = directoryTopics(topics);
   const visibleGroups = groups
     .map((g) => ({ ...groupIn(g, locale), items: visible.filter((topic) => topic.group === g.key) }))
     .filter((g) => g.items.length > 0);
