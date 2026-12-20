@@ -80,7 +80,7 @@ test("a company topic takes the articles about it, not the ones that only mentio
     const res = await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` });
     return (JSON.parse(res.body) as { topics: Array<{ slug: string }> }).topics.map((t) => t.slug);
   };
-  assert.deepEqual(await topicsOf(about), ["anthropic", "model-releases"]);
+  assert.deepEqual(await topicsOf(about), ["anthropic", "coding-agents", "model-releases"]);
   assert.deepEqual(await topicsOf(subpoena), ["openai", "model-releases"]);
   assert.deepEqual(await topicsOf(pact), ["model-releases"]);
   assert.deepEqual(await topicsOf(agent), ["agent", "model-releases"]);

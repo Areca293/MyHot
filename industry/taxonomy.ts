@@ -77,6 +77,7 @@ export const TOPIC_TAGS = [
   "Agent", "编码", "推理", "多模态", "语音", "视频", "图像生成", "RAG", "端侧", "数据/训练", "搜索", "部署/工程", "开源生态", "具身智能", "MCP/工具调用",
   "Python", "Rust", "Go", "Java", "TypeScript", "Linux", "PostgreSQL", "Kubernetes", "Docker", "数据库", "编译器", "DevOps", "可观测性",
   "开源项目", "Agent Skills", "编程智能体", "工程实践",
+  "芯片与算力", "推理加速", "记忆与上下文", "强化学习", "模型压缩", "向量检索", "科学发现", "融资与并购", "财报与上市", "定价与配额",
 ] as const;
 
 /** 精选和全部动态分类栏里也能按这些跨类别标签浏览，旧文章沿用原来的主分类。 */
@@ -98,6 +99,8 @@ export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
   行业: "行业动态", 动态: "行业动态", golang: "Go", postgres: "PostgreSQL", k8s: "Kubernetes",
   mcp: "MCP/工具调用", "model context protocol": "MCP/工具调用", "agent skill": "Agent Skills", "agent-skill": "Agent Skills",
   "coding agent": "编程智能体", "software release": "软件版本", 版本发布: "软件版本", 安全公告: "漏洞公告",
+  "reinforcement learning": "强化学习", "model compression": "模型压缩", "vector search": "向量检索",
+  "agent memory": "记忆与上下文", "inference serving": "推理加速", "ai compute": "芯片与算力",
   "security advisory": "漏洞公告", observability: "可观测性", compiler: "编译器", database: "数据库",
 };
 

@@ -565,7 +565,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
       (previous!.body_mode === "full" && bodyMode !== "full") ||
       (!previous!.suppress_original && suppressOriginal) ||
       newlyStripped.length > 0);
-  const previousTopicSlugs = previous?.tags?.length
+  const previousTopicSlugs = previous
     ? matchTopicSlugs({ title: previous.title ?? "", originalTitle: previous.original_title, tags: previous.tags })
     : [];
   return {

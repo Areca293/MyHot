@@ -625,6 +625,70 @@
       "definition": "用大模型改写信息获取方式的 AI 搜索产品、深度研究（Deep Research）与联网检索能力进展。"
     },
     {
+      "slug": "ai-compute",
+      "name": "芯片与算力",
+      "group": "field",
+      "tags": ["芯片与算力"],
+      "titleTerms": ["GPU", "GPUs", "TPU", "TPUs", "CUDA", "ROCm", "Trainium", "AI chip", "AI chips", "AI accelerator", "data center", "data centers", "data centre", "data centres", "算力", "数据中心", "AI 芯片", "AI芯片", "加速卡"],
+      "definition": "训练和推理芯片、GPU 集群、数据中心建设与电力供应。"
+    },
+    {
+      "slug": "inference-serving",
+      "name": "推理加速与服务",
+      "group": "field",
+      "tags": ["推理加速"],
+      "titleTerms": ["vLLM", "SGLang", "TensorRT-LLM", "llama.cpp", "KV cache", "speculative decoding", "inference engine", "inference server", "inference serving", "inference optimization", "推理加速", "推理引擎", "推理服务", "推理优化", "投机解码"],
+      "definition": "推理引擎、请求调度和缓存技术，以及吞吐量、延迟与显存的优化。"
+    },
+    {
+      "slug": "coding-agents",
+      "name": "编程智能体",
+      "group": "field",
+      "tags": ["编程智能体"],
+      "titleTerms": ["coding agent", "coding agents", "Claude Code", "OpenAI Codex", "Codex CLI", "GitHub Copilot", "编程智能体", "编码智能体", "编程 Agent", "编码 Agent"],
+      "definition": "从读写代码、运行测试到提交更改，跟踪能独立完成开发任务的智能体。"
+    },
+    {
+      "slug": "agent-memory",
+      "name": "智能体记忆与上下文",
+      "group": "field",
+      "tags": ["记忆与上下文"],
+      "titleTerms": ["agent memory", "agentic memory", "semantic memory", "memory plugin", "memory for agents", "long-term memory", "context engineering", "context window", "context compression", "智能体记忆", "跨会话记忆", "长期记忆", "上下文窗口", "上下文工程", "上下文压缩"],
+      "definition": "智能体如何记住偏好、跨会话调用历史信息，并在有限的上下文中完成长任务。"
+    },
+    {
+      "slug": "reinforcement-learning",
+      "name": "强化学习",
+      "group": "field",
+      "tags": ["强化学习"],
+      "titleTerms": ["reinforcement learning", "RLHF", "RLVR", "GRPO", "强化学习", "可验证奖励"],
+      "definition": "从人类反馈和可验证奖励中学习，涵盖训练算法、奖励设计和实验结果。"
+    },
+    {
+      "slug": "model-compression",
+      "name": "模型压缩与量化",
+      "group": "field",
+      "tags": ["模型压缩"],
+      "titleTerms": ["TorchAO", "compressed-tensors", "compressed tensors", "GPTQModel", "model quantization", "weight quantization", "quantized", "knowledge distillation", "model distillation", "model pruning", "模型压缩", "模型蒸馏", "知识蒸馏", "模型量化", "低比特量化", "模型剪枝"],
+      "definition": "用量化、蒸馏和剪枝缩小模型，比较资源占用与精度变化。"
+    },
+    {
+      "slug": "vector-search",
+      "name": "向量检索与嵌入",
+      "group": "field",
+      "tags": ["向量检索"],
+      "titleTerms": ["vector search", "vector database", "vector databases", "hybrid search", "embedding model", "embedding models", "vector index", "向量检索", "向量搜索", "向量数据库", "混合检索", "嵌入模型"],
+      "definition": "向量数据库、嵌入模型和混合检索，以及召回质量和查询效率的实测。"
+    },
+    {
+      "slug": "ai-for-science",
+      "name": "AI 科学发现",
+      "group": "field",
+      "tags": ["科学发现"],
+      "titleTerms": ["AI for science", "scientific discovery", "biology discoveries", "protein design", "protein structure", "drug discovery", "mathematics", "mathematical", "conjecture", "Riemann hypothesis", "theorem proving", "科学发现", "数学证明", "数学难题", "数学定理", "黎曼猜想", "蛋白设计", "蛋白质结构", "药物发现"],
+      "definition": "用 AI 辅助数学证明、蛋白质设计和药物发现，跟踪研究主张及其独立验证。"
+    },
+    {
       "slug": "ai-ml",
       "name": "AI 与机器学习",
       "group": "field",
@@ -767,6 +831,60 @@
         "现象/趋势"
       ],
       "definition": "AI 正在带来的变化：新的使用方式、刚冒头的能力，以及对行业和社会的影响。"
+    },
+    {
+      "slug": "software-releases",
+      "name": "软件版本发布",
+      "group": "genre",
+      "tags": ["软件版本"],
+      "definition": "开发工具、数据库、运行时和基础库的新版发布、迁移要点与兼容性变化。"
+    },
+    {
+      "slug": "skill-packs",
+      "name": "技能包与用法",
+      "group": "genre",
+      "tags": ["Skill 发布", "Agent Skills"],
+      "titleTerms": ["Claude skills", "Antigravity Skills", "Skill Sync", "Agent Skills", "智能体技能", "技能包", "Claude 技能"],
+      "definition": "可安装的智能体技能包、版本更新，以及跨工具复用技能的方法。"
+    },
+    {
+      "slug": "security-advisories",
+      "name": "漏洞与修复公告",
+      "group": "genre",
+      "tags": ["漏洞公告"],
+      "definition": "漏洞披露、受影响的软件版本，以及维护者发布的修补与缓解措施。"
+    },
+    {
+      "slug": "funding-deals",
+      "name": "融资与并购",
+      "group": "genre",
+      "tags": ["融资与并购"],
+      "titleTerms": ["融资", "收购", "并购", "funding round", "seed funding", "series A funding", "series B funding", "acquires", "acquired by", "acquisition of", "merger with"],
+      "definition": "AI 公司融资轮次、投资方和估值变化，以及收购与合并交易。"
+    },
+    {
+      "slug": "financial-results",
+      "name": "财报与上市",
+      "group": "genre",
+      "tags": ["财报与上市"],
+      "titleTerms": ["IPO", "public offering", "quarterly results", "revenue", "earnings report", "财报", "营收", "招股书", "首次公开募股"],
+      "definition": "AI 企业的营收、盈利、上市申请和公开发行进展。"
+    },
+    {
+      "slug": "pricing",
+      "name": "定价与配额",
+      "group": "genre",
+      "tags": ["定价与配额"],
+      "titleTerms": ["API pricing", "token pricing", "competitive pricing", "generation pricing", "subscription pricing", "pricing plans", "price cut", "price cuts", "price war", "price wars", "cuts prices", "subscription price", "rate limits", "usage limits", "更低价格", "订阅价格", "订阅涨价", "订阅降价", "降价", "涨价", "调整定价", "调用额度", "免费额度", "配额调整"],
+      "definition": "模型 API 和应用的计费方式、订阅价格、免费额度与用量限制变化。"
+    },
+    {
+      "slug": "engineering-reports",
+      "name": "工程实践与复盘",
+      "group": "genre",
+      "tags": ["工程实践"],
+      "titleTerms": ["postmortem", "post-mortem", "incident report", "engineering deep dive", "事故复盘", "工程复盘", "故障复盘", "架构演进"],
+      "definition": "一线团队分享的系统设计、上线经验、故障原因与改进措施。"
     },
     {
       "slug": "industry",
