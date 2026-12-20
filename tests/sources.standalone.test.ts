@@ -781,3 +781,70 @@ test("Bluesky and Mastodon community adapters parse links, federated identities,
   assert.equal(parseMastodonContext({ descendants: [] }, "hachyderm.io", 5).length, 0);
 });
 
+test("JSON listings parse Stack Exchange and YouTube Data API shapes and require YOUTUBE_API_KEY for YouTube API URLs", async () => {
+  pages["/se.json"] = () => JSON.stringify({
+    items: [
+      { question_id: 1, title: "How &amp; why does MCP stream?", link: "https://stackoverflow.com/questions/1", score: 5, creation_date: 1797794576, owner: { display_name: "Alice" } },
+      { question_id: 2, title: "Downvoted noise", link: "https://stackoverflow.com/questions/2", score: -1, creation_date: 1797794576, owner: { display_name: "Bob" } },
+    ],
+  });
+  const seItems = await fetchJsonList(source({
+    url: `${site}/se.json`,
+    itemsPath: "items",
+    titlePaths: ["title"],
+    authorPaths: ["owner.display_name"],
+    publishedAtPath: "creation_date",
+    publishedAtUnit: "epoch_s",
+    externalIdPath: "question_id",
+    urlTemplate: "{raw:link}",
+    minNumeric: { path: "score", min: 2 },
+  }));
+  assert.equal(seItems.length, 1);
+  assert.equal(seItems[0]!.title, "How & why does MCP stream?");
+  assert.equal(seItems[0]!.author, "Alice");
+  assert.equal(seItems[0]!.url, "https://stackoverflow.com/questions/1");
+
+  pages["/yt.json"] = () => JSON.stringify({
+    items: [
+      {
+        id: { videoId: "abc123XYZ" },
+        snippet: {
+          title: "OpenAI Release Demo",
+          description: "Walkthrough of the new model.",
+          channelTitle: "OpenAI",
+          publishedAt: "2026-12-20T12:00:00Z",
+        },
+      },
+    ],
+  });
+  const ytItems = await fetchJsonList(source({
+    url: `${site}/yt.json`,
+    itemsPath: "items",
+    titlePaths: ["snippet.title"],
+    summaryPaths: ["snippet.description"],
+    authorPaths: ["snippet.channelTitle"],
+    publishedAtPath: "snippet.publishedAt",
+    publishedAtUtcOffset: "+00:00",
+    externalIdPath: "id.videoId",
+    urlTemplate: "https://www.youtube.com/watch?v={id.videoId}",
+  }));
+  assert.equal(ytItems.length, 1);
+  assert.equal(ytItems[0]!.url, "https://www.youtube.com/watch?v=abc123XYZ");
+  assert.equal(ytItems[0]!.publishedAt?.toISOString(), "2026-12-20T12:00:00.000Z");
+
+  const prevYoutubeKey = process.env.YOUTUBE_API_KEY;
+  delete process.env.YOUTUBE_API_KEY;
+  try {
+    await assert.rejects(
+      () => fetchJsonList(source({
+        url: "https://www.googleapis.com/youtube/v3/search?part=snippet&q=AI",
+        itemsPath: "items",
+        titlePaths: ["snippet.title"],
+        urlTemplate: "https://www.youtube.com/watch?v={id.videoId}",
+      })),
+      /YOUTUBE_API_KEY is not configured/,
+    );
+  } finally {
+    if (prevYoutubeKey !== undefined) process.env.YOUTUBE_API_KEY = prevYoutubeKey;
+  }
+});
