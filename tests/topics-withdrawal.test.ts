@@ -7,6 +7,7 @@ import { topicTag as T, withdrawalReports } from "./topic-fixtures.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
+import { ENGLISH } from "@aihot/contracts/english";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { listTopicSummaries, loadTopicPage } from "@aihot/backend/publication/topics";
 import { overrideFields } from "@aihot/backend/admin/content";
@@ -23,6 +24,18 @@ before(async () => {
 after(async () => {
   await stopBoss();
   await closeDb();
+});
+
+test("the Chinese directory keeps the last readable headline while a new translation is pending", { skip: !ENGLISH }, async () => {
+  const [original] = await sql`SELECT reader_copy, zh_ready FROM publications WHERE article_id = ${newer}`;
+  try {
+    await sql`UPDATE publications SET reader_copy = '{"pending": true}', zh_ready = false WHERE article_id = ${newer}`;
+    const zh = await listTopicSummaries("zh");
+    assert.equal(zh.topics.find(t => t.slug === "minimax")?.latest?.id, older);
+    assert.equal((await listTopicSummaries()).topics.find(t => t.slug === "minimax")?.latest?.id, newer);
+  } finally {
+    await sql`UPDATE publications SET reader_copy = ${original!.reader_copy}, zh_ready = ${original!.zh_ready} WHERE article_id = ${newer}`;
+  }
 });
 
 test("a withdrawn report leaves the topic page and the index while the topic index is still cached", async () => {

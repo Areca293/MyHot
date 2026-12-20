@@ -424,17 +424,16 @@ function summarize(t: Topic, index: TopicIndex, brands: Map<string, Brand>, live
 export async function listTopicSummaries(lang?: Locale): Promise<TopicsResponse> {
   const [index, brands] = await Promise.all([topicIndex(), companyBrands()]);
   const live = await currentSeats(TOPICS.flatMap((t) => index.bySlug.get(t.slug)!.slice(0, LATEST_CANDIDATES).map((s) => s.id)), new Date(), TOPICS, index);
-  const topics = TOPICS.map(t => summarize(t, index, brands, live));
   if (lang === "zh") {
-    const versions = await chineseVersions(topics.flatMap(t => t.latest ? [t.latest.id] : []));
-    for (const topic of topics) {
-      if (!topic.latest?.id) continue;
-      const current = versions.get(topic.latest.id);
-      if (current) topic.latest = current.copy && current.original.title === topic.latest.title
-        ? { ...topic.latest, title: current.copy.title } : null;
+    // Choose the latest readable headline, even when a newer report is still awaiting translation.
+    const versions = await chineseVersions([...live.keys()]);
+    for (const [id, version] of versions) {
+      const seat = live.get(id)!;
+      if (version.copy && version.original.title === seat.title) live.set(id, { ...seat, title: version.copy.title });
+      else live.delete(id);
     }
   }
-  return { groups: TOPIC_GROUPS, topics };
+  return { groups: TOPIC_GROUPS, topics: TOPICS.map(t => summarize(t, index, brands, live)) };
 }
 
 export interface TopicCount {
