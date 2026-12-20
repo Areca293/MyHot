@@ -2,7 +2,7 @@
 // button on phones), the phone bar of 精选 and 全部, and search.
 import { useEffect, useRef, useState } from "react";
 import { Form, useNavigation, useSearchParams } from "react-router";
-import { CATEGORY_KEYS, categoryLabel, channelLabel, displayTagIn, type CategoryKey, type ChannelKey } from "@aihot/contracts/taxonomy";
+import { CATEGORY_KEYS, FEED_TAGS, isFeedTag, categoryLabel, channelLabel, displayTagIn, type CategoryKey, type ChannelKey } from "@aihot/contracts/taxonomy";
 import { SITE } from "@aihot/site";
 import { IconClose, IconFilter, IconSearch } from "../../components/icons";
 import { Presence } from "../../components/ui/Presence";
@@ -20,8 +20,10 @@ import { localizePath, pagePath, useLocale, useT, type Locale } from "../../lib/
  * The feed's choices (精选 and 全部动态 alike): all, first-party, or a category.
  */
 function filterOptions(base: string, params: URLSearchParams, noneLabel: string, locale: Locale) {
-  const option = (key: string, label: string, patch: Partial<Record<"category" | "channel", string | null>>) => {
-    const to = feedListPath(base, params, patch);
+  const tag = params.get("tag")?.trim() || null;
+  const option = (key: string, label: string, patch: Partial<Record<"category" | "channel" | "tag", string | null>>) => {
+    // A tag tab replaces the previous choice. Ordinary article tags still combine with a category.
+    const to = feedListPath(base, params, { tag: isFeedTag(tag) ? null : tag, ...patch });
     // Filtered feed views are noindex; keep crawler focus on the unfiltered list.
     return { key, label, to, rel: to.includes("?") ? "nofollow" : undefined };
   };
@@ -29,16 +31,19 @@ function filterOptions(base: string, params: URLSearchParams, noneLabel: string,
     option("all", noneLabel, { category: null, channel: null }),
     option("firstParty", channelLabel("firstParty", locale), { category: null, channel: "firstParty" }),
     ...CATEGORY_KEYS.map((k) => option(k, categoryLabel(k, locale), { category: k, channel: null })),
+    ...FEED_TAGS.map(tag => option(tag, displayTagIn(tag, locale) ?? tag, { category: null, channel: null, tag })),
   ];
 }
 
-function filterKey(category: CategoryKey | null, channel: ChannelKey): string {
-  return channel === "firstParty" || channel === "x" ? channel : (category ?? "all");
+function filterKey(category: CategoryKey | null, channel: ChannelKey, params: URLSearchParams): string {
+  const tag = params.get("tag")?.trim() || null;
+  if (channel === "firstParty" || channel === "x") return channel;
+  return category ?? (isFeedTag(tag) ? tag : "all");
 }
 
 // Only hide shortcuts. Direct links and the phone's filter still reach every category.
 const hiddenFilters = createLocalStore<string[]>("myhot-hidden-feed-filters", (raw) =>
-  Array.isArray(raw) ? raw.filter((key) => key === "firstParty" || CATEGORY_KEYS.some(k => k === key)) : [], []);
+  Array.isArray(raw) ? raw.filter((key) => key === "firstParty" || isFeedTag(key) || CATEGORY_KEYS.some(k => k === key)) : [], []);
 
 /** Desktop: the filter as a row of tabs beside the search field. */
 export function CategoryTabs({ base, category, channel = "all", layoutId, className = "" }: { base: string; category: CategoryKey | null; channel?: ChannelKey; layoutId: string; className?: string }) {
@@ -46,7 +51,7 @@ export function CategoryTabs({ base, category, channel = "all", layoutId, classN
   const [sheet, setSheet] = useState(false);
   const t = useT();
   const locale = useLocale();
-  const active = filterKey(category, channel);
+  const active = filterKey(category, channel, params);
   const navigate = useNavigate();
   const hidden = hiddenFilters.use();
   const choices = filterOptions(base, params, t("全部", "All"), locale);
@@ -132,14 +137,16 @@ export function FeedBar({ base, category, channel }: { base: "/" | "/all"; categ
 export function FilterButton({ base, category, channel }: { base: string; category: CategoryKey | null; channel: ChannelKey }) {
   const t = useT();
   const [sheet, setSheet] = useState(false);
-  const filtered = filterKey(category, channel) !== "all";
+  const [params] = useSearchParams();
+  const active = filterKey(category, channel, params);
+  const filtered = active !== "all";
   return (
     <>
       <BarButton label={filtered ? t("筛选（已选）", "Filter (on)") : t("筛选", "Filter")} on={filtered} onClick={() => setSheet(true)}>
         <IconFilter size={21} />
         {filtered && <span aria-hidden="true" className="absolute right-[9px] top-[9px] size-[7px] rounded-full bg-accent ring-2 ring-bg" />}
       </BarButton>
-      <FilterSheet open={sheet} onClose={() => setSheet(false)} base={base} active={filterKey(category, channel)} />
+      <FilterSheet open={sheet} onClose={() => setSheet(false)} base={base} active={active} />
     </>
   );
 }

@@ -79,6 +79,9 @@ export const TOPIC_TAGS = [
   "开源项目", "Agent Skills", "编程智能体", "工程实践",
 ] as const;
 
+/** 精选和全部动态分类栏里也能按这些跨类别标签浏览，旧文章沿用原来的主分类。 */
+export const FEED_TAGS = ["评测/基准", "开源生态", "安全/对齐", "政策/监管", "现象/趋势", "Agent"] as const satisfies readonly (typeof CATEGORY_TAGS[number] | typeof TOPIC_TAGS[number])[];
+
 /** 可选的实体标签（公司、机构、平台）。 */
 export const ENTITY_TAGS = ["OpenAI", "Anthropic", "DeepSeek", "DeepMind", "Google", "Meta", "Microsoft", "xAI", "Hugging Face", "GitHub", "arXiv"] as const;
 
