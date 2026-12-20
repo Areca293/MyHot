@@ -10,6 +10,7 @@ import { chargeTwitter, saveTwitterState, settleTwitterFailure, settleTwitterPag
 import { TWITTER_PROVIDERS, TwitterError, TwitterRejected, type SnapshotProvider, type SearchProvider, type TwitterFailure, type TwitterPage, type TwitterProviderName } from "../../providers/twitter/types.ts";
 import { weirProvider } from "../../providers/twitter/weir.ts";
 import { xIdTimestampMs } from "../x.ts";
+import { nextStaggeredFetchAt, twitterCohortPhaseMs } from "../stagger.ts";
 import type { SourceRow } from "../types.ts";
 import { twitterAccount } from "./accounts.ts";
 import { storeTwitterPost, twitterCandidate } from "./material.ts";
@@ -184,9 +185,11 @@ async function finish(tx: Tx, plan: Plan, name: TwitterProviderName, now: Date, 
     const checkedThrough = [plan.until, previous?.checkedThrough ?? ""].sort().at(-1);
     const cursor = { ...source.cursor, initializedAt: source.cursor?.initializedAt ?? now.toISOString(),
       lastOkAt: now.toISOString(), twitter: { scope: member.scope, checkedThrough, lastTweetId } };
+    const paceMinutes = Math.min(pace, 1440);
+    const nextFetchAt = nextStaggeredFetchAt(source.id, paceMinutes, +now, twitterCohortPhaseMs(source.id, paceMinutes));
     await tx`UPDATE sources SET cursor = ${tx.json(cursor as never)}, last_fetch_at = ${now},
       last_ok_at = ${now}, last_error = NULL, fail_count = 0, health = 'ok',
-      next_fetch_at = ${new Date(+now + Math.min(pace, 1440) * MINUTE)}, updated_at = now() WHERE id = ${source.id}`;
+      next_fetch_at = ${nextFetchAt}, updated_at = now() WHERE id = ${source.id}`;
     const counts = plan.counts?.[source.id];
     await tx`INSERT INTO fetch_runs (source_id, started_at, finished_at, status, found_count, new_count, error, detail)
       VALUES (${source.id}, ${new Date(plan.until)}, ${now}, 'ok', ${counts?.found ?? 0}, ${counts?.created ?? 0},

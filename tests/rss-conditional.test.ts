@@ -9,6 +9,7 @@ import { getBoss, stopBoss } from '@aihot/backend/jobs/queue';
 import { shutdownSignal } from '@aihot/backend/lib/shutdown';
 import { collectFindings } from '@aihot/backend/operations/alerts';
 import { collectSource, nextStaggeredFetchAt, scheduleDueSources } from '@aihot/backend/sources/collect';
+import { twitterCohortPhaseMs } from '@aihot/backend/sources/stagger';
 import { sourceHealth } from '@aihot/backend/sources/health';
 import { previewSource } from '@aihot/backend/admin/sources';
 
@@ -316,4 +317,13 @@ test('nextStaggeredFetchAt fans clumped sources across their interval and stays 
 
   // 1-minute sources keep exact 1-minute spacing without stagger.
   assert.equal(nextStaggeredFetchAt('one-min', 1, start).getTime(), start + 60_000);
+
+  // Twitter accounts with 720m cadence converge onto 6 evenly spaced 2-hour cohorts so search batching stays intact.
+  const xIds = Array.from({ length: 36 }, (_, i) => `x-editorial-${i}`);
+  let xTimes = xIds.map(() => start);
+  for (let cycle = 0; cycle < 4; cycle++) {
+    xTimes = xIds.map((id, i) => nextStaggeredFetchAt(id, 720, xTimes[i]!, twitterCohortPhaseMs(id, 720)).getTime());
+  }
+  const cohortOffsets = new Set(xTimes.map((t) => Math.round(((t % (720 * 60_000)) / 60_000))));
+  assert.deepEqual([...cohortOffsets].sort((a, b) => a - b), [0, 120, 240, 360, 480, 600]);
 });

@@ -272,3 +272,27 @@ test("a listing's minimum poll interval applies at creation, editing and daily a
   assert.equal(adapted!.interval_minutes, 180);
   await assert.rejects(createSource({ ...draft, config: { ...draft.config, minIntervalMinutes: 1441 } }, "test"), /minIntervalMinutes/);
 });
+
+test("adaptIntervals tightens active free editorial HTTP feeds to 15-30m while keeping quiet feeds at 60m and respecting minIntervalMinutes", async () => {
+  const activeId = `t2-active-${T}`;
+  const flooredId = `t2-floored-${T}`;
+  const quietId = `t2-quiet-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, interval_minutes, config) VALUES
+    (${activeId}, 'Active T2', 'rss', 'T2', 'editorial', 60, ${sql.json({ feedUrl: `https://example.com/${activeId}.xml` })}),
+    (${flooredId}, 'Floored T2', 'rss', 'T2', 'editorial', 60, ${sql.json({ feedUrl: `https://example.com/${flooredId}.xml`, minIntervalMinutes: 45 })}),
+    (${quietId}, 'Quiet T2', 'rss', 'T2', 'editorial', 60, ${sql.json({ feedUrl: `https://example.com/${quietId}.xml` })})`;
+  // Seed 28 recent articles (4/day) on activeId and flooredId -> activeId tightens to 30m, flooredId stops at 45m.
+  for (const sid of [activeId, flooredId]) {
+    for (let i = 0; i < 28; i++) {
+      const aid = `${sid}-art-${i}`;
+      await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
+        VALUES (${aid}, ${sid}, ${aid}, ${`https://example.com/${aid}`}, ${aid}, now() - interval '2 hours', now() - interval '2 hours')`;
+    }
+  }
+  await adaptIntervals();
+  const rows = Object.fromEntries((await sql<{ id: string; interval_minutes: number }[]>`
+    SELECT id, interval_minutes FROM sources WHERE id IN (${activeId}, ${flooredId}, ${quietId})`).map((r) => [r.id, r.interval_minutes]));
+  assert.equal(rows[activeId], 30, "active free T2 editorial feed (4/day) tightens from 60m to 30m");
+  assert.equal(rows[flooredId], 45, "explicit minIntervalMinutes floor still binds active free feeds");
+  assert.equal(rows[quietId], 60, "quiet free T2 editorial feed stays at 60m");
+});
