@@ -23,11 +23,13 @@ const feeds: Partial<Record<Domain, string>> = {
     rss-siliconangle-ai rss-snorkel-ai rss-stability rss-stanford-crfm rss-techdirt-ai rss-techxplore-ai rss-thenewstack-ai
     rss-tldr-ai rss-together-ai rss-towards-ai rss-transformer-circuits rss-understanding-ai rss-weights-biases rss-xataka-ai
     rss-zdnet-ai rss-zenml-blog rss-zhuan-ai rss-zvi-ai web-anthropic-research web-cognition web-grok-news web-recraft
-    rss-ieee-spectrum-ai rss-amd-rocm`,
+    rss-ieee-spectrum-ai rss-amd-rocm
+    json-stackoverflow-llm rss-youtube-openai rss-youtube-deepmind rss-youtube-anthropic rss-youtube-nvidia-dev
+    rss-youtube-huggingface rss-youtube-karpathy rss-youtube-two-minute-papers rss-youtube-ai-explained json-youtube-ai-search`,
   "domain:developer-tools": `
     rss-rust-blog rss-go-blog rss-python-insider rss-v8-blog rss-chrome-developers rss-webkit-blog rss-zed-blog
     rss-github-blog rss-armin-ronacher rss-onevcat rss-mozilla-hacks web-qwen-code web-zai-zcode web-cursor web-codex-releases
-    rss-github-copilot-changelog rss-jetbrains-ai`,
+    rss-github-copilot-changelog rss-jetbrains-ai json-stackoverflow-hot rss-youtube-fireship`,
   "domain:software-engineering": `
     rss-aws-architecture-blog rss-aws-devops-blog rss-datadog-engineering rss-netflix-techblog rss-shopify-engineering
     rss-dropbox-engineering rss-slack-engineering rss-discord-engineering`,

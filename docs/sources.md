@@ -210,6 +210,22 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 
 热度沿用榜单的 48 小时窗口。作者以官方 API 的账号为准，提交和评论都可以贡献，同一账号在同一个事件里只计一次，投票仅记作采集统计。首次采集只计信源创建之后的参与记录。后台抓取记录列出匹配、投票、评论读取和截断数量。
 
+### 社区讨论与公共平台 API
+
+除了上述 Hacker News 讨论外，还可以新建 `json_list` 热度信号信源并填入以下免密钥社区适配器：
+
+- `{"adapter":"lobsters"}`：Lobsters 热门与最新讨论（`lobste.rs`）。
+- `{"adapter":"lemmy"}`：Lemmy 科技与编程社区讨论（`lemmy.world`、`programming.dev`）。
+- `{"adapter":"v2ex"}`：V2EX 热门与最新主题讨论（`v2ex.com`）。
+- `{"adapter":"bluesky"}`：Bluesky AT Protocol 公开 API（`public.api.bsky.app` 科技、AI、开源与安全信息流及回复线程）。
+- `{"adapter":"mastodon"}`：Mastodon 实例公开 v1 API（`mastodon.social`、`hachyderm.io`、`fosstodon.org`、`infosec.exchange` 热门帖、AI 标签流与回复上下文）。
+
+使用普通 `json_list` 接入以下公开平台 API 时，后端会自动从 `.env` 注入对应凭据，无需把密钥写进信源地址：
+
+- **GitHub REST API**（`https://api.github.com/...`）：选填 `GITHUB_TOKEN`，以 `Authorization: Bearer` 提升配额。
+- **Stack Exchange API**（`https://api.stackexchange.com/...`）：免密钥即可使用（300 次/天）；选填 `STACKEXCHANGE_API_KEY` 自动附加 `key` 参数，将配额提升至 10,000 次/天。
+- **YouTube Data API v3**（`https://www.googleapis.com/youtube/v3/...`）：需配置 `YOUTUBE_API_KEY`，后端自动以 `x-goog-api-key` 请求头发送（默认预置的 `json-youtube-ai-search` 保持暂停，配好 Key 后在后台启用即可）。频道订阅也可直接用免费无额度的 YouTube Atom 地址 `https://www.youtube.com/feeds/videos.xml?channel_id=<频道ID>` 接入 `rss` 信源。
+
 ### 本地跑通 HTML/JSON 示例
 
 仓库提供两份虚构示例：[news.html](examples/sources/news.html) 和 [news.json](examples/sources/news.json)，各有两条新闻。它们用于核对选择器和字段映射，不是运营信源；示例文章链接不提供正文。

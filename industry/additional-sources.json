@@ -4338,6 +4338,289 @@
         "社区",
         "热度信号"
       ]
+    },
+    {
+      "id": "bluesky-discussions",
+      "name": "Bluesky 科技讨论",
+      "kind": "json_list",
+      "config": {
+        "adapter": "bluesky"
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "mastodon-discussions",
+      "name": "Mastodon 科技讨论",
+      "kind": "json_list",
+      "config": {
+        "adapter": "mastodon"
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "json-stackoverflow-hot",
+      "name": "Stack Overflow · Weekly Hot Questions",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.stackexchange.com/2.3/questions?order=desc&sort=week&site=stackoverflow&pagesize=30",
+        "itemsPath": "items",
+        "titlePaths": [
+          "title"
+        ],
+        "authorPaths": [
+          "owner.display_name"
+        ],
+        "publishedAtPath": "creation_date",
+        "publishedAtUnit": "epoch_s",
+        "externalIdPath": "question_id",
+        "urlTemplate": "{raw:link}",
+        "minNumeric": {
+          "path": "score",
+          "min": 2
+        },
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "json-stackoverflow-llm",
+      "name": "Stack Overflow · LLM & AI",
+      "kind": "json_list",
+      "config": {
+        "url": "https://api.stackexchange.com/2.3/questions?order=desc&sort=activity&tagged=large-language-model&site=stackoverflow&pagesize=25",
+        "itemsPath": "items",
+        "titlePaths": [
+          "title"
+        ],
+        "authorPaths": [
+          "owner.display_name"
+        ],
+        "publishedAtPath": "creation_date",
+        "publishedAtUnit": "epoch_s",
+        "externalIdPath": "question_id",
+        "urlTemplate": "{raw:link}",
+        "minNumeric": {
+          "path": "score",
+          "min": 1
+        },
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "minIntervalMinutes": 60
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 60,
+      "tags": [
+        "社区",
+        "热度信号"
+      ]
+    },
+    {
+      "id": "rss-youtube-openai",
+      "name": "YouTube · OpenAI",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXZCJLdBC09xxGZ6gcdrc6A",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 120
+      },
+      "tier": "T1",
+      "owner_entity_id": "openai",
+      "interval_minutes": 120,
+      "tags": [
+        "官方",
+        "视频"
+      ]
+    },
+    {
+      "id": "rss-youtube-deepmind",
+      "name": "YouTube · Google DeepMind",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCP7jMXSY2xbc3KCAE0MHQ-A",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 120
+      },
+      "tier": "T1",
+      "owner_entity_id": "google",
+      "interval_minutes": 120,
+      "tags": [
+        "官方",
+        "视频"
+      ]
+    },
+    {
+      "id": "rss-youtube-anthropic",
+      "name": "YouTube · Anthropic",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCrDwWp7EBBv4NwvScIpBDOA",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 120
+      },
+      "tier": "T1",
+      "owner_entity_id": "anthropic",
+      "interval_minutes": 120,
+      "tags": [
+        "官方",
+        "视频"
+      ]
+    },
+    {
+      "id": "rss-youtube-nvidia-dev",
+      "name": "YouTube · NVIDIA Developer",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCBHcMCGaiJhv-ESTcWGJPcw",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 120
+      },
+      "tier": "T1",
+      "owner_entity_id": "nvidia",
+      "interval_minutes": 120,
+      "tags": [
+        "官方",
+        "视频"
+      ]
+    },
+    {
+      "id": "rss-youtube-huggingface",
+      "name": "YouTube · Hugging Face",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCHlNU7kIZhRgSbhHvFoy72w",
+        "originalLanguage": "en",
+        "publisherRole": "organization",
+        "minIntervalMinutes": 120
+      },
+      "tier": "T1",
+      "owner_entity_id": "hugging-face",
+      "interval_minutes": 120,
+      "tags": [
+        "官方",
+        "视频"
+      ]
+    },
+    {
+      "id": "rss-youtube-karpathy",
+      "name": "YouTube · Andrej Karpathy",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXUPKJO5MZQN11PqgIvyuvQ",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 180
+      },
+      "tier": "T2",
+      "interval_minutes": 180,
+      "tags": [
+        "个人",
+        "视频"
+      ]
+    },
+    {
+      "id": "rss-youtube-two-minute-papers",
+      "name": "YouTube · Two Minute Papers",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCbfYPyITQ-7l4upoX8nvctg",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 180
+      },
+      "tier": "T2",
+      "interval_minutes": 180,
+      "tags": [
+        "媒体",
+        "视频"
+      ]
+    },
+    {
+      "id": "rss-youtube-fireship",
+      "name": "YouTube · Fireship",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCsBjURrPoezykLs9EqgamOA",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 180
+      },
+      "tier": "T2",
+      "interval_minutes": 180,
+      "tags": [
+        "媒体",
+        "视频"
+      ]
+    },
+    {
+      "id": "rss-youtube-ai-explained",
+      "name": "YouTube · AI Explained",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCNJ1Ymd5yFuUPtn21xtRbbw",
+        "originalLanguage": "en",
+        "minIntervalMinutes": 180
+      },
+      "tier": "T2",
+      "interval_minutes": 180,
+      "tags": [
+        "媒体",
+        "视频"
+      ]
+    },
+    {
+      "id": "json-youtube-ai-search",
+      "name": "YouTube · AI & Tech Search (Data API)",
+      "kind": "json_list",
+      "config": {
+        "url": "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=date&relevanceLanguage=en&maxResults=20&q=AI+LLM+OR+OpenAI+OR+Anthropic+OR+DeepMind",
+        "itemsPath": "items",
+        "titlePaths": [
+          "snippet.title"
+        ],
+        "summaryPaths": [
+          "snippet.description"
+        ],
+        "authorPaths": [
+          "snippet.channelTitle"
+        ],
+        "publishedAtPath": "snippet.publishedAt",
+        "publishedAtUtcOffset": "+00:00",
+        "externalIdPath": "id.videoId",
+        "urlTemplate": "https://www.youtube.com/watch?v={id.videoId}",
+        "sortByPublishedAt": true,
+        "originalLanguage": "en",
+        "minIntervalMinutes": 180
+      },
+      "tier": "T2",
+      "participation_mode": "hot_signal",
+      "interval_minutes": 180,
+      "enabled": false,
+      "tags": [
+        "视频",
+        "热度信号"
+      ]
     }
   ],
   "githubReleases": [
