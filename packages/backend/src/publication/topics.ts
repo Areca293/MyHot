@@ -12,6 +12,7 @@ import type { CategoryKey } from "@aihot/contracts/taxonomy";
 import type {
   Brand, TopicGroup, TopicGroupKey, TopicLink, TopicPage, TopicSummary, TopicsResponse,
 } from "@aihot/contracts/site";
+import { TOPIC_LOGOS } from "@aihot/site";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { REPO_ROOT } from "../config.ts";
@@ -351,10 +352,13 @@ const DAY = 86400_000;
 const RECENT_DAYS = 30;
 export const TOPIC_PAGE_SIZE = 20;
 
-/** A company's initial, drawn as its mark. */
 /** A company's mark without a logo: its name's first letter (English pages: of its English name). */
 export const monogramOf = (name: string) => name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 1).toUpperCase();
-const monogram = (t: Topic): Brand => ({ src: null, monogram: monogramOf(t.name), raster: false });
+function companyMark(t: Topic): Brand {
+  const logo = TOPIC_LOGOS.get(t.slug);
+  const raster = !!logo && !logo.endsWith(".svg");
+  return { src: logo ? `/${logo}` : null, monogram: monogramOf(t.name), raster, ...(raster && { fill: true }) };
+}
 
 /** Every company's mark, by its topic's slug. */
 let brandCaches = new WeakMap<readonly ServerModule[], Cached<Map<string, Brand>>>();
@@ -371,8 +375,8 @@ function companyBrands(): Promise<Map<string, Brand>> {
 
 async function readBrands(modules: readonly ServerModule[]): Promise<Map<string, Brand>> {
   const companies = TOPICS.filter((t) => t.group === "company");
-  const brands = new Map<string, Brand>(companies.map((t) => [t.slug, monogram(t)]));
-  // The modules' marks over the monograms.
+  const brands = new Map<string, Brand>(companies.map((t) => [t.slug, companyMark(t)]));
+  // The modules' marks override the static logos.
   for (const m of modules) {
     if (!m.topics?.marks) continue;
     for (const [slug, mark] of Object.entries(await m.topics.marks())) if (brands.has(slug)) brands.set(slug, mark);

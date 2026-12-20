@@ -35,6 +35,7 @@
   - `company` 主题用 `entityId`（`ENTITIES` 的 id）收以这家公司为主体的报道；一篇报道的主体有几家公司时，标题里点了它的名才算。可选 `aliases`：搜索框里只搜这个词，也能找出这家公司的报道。
   - `field` 和 `genre` 主题用 `tags` 收打了这些标签的报道。
   - 目录展示已有精选的主题。新站还没有精选时展示整个目录。搜索引擎收录和站点地图沿用单独的数量要求。
+  - 在 `site/brand/marks/` 放公司或模型图标，按 slug 在 `site/site.ts` 的 `TOPIC_LOGOS` 登记。图标通过站内静态文件路由提供，目录和主题详情页共用。
 
 ## 3. 信源：`industry/sources.json`
 
