@@ -16,6 +16,7 @@ import { isValidPublisherPrefix } from "@aihot/backend/content/provenance";
 import { ANALYSIS_PURPOSES } from "@aihot/backend/editorial/models";
 import { stripJinaPrefix } from "@aihot/backend/providers/jina";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
+import { parseBlueskyFeed, parseBlueskyReplies, parseMastodonContext, parseMastodonStatuses } from "@aihot/backend/sources/community";
 import { sourceFetchesBody } from "@aihot/backend/sources/uses";
 import { xIdAt, xIdTimestampMs } from "@aihot/backend/sources/x";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
@@ -668,3 +669,115 @@ test("single-source backend helpers agree on body fetching, Jina prefixes, X sno
     ["mend_wording", "prefilter_article", "score_article", "structure_article", "structure_summarize_article", "summarize_article", "understand_article"],
   );
 });
+
+test("Bluesky and Mastodon community adapters parse links, federated identities, replies and config keys", async () => {
+  assert.deepEqual(unsupportedConfig("json_list", { adapter: "bluesky" }), []);
+  assert.deepEqual(unsupportedConfig("json_list", { adapter: "mastodon" }), []);
+  assert.deepEqual(unsupportedConfig("json_list", { adapter: "bluesky", extra: true }), ["extra"]);
+
+  const bskyRaw = {
+    feed: [
+      {
+        post: {
+          uri: "at://did:plc:abc123/app.bsky.feed.post/3kpost1",
+          author: { handle: "SimonWillison.net" },
+          record: { text: "Great writeup on agents", createdAt: "2026-12-20T18:00:00.000Z" },
+          embed: { external: { uri: "https://example.org/agents-post", title: "Building Reliable Agents" } },
+          replyCount: 2,
+          repostCount: 5,
+          likeCount: 12,
+        },
+      },
+      {
+        post: {
+          uri: "at://did:plc:def456/app.bsky.feed.post/3kpost2",
+          author: { handle: "alice.bsky.social" },
+          record: {
+            text: "Check out this release",
+            createdAt: "2026-12-20T18:05:00.000Z",
+            facets: [
+              { features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://bsky.app/profile/alice.bsky.social" }] },
+              { features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://example.org/release" }] },
+            ],
+          },
+          replyCount: 0,
+        },
+      },
+    ],
+  };
+  const bskyThreads = parseBlueskyFeed(bskyRaw, async () => ({
+    thread: {
+      replies: [
+        {
+          post: {
+            uri: "at://did:plc:rep1/app.bsky.feed.post/3krep1",
+            author: { handle: "bob.bsky.social" },
+            record: { text: "Agreed!", createdAt: "2026-12-20T18:10:00.000Z" },
+          },
+          replies: [
+            {
+              post: {
+                uri: "at://did:plc:rep2/app.bsky.feed.post/3krep2",
+                author: { handle: "carol.bsky.social" },
+                record: { text: "Me too", createdAt: "2026-12-20T18:12:00.000Z" },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  }));
+  assert.equal(bskyThreads.length, 2);
+  assert.equal(bskyThreads[0]!.author, "simonwillison.net");
+  assert.equal(bskyThreads[0]!.url, "https://example.org/agents-post");
+  assert.equal(bskyThreads[0]!.title, "Building Reliable Agents");
+  assert.equal(bskyThreads[0]!.discussionUrl, "https://bsky.app/profile/simonwillison.net/post/3kpost1");
+  assert.equal(bskyThreads[1]!.url, "https://example.org/release");
+  const bskyReplies = await bskyThreads[0]!.readComments(5);
+  assert.deepEqual(bskyReplies.map((r) => r.author), ["bob.bsky.social", "carol.bsky.social"]);
+  assert.equal(parseBlueskyReplies({ thread: {} }, 5).length, 0);
+
+  const mastodonRaw = [
+    {
+      id: "1001",
+      uri: "https://hachyderm.io/users/molly0xfff/statuses/1001",
+      url: "https://hachyderm.io/@molly0xfff/1001",
+      created_at: "2026-12-20T19:00:00.000Z",
+      content: '<p>See <a href="https://hachyderm.io/tags/ai" class="mention hashtag" rel="tag">#ai</a> and <a href="https://example.org/news/1">article</a></p>',
+      replies_count: 1,
+      reblogs_count: 4,
+      favourites_count: 10,
+      account: { acct: "molly0xfff" },
+      card: null,
+    },
+    {
+      id: "9999",
+      uri: "https://hachyderm.io/users/molly0xfff/statuses/1001",
+      url: "https://hachyderm.io/@molly0xfff/1001",
+      created_at: "2026-12-20T19:00:00.000Z",
+      content: "<p>Duplicate federated copy</p>",
+      replies_count: 1,
+      account: { acct: "molly0xfff@hachyderm.io" },
+    },
+  ];
+  const mastodonThreads = parseMastodonStatuses(mastodonRaw, "hachyderm.io", async () => ({
+    descendants: [
+      {
+        id: "1002",
+        uri: "https://mastodon.social/users/dev/statuses/1002",
+        url: "https://mastodon.social/@dev/1002",
+        created_at: "2026-12-20T19:05:00.000Z",
+        content: "<p>Interesting</p>",
+        account: { acct: "dev@mastodon.social" },
+      },
+    ],
+  }));
+  assert.equal(mastodonThreads.length, 1);
+  assert.equal(mastodonThreads[0]!.threadId, "hachyderm.io:1001");
+  assert.equal(mastodonThreads[0]!.author, "molly0xfff@hachyderm.io");
+  assert.equal(mastodonThreads[0]!.url, "https://example.org/news/1");
+  const mastodonReplies = await mastodonThreads[0]!.readComments(5);
+  assert.deepEqual(mastodonReplies.map((r) => r.author), ["dev@mastodon.social"]);
+  assert.equal(parseMastodonContext({ descendants: [] }, "hachyderm.io", 5).length, 0);
+});
+

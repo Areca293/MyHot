@@ -377,18 +377,23 @@ test("fair heat ordering: editorial > direct signal > 1st forum comment, and spl
   const hnId = `${T}-hn-sub`;
   const lobId = `${T}-lob-sub`;
   const lemId = `${T}-lem-sub`;
+  const bskyId = `${T}-bsky-sub`;
+  const mastoId = `${T}-masto-sub`;
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, config, created_at, next_fetch_at)
     VALUES (${hnId}, 'HN', 'json_list', 'T2', 'hot_signal', '{"adapter":"hacker_news"}', '2099-01-01', '2100-01-01'),
            (${lobId}, 'Lobsters', 'json_list', 'T2', 'hot_signal', '{"adapter":"lobsters"}', '2099-01-01', '2100-01-01'),
-           (${lemId}, 'Lemmy', 'json_list', 'T2', 'hot_signal', '{"adapter":"lemmy"}', '2099-01-01', '2100-01-01')`;
+           (${lemId}, 'Lemmy', 'json_list', 'T2', 'hot_signal', '{"adapter":"lemmy"}', '2099-01-01', '2100-01-01'),
+           (${bskyId}, 'Bluesky', 'json_list', 'T2', 'hot_signal', '{"adapter":"bluesky"}', '2099-01-01', '2100-01-01'),
+           (${mastoId}, 'Mastodon', 'json_list', 'T2', 'hot_signal', '{"adapter":"mastodon"}', '2099-01-01', '2100-01-01')`;
 
-  const attachCommunity = async (storyId: number, anchorId: string, sourceId: string, prefix: "hn" | "lobsters" | "lemmy", count: number) => {
+  const attachCommunity = async (storyId: number, anchorId: string, sourceId: string, prefix: "hn" | "lobsters" | "lemmy" | "bluesky" | "mastodon", count: number) => {
     const at = new Date(AT.getTime() - H);
     for (let i = 1; i <= count; i++) {
       const id = `${T}-${prefix}-${storyId}-${i}`;
       const raw = prefix === "hn" ? { hackerNews: { articleId: anchorId } } : { community: { platform: prefix, articleId: anchorId } };
+      const author = prefix === "bluesky" ? `user${i}.bsky.social` : prefix === "mastodon" ? `user${i}@hachyderm.io` : `user_${i}`;
       await sql`INSERT INTO articles (id, source_id, identity_key, url, title, author, discovered_at, timeline_at, raw)
-        VALUES (${id}, ${sourceId}, ${`${prefix}:item:${id}`}, ${`https://example.org/${id}`}, ${id}, ${`user_${i}`}, ${at}, ${at}, ${sql.json(raw)})`;
+        VALUES (${id}, ${sourceId}, ${`${prefix}:item:${id}`}, ${`https://example.org/${id}`}, ${id}, ${author}, ${at}, ${at}, ${sql.json(raw)})`;
       await sql`INSERT INTO story_signals (story_id, article_id, participant_key, source_id, kind, observed_at)
         VALUES (${storyId}, ${id}, ${`source:${sourceId}`}, ${sourceId}, 'signal', ${at})`;
     }
@@ -447,4 +452,13 @@ test("fair heat ordering: editorial > direct signal > 1st forum comment, and spl
 
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${anchorTwo}`;
   assert.equal(await rowOf(storyTwoForums), undefined);
+
+  // Bluesky and Mastodon community adapters count distinct federated handles as forum signal participants.
+  const storySocial = await story();
+  const anchorSocial = await signal(storySocial, await source("ed-social"), 1);
+  await attachCommunity(storySocial, anchorSocial, bskyId, "bluesky", 3);
+  await attachCommunity(storySocial, anchorSocial, mastoId, "mastodon", 2);
+  const socialRow = await rowOf(storySocial);
+  assert.ok(socialRow);
+  assert.equal(Number(socialRow.signal_participants), 5);
 });

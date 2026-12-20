@@ -1,18 +1,29 @@
 // Free, unauthenticated public discussion APIs for multi-user tech communities
-// (Lobsters, Lemmy tech instances, V2EX). Zero LLM cost; each verified author counts once per story.
+// (Lobsters, Lemmy tech instances, V2EX, Bluesky, Mastodon). Zero LLM cost; each verified author counts once per story.
+import { load } from "cheerio";
 import { z } from "zod";
 import { guardedFetch, requireOk } from "../lib/http-fetch.ts";
+import { collapseWhitespace, stripTags } from "../lib/text.ts";
 
 export const LOBSTERS_ADAPTER = "lobsters";
 export const LEMMY_ADAPTER = "lemmy";
 export const V2EX_ADAPTER = "v2ex";
+export const BLUESKY_ADAPTER = "bluesky";
+export const MASTODON_ADAPTER = "mastodon";
 
-export type CommunityPlatform = typeof LOBSTERS_ADAPTER | typeof LEMMY_ADAPTER | typeof V2EX_ADAPTER;
+export type CommunityPlatform =
+  | typeof LOBSTERS_ADAPTER
+  | typeof LEMMY_ADAPTER
+  | typeof V2EX_ADAPTER
+  | typeof BLUESKY_ADAPTER
+  | typeof MASTODON_ADAPTER;
 
 export const COMMUNITY_ADAPTERS: ReadonlySet<string> = new Set([
   LOBSTERS_ADAPTER,
   LEMMY_ADAPTER,
   V2EX_ADAPTER,
+  BLUESKY_ADAPTER,
+  MASTODON_ADAPTER,
 ]);
 
 export function isCommunityAdapter(adapter: unknown): adapter is CommunityPlatform {
@@ -46,13 +57,13 @@ function validAuthor(name: string | null | undefined): string | null {
   return ACCOUNT_RE.test(trimmed) ? trimmed : null;
 }
 
-async function fetchJson(url: string, label: string, maxBytes = 1_500_000): Promise<unknown> {
+async function fetchJson(url: string, label: string, maxBytes = 1_500_000, headers: Record<string, string> = {}): Promise<unknown> {
   const res = requireOk(
     await guardedFetch(url, {
       timeoutMs: 10_000,
       maxBytes,
       maxRedirects: 2,
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", ...headers },
     }),
     label,
   );
@@ -319,8 +330,330 @@ async function readV2exThreads(): Promise<CommunityThread[]> {
   return out;
 }
 
+// ── Bluesky (public AT Protocol API: https://public.api.bsky.app) ───────────────────────
+
+const BSKY_API = "https://public.api.bsky.app/xrpc";
+const BSKY_FEEDS: readonly string[] = [
+  "at://did:plc:cndfx4udwgvpjaakvxvh7wm5/app.bsky.feed.generator/flipboard-tech",
+  "at://did:plc:ke6e3skfhjdsnky5d3ojauh3/app.bsky.feed.generator/news-tech",
+  "at://did:plc:rwkarouaeku2g6qkvqkirwa5/app.bsky.feed.generator/MLSky",
+  "at://did:plc:ugbenc43qu4v3hemephm2cry/app.bsky.feed.generator/aaamqhwmov3y4",
+  "at://did:plc:tenurhgjptubkk5zf5qhi3og/app.bsky.feed.generator/h-cybersecurity",
+  "at://did:plc:tenurhgjptubkk5zf5qhi3og/app.bsky.feed.generator/h-opensource",
+];
+
+const BskyExternal = z.object({
+  uri: z.string().optional(),
+  title: z.string().optional(),
+});
+
+const BskyFacet = z.object({
+  features: z.array(z.object({
+    $type: z.string().optional(),
+    uri: z.string().optional(),
+  })).optional(),
+});
+
+const BskyPost = z.object({
+  uri: z.string().min(1),
+  author: z.object({ handle: z.string().min(1) }),
+  record: z.object({
+    text: z.string().optional().default(""),
+    createdAt: z.string().optional(),
+    facets: z.array(BskyFacet).optional(),
+    embed: z.object({
+      external: BskyExternal.optional(),
+      media: z.object({ external: BskyExternal.optional() }).optional(),
+    }).optional(),
+  }).optional(),
+  embed: z.object({
+    external: BskyExternal.optional(),
+    media: z.object({ external: BskyExternal.optional() }).optional(),
+  }).optional(),
+  replyCount: z.number().int().optional().default(0),
+  repostCount: z.number().int().optional().default(0),
+  likeCount: z.number().int().optional().default(0),
+  quoteCount: z.number().int().optional().default(0),
+});
+
+const BskyFeedResponse = z.object({
+  feed: z.array(z.object({ post: BskyPost })).default([]),
+});
+
+interface BskyThreadNode {
+  post?: z.infer<typeof BskyPost>;
+  replies?: BskyThreadNode[];
+}
+
+function parseAtPostUri(uri: string): { did: string; rkey: string } | null {
+  const m = /^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/([^/]+)$/.exec(uri);
+  return m ? { did: m[1]!, rkey: m[2]! } : null;
+}
+
+function bskyExternalLink(post: z.infer<typeof BskyPost>): { url: string | null; title: string | null } {
+  const embeds = [
+    post.embed?.external,
+    post.embed?.media?.external,
+    post.record?.embed?.external,
+    post.record?.embed?.media?.external,
+  ];
+  for (const ext of embeds) {
+    if (ext?.uri && /^https?:\/\//i.test(ext.uri) && !/^https?:\/\/(?:www\.)?bsky\.app\//i.test(ext.uri)) {
+      return { url: ext.uri, title: ext.title?.trim() || null };
+    }
+  }
+  for (const facet of post.record?.facets ?? []) {
+    for (const feature of facet.features ?? []) {
+      if (feature.$type === "app.bsky.richtext.facet#link" && feature.uri && /^https?:\/\//i.test(feature.uri)
+        && !/^https?:\/\/(?:www\.)?bsky\.app\//i.test(feature.uri)) {
+        return { url: feature.uri, title: null };
+      }
+    }
+  }
+  return { url: null, title: null };
+}
+
+export function parseBlueskyReplies(raw: unknown, limit: number): CommunityComment[] {
+  if (!raw || typeof raw !== "object" || limit <= 0) return [];
+  const root = (raw as { thread?: BskyThreadNode }).thread;
+  if (!root?.replies?.length) return [];
+  const queue: BskyThreadNode[] = [...root.replies];
+  const seen = new Set<string>();
+  const comments: CommunityComment[] = [];
+  while (queue.length && comments.length < limit) {
+    const node = queue.shift()!;
+    const parsed = BskyPost.safeParse(node.post);
+    if (parsed.success) {
+      const p = parsed.data;
+      const parts = parseAtPostUri(p.uri);
+      const author = validAuthor(p.author.handle.toLowerCase());
+      const createdAt = p.record?.createdAt ? new Date(p.record.createdAt) : null;
+      if (parts && author && createdAt && Number.isFinite(createdAt.getTime())) {
+        const id = `${parts.did}:${parts.rkey}`;
+        if (!seen.has(id)) {
+          seen.add(id);
+          comments.push({
+            id,
+            author,
+            createdAt,
+            url: `https://bsky.app/profile/${encodeURIComponent(author)}/post/${encodeURIComponent(parts.rkey)}`,
+          });
+        }
+      }
+    }
+    for (const child of node.replies ?? []) queue.push(child);
+  }
+  return comments;
+}
+
+export function parseBlueskyFeed(
+  raw: unknown,
+  readThread: (uri: string) => Promise<unknown>,
+): CommunityThread[] {
+  const parsed = BskyFeedResponse.parse(raw);
+  const seen = new Set<string>();
+  const out: CommunityThread[] = [];
+  for (const { post } of parsed.feed) {
+    const parts = parseAtPostUri(post.uri);
+    if (!parts) continue;
+    const threadId = `${parts.did}:${parts.rkey}`;
+    if (seen.has(threadId)) continue;
+    seen.add(threadId);
+    const author = validAuthor(post.author.handle.toLowerCase());
+    const createdAt = post.record?.createdAt ? new Date(post.record.createdAt) : null;
+    if (!author || !createdAt || !Number.isFinite(createdAt.getTime())) continue;
+    const ext = bskyExternalLink(post);
+    const title = collapseWhitespace(ext.title || post.record?.text || "").slice(0, 240);
+    if (!title) continue;
+    const discussionUrl = `https://bsky.app/profile/${encodeURIComponent(author)}/post/${encodeURIComponent(parts.rkey)}`;
+    const score = post.likeCount + post.repostCount * 2 + post.quoteCount * 2;
+    out.push({
+      platform: BLUESKY_ADAPTER,
+      threadId,
+      title,
+      url: ext.url,
+      discussionUrl,
+      author,
+      createdAt,
+      score,
+      commentCount: post.replyCount,
+      readComments: async (limit) => {
+        if (post.replyCount <= 0 || limit <= 0) return [];
+        const threadRaw = await readThread(post.uri);
+        return parseBlueskyReplies(threadRaw, limit);
+      },
+    });
+  }
+  return out;
+}
+
+async function readBlueskyThreads(): Promise<CommunityThread[]> {
+  const readThread = (uri: string) =>
+    fetchJson(`${BSKY_API}/app.bsky.feed.getPostThread?uri=${encodeURIComponent(uri)}&depth=2&parentHeight=0`, `Bluesky thread ${uri}`);
+  const batches = await Promise.all(
+    BSKY_FEEDS.map(async (feed) => {
+      try {
+        const raw = await fetchJson(`${BSKY_API}/app.bsky.feed.getFeed?feed=${encodeURIComponent(feed)}&limit=30`, `Bluesky feed`);
+        return parseBlueskyFeed(raw, readThread);
+      } catch {
+        return [];
+      }
+    }),
+  );
+  const byId = new Map<string, CommunityThread>();
+  for (const thread of batches.flat()) if (!byId.has(thread.threadId)) byId.set(thread.threadId, thread);
+  return [...byId.values()];
+}
+
+// ── Mastodon (public v1 Instance API across tech/AI/FOSS/security instances) ────────────
+
+const MASTODON_FEEDS: ReadonlyArray<{ host: string; path: string }> = [
+  { host: "mastodon.social", path: "/api/v1/trends/statuses?limit=40" },
+  { host: "hachyderm.io", path: "/api/v1/trends/statuses?limit=40" },
+  { host: "fosstodon.org", path: "/api/v1/trends/statuses?limit=40" },
+  { host: "infosec.exchange", path: "/api/v1/trends/statuses?limit=40" },
+  { host: "hachyderm.io", path: "/api/v1/timelines/tag/ai?limit=25" },
+  { host: "mastodon.social", path: "/api/v1/timelines/tag/llm?limit=25" },
+];
+
+const MastodonStatus = z.object({
+  id: z.string().min(1),
+  uri: z.string().optional(),
+  url: z.string().nullable().optional(),
+  created_at: z.string(),
+  content: z.string().optional().default(""),
+  replies_count: z.number().int().optional().default(0),
+  reblogs_count: z.number().int().optional().default(0),
+  favourites_count: z.number().int().optional().default(0),
+  account: z.object({ acct: z.string().min(1) }),
+  card: z.object({
+    url: z.string().optional(),
+    title: z.string().optional(),
+  }).nullable().optional(),
+});
+
+const MastodonContext = z.object({
+  descendants: z.array(MastodonStatus).default([]),
+});
+
+function mastodonAuthor(acct: string, host: string): string | null {
+  const normalized = acct.includes("@") ? acct.toLowerCase() : `${acct.toLowerCase()}@${host.toLowerCase()}`;
+  return validAuthor(normalized);
+}
+
+function mastodonCanonicalId(status: z.infer<typeof MastodonStatus>, host: string): string {
+  const candidate = status.uri || status.url || "";
+  try {
+    const parsed = new URL(candidate);
+    const tail = parsed.pathname.split("/").filter(Boolean).pop();
+    if (tail && /^[A-Za-z0-9_-]{1,64}$/.test(tail)) return `${parsed.hostname.toLowerCase()}:${tail}`;
+  } catch {
+    // fall back to local instance id
+  }
+  return `${host.toLowerCase()}:${status.id}`;
+}
+
+function mastodonExternalUrl(status: z.infer<typeof MastodonStatus>, host: string): string | null {
+  if (status.card?.url && /^https?:\/\//i.test(status.card.url)) return status.card.url;
+  if (!status.content) return null;
+  const $ = load(status.content);
+  for (const el of $("a[href]").toArray()) {
+    const href = $(el).attr("href")?.trim();
+    if (!href || !/^https?:\/\//i.test(href)) continue;
+    const cls = ($(el).attr("class") ?? "").toLowerCase();
+    const rel = ($(el).attr("rel") ?? "").toLowerCase();
+    if (cls.includes("mention") || cls.includes("hashtag") || rel.split(/\s+/).includes("tag")) continue;
+    try {
+      const u = new URL(href);
+      if (u.hostname.toLowerCase() === host.toLowerCase() && (/^\/@|^\/tags\//i.test(u.pathname))) continue;
+      return href;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+export function parseMastodonContext(raw: unknown, host: string, limit: number): CommunityComment[] {
+  if (limit <= 0) return [];
+  const parsed = MastodonContext.parse(raw);
+  const comments: CommunityComment[] = [];
+  for (const s of parsed.descendants) {
+    if (comments.length >= limit) break;
+    const author = mastodonAuthor(s.account.acct, host);
+    const createdAt = new Date(s.created_at);
+    if (!author || !Number.isFinite(createdAt.getTime())) continue;
+    comments.push({
+      id: mastodonCanonicalId(s, host),
+      author,
+      createdAt,
+      url: s.url || s.uri || `https://${host}/statuses/${encodeURIComponent(s.id)}`,
+    });
+  }
+  return comments;
+}
+
+export function parseMastodonStatuses(
+  raw: unknown,
+  host: string,
+  readContext: (statusId: string) => Promise<unknown>,
+): CommunityThread[] {
+  const statuses = z.array(MastodonStatus).parse(raw);
+  const seen = new Set<string>();
+  const out: CommunityThread[] = [];
+  for (const s of statuses) {
+    const threadId = mastodonCanonicalId(s, host);
+    if (seen.has(threadId)) continue;
+    seen.add(threadId);
+    const author = mastodonAuthor(s.account.acct, host);
+    const createdAt = new Date(s.created_at);
+    if (!author || !Number.isFinite(createdAt.getTime())) continue;
+    const title = collapseWhitespace(s.card?.title || stripTags(s.content)).slice(0, 240);
+    if (!title) continue;
+    const discussionUrl = s.url || s.uri || `https://${host}/statuses/${encodeURIComponent(s.id)}`;
+    out.push({
+      platform: MASTODON_ADAPTER,
+      threadId,
+      title,
+      url: mastodonExternalUrl(s, host),
+      discussionUrl,
+      author,
+      createdAt,
+      score: s.reblogs_count * 2 + s.favourites_count,
+      commentCount: s.replies_count,
+      readComments: async (limit) => {
+        if (s.replies_count <= 0 || limit <= 0) return [];
+        const ctxRaw = await readContext(s.id);
+        return parseMastodonContext(ctxRaw, host, limit);
+      },
+    });
+  }
+  return out;
+}
+
+async function readMastodonThreads(): Promise<CommunityThread[]> {
+  const enHeaders = { "accept-language": "en-US,en;q=0.9" };
+  const batches = await Promise.all(
+    MASTODON_FEEDS.map(async ({ host, path }) => {
+      try {
+        const raw = await fetchJson(`https://${host}${path}`, `Mastodon ${host}${path}`, 1_500_000, enHeaders);
+        return parseMastodonStatuses(raw, host, (id) =>
+          fetchJson(`https://${host}/api/v1/statuses/${encodeURIComponent(id)}/context`, `Mastodon context ${host}:${id}`, 1_500_000, enHeaders),
+        );
+      } catch {
+        return [];
+      }
+    }),
+  );
+  const byId = new Map<string, CommunityThread>();
+  for (const thread of batches.flat()) if (!byId.has(thread.threadId)) byId.set(thread.threadId, thread);
+  return [...byId.values()];
+}
+
 export async function readCommunityThreads(platform: CommunityPlatform): Promise<CommunityThread[]> {
   if (platform === LOBSTERS_ADAPTER) return readLobstersThreads();
   if (platform === LEMMY_ADAPTER) return readLemmyThreads();
+  if (platform === BLUESKY_ADAPTER) return readBlueskyThreads();
+  if (platform === MASTODON_ADAPTER) return readMastodonThreads();
   return readV2exThreads();
 }

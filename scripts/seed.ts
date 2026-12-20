@@ -3,7 +3,9 @@
 // Re-runnable:  node --env-file=.env scripts/seed.ts
 import { closeDb, sql } from "@aihot/backend/db";
 import { sourceIdentity } from "@aihot/backend/admin/sources";
+import { isCommunityAdapter } from "@aihot/backend/sources/community";
 import { assertSupportedConfig } from "@aihot/backend/sources/config-keys";
+import { HACKER_NEWS_ADAPTER } from "@aihot/backend/sources/hacker-news";
 import { additional, catalog, sources, type SeedSource } from "./source-catalog.ts";
 
 const activationTime = new Date();
@@ -12,7 +14,7 @@ function plan(installed: Array<Pick<SeedSource, "id" | "kind" | "config">>) {
   const addresses = new Set([...installed, ...sources].map(row => sourceIdentity(row.kind, row.config)));
   return catalog.flatMap((source, index) => {
     const expanding = index >= sources.length;
-    const isDiscussionAdapter = source.kind === "json_list" && ["hacker_news", "lobsters", "lemmy", "v2ex"].includes(String(source.config.adapter ?? ""));
+    const isDiscussionAdapter = source.kind === "json_list" && (source.config.adapter === HACKER_NEWS_ADAPTER || isCommunityAdapter(source.config.adapter));
     const config = expanding && !isDiscussionAdapter ? { ...source.config, publishedAfter: activationTime.toISOString() } : source.config;
     assertSupportedConfig(source.kind, config);
     if (expanding) {
