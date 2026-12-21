@@ -56,6 +56,7 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
             WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > clock_timestamp() - interval '1 minute'
               AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
               AND NOT coalesce(a.service = 'openrouter' AND a.status = 'failed' AND a.usage#>>'{openrouter,status}' = 'rejected' AND a.error LIKE 'openrouter HTTP 400:%', false)
+              AND NOT coalesce(a.service = 'gemini' AND a.status = 'failed' AND a.error LIKE 'gemini HTTP 503:%', false)
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
               AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
               AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_minute,
@@ -63,6 +64,7 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
             WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > clock_timestamp() - interval '1 hour'
               AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
               AND NOT coalesce(a.service = 'openrouter' AND a.status = 'failed' AND a.usage#>>'{openrouter,status}' = 'rejected' AND a.error LIKE 'openrouter HTTP 400:%', false)
+              AND NOT coalesce(a.service = 'gemini' AND a.status = 'failed' AND a.error LIKE 'gemini HTTP 503:%', false)
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
               AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
               AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_hour,
@@ -75,6 +77,7 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
               END
               AND (a.error IS NULL OR a.error NOT LIKE 'connect failed:%')
               AND NOT coalesce(a.service = 'openrouter' AND a.status = 'failed' AND a.usage#>>'{openrouter,status}' = 'rejected' AND a.error LIKE 'openrouter HTTP 400:%', false)
+              AND NOT coalesce(a.service = 'gemini' AND a.status = 'failed' AND a.error LIKE 'gemini HTTP 503:%', false)
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
               AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
               AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_day

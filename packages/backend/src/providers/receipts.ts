@@ -341,6 +341,7 @@ async function checkBudget(tx: Db, service: string, model?: string | null): Prom
         AND started_at >= least(${dayStart}, clock_timestamp() - interval '1 hour')
         AND (error IS NULL OR error NOT LIKE 'connect failed:%')
         AND NOT coalesce(service = 'openrouter' AND status = 'failed' AND usage#>>'{openrouter,status}' = 'rejected' AND error LIKE 'openrouter HTTP 400:%', false)
+        AND NOT coalesce(service = 'gemini' AND status = 'failed' AND error LIKE 'gemini HTTP 503:%', false)
         AND NOT coalesce(usage ? 'cloudflare_unsent', false)
         AND usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
         AND usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'

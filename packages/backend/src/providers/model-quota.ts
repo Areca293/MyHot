@@ -91,6 +91,7 @@ async function windowUsage(db: Db, model: ManagedModel, now: Date | string) {
       WHERE origin = 'live' AND (service = ${model.service} ${legacy})
         AND (error IS NULL OR error NOT LIKE 'connect failed:%')
         AND NOT coalesce(service = 'openrouter' AND status = 'failed' AND usage#>>'{openrouter,status}' = 'rejected' AND error LIKE 'openrouter HTTP 400:%', false)
+        AND NOT coalesce(service = 'gemini' AND status = 'failed' AND error LIKE 'gemini HTTP 503:%', false)
         AND usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'
         AND started_at >= least(${day}, ${minute}) AND started_at <= ${timestamp}
     )

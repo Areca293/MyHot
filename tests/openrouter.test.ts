@@ -1172,3 +1172,44 @@ test("free-tier unusable outputs keep falling back across stronger free models a
   assert.equal(called.length, 4, "free unusable failovers cap at 4 attempts across distinct free routes");
   assert.equal(called.includes(OPENROUTER_PAID_DEFAULT_MODEL), false, "cap stops before calling paid after 4 consecutive unusable free outputs");
 });
+
+test("Gemini HTTP 503 server overload failures do not consume local Gemini RPD or daily budget", async t => {
+  configure(t, {
+    OPENROUTER_ENABLED: "false",
+    GEMINI_API_KEY: "local-gemini-503-key",
+    GEMINI_FREE_TIER_CONFIRMED: "true",
+    GEMINI_FLASH_LITE_LIMITS: JSON.stringify({ rpm: 15, softRpm: 12, rpd: 2, softRpd: 2 }),
+  });
+  t.after(() => {
+    for (const key of ["GEMINI_FREE_TIER_CONFIRMED", "GEMINI_FLASH_LITE_LIMITS"]) delete process.env[key];
+  });
+
+  let callIndex = 0;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    if (input.startsWith("https://generativelanguage.googleapis.com/")) {
+      callIndex++;
+      if (callIndex <= 2) {
+        return Response.json({ error: { message: "The model is overloaded. Please try again later.", status: "UNAVAILABLE" } }, { status: 503 });
+      }
+      return Response.json(result(`gemini-ok-${callIndex}`, 0, "gemini-3.5-flash-lite"));
+    }
+    assert.fail(`Unexpected outbound URL ${input}`);
+  });
+
+  // First request hits HTTP 503 on both Gemini models (AI_MAX_RETRIES=0 in configure).
+  await assert.rejects(chatJson({ ...opts("gem-503-outage"), model: "gemini-flash-lite" }), BudgetExceededError);
+  assert.equal(callIndex, 2);
+
+  // Neither 503 overload failure may burn the 2-RPD quota: both subsequent real calls still succeed.
+  const first = await chatJson({ ...opts("gem-503-1"), model: "gemini-flash-lite" });
+  assert.equal(first.model, "gemini-flash-lite");
+  const second = await chatJson({ ...opts("gem-503-2"), model: "gemini-flash-lite" });
+  assert.equal(second.model, "gemini-flash-lite");
+
+  const quotas = await modelQuotaOverview();
+  const lite = quotas.find(row => row.role === "gemini-flash-lite");
+  const small = quotas.find(row => row.role === "gemini-flash-lite-small");
+  assert.equal(lite?.used.rpd, 2, "only the 2 successful calls count against Gemini RPD, not the 503s");
+  assert.equal(lite?.remaining.rpd, 0);
+  assert.equal(small?.used.rpd, 0, "503 on gemini-flash-lite-small does not burn its RPD");
+});
