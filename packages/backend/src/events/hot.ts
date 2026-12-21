@@ -135,6 +135,8 @@ export const currentSignals = () => sql`(
         OR starts_with(a.identity_key, 'lobsters:item:')
         OR starts_with(a.identity_key, 'lemmy:item:')
         OR starts_with(a.identity_key, 'v2ex:item:')
+        OR starts_with(a.identity_key, 'bluesky:item:')
+        OR starts_with(a.identity_key, 'mastodon:item:')
       THEN a.author
     END AS account,
     CASE
@@ -142,6 +144,8 @@ export const currentSignals = () => sql`(
       WHEN starts_with(a.identity_key, 'lobsters:item:') THEN 'lobsters'
       WHEN starts_with(a.identity_key, 'lemmy:item:') THEN 'lemmy'
       WHEN starts_with(a.identity_key, 'v2ex:item:') THEN 'v2ex'
+      WHEN starts_with(a.identity_key, 'bluesky:item:') THEN 'bluesky'
+      WHEN starts_with(a.identity_key, 'mastodon:item:') THEN 'mastodon'
       ELSE NULL
     END AS community,
     CASE
@@ -149,6 +153,8 @@ export const currentSignals = () => sql`(
       WHEN starts_with(a.identity_key, 'lobsters:item:') THEN 'lobsters:account:' || a.author
       WHEN starts_with(a.identity_key, 'lemmy:item:') THEN 'lemmy:account:' || a.author
       WHEN starts_with(a.identity_key, 'v2ex:item:') THEN 'v2ex:account:' || a.author
+      WHEN starts_with(a.identity_key, 'bluesky:item:') THEN 'bluesky:account:' || a.author
+      WHEN starts_with(a.identity_key, 'mastodon:item:') THEN 'mastodon:account:' || a.author
       WHEN s.id = ANY(${COMMUNITY_FEEDS.dev}::text[]) THEN coalesce('dev:account:' || lower(substring(a.url from '^https://dev\.to/([A-Za-z0-9_-]{1,64})/[^/?#]+/?$')), 'unresolved:' || s.id)
       WHEN s.id = ANY(${COMMUNITY_FEEDS.hn}::text[]) THEN coalesce('hn:account:' || substring(a.author from '^[A-Za-z0-9_-]{1,64}$'), 'unresolved:' || s.id)
       WHEN s.signal_group_id IS NOT NULL THEN 'group:' || s.signal_group_id
@@ -170,7 +176,13 @@ export const currentSignals = () => sql`(
           AND editorial.participation_mode = 'editorial' AND ${evidenceCondition()} AND ${listedCondition(new Date())}
       )
     ))
-    AND (NOT (starts_with(a.identity_key, 'lobsters:item:') OR starts_with(a.identity_key, 'lemmy:item:') OR starts_with(a.identity_key, 'v2ex:item:')) OR (
+    AND (NOT (
+      starts_with(a.identity_key, 'lobsters:item:')
+      OR starts_with(a.identity_key, 'lemmy:item:')
+      OR starts_with(a.identity_key, 'v2ex:item:')
+      OR starts_with(a.identity_key, 'bluesky:item:')
+      OR starts_with(a.identity_key, 'mastodon:item:')
+    ) OR (
       s.participation_mode = 'hot_signal' AND s.kind = 'json_list' AND s.config->>'adapter' = ANY(${[...COMMUNITY_ADAPTERS]}::text[])
       AND a.author ~ '^[A-Za-z0-9_.@-]{1,80}$'
       AND EXISTS (

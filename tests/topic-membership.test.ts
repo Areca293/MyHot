@@ -6,7 +6,7 @@ import { tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
-import { findTopic, loadTopicPage, topicMembership } from "@aihot/backend/publication/topics";
+import { findTopic, loadTopicPage, matchTopicSlugs, topicMembership } from "@aihot/backend/publication/topics";
 
 after(closeDb);
 
@@ -22,6 +22,11 @@ test("topic lists and pool counts share the exact membership predicate", async (
     { title: "Unrelated", original: "ANTHROPIC launches a model", tags: ["entity:anthropic", "entity:openai"], topics: ["anthropic"] },
     { title: "Metadata", original: null, tags: ["entity:meta", "entity:openai"], topics: [] },
     { title: "发布Meta的新模型", original: null, tags: ["entity:meta", "entity:openai"], topics: ["meta"] },
+    { title: "SGLang 发布新版", original: null, tags: [], topics: ["inference-serving"] },
+    { title: "调用效率提升", original: "Smaller KV cache for vLLM", tags: ["entity:anthropic"], topics: ["anthropic", "inference-serving"] },
+    { title: "向量库更新", original: "Better Agent Memory with Vector Search", tags: ["向量检索"], topics: ["agent-memory", "vector-search"] },
+    { title: "跨会话记忆测试", original: null, tags: ["记忆与上下文"], topics: ["agent-memory"] },
+    { title: "KV caches and GPU memory corruption in myvLLM", original: "llamaXcpp", tags: [], topics: [] },
     { title: "Unselected", original: null, tags: ["Agent", "entity:anthropic"], topics: ["agent", "anthropic"], selected: false },
     { title: "Withdrawn", original: null, tags: ["Agent", "entity:anthropic"], topics: ["agent", "anthropic"], visibility: "withdrawn" },
     { title: "Future", original: null, tags: ["Agent", "entity:anthropic"], topics: ["agent", "anthropic"], future: true },
@@ -36,11 +41,15 @@ test("topic lists and pool counts share the exact membership predicate", async (
       VALUES (${id}, ${prefix}, ${row.title}, ${row.original}, ${`https://example.org/${id}`}, ${at}, ${at},
         ${at}, ${row.future ? new Date(+now + 1) : at}, ${row.selected ?? true}, true, ${row.visibility ?? "public"}, 'news', ${row.tags})`;
   }
-  const topics = ["anthropic", "meta", "agent"].map(slug => findTopic(slug)!);
+  const topics = ["anthropic", "meta", "agent", "inference-serving", "agent-memory", "vector-search"].map(slug => findTopic(slug)!);
   const membership = new Map((await sql<{ id: string; topics: string[] }[]>`
     SELECT p.article_id AS id, ${topicMembership(topics)} AS topics FROM publications p WHERE p.source_id = ${prefix}`)
     .map(row => [row.id, row.topics]));
-  for (const [i, row] of cases.entries()) assert.deepEqual(new Set(membership.get(`${prefix}-${i}`)), new Set(row.topics));
+  for (const [i, row] of cases.entries()) {
+    const sqlTopics = membership.get(`${prefix}-${i}`);
+    assert.deepEqual(new Set(sqlTopics), new Set(row.topics));
+    assert.deepEqual(matchTopicSlugs({ title: row.title, originalTitle: row.original, tags: row.tags }, topics), sqlTopics);
+  }
   for (const topic of topics) {
     const page = await loadTopicPage(topic.slug, 1, now);
     assert.ok(page);

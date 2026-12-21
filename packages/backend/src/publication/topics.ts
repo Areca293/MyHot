@@ -3,7 +3,7 @@ import type { Locale } from "@aihot/contracts/i18n";
 import { chineseVersions, inChineseRows, readerReady } from "./reader-copy.ts";
 // Topics: stable slugs in three groups (companies, directions, content forms), defined by the industry
 // pack (industry/topics.json) and read from there when the process starts. Which reports a topic takes
-// follows the same tag and title rule: a direction or a form takes its tags; a company takes the reports
+// follows the same tag and title rule: a direction or a form takes its tags or title terms; a company takes the reports
 // it is a subject of, but not those that only mention it — among several subject companies, its name must
 // appear in the Chinese or the original title. Lists and counts read the selected set one report per
 // fact, as v1 and RSS do, in rows as home folds them: a topic's facts of an event's day are one row, led and
@@ -12,6 +12,7 @@ import type { CategoryKey } from "@aihot/contracts/taxonomy";
 import type {
   Brand, TopicGroup, TopicGroupKey, TopicLink, TopicPage, TopicSummary, TopicsResponse,
 } from "@aihot/contracts/site";
+import { TOPIC_LOGOS } from "@aihot/site";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { REPO_ROOT } from "../config.ts";
@@ -34,6 +35,8 @@ export interface Topic {
   tags: string[];
   /** Companies: a title naming the company by any of its names (a PostgreSQL regular expression). */
   pattern: string | null;
+  /** Fields and genres: explicit title phrases also cover reports predating a tag. */
+  titleTerms: string | null;
   /** Companies: what a whole search query may call it. */
   aliases: string[];
 }
@@ -41,12 +44,20 @@ export interface Topic {
 interface TopicFile {
   groups: TopicGroup[];
   topics: Array<{
-    slug: string; name: string; group: TopicGroupKey; entityId?: string; aliases?: string[]; tags?: string[]; definition: string;
+    slug: string; name: string; group: TopicGroupKey; entityId?: string; aliases?: string[]; tags?: string[]; titleTerms?: string[]; definition: string;
   }>;
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const nameParts = (name: string) => name.split("/").map((s) => s.trim()).filter(Boolean);
+
+function termPattern(terms?: string[]): string | null {
+  return terms?.filter(Boolean).map(term => {
+    const start = /^[A-Za-z0-9]/.test(term) ? "(?<![A-Za-z0-9])" : "";
+    const end = /[A-Za-z0-9]$/.test(term) ? "(?![A-Za-z0-9])" : "";
+    return start + escape(term) + end;
+  }).join("|") || null;
+}
 
 /** Any name of the company: the topic's name and its parts, the subject's names. Latin names match as whole words. */
 function titlePattern(name: string, entityId: string): string {
@@ -67,6 +78,7 @@ export const TOPICS: Topic[] = file.topics.map((t) => ({
   entityId: t.entityId ?? null,
   tags: t.entityId ? [`entity:${t.entityId}`] : (t.tags ?? []),
   pattern: t.entityId ? titlePattern(t.name, t.entityId) : null,
+  titleTerms: t.entityId ? null : termPattern(t.titleTerms),
   aliases: t.entityId ? [t.slug, t.name, ...nameParts(t.name), ...(t.aliases ?? [])] : [],
 }));
 
@@ -102,33 +114,35 @@ export function topicBrowseLinks() {
 }
 
 /** One membership rule for topic discovery and a single topic's page and count. */
-function topicMatch(tags: ReturnType<typeof sql>, pattern: ReturnType<typeof sql>) {
-  return sql`p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern} OR coalesce(p.original_title, '') ~* ${pattern}
-    OR (SELECT count(*) FROM unnest(p.tags) AS e(tag) WHERE e.tag LIKE 'entity:%') = 1)`;
+function topicMatch(tags: ReturnType<typeof sql>, pattern: ReturnType<typeof sql>, terms: ReturnType<typeof sql>) {
+  return sql`((p.tags && ${tags} AND (${pattern} IS NULL OR p.title ~* ${pattern} OR p.original_title ~* ${pattern}
+    OR (SELECT count(*) FROM unnest(p.tags) AS e(tag) WHERE e.tag LIKE 'entity:%') = 1))
+    OR (${terms} IS NOT NULL AND (p.title ~* ${terms} OR p.original_title ~* ${terms})))`;
 }
 
 /**
- * The topics report `p` belongs to, in topic order: its tags meet the topic's and, for a company, the
- * title names it or it is the report's only subject company.
+ * The topics report `p` belongs to, in directory order. Only fields and genres can match by title alone.
  */
 export function topicMembership(topics: Topic[] = TOPICS) {
-  const rows = topics.map((t) => ({ slug: t.slug, tags: t.tags, pattern: t.pattern, position: position(t.slug) }));
+  const rows = topics.map((t) => ({ slug: t.slug, tags: t.tags, pattern: t.pattern, terms: t.titleTerms, position: position(t.slug) }));
   return sql`ARRAY(
-    SELECT t.slug FROM jsonb_to_recordset(${sql.json(rows)}::jsonb) AS t(slug text, tags text[], pattern text, position int)
-    WHERE ${topicMatch(sql`t.tags`, sql`t.pattern`)}
+    SELECT t.slug FROM jsonb_to_recordset(${sql.json(rows)}::jsonb) AS t(slug text, tags text[], pattern text, terms text, position int)
+    WHERE ${topicMatch(sql`t.tags`, sql`t.pattern`, sql`t.terms`)}
     ORDER BY t.position)`;
 }
 
 type TopicText = { title: string; originalTitle: string | null; tags: string[] };
-const patterns = new WeakMap(TOPICS.flatMap(t => t.pattern === null ? [] : [[t, new RegExp(t.pattern, "i")] as const]));
+const patterns = new WeakMap<Topic, RegExp>();
 
 export function matchTopicSlugs(row: TopicText, topics: Topic[] = TOPICS): string[] {
   const singleEntity = row.tags.filter(tag => tag.startsWith("entity:")).length === 1;
   const matched = topics.filter(t => {
-    if (!t.tags.some(tag => row.tags.includes(tag))) return false;
-    if (singleEntity || t.pattern === null) return true;
+    const tagged = t.tags.some(tag => row.tags.includes(tag));
+    if (tagged && (singleEntity || t.pattern === null)) return true;
+    const pattern = tagged ? t.pattern : t.titleTerms;
+    if (!pattern) return false;
     let re = patterns.get(t);
-    if (!re) patterns.set(t, re = new RegExp(t.pattern, "i"));
+    if (!re) patterns.set(t, re = new RegExp(pattern, "i"));
     return re.test(row.title) || re.test(row.originalTitle ?? "");
   });
   if (topics !== TOPICS) matched.sort((a, b) => position(a.slug) - position(b.slug));
@@ -137,8 +151,8 @@ export function matchTopicSlugs(row: TopicText, topics: Topic[] = TOPICS): strin
 
 /** Report `p` is in topic `t`; the tag overlap comes first, for the tags index. */
 function inTopic(t: Topic) {
-  const pattern: ReturnType<typeof sql> = t.pattern === null ? sql`NULL::text` : sql`${t.pattern}::text`;
-  return topicMatch(sql`${t.tags}::text[]`, pattern);
+  const pattern = (value: string | null): ReturnType<typeof sql> => value === null ? sql`NULL::text` : sql`${value}::text`;
+  return topicMatch(sql`${t.tags}::text[]`, pattern(t.pattern), pattern(t.titleTerms));
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -351,10 +365,13 @@ const DAY = 86400_000;
 const RECENT_DAYS = 30;
 export const TOPIC_PAGE_SIZE = 20;
 
-/** A company's initial, drawn as its mark. */
 /** A company's mark without a logo: its name's first letter (English pages: of its English name). */
 export const monogramOf = (name: string) => name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 1).toUpperCase();
-const monogram = (t: Topic): Brand => ({ src: null, monogram: monogramOf(t.name), raster: false });
+function companyMark(t: Topic): Brand {
+  const logo = TOPIC_LOGOS.get(t.slug);
+  const raster = !!logo && !logo.endsWith(".svg");
+  return { src: logo ? `/${logo}` : null, monogram: monogramOf(t.name), raster, ...(raster && { fill: true }) };
+}
 
 /** Every company's mark, by its topic's slug. */
 let brandCaches = new WeakMap<readonly ServerModule[], Cached<Map<string, Brand>>>();
@@ -371,8 +388,8 @@ function companyBrands(): Promise<Map<string, Brand>> {
 
 async function readBrands(modules: readonly ServerModule[]): Promise<Map<string, Brand>> {
   const companies = TOPICS.filter((t) => t.group === "company");
-  const brands = new Map<string, Brand>(companies.map((t) => [t.slug, monogram(t)]));
-  // The modules' marks over the monograms.
+  const brands = new Map<string, Brand>(companies.map((t) => [t.slug, companyMark(t)]));
+  // The modules' marks override the static logos.
   for (const m of modules) {
     if (!m.topics?.marks) continue;
     for (const [slug, mark] of Object.entries(await m.topics.marks())) if (brands.has(slug)) brands.set(slug, mark);
@@ -424,17 +441,16 @@ function summarize(t: Topic, index: TopicIndex, brands: Map<string, Brand>, live
 export async function listTopicSummaries(lang?: Locale): Promise<TopicsResponse> {
   const [index, brands] = await Promise.all([topicIndex(), companyBrands()]);
   const live = await currentSeats(TOPICS.flatMap((t) => index.bySlug.get(t.slug)!.slice(0, LATEST_CANDIDATES).map((s) => s.id)), new Date(), TOPICS, index);
-  const topics = TOPICS.map(t => summarize(t, index, brands, live));
   if (lang === "zh") {
-    const versions = await chineseVersions(topics.flatMap(t => t.latest ? [t.latest.id] : []));
-    for (const topic of topics) {
-      if (!topic.latest?.id) continue;
-      const current = versions.get(topic.latest.id);
-      if (current) topic.latest = current.copy && current.original.title === topic.latest.title
-        ? { ...topic.latest, title: current.copy.title } : null;
+    // Choose the latest readable headline, even when a newer report is still awaiting translation.
+    const versions = await chineseVersions([...live.keys()]);
+    for (const [id, version] of versions) {
+      const seat = live.get(id)!;
+      if (version.copy && version.original.title === seat.title) live.set(id, { ...seat, title: version.copy.title });
+      else live.delete(id);
     }
   }
-  return { groups: TOPIC_GROUPS, topics };
+  return { groups: TOPIC_GROUPS, topics: TOPICS.map(t => summarize(t, index, brands, live)) };
 }
 
 export interface TopicCount {

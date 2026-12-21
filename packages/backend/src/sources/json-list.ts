@@ -185,11 +185,24 @@ function notAnArray(data: unknown, items: unknown, path: string | undefined): st
 
 export async function readJsonList(source: SourceRow, opts: { force?: boolean } = {}): Promise<ListingRead> {
   const c = source.config;
-  const url = String(c.url ?? "");
+  let url = String(c.url ?? "");
   const headers: Record<string, string> = { accept: "application/json, text/html;q=0.9", ...languageHeaders(c.acceptLanguage), ...(c.headers ?? {}) };
   if (/^https:\/\/api\.github\.com\//.test(url)) {
     const token = credential("collectors", "GITHUB_TOKEN");
     if (token) headers.authorization = `Bearer ${token}`;
+  } else if (/^https:\/\/www\.googleapis\.com\/youtube\/v3\//.test(url)) {
+    const key = credential("collectors", "YOUTUBE_API_KEY");
+    if (!key) throw new FetchError("YOUTUBE_API_KEY is not configured");
+    headers["x-goog-api-key"] = key;
+  } else if (/^https:\/\/api\.stackexchange\.com\//.test(url)) {
+    const key = credential("collectors", "STACKEXCHANGE_API_KEY");
+    if (key) {
+      const parsed = new URL(url);
+      if (!parsed.searchParams.has("key")) {
+        parsed.searchParams.set("key", key);
+        url = parsed.toString();
+      }
+    }
   }
   const embedded = c.mode === "html_json_key" || c.mode === "html_window_var";
   const method = String(c.method ?? "GET").toUpperCase();

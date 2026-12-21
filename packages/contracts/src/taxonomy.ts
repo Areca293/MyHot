@@ -1,10 +1,13 @@
 // Public vocabularies shared by the website, the API and the worker. The categories themselves belong to
 // the industry pack (industry/taxonomy.ts); their keys are external identities (URLs, API, RSS) and never change.
 // How the public API, RSS and MCP differ from the website is the site's (site/site.ts PUBLIC_CATEGORIES).
-import { CATEGORIES, DOMAINS, SOURCE_TAGS, TAG_DISPLAY } from "@aihot/industry/taxonomy";
+import { CATEGORIES, DOMAINS, FEED_TAGS, SOURCE_TAGS, TAG_DISPLAY } from "@aihot/industry/taxonomy";
 import { CATEGORY_EN, TAG_EN, TOPIC_EN } from "@aihot/industry/english";
 import { PUBLIC_CATEGORIES } from "@aihot/site";
 import { needsEnglish } from "./english.ts";
+
+export { FEED_TAGS };
+export const isFeedTag = (tag: string | null): tag is typeof FEED_TAGS[number] => FEED_TAGS.some(t => t === tag);
 
 type Category = (typeof CATEGORIES)[number];
 

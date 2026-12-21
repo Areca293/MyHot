@@ -1,6 +1,6 @@
 // Engine-pure standalone tests for Phase B Topics, Multi-Source Stories Archive, Link Graph & Bilingual GEO:
 // - /zh/stories & /stories SSR pagination, JSON-LD, hreflang reciprocity, redirects & cache eviction;
-// - Expanded entity/tag topics in industry/topics.json & /zh/topics quality-gate filtering (zero thin hubs);
+// - Expanded entity/tag topics in industry/topics.json & /zh/topics directory visibility independent of search indexing;
 // - Homepage SSR Organization.sameAs without deprecated JSON-LD and clean original UI on existing pages;
 // - Deterministic mentions expansion (Agent, MCP, Coding, RAG + registered hubs only);
 // - Bilingual /zh/llms.txt & /llms.txt dynamic discovery.
@@ -79,6 +79,7 @@ const topicsFixture: TopicsResponse = {
   topics: [
     { slug: "openai", name: "OpenAI / ChatGPT", group: "company", definition: "OpenAI news", brand: null, total: 60, recent: 10, indexable: true, latest: { id: "a1", title: "OpenAI update", at: FIXTURE_AT } },
     { slug: "bytedance", name: "字节跳动 / 豆包", group: "company", definition: "ByteDance news", brand: null, total: 4, recent: 1, indexable: false, latest: { id: "a2", title: "Thin hub item", at: FIXTURE_AT } },
+    { slug: "papers", name: "论文研究", group: "genre", definition: "Papers", brand: null, total: 0, recent: 0, indexable: false, latest: null },
     { slug: "rag", name: "RAG 检索增强", group: "field", definition: "RAG news", brand: null, total: 25, recent: 3, indexable: true, latest: { id: "a3", title: "RAG update", at: FIXTURE_AT } },
   ],
 };
@@ -207,7 +208,7 @@ test("/zh/stories and /stories render indexable page 1 with CollectionPage+ItemL
   }
 });
 
-test("expanded industry/topics.json covers all ENTITIES + RAG/search and /zh/topics hides non-indexable thin hubs", async () => {
+test("expanded industry/topics.json covers all ENTITIES + RAG/search and /zh/topics shows populated topics independently of indexing", async () => {
   const pack = JSON.parse(readFileSync(new URL("../industry/topics.json", import.meta.url), "utf8")) as {
     topics: Array<{ slug: string; entityId?: string; tags?: string[] }>;
   };
@@ -221,13 +222,17 @@ test("expanded industry/topics.json covers all ENTITIES + RAG/search and /zh/top
     assert.ok(TOPIC_EN[t.slug]?.name && TOPIC_EN[t.slug]?.definition, `TOPIC_EN must define ${t.slug}`);
   }
 
-  // /zh/topics directory excludes non-indexable thin hub (bytedance has indexable: false) and empty genre group.
+  // A small topic has a visible link but stays out of the structured list of indexable URLs.
   const res = await fetch(`${web.origin}/zh/topics`);
   assert.equal(res.status, 200);
   const $ = cheerio.load(await res.text());
   assert.equal($('a[href="/zh/topics/openai"]').length, 1);
   assert.equal($('a[href="/zh/topics/rag"]').length, 1);
-  assert.equal($('a[href="/zh/topics/bytedance"]').length, 0, "thin non-indexable topic must not appear on /zh/topics");
+  assert.equal($('a[href="/zh/topics/bytedance"]').length, 1);
+  assert.equal($('a[href="/zh/topics/papers"]').length, 0);
+  const collection = structured($).find(n => n["@type"] === "CollectionPage") as Record<string, any>;
+  assert.equal(collection.mainEntity.numberOfItems, 2);
+  assert.ok(!JSON.stringify(collection.mainEntity).includes("/topics/bytedance"));
   assert.equal($("#topics-genre").length, 0, "empty topic group must not render");
 });
 

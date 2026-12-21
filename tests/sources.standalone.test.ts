@@ -16,6 +16,7 @@ import { isValidPublisherPrefix } from "@aihot/backend/content/provenance";
 import { ANALYSIS_PURPOSES } from "@aihot/backend/editorial/models";
 import { stripJinaPrefix } from "@aihot/backend/providers/jina";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
+import { parseBlueskyFeed, parseBlueskyReplies, parseMastodonContext, parseMastodonStatuses } from "@aihot/backend/sources/community";
 import { sourceFetchesBody } from "@aihot/backend/sources/uses";
 import { xIdAt, xIdTimestampMs } from "@aihot/backend/sources/x";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
@@ -667,4 +668,183 @@ test("single-source backend helpers agree on body fetching, Jina prefixes, X sno
     [...ANALYSIS_PURPOSES].sort(),
     ["mend_wording", "prefilter_article", "score_article", "structure_article", "structure_summarize_article", "summarize_article", "understand_article"],
   );
+});
+
+test("Bluesky and Mastodon community adapters parse links, federated identities, replies and config keys", async () => {
+  assert.deepEqual(unsupportedConfig("json_list", { adapter: "bluesky" }), []);
+  assert.deepEqual(unsupportedConfig("json_list", { adapter: "mastodon" }), []);
+  assert.deepEqual(unsupportedConfig("json_list", { adapter: "bluesky", extra: true }), ["extra"]);
+
+  const bskyRaw = {
+    feed: [
+      {
+        post: {
+          uri: "at://did:plc:abc123/app.bsky.feed.post/3kpost1",
+          author: { handle: "SimonWillison.net" },
+          record: { text: "Great writeup on agents", createdAt: "2026-12-20T18:00:00.000Z" },
+          embed: { external: { uri: "https://example.org/agents-post", title: "Building Reliable Agents" } },
+          replyCount: 2,
+          repostCount: 5,
+          likeCount: 12,
+        },
+      },
+      {
+        post: {
+          uri: "at://did:plc:def456/app.bsky.feed.post/3kpost2",
+          author: { handle: "alice.bsky.social" },
+          record: {
+            text: "Check out this release",
+            createdAt: "2026-12-20T18:05:00.000Z",
+            facets: [
+              { features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://bsky.app/profile/alice.bsky.social" }] },
+              { features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://example.org/release" }] },
+            ],
+          },
+          replyCount: 0,
+        },
+      },
+    ],
+  };
+  const bskyThreads = parseBlueskyFeed(bskyRaw, async () => ({
+    thread: {
+      replies: [
+        {
+          post: {
+            uri: "at://did:plc:rep1/app.bsky.feed.post/3krep1",
+            author: { handle: "bob.bsky.social" },
+            record: { text: "Agreed!", createdAt: "2026-12-20T18:10:00.000Z" },
+          },
+          replies: [
+            {
+              post: {
+                uri: "at://did:plc:rep2/app.bsky.feed.post/3krep2",
+                author: { handle: "carol.bsky.social" },
+                record: { text: "Me too", createdAt: "2026-12-20T18:12:00.000Z" },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  }));
+  assert.equal(bskyThreads.length, 2);
+  assert.equal(bskyThreads[0]!.author, "simonwillison.net");
+  assert.equal(bskyThreads[0]!.url, "https://example.org/agents-post");
+  assert.equal(bskyThreads[0]!.title, "Building Reliable Agents");
+  assert.equal(bskyThreads[0]!.discussionUrl, "https://bsky.app/profile/simonwillison.net/post/3kpost1");
+  assert.equal(bskyThreads[1]!.url, "https://example.org/release");
+  const bskyReplies = await bskyThreads[0]!.readComments(5);
+  assert.deepEqual(bskyReplies.map((r) => r.author), ["bob.bsky.social", "carol.bsky.social"]);
+  assert.equal(parseBlueskyReplies({ thread: {} }, 5).length, 0);
+
+  const mastodonRaw = [
+    {
+      id: "1001",
+      uri: "https://hachyderm.io/users/molly0xfff/statuses/1001",
+      url: "https://hachyderm.io/@molly0xfff/1001",
+      created_at: "2026-12-20T19:00:00.000Z",
+      content: '<p>See <a href="https://hachyderm.io/tags/ai" class="mention hashtag" rel="tag">#ai</a> and <a href="https://example.org/news/1">article</a></p>',
+      replies_count: 1,
+      reblogs_count: 4,
+      favourites_count: 10,
+      account: { acct: "molly0xfff" },
+      card: null,
+    },
+    {
+      id: "9999",
+      uri: "https://hachyderm.io/users/molly0xfff/statuses/1001",
+      url: "https://hachyderm.io/@molly0xfff/1001",
+      created_at: "2026-12-20T19:00:00.000Z",
+      content: "<p>Duplicate federated copy</p>",
+      replies_count: 1,
+      account: { acct: "molly0xfff@hachyderm.io" },
+    },
+  ];
+  const mastodonThreads = parseMastodonStatuses(mastodonRaw, "hachyderm.io", async () => ({
+    descendants: [
+      {
+        id: "1002",
+        uri: "https://mastodon.social/users/dev/statuses/1002",
+        url: "https://mastodon.social/@dev/1002",
+        created_at: "2026-12-20T19:05:00.000Z",
+        content: "<p>Interesting</p>",
+        account: { acct: "dev@mastodon.social" },
+      },
+    ],
+  }));
+  assert.equal(mastodonThreads.length, 1);
+  assert.equal(mastodonThreads[0]!.threadId, "hachyderm.io:1001");
+  assert.equal(mastodonThreads[0]!.author, "molly0xfff@hachyderm.io");
+  assert.equal(mastodonThreads[0]!.url, "https://example.org/news/1");
+  const mastodonReplies = await mastodonThreads[0]!.readComments(5);
+  assert.deepEqual(mastodonReplies.map((r) => r.author), ["dev@mastodon.social"]);
+  assert.equal(parseMastodonContext({ descendants: [] }, "hachyderm.io", 5).length, 0);
+});
+
+test("JSON listings parse Stack Exchange and YouTube Data API shapes and require YOUTUBE_API_KEY for YouTube API URLs", async () => {
+  pages["/se.json"] = () => JSON.stringify({
+    items: [
+      { question_id: 1, title: "How &amp; why does MCP stream?", link: "https://stackoverflow.com/questions/1", score: 5, creation_date: 1797794576, owner: { display_name: "Alice" } },
+      { question_id: 2, title: "Downvoted noise", link: "https://stackoverflow.com/questions/2", score: -1, creation_date: 1797794576, owner: { display_name: "Bob" } },
+    ],
+  });
+  const seItems = await fetchJsonList(source({
+    url: `${site}/se.json`,
+    itemsPath: "items",
+    titlePaths: ["title"],
+    authorPaths: ["owner.display_name"],
+    publishedAtPath: "creation_date",
+    publishedAtUnit: "epoch_s",
+    externalIdPath: "question_id",
+    urlTemplate: "{raw:link}",
+    minNumeric: { path: "score", min: 2 },
+  }));
+  assert.equal(seItems.length, 1);
+  assert.equal(seItems[0]!.title, "How & why does MCP stream?");
+  assert.equal(seItems[0]!.author, "Alice");
+  assert.equal(seItems[0]!.url, "https://stackoverflow.com/questions/1");
+
+  pages["/yt.json"] = () => JSON.stringify({
+    items: [
+      {
+        id: { videoId: "abc123XYZ" },
+        snippet: {
+          title: "OpenAI Release Demo",
+          description: "Walkthrough of the new model.",
+          channelTitle: "OpenAI",
+          publishedAt: "2026-12-20T12:00:00Z",
+        },
+      },
+    ],
+  });
+  const ytItems = await fetchJsonList(source({
+    url: `${site}/yt.json`,
+    itemsPath: "items",
+    titlePaths: ["snippet.title"],
+    summaryPaths: ["snippet.description"],
+    authorPaths: ["snippet.channelTitle"],
+    publishedAtPath: "snippet.publishedAt",
+    publishedAtUtcOffset: "+00:00",
+    externalIdPath: "id.videoId",
+    urlTemplate: "https://www.youtube.com/watch?v={id.videoId}",
+  }));
+  assert.equal(ytItems.length, 1);
+  assert.equal(ytItems[0]!.url, "https://www.youtube.com/watch?v=abc123XYZ");
+  assert.equal(ytItems[0]!.publishedAt?.toISOString(), "2026-12-20T12:00:00.000Z");
+
+  const prevYoutubeKey = process.env.YOUTUBE_API_KEY;
+  delete process.env.YOUTUBE_API_KEY;
+  try {
+    await assert.rejects(
+      () => fetchJsonList(source({
+        url: "https://www.googleapis.com/youtube/v3/search?part=snippet&q=AI",
+        itemsPath: "items",
+        titlePaths: ["snippet.title"],
+        urlTemplate: "https://www.youtube.com/watch?v={id.videoId}",
+      })),
+      /YOUTUBE_API_KEY is not configured/,
+    );
+  } finally {
+    if (prevYoutubeKey !== undefined) process.env.YOUTUBE_API_KEY = prevYoutubeKey;
+  }
 });

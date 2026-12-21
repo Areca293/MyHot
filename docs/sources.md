@@ -59,6 +59,14 @@
 | 数据与训练 | Interconnects、Ahead of AI、PyTorch Blog |
 | 安全对齐 | Anthropic Engineering、IEEE Spectrum · AI、Epoch AI Publications |
 | MCP 与工具调用 | Model Context Protocol Blog、LangChain Blog、DeepSeek API Changelog |
+| 芯片与算力 | NVIDIA Technical Blog、AMD ROCm Blog、SemiAnalysis |
+| 推理加速与服务 | vLLM Blog、NVIDIA Technical Blog |
+| 编程智能体 | OpenAI Codex Releases、Cursor Changelog、GitHub Copilot Changelog |
+| 智能体记忆与上下文 | LangChain Blog、LanceDB Blog、OpenRouter Blog |
+| 强化学习 | PyTorch Blog、Hugging Face Blog |
+| 模型压缩与量化 | [TorchAO](https://github.com/pytorch/ao/releases)、[Compressed Tensors](https://github.com/vllm-project/compressed-tensors/releases) |
+| 向量检索与嵌入 | Pinecone Blog、Weaviate Blog、LanceDB Blog |
+| AI 科学发现 | Google DeepMind、Google Research、Epoch AI Publications |
 
 | 内容类型 | 主要信源 |
 |---|---|
@@ -71,10 +79,16 @@
 | 现象与趋势 | WIRED · AI、MIT Technology Review · AI、The Register · AI and ML |
 | 行业动态 | TechCrunch · AI、The Verge · AI、The Register · AI and ML |
 | 政策监管 | European Commission · AI Act News、WIRED · AI、The Register · AI and ML |
+| 软件版本发布 | PyTorch、LangGraph 等项目发布页 |
+| 技能包与用法 | Anthropic Skills · Updates、OpenAI Skills · Updates |
+| 漏洞与修复公告 | CISA Advisories、Debian Security Advisories |
+| 融资与并购、财报与上市 | Crunchbase News · AI、TechCrunch · AI |
+| 定价与配额 | OpenRouter Blog、OpenAI News、GitHub Copilot Changelog |
+| 工程实践与复盘 | Anthropic Engineering、Cloudflare Blog、Databricks Blog |
 
 现有 Docker 站点升级后可运行 `docker compose exec -T worker node scripts/seed.ts` 导入缺少的信源。导入后，自动调度开始抓取。可在 `/about#how` 的采集区查看公开信源数量，在后台“信源”页核对每个来源的最近采集结果。
 
-本项目的[扩展信源目录](../industry/additional-sources.json)包含 171 个公开 RSS 或 Atom、5 个官网列表和 782 个 GitHub 项目发布页，覆盖 AI、计算机技术、开源项目与 Agent 技能。开源发布归入现有“生态与基础设施”类别，保留原有评分流程。同一发布方的频道和仓库按已知归属合并计热。扩展目录从实际导入时刻收集有可核对发布日期的条目，首次检查分散在 12 分钟内。重新执行导入会保留已有配置和起点。扩展目录使用直接公开请求，GitHub 发布页每四小时轮询，其他扩展信源每 45 到 90 分钟轮询。站内与订阅全文保持关闭。
+本项目的[扩展信源目录](../industry/additional-sources.json)包含 203 个 RSS 或 Atom 订阅、5 个网页列表、19 个 JSON 接口和 195 个 GitHub 项目发布页，覆盖 AI、计算机技术、开源项目与 Agent 技能。开源发布归入现有“生态与基础设施”类别，保留原有评分流程。同一发布方的频道和仓库按已知归属合并计热。扩展目录从实际导入时刻收集有可核对发布日期的条目，首次检查分散在 12 分钟内。重新执行导入会保留已有配置和起点。扩展目录使用直接公开请求，GitHub 发布页每四小时轮询，其他扩展信源每 45 到 90 分钟轮询。站内与订阅全文保持关闭。
 
 后台分别按等级、技术领域和发布渠道筛选信源。“生态与基础设施”是精选门槛所用的信源类别。领域和发布渠道标签由 [目录归类](../industry/source-domains.ts) 在导入时添加，或按 [分类升级步骤](deploy.md#分类升级与既有数据) 回填已有信源。仓库发布源可标为开源生态，具体技术领域依据项目或频道主题补充。信源标签不决定单篇文章的主分类。
 
@@ -195,6 +209,22 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 每次查看最多 500 条新帖与 100 条热帖。链接按站点已有规则去跟踪参数并规范化，再匹配一篇已公开、已归组的编辑报道。相同链接指向多个事件时跳过。讨论不会创建事件，也不会调用模型。只为命中的主题读取评论，每帖最多 60 条，每次合计最多 240 条，先读主评论，再读回复。
 
 热度沿用榜单的 48 小时窗口。作者以官方 API 的账号为准，提交和评论都可以贡献，同一账号在同一个事件里只计一次，投票仅记作采集统计。首次采集只计信源创建之后的参与记录。后台抓取记录列出匹配、投票、评论读取和截断数量。
+
+### 社区讨论与公共平台 API
+
+除了上述 Hacker News 讨论外，还可以新建 `json_list` 热度信号信源并填入以下免密钥社区适配器：
+
+- `{"adapter":"lobsters"}`：Lobsters 热门与最新讨论（`lobste.rs`）。
+- `{"adapter":"lemmy"}`：Lemmy 科技与编程社区讨论（`lemmy.world`、`programming.dev`）。
+- `{"adapter":"v2ex"}`：V2EX 热门与最新主题讨论（`v2ex.com`）。
+- `{"adapter":"bluesky"}`：Bluesky AT Protocol 公开 API（`public.api.bsky.app` 科技、AI、开源与安全信息流及回复线程）。
+- `{"adapter":"mastodon"}`：Mastodon 实例公开 v1 API（`mastodon.social`、`hachyderm.io`、`fosstodon.org`、`infosec.exchange` 热门帖、AI 标签流与回复上下文）。
+
+使用普通 `json_list` 接入以下公开平台 API 时，后端会自动从 `.env` 注入对应凭据，无需把密钥写进信源地址：
+
+- **GitHub REST API**（`https://api.github.com/...`）：选填 `GITHUB_TOKEN`，以 `Authorization: Bearer` 提升配额。
+- **Stack Exchange API**（`https://api.stackexchange.com/...`）：免密钥即可使用（300 次/天）；选填 `STACKEXCHANGE_API_KEY` 自动附加 `key` 参数，将配额提升至 10,000 次/天。
+- **YouTube Data API v3**（`https://www.googleapis.com/youtube/v3/...`）：需配置 `YOUTUBE_API_KEY`，后端自动以 `x-goog-api-key` 请求头发送（默认预置的 `json-youtube-ai-search` 保持暂停，配好 Key 后在后台启用即可）。频道订阅也可直接用免费无额度的 YouTube Atom 地址 `https://www.youtube.com/feeds/videos.xml?channel_id=<频道ID>` 接入 `rss` 信源。
 
 ### 本地跑通 HTML/JSON 示例
 

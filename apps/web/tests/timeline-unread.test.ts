@@ -79,6 +79,9 @@ const api = fakeApi((url, res) => {
     return { filters, cards, nextCursor, prevCursor, hot: null, dayCountAnchors: {} };
   }
   if (p === "/api/site/topics") return { groups: [], topics: [] };
+  if (p === "/api/site/pool") {
+    return { filters: { ...readFilters(url.searchParams), q: null, tab: "time" }, items: [], page: 1, pageCount: 1, total: 0, freshness: at };
+  }
   if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
   if (p === "/api/site/timeline") {
     const tag = url.searchParams.get("tag");
@@ -360,6 +363,26 @@ test("readers can hide multiple desktop shortcuts without losing All or phone fi
   for (const name of ["Software", "Skills", "Vulnerabilities"]) {
     await expect(english.getByRole("link", { name, exact: true })).toHaveCount(1);
   }
+});
+
+test("cross-category tabs switch cleanly between top picks, all news and regular categories", async t => {
+  const page = await chrome.newPage({ viewport: { width: 1280, height: 800 } });
+  t.after(() => page.close());
+  await visit(page, origin + "/zh?category=paper");
+  const tabs = page.getByRole("navigation", { name: "筛选", exact: true });
+  const benchmark = tabs.getByRole("link", { name: "评测", exact: true });
+  await benchmark.click();
+  await expect(benchmark).toHaveAttribute("aria-current", "page");
+  assert.equal(new URL(page.url()).searchParams.get("tag"), "评测/基准");
+  assert.equal(new URL(page.url()).searchParams.has("category"), false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("navigation", { name: "看精选或全部" }).getByRole("link", { name: "全部" }).click();
+  await expect(page).toHaveURL(/\/zh\/all\?tag=/);
+  await page.getByRole("button", { name: "筛选（已选）" }).click();
+  const sheet = page.getByRole("dialog", { name: "筛选" });
+  await expect(sheet.getByRole("link", { name: "评测" })).toHaveAttribute("aria-current", "true");
+  await sheet.getByRole("link", { name: "模型", exact: true }).click();
+  await expect(page).toHaveURL(origin + "/zh/all?category=ai-models");
 });
 
 test("the feed omits the X choice on desktop and phone while existing links still open", async (t) => {

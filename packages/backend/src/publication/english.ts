@@ -383,7 +383,7 @@ export const reportLatest: Overlay<ReportLatestPage> = async (r, c) => ({
 const topicSummary = <S extends TopicSummary>(t: S, c: Copy): S => ({
   ...topicLink(t),
   definition: topicDefinition(t.slug, t.definition, "en"),
-  brand: t.brand && !t.brand.src ? { ...t.brand, monogram: monogramOf(topicName(t.slug, t.name, "en")) } : t.brand,
+  brand: t.brand ? { ...t.brand, monogram: monogramOf(topicName(t.slug, t.name, "en")) } : t.brand,
   latest: t.latest && { ...t.latest, title: c.one("headline", t.latest.title, t.latest.id) },
 });
 

@@ -32,6 +32,9 @@ import { collectHackerNews } from "../events/hacker-news.ts";
 import { collectTwitter } from "./twitter/collect.ts";
 import { COMMUNITY_ADAPTERS, isCommunityAdapter } from "./community.ts";
 import { HACKER_NEWS_ADAPTER } from "./hacker-news.ts";
+import { nextStaggeredFetchAt, sourcePhaseMs } from "./stagger.ts";
+
+export { nextStaggeredFetchAt, sourcePhaseMs };
 
 export interface CollectResult {
   sourceId: string;
@@ -395,43 +398,6 @@ function unchangedHeartbeatMs(source: Pick<SourceRow, "interval_minutes" | "part
   const quietMs = (Number.isFinite(quietMin) && quietMin > 0 ? quietMin : ALERTS.quietMinutes) * 60_000;
   const editorialLimitMs = Math.max(0, quietMs - intervalMs - HEARTBEAT_JITTER_MS);
   return Math.min(hotLimitMs, editorialLimitMs);
-}
-
-const STAGGER_MAX_EARLY_MS = 5 * 60_000;
-const STAGGER_MAX_LATE_MS = 30 * 60_000;
-
-/**
- * Deterministic phase inside [0, intervalMs) for a source (or X shard), so sources sharing an
- * interval spread across the full polling cycle instead of waking up in the same minute.
- */
-export function sourcePhaseMs(key: string, intervalMinutes: number): number {
-  const minutes = Math.max(1, Math.round(intervalMinutes));
-  if (minutes <= 1) return 0;
-  const intervalMs = minutes * 60_000;
-  return parseInt(sha256(key).slice(0, 8), 16) % intervalMs;
-}
-
-/**
- * Computes the next scheduled fetch time, smoothly converging each source onto its deterministic
- * phase slot `k * intervalMs + phaseMs`.
- *
- * - Never pulls earlier than min(5m, 15% of interval), preserving cadence floors and absorbing
- *   1-minute cron ticks plus normal fetch duration without losing phase lock.
- * - Steps forward at most min(30m, 25% of interval) per cycle so clumped sources fan out across
- *   the full interval within a few runs without skipping a cycle.
- */
-export function nextStaggeredFetchAt(key: string, intervalMinutes: number, nowMs = Date.now()): Date {
-  const minutes = Math.max(1, Math.round(intervalMinutes));
-  const intervalMs = minutes * 60_000;
-  const rawNext = nowMs + intervalMs;
-  if (minutes <= 1) return new Date(rawNext);
-  const phase = sourcePhaseMs(key, minutes);
-  const rem = ((rawNext - phase) % intervalMs + intervalMs) % intervalMs;
-  const maxEarlyMs = Math.min(STAGGER_MAX_EARLY_MS, Math.floor(intervalMs * 0.15));
-  if (rem <= maxEarlyMs) return new Date(rawNext - rem);
-  const forward = intervalMs - rem;
-  const maxLateMs = Math.min(STAGGER_MAX_LATE_MS, Math.floor(intervalMs * 0.25));
-  return new Date(rawNext + Math.min(forward, maxLateMs));
 }
 
 /**
@@ -919,6 +885,7 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
     // silent days, hourly floor for Jina); hot signals wait up to 3h (6h after 14 silent days). Sources older
     // than 30 days with strictly zero non-backfill output over the last 30 days stay at or converge to 1440m.
     const firstPartyFast = r.tier === "T1" && r.participation_mode === "editorial" && r.kind !== "x_search" && !r.paid_listing;
+    const freeEditorialHttp = r.participation_mode === "editorial" && r.kind !== "x_search" && !r.paid_listing;
     const dormant = Boolean(r.dormant_14d) && !(r.tier === "T1" && r.participation_mode === "editorial");
     const max = firstPartyFast
       ? 10
@@ -926,10 +893,16 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
         ? (dormant ? 360 : 180)
         : r.kind === "x_search" || r.paid_listing
           ? (dormant ? 240 : 120)
-          : (dormant ? 180 : 60);
+          : dormant
+            ? 180
+            : perDay >= 2 ? 30 : perDay >= 0.5 ? 45 : 60;
     const min = r.paid_listing ? PAID_LISTING_FLOOR : firstPartyFast ? 10 : 15;
+    // Active free editorial HTTP sources (perDay >= 2) poll faster (15..30m) so busy newsrooms
+    // trickle in continuously instead of dumping multi-hour batches at once; paid Jina listings,
+    // X sources, hot signals, and explicit minIntervalMinutes floors remain untouched.
+    const divisor = freeEditorialHttp && !firstPartyFast && !dormant && perDay >= 2 ? 6 : 3;
     // X accounts read by shard follow the shard's pace, whatever their own volume.
-    const own = shardHandle(r) ? shardMinutes(r) : perDay <= 0.15 ? max : Math.round(Math.min(max, Math.max(min, (24 * 60) / (perDay * 3))));
+    const own = shardHandle(r) ? shardMinutes(r) : perDay <= 0.15 ? max : Math.round(Math.min(max, Math.max(min, (24 * 60) / (perDay * divisor))));
     // Another use may want the source sooner, never later, and a paid listing still waits its hour.
     if (r.dormant_30d) return DORMANT_30D_MINUTES;
     return Math.max(listingIntervalFloor(r.config, r.paid_listing), Math.min(own, usePace(r.uses)));

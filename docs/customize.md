@@ -28,12 +28,15 @@
 [`industry/taxonomy.ts`](../industry/taxonomy.ts) 定义类别（`CATEGORIES`）、报头重点发布计数（`RELEASE`）、总述免核对通用词（`PLAIN_TERMS`）、内容类型（`ITEM_TYPES`）、标签词表与近义词（`CATEGORY_TAGS`、`TOPIC_TAGS`、`ENTITY_TAGS`、`TAG_SYNONYMS`），以及公司名录和防张冠李戴词典（`ENTITIES`、`IDENTITY_LEXICON`、`PUBLISHER_DOMAINS`、`IDENTITY_CONTEXT_ALIASES`）。各字段含义直接看文件内注释，改动时注意这几处联动：
 
 - **网址里的 `key` 上线后不改**：`CATEGORIES` 的 `key` 会进网址和订阅地址（`/all?category=`、`/feed/category/<key>.xml`）。要让某一类在公开接口、RSS 和 MCP 里并进另一类发布（网页上仍分开），在 `site/site.ts` 的 `PUBLIC_CATEGORIES` 里配。
+- 精选和全部动态的分类栏还会列出 `FEED_TAGS` 里的跨分类标签。它们使用 `?tag=` 筛选已有文章，保留主分类、订阅和报告分节。同步在 `industry/english.ts` 里填写英文名称。
 - **领域可多选**。`DOMAINS` 定义稳定的 `domain:*` 标签，文章主分类继续使用 `category`。领域和具体技术都存在原来的 `tags` 数组，主题页按相同的键读取。来源也能使用领域标签，但文章领域由正文决定。信源发布渠道用 `source:*` 标签。
 - **和提示词同步**：改了 `CATEGORIES`、标签词表或 `ITEM_TYPES`，要同步改 `industry/prompts/structure.md`（归类原则与标签规则）、`content-understanding.md`（内容类型枚举）和 `selection-score.md`（各内容类型的五维权重表）。
 - **不需要防张冠李戴时可清空**：`IDENTITY_LEXICON`、`PUBLISHER_DOMAINS`、`IDENTITY_CONTEXT_ALIASES` 用来保证标题摘要里提到的公司在原文里出现过；你的行业不需要这项检查时设为空数组 `[]`。
 - **`industry/topics.json`**（主题目录 `/topics`）：站点启动时读取，改完重新构建（`docker compose up -d --build`）生效。分 `company`（公司与机构）、`field`（方向）、`genre`（内容形态）三组，`slug` 上线后不要改：
   - `company` 主题用 `entityId`（`ENTITIES` 的 id）收以这家公司为主体的报道；一篇报道的主体有几家公司时，标题里点了它的名才算。可选 `aliases`：搜索框里只搜这个词，也能找出这家公司的报道。
-  - `field` 和 `genre` 主题用 `tags` 收打了这些标签的报道。
+  - `field` 和 `genre` 主题匹配 `tags` 中任一标签。可在 `titleTerms` 填写明确的中英文短语，匹配站内标题或原题，兼顾还没有新标签的历史文章。英文单词按字母和数字边界匹配，忽略大小写。公司仍须是报道主体。
+  - 目录展示已有精选的主题。新站还没有精选时展示整个目录。搜索引擎收录和站点地图沿用单独的数量要求。
+  - 在 `site/brand/marks/` 放公司或模型图标，按 slug 在 `site/site.ts` 的 `TOPIC_LOGOS` 登记。图标通过站内静态文件路由提供，目录和主题详情页共用。
 
 ## 3. 信源：`industry/sources.json`
 

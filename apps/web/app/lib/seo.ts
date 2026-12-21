@@ -4,7 +4,7 @@
 import type { MetaDescriptor } from "react-router";
 import { STORY_INDEX_MIN_SOURCES, type StoryDetail, type TimelineFilters } from "@aihot/contracts/site";
 import { REPORT_NAMES, REPORT_NAMES_EN, reportDateLabel, reportDateLabelEn, type ReportDetail } from "@aihot/contracts/reports";
-import { isCategoryKey, isChannelKey, sectionLabelIn, topicName } from "@aihot/contracts/taxonomy";
+import { isCategoryKey, isChannelKey, isFeedTag, sectionLabelIn, topicName } from "@aihot/contracts/taxonomy";
 import { feedDay } from "@aihot/contracts/time";
 import { SITE, subjectAfter, withSubject } from "@aihot/site";
 import { ENGLISH, WAITING_ENGLISH_SECONDS, needsEnglish } from "@aihot/contracts/english";
@@ -86,8 +86,8 @@ export function filterParams(f: TimelineFilters) {
 }
 
 /** What a search started from a feed keeps of it: its date, 一手 and category filters (精选, 全部动态 and the phone search alike). */
-export function filterKeep(f: Pick<TimelineFilters, "channel" | "category" | "day">): Record<string, string | null> {
-  return { channel: f.channel === "all" ? null : f.channel, category: f.category, day: f.day?.date ?? null, offset: f.day?.offset ?? null };
+export function filterKeep(f: Pick<TimelineFilters, "channel" | "category" | "day" | "tag">): Record<string, string | null> {
+  return { channel: f.channel === "all" ? null : f.channel, category: f.category, ...(isFeedTag(f.tag) && { tag: f.tag }), day: f.day?.date ?? null, offset: f.day?.offset ?? null };
 }
 
 /** Links in shared feed HTML carry only the destination's filters. Pagination starts over unless requested. */

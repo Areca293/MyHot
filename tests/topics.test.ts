@@ -13,6 +13,7 @@
 import { fact, mediaSource as MEDIA, officialSource as OFFICIAL, report, story, topicTag as T } from "./topic-fixtures.ts";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { TOPIC_LOGOS } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
 import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
 import type { TopicPageRow } from "@aihot/contracts/site";
@@ -79,7 +80,7 @@ test("a company topic takes the articles about it, not the ones that only mentio
     const res = await app.inject({ method: "GET", url: `/api/site/zh/items/${id}` });
     return (JSON.parse(res.body) as { topics: Array<{ slug: string }> }).topics.map((t) => t.slug);
   };
-  assert.deepEqual(await topicsOf(about), ["anthropic", "model-releases"]);
+  assert.deepEqual(await topicsOf(about), ["anthropic", "coding-agents", "model-releases"]);
   assert.deepEqual(await topicsOf(subpoena), ["openai", "model-releases"]);
   assert.deepEqual(await topicsOf(pact), ["model-releases"]);
   assert.deepEqual(await topicsOf(agent), ["agent", "model-releases"]);
@@ -194,4 +195,17 @@ test("a topic page shows an event's day as one row, led and counted as home lead
     assert.equal(first.pageCount, 1, "pages count rows");
     assert.equal(await loadTopicPage("zhipu", 2, new Date()), null);
   } finally { installModules([]); }
+});
+
+test("configured company marks load locally and agree across the directory and topic pages", async () => {
+  const { topics } = await listTopicSummaries();
+  for (const slug of TOPIC_LOGOS.keys()) {
+    const mark = topics.find(t => t.slug === slug)?.brand;
+    assert.ok(mark?.src, slug);
+    const res = await app.inject(mark.src);
+    assert.equal(res.statusCode, 200, slug);
+    assert.match(String(res.headers["content-type"]), /^image\//);
+    assert.ok(res.rawPayload.length > 0);
+  }
+  assert.deepEqual((await page("cursor")).topic.brand, topics.find(t => t.slug === "cursor")?.brand);
 });
