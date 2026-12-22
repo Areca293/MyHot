@@ -145,12 +145,3 @@ export async function pruneAcceptedAgentEvents(before: Date): Promise<number> {
     AND (value->>'queuedAt')::timestamptz < ${before}`;
   return deleted.count;
 }
-
-/** Lists hub-accepted agent event receipts matching a subject prefix within [since, until). */
-export async function listAcceptedAgentEvents(subjectPrefix: string, since: Date, until: Date): Promise<Array<{ event: { detail?: string }; queuedAt: string }>> {
-  const rows = await sql<Array<{ value: { event: { detail?: string }; queuedAt: string } }>>`SELECT value FROM settings
-    WHERE key LIKE 'webhook.event.%' AND value->>'accepted' = 'true'
-      AND value->'event'->>'subject' LIKE ${`${subjectPrefix}%`}
-      AND (value->>'queuedAt')::timestamptz >= ${since} AND (value->>'queuedAt')::timestamptz < ${until}`;
-  return rows.map((r) => r.value);
-}

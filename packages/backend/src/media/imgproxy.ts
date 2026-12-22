@@ -163,27 +163,16 @@ export function extractRawMediaUrls(html: string | null | undefined): string[] {
   return [...found];
 }
 
-const LEGACY_DAY_WINDOW_SECONDS = 24 * 3600;
-/**
- * The last daily expiry the former daily-window signing could have issued: it signed at most eight days
- * ahead and was replaced on 2026-12-09 (17:43 UTC), so no daily URL outlives 2026-12-18 00:00 UTC.
- * Past it only the two 30-day windows remain; drop the legacy part in the cleanup after that date.
- */
-const LEGACY_LAST_EXPIRY = Date.UTC(2026, 11, 18) / 1000;
-
 /**
  * Every currently valid signed `/api/img-proxy` URL that this site may have emitted for an article's
- * media URL: both the active and previous still-valid 30-day windows plus the daily boundaries the former
- * signing could still have live (until LEGACY_LAST_EXPIRY), so withdrawals purge every cached CDN rendition.
+ * media URL (both the active and previous still-valid 30-day windows), so withdrawals purge every
+ * cached CDN rendition.
  */
 export function purgeableMediaUrls(url: string | null | undefined, nowMs = Date.now()): string[] {
   if (!url || !/^https?:\/\//i.test(url) || isNonArticleImage(url)) return [];
   const expNow = proxyExpiry(nowMs, LIFETIME_SECONDS, WINDOW_SECONDS);
   const expPrev = expNow - WINDOW_SECONDS;
-  const legacyStart = Math.ceil((nowMs / 1000) / LEGACY_DAY_WINDOW_SECONDS) * LEGACY_DAY_WINDOW_SECONDS;
-  const legacyExpiries: number[] = [];
-  for (let exp = legacyStart; exp <= LEGACY_LAST_EXPIRY; exp += LEGACY_DAY_WINDOW_SECONDS) legacyExpiries.push(exp);
-  const expiries = [...new Set([expPrev, expNow, ...legacyExpiries])].filter((exp) => exp * 1000 >= nowMs);
+  const expiries = [...new Set([expPrev, expNow])].filter((exp) => exp * 1000 >= nowMs);
   const urls: string[] = [];
   if (isXVideoUrl(url)) {
     for (const exp of expiries) urls.push(signedMediaUrl(url, X_VIDEO_MODE, exp, true));

@@ -28,11 +28,6 @@ export interface MediaView {
 /** The image proxy's AVIF variant of a rendition: its mode with this suffix, under the rendition's own signature. */
 export const AVIF_MODE_SUFFIX = "-avif";
 
-/** A proxied srcset's candidates as their AVIF variants, for a <picture> source ahead of the img's own. */
-export function avifCandidates(srcSet: string): string {
-  return srcSet.replace(/([?&]mode=[a-z0-9-]+)(?=&)/g, `$1${AVIF_MODE_SUFFIX}`);
-}
-
 /**
  * The post an item quotes, as its page shows it: its words and their translation as HTML from the same
  * renderer as the post's own text and the full RSS (paragraphs, lists, addresses as short links).

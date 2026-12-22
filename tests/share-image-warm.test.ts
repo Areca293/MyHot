@@ -56,15 +56,6 @@ test("the worker warms the API's current public PNG without an HTTP server", asy
   assert.equal(historical.statusCode, 200);
   assert.equal(historical.headers["cache-control"], "public, max-age=300, s-maxage=604800, must-revalidate");
 
-  // Legacy flat ogcache/<hash>.png files remain readable without re-rendering, and ensureOgFile resolves the flat path.
-  const { ensureOgFile, renderOg, ogEtag } = await import("@aihot/backend/media/og");
-  const legacyCard = { kicker: "Legacy", title: "Flat cache fallback", subtitle: null };
-  const legacyTag = ogEtag(legacyCard);
-  const sentinelPng = Buffer.from("legacy-flat-og-png");
-  await writeFile(path.join(cache, `${legacyTag}.png`), sentinelPng);
-  assert.deepEqual((await renderOg(legacyCard)).png, sentinelPng);
-  assert.equal((await ensureOgFile(legacyCard)).relPath, `${legacyTag}.png`);
-
   // Stories within the 48h hot-ranking window stay at 1h s-maxage even while unranked; settled (>48h) unranked stories get 7d.
   const storyPublicId = randomUUID();
   const [story] = await sql<{ id: number }[]>`

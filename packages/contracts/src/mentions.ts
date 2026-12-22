@@ -38,15 +38,6 @@ function skeleton(text: string): { text: string; at: number[] } {
 
 const stripped = (s: string) => [...s].filter((c) => !SEPARATOR.test(c)).join("");
 
-/**
- * What a lowercased text whose whitespace runs are single spaces (the site's search text) holds where it
- * mentions `name`: `key`, once `separators` are taken out. Holding it is not yet a mention; `linkMentions`
- * reads the edges and the case.
- */
-export function mentionSearch(name: string): { key: string; separators: string } {
-  return { key: skeleton(name).text, separators: ` ${HYPHENS}` };
-}
-
 interface Name {
   text: string;
   key: string;

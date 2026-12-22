@@ -862,14 +862,14 @@ test("collection retention settles only expired windowed reads and preserves bil
   for (const [service, purpose, status, archive] of [
     ["jina", "arbitrary_reader", "received", false], ["jina", "arbitrary_reader", "completed", true],
     ["jina", "source_listing", "received", true], ["jina", "source_detail", "received", true],
-    ["jina", "body_fallback", "received", true], ["socialdata", "monitor.scan", "completed", true],
+    ["jina", "body_fallback", "received", true],
     ["socialdata", "source_fetch", "received", true], ["socialdata", "x_rename_check", "received", true],
-    ["socialdata", "monitor.lookback", "received", true], ["dajiala", "mp_history", "received", true],
+    ["dajiala", "mp_history", "received", true],
     ["socialdata", "tweet_context", "completed", false], ["socialdata", "x_article", "received", false],
-    ["socialdata", "monitor.context", "completed", false], ["dajiala", "mp_article", "completed", false],
+    ["dajiala", "mp_article", "completed", false],
     ["jina", "eval_legacy", "received", false], ["jina", "eval_legacy", "completed", false],
     ["jina", "error", "failed", false],
-    ["socialdata", "monitor.lookback", "unknown", false],
+    ["socialdata", "source_fetch", "unknown", false],
   ] as const) {
     await sql`INSERT INTO receipts (logical_key, service, purpose, status, subject, request, response, usage, cost,
       cost_basis, currency, attempts, request_id, created_at, received_at, updated_at)
@@ -879,7 +879,7 @@ test("collection retention settles only expired windowed reads and preserves bil
   const ledger = () => sql`SELECT to_jsonb(r) - ARRAY['status','response','completed_at'] AS metadata
     FROM receipts r WHERE subject='archive-fixture' ORDER BY id`;
   const before = (await ledger()).map(r => r.metadata);
-  assert.equal(await pruneCompletedReceiptResponses(cutoff), 9);
+  assert.equal(await pruneCompletedReceiptResponses(cutoff), 7);
   assert.deepEqual((await ledger()).map(r => r.metadata), before);
   for (const row of await sql`SELECT status, response, completed_at, request, logical_key FROM receipts WHERE subject='archive-fixture'`) {
     assert.deepEqual(row.response, row.request.archive ? { _archived: true } : payload, row.logical_key);

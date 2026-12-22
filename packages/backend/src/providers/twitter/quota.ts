@@ -85,8 +85,6 @@ export const twitterReceipt = (name: TwitterProviderName, batch: string, part: s
   service: `twitter-${name}`, purpose: "twitter-source-fetch", subject: batch, identity: { batch, part },
 });
 
-export interface ChargedPage { page: TwitterPage; receiptId: number }
-
 export async function chargeTwitter<T extends { page: TwitterPage } | { snapshot: string }>(
   provider: TwitterProvider, req: ReceiptRequest, maxUnits: number, call: () => Promise<T>, initialUsage?: TwitterUsage,
 ): Promise<{ answer: T; receiptId: number }> {

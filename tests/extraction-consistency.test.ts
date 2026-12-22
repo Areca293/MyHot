@@ -264,7 +264,7 @@ test("licensed originals show inline and attached images and warm the lead", asy
   if (ENGLISH) {
     const app = await buildApp();
     try {
-      const pending = (await app.inject(`/api/site/en/items/${articleId}`)).json();
+      const pending = (await app.inject(`/api/site/items/${articleId}`)).json();
       assert.equal(pending.editionPending, true);
       assert.equal(pending.availableLanguage, "zh");
       assert.ok(pending.original.html.includes(original));

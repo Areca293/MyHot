@@ -1,7 +1,5 @@
 // Shared canvas plumbing for interactive drawings (About page river): theme-aware RGB palette
-// resolved from CSS tokens, easing helpers, HiDPI sizing, viewport/tab-aware animation loop and pointer tracking.
-import { watchAppearance } from "./local-state";
-import { reducedMotion } from "./motion";
+// resolved from CSS tokens, easing helpers and pointer tracking.
 
 export type RGB = [number, number, number];
 export const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
@@ -51,83 +49,6 @@ export function readPalette(): Palette {
     bg,
     dark: document.documentElement.dataset.theme === "dark" || bg[0] * 0.3 + bg[1] * 0.59 + bg[2] * 0.11 < 110,
     font: body.fontFamily || "system-ui, sans-serif",
-  };
-}
-
-export interface Scene {
-  /** Lays the drawing out for the box's size (CSS pixels) and the palette; runs again on change. */
-  layout(w: number, h: number, p: Palette): void;
-  /** Draws the frame at `now` (ms). Returns true while it has more to animate. `still` asks for the final state. */
-  draw(ctx: CanvasRenderingContext2D, now: number, still: boolean): boolean;
-}
-
-/**
- * Runs `scene` on `canvas`, which covers `box`. `wake` asks for frames again after input changed the
- * scene. Nothing is drawn while the box is off screen, so an intro plays where it is seen.
- */
-export function runScene(box: HTMLElement, canvas: HTMLCanvasElement, scene: Scene) {
-  const ctx = canvas.getContext("2d")!;
-  const still = reducedMotion();
-  let palette = readPalette();
-  let w = 0;
-  let h = 0;
-  let dpr = 1;
-  let frame = 0;
-  let stopped = false;
-  const rect = box.getBoundingClientRect();
-  let visible = rect.bottom > 0 && rect.top < window.innerHeight;
-
-  const size = () => {
-    w = box.clientWidth;
-    h = box.clientHeight;
-    if (w < 10 || h < 10) return;
-    dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    scene.layout(w, h, palette);
-  };
-  const tick = (now: number) => {
-    frame = 0;
-    if (stopped || w < 10 || h < 10) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    if (scene.draw(ctx, now, still) && !still) wake();
-  };
-  const wake = () => {
-    if (!frame && !stopped && visible && !document.hidden) frame = requestAnimationFrame(tick);
-  };
-  const recolour = () => {
-    palette = readPalette();
-    if (w >= 10 && h >= 10) scene.layout(w, h, palette);
-    wake();
-  };
-
-  const resize = new ResizeObserver(() => {
-    size();
-    wake();
-  });
-  const seen = new IntersectionObserver(([entry]) => {
-    visible = !!entry?.isIntersecting;
-    wake();
-  });
-  const unwatch = watchAppearance(recolour);
-  document.addEventListener("visibilitychange", wake);
-  resize.observe(box);
-  seen.observe(box);
-  size();
-  wake();
-
-  return {
-    still,
-    wake,
-    stop() {
-      stopped = true;
-      if (frame) cancelAnimationFrame(frame);
-      resize.disconnect();
-      seen.disconnect();
-      unwatch();
-      document.removeEventListener("visibilitychange", wake);
-    },
   };
 }
 

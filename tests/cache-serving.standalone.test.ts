@@ -105,7 +105,7 @@ test("cache keys preserve data selectors and distinguish strict query errors", (
     assert.equal(shouldEvictPath(pathname, "chinese"), true, pathname);
     assert.equal(shouldEvictPath(pathname, "english"), false, pathname);
   }
-  for (const pathname of ["/", "/items/abc", "/api/site/items/abc", "/api/site/en/items/abc", "/og/site.png", "/api/v1/items?lang=en"]) {
+  for (const pathname of ["/", "/items/abc", "/api/site/items/abc", "/og/site.png", "/api/v1/items?lang=en"]) {
     assert.equal(shouldEvictPath(pathname, "english"), true, pathname);
     assert.equal(shouldEvictPath(pathname, "chinese"), false, pathname);
   }

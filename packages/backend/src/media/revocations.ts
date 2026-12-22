@@ -158,10 +158,6 @@ export async function isMediaRevokedHash(hash: string, nowMs = Date.now()): Prom
   return rows.length > 0;
 }
 
-export function isMediaRevoked(url: string, nowMs = Date.now()): Promise<boolean> {
-  return isMediaRevokedHash(mediaUrlHash(url), nowMs);
-}
-
 function revocable(urls: Iterable<string>): string[] {
   return [...new Set(urls)].filter((u) => /^https?:\/\//i.test(u) && !isNonArticleImage(u));
 }

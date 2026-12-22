@@ -6,7 +6,6 @@ import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { config } from "@aihot/backend/config";
 import { guardedFetch, setOriginConcurrencyLimit } from "@aihot/backend/lib/http-fetch";
 import { sha256, stableJson } from "@aihot/backend/lib/ids";
-import { ssim } from "@aihot/backend/media/similarity";
 import { fromHtml, readWebList } from "@aihot/backend/sources/web-list";
 import { fetchListing } from "@aihot/backend/sources/listing-fetch";
 import type { SourceRow } from "@aihot/backend/sources/types";
@@ -422,14 +421,6 @@ test("direct detail reads overlap and a Jina budget refusal leaves the remaining
       assert.deepEqual(reads.failures, []);
     }
   `], {timeout: 10_000, stdio: "pipe"});
-});
-
-test("large-image SSIM preserves fine-detail differences and scores identical inputs one", () => {
-  const width = 1024, height = 16;
-  const values = Float32Array.from({length: width * height}, (_, i) => i % 2 ? 255 : 0);
-  const reference = { values, width, height };
-  assert.equal(ssim(reference, reference), 1);
-  assert.ok(ssim(reference, {values: values.map(v => 255 - v), width, height})! < 0);
 });
 
 test("every engine queue wakes the worker on enqueue", () => {

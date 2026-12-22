@@ -8,7 +8,7 @@ import { inLanguage, localeOf, pagePath } from "./i18n.ts";
 import { ENGLISH } from "./english.ts";
 
 export const ADMIN_SESSION_COOKIES = ["myhot_admin", "aihot_admin"] as const;
-const authCookies = new Set([...ADMIN_SESSION_COOKIES, "aihot_session", ...MODULES.flatMap(m => m.authCookies ?? [])]);
+const authCookies = new Set([...ADMIN_SESSION_COOKIES, ...MODULES.flatMap(m => m.authCookies ?? [])]);
 
 export function hasCredentials(headers: { cookie?: string; authorization?: string }): boolean {
   return headers.authorization !== undefined || !!headers.cookie?.split(";").some(pair => {
@@ -382,11 +382,6 @@ function tables() {
     publicRoutes: compilePublicRoutes(),
   };
   return built;
-}
-
-/** The engine's api paths, then the site's modules'. */
-export function apiOwnedPatterns(): readonly RegExp[] {
-  return tables().apiPaths;
 }
 
 export function isApiOwned(pathname: string): boolean {

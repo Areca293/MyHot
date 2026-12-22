@@ -75,7 +75,6 @@ export function registerSite(app: FastifyInstance) {
   registerFeedback(app);
 
   for (const lang of READER_LANGUAGES) registerReading(app, lang, readingApi("", lang));
-  if (ENGLISH) registerReading(app, "en", "/api/site/en");
 
   // Markdown export: attachment, 404 when there is nothing to export (same predicate as the button).
   for (const lang of READER_LANGUAGES) app.get(inLanguage("/items/:id/markdown", lang), siteHandler(async (req, reply) => {
