@@ -1,6 +1,6 @@
 // Cron-style schedules (Asia/Shanghai), the engine's and then the site's modules'. Runs inside the
 // single worker's EventLoopScheduler; high-frequency ticks throttle idle job_runs heartbeats to 1h.
-import { collectionEnabled, modelCallsEnabled } from "@aihot/backend/config";
+import { collectionEnabled, config, modelCallsEnabled } from "@aihot/backend/config";
 import type { PgBoss } from "pg-boss";
 import { startScheduler, type SchedulerHandle } from "@aihot/backend/jobs/scheduler";
 import { serverModules, type Scheduled } from "@aihot/backend/modules";
@@ -22,7 +22,6 @@ import { linkRelatedStories } from "@aihot/backend/events/related";
 import { composeDueReports } from "@aihot/backend/reports/compose";
 import { dailyRetention } from "@aihot/backend/operations/retention";
 import { submitIndexNow } from "@aihot/backend/operations/indexnow";
-import { submitBaiduPush } from "@aihot/backend/operations/baidu-push";
 import { checkAlerts, sendDigest } from "@aihot/backend/operations/alerts";
 import { recoverStaleWork } from "@aihot/backend/operations/recover";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
@@ -78,10 +77,8 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   // The deletions the privacy notice promises, once their retention periods are over.
   { name: "ops.retention", cron: "30 3 * * *", missed: "once", run: () => dailyRetention() },
   // IndexNow for added, changed and removed discovery URLs, hourly so a new story or report reaches Bing,
-  // and the AI answers that search it, within the hour (off unless INDEXNOW_SUBMIT_ENABLED).
-  { name: "seo.indexnow", cron: "50 * * * *", missed: "once", run: () => submitIndexNow() },
-  // Baidu's push for URLs new since the last run, within its daily quota (off unless BAIDU_PUSH_ENABLED).
-  { name: "seo.baidu-push", cron: "55 * * * *", missed: "once", run: () => submitBaiduPush() },
+  // and the AI answers that search it, within the hour (off unless INDEXNOW_SUBMIT_ENABLED and INDEXNOW_KEY).
+  { name: "seo.indexnow", cron: "50 * * * *", missed: "once", when: () => config.indexNowSubmitEnabled && Boolean(config.indexNowKey), run: () => submitIndexNow() },
   // Work a stopped process left half way becomes visible, and unknown paid requests get their one
   // automatic release; ops.alerts runs in parallel and sees the result by its next run at the latest.
   {
