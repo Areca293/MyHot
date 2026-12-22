@@ -1327,7 +1327,7 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
     const above: Array<{ id: string; at: number }> = [];
     const page: Array<{ id: string; at: number }> = [];
     let sawAbove = false, sawBelowBefore = false;
-    let total = 0, di = 0;
+    let total = 0, pageHits = 0, di = 0;
     const nextBase = createChunkedReader<DocRow>(
       baseSlots, (start, n) => fetchSlotChunk(c.stmts.getPoolBatch, c.stmts.getPoolSingle, baseSlots, start, n),
     );
@@ -1376,8 +1376,11 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
         if (jump.before && sawBelowBefore && total >= opts.cap) break;
         if (!jump.before && page.length > opts.limit && total >= opts.cap) break;
       } else {
-        if (pageHit && ids.length < needEnd) ids.push(pub.id);
-        if (ids.length >= needEnd && total >= opts.cap) break;
+        if (pageHit) {
+          if (pageHits >= opts.offset && ids.length < opts.limit) ids.push(pub.id);
+          pageHits += 1;
+        }
+        if (pageHits >= needEnd && total >= opts.cap) break;
       }
     }
     if (jump) {
@@ -1411,7 +1414,7 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
         lastAnchor: slice[slice.length - 1] ?? null,
       };
     }
-    return { ids: ids.slice(opts.offset, opts.offset + opts.limit), total };
+    return { ids, total };
   }
 
   const scored: Array<{ id: string; rel: number; tie: number; timelineAtMs: number }> = [];

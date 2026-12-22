@@ -80,6 +80,15 @@ const api = fakeApi((url, res) => {
   }
   if (p === "/api/site/topics") return { groups: [], topics: [] };
   if (p === "/api/site/pool") {
+    const tag = url.searchParams.get("tag");
+    if (tag === "deep") {
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const pageCount = 52;
+      const items = page >= 1 && page <= pageCount
+        ? [summaryOf(`deep-${page}`, `Deep page ${page}`)]
+        : [];
+      return { filters: { ...readFilters(url.searchParams), q: null, tab: "time" }, items, page, pageCount, total: pageCount * 40, freshness: at };
+    }
     return { filters: { ...readFilters(url.searchParams), q: null, tab: "time" }, items: [], page: 1, pageCount: 1, total: 0, freshness: at };
   }
   if (p === "/api/site/hot") return { computedAt: at, windowHours: 48, entries: [] };
@@ -622,4 +631,28 @@ for (const all of [false, true]) test(`${all ? "All" : "Picks"} cancels an outst
   await aborted;
   await expect(page.locator("main article")).toHaveCount(18);
   await expect(page.locator("main")).not.toContainText("Report 2026-10-28");
+});
+
+test("All continues past page 50 without a cutoff notice or flashing Load more button", async t => {
+  const page = await chrome.newPage();
+  t.after(() => page.close());
+  const release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  await page.route("**/api/site/**", async route => {
+    if (!route.request().url().includes("page=52")) return route.continue();
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await visit(page, `${origin}/all?tag=deep&page=50`);
+  await expect(page.getByRole("link", { name: "Deep page 50", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Deep page 51", exact: true })).toBeVisible();
+  await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+  // Scroll loader shares the same single-ring spinner as pull-to-refresh (no center dot).
+  assert.equal(await page.locator('[role="status"] svg circle').count(), 1);
+  release.resolve();
+  await expect(page.getByRole("link", { name: "Deep page 52", exact: true })).toBeVisible();
+  await expect(page.getByText("That's everything", { exact: true })).toBeVisible();
+  await expect(page.getByText(/first 50 pages/i)).toHaveCount(0);
 });

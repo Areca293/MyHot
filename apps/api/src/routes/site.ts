@@ -132,7 +132,7 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     const q = looseQuery(req);
     const filters = parseFeedFilters(q);
     if (q.cursor && q.before) throw new BadRequest("cursor and before cannot be combined");
-    const page = clampedInt(q.page, 1, 50, 1);
+    const page = clampedInt(q.page, 1, Number.MAX_SAFE_INTEGER, 1);
     const search = q.q?.trim() ? q.q.trim().slice(0, 200) : null;
     const tab = q.tab === "relevance" ? "relevance" : "time";
     const data = await loadPool({ ...filters, lang, q: search, tab, page, cursor: q.cursor || null, before: q.before || null });

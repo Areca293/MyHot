@@ -17,7 +17,6 @@ import type { Locale } from "@aihot/contracts/i18n";
 import { readerReady } from "./reader-copy.ts";
 
 export const POOL_PAGE_SIZE = 40;
-export const POOL_MAX_PAGES = 50;
 
 export class SearchBusyError extends Error {
   readonly retryAfter: number;
@@ -101,11 +100,10 @@ function poolFilters(f: PoolQuery) {
   return sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)}`;
 }
 
-/** The listed items under the filters, up to the pages the pool offers. */
+/** All listed items under the filters. */
 async function listedCount(f: PoolQuery, now: Date): Promise<number> {
   return Number(one(await sql<{ n: number }[]>`
-    SELECT count(*) AS n FROM (SELECT 1 FROM publications p WHERE ${browsedCondition(now)}
-      ${poolFilters(f)} LIMIT ${POOL_MAX_PAGES * POOL_PAGE_SIZE}) t`).n);
+    SELECT count(*) AS n FROM publications p WHERE ${browsedCondition(now)} ${poolFilters(f)}`).n);
 }
 
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
@@ -146,7 +144,8 @@ export function loadPool(query: PoolQuery): Promise<PoolResponse> {
 }
 
 async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
-  const page = Math.min(Math.max(query.page ?? 1, 1), POOL_MAX_PAGES);
+  const rawPage = query.page ?? 1;
+  const page = Number.isFinite(rawPage) ? Math.min(Math.max(Math.trunc(rawPage), 1), Number.MAX_SAFE_INTEGER) : 1;
   const q = query.q?.trim() || null;
   const jump = Boolean(query.day || query.cursor || query.before);
   const tab = q && !jump && query.tab === "relevance" ? "relevance" : "time";
@@ -166,22 +165,25 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const after = query.cursor ? decodeBound(query.cursor) : null;
   const before = query.before ? decodeBound(query.before) : null;
   const offset = (page - 1) * POOL_PAGE_SIZE;
-  const cap = POOL_MAX_PAGES * POOL_PAGE_SIZE;
 
   const run = async (db: Db): Promise<{ rows: ItemRow[]; total: number; nextCursor?: string | null; prevCursor?: string | null }> => {
     if (!q || terms.length === 0) {
       if (!jump) {
+        const readTotal = () => (query.now ? listedCount(query, now) : poolTotal(query));
         // Page ids from the timeline index first, then the joins for those rows only.
-        const [rows, total] = await Promise.all([
-          db<ItemRow[]>`
-            WITH page AS (
-              SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
-              ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
-            SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
-            ORDER BY p.timeline_at DESC, p.article_id DESC`,
-          query.now ? listedCount(query, now) : poolTotal(query),
-        ]);
-        return { rows, total };
+        const readRows = () => db<ItemRow[]>`
+          WITH page AS (
+            SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+            ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
+          SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
+          ORDER BY p.timeline_at DESC, p.article_id DESC`;
+        if (offset === 0) {
+          const [rows, total] = await Promise.all([readRows(), readTotal()]);
+          return { rows, total };
+        }
+        const total = await readTotal();
+        if (offset >= total) return { rows: [], total };
+        return { rows: await readRows(), total };
       }
 
       const readTotal = () => (query.now ? listedCount(query, now) : poolTotal(query));
@@ -275,7 +277,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       now,
       offset,
       limit: POOL_PAGE_SIZE,
-      cap,
+      cap: Infinity,
       ...(jump && { jump: { ...(query.day && { day: query.day }), ...(after && { after }), ...(before && { before }) } }),
     });
     const { ids, total } = result;
@@ -302,14 +304,14 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     items,
     tagTopics: tagTopics([...new Set(items.flatMap((i) => i.tags))]),
     page: jump ? 1 : page,
-    pageCount: Math.min(POOL_MAX_PAGES, Math.max(1, Math.ceil(total / POOL_PAGE_SIZE))),
+    pageCount: Math.max(1, Math.ceil(total / POOL_PAGE_SIZE)),
     total,
     freshness: (freshness ?? now).toISOString(),
     ...(jump && { nextCursor: nextCursor ?? null, prevCursor: prevCursor ?? null }),
   };
 }
 
-/** Count complete reader days before the 50-page cutoff. Searches use the same index
+/** Count complete reader days. Searches use the same index
  * and matching rules as the list, without loading articles or sorting by score. */
 export async function poolDayCounts(query: PoolQuery, days: FeedDay[]): Promise<Record<string, number>> {
   const now = query.now ?? new Date();

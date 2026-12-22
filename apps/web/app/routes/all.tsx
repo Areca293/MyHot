@@ -36,7 +36,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   const q = url.searchParams.get("q")?.trim().slice(0, 200) || null;
   const tab = url.searchParams.get("tab") === "relevance" ? "relevance" : null;
   // Older deep-paging parameters (deep, anchorAt) still open a normal page.
-  const page = Math.min(Math.max(Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1, 1), 50);
+  const page = Math.min(Math.max(Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1, 1), Number.MAX_SAFE_INTEGER);
   const data = await loadOr404<PoolResponse>(
     listPath(apiIn("/pool", locale), { ...filterParams(readFilters(url.searchParams)), q, tab, page: page > 1 ? page : null }),
     // The busy page keeps the search, so it can be tried again as it was.
@@ -99,7 +99,7 @@ export default function AllPage() {
   const clearFilters = feedListPath("/all", params, { category: null, channel: null, tag: null });
   const title = f.q ? t(`搜索“${f.q}”`, `Search: “${f.q}”`) : f.tag ? (shownTag ? `#${shownTag}` : t("标签筛选", "Tag filter")) : null;
   const updated = data.freshness && clock.time(data.freshness);
-  const found = data.total >= 2000 ? t("2000+", "2,000+") : formatCount(data.total, locale);
+  const found = formatCount(data.total, locale);
   // Searches are remembered in this browser for the phone search (listed in the privacy notice).
   useEffect(() => {
     if (f.q) addRecentSearch(f.q);
@@ -195,7 +195,6 @@ export default function AllPage() {
 }
 
 function PoolList({ initial }: { initial: Route.ComponentProps["loaderData"]["data"] }) {
-  const t = useT();
   const locale = useLocale();
   const [params] = useSearchParams();
   const hydrated = useHydrated();
@@ -268,7 +267,6 @@ function PoolList({ initial }: { initial: Route.ComponentProps["loaderData"]["da
       ) : (
         <Pagination page={list.page} pageCount={list.pageCount} href={(p) => pageHref(params, p)} />
       )}
-      {!cursorMode && list.page >= 50 && <p className="mt-4 text-center text-ui-caption text-ink-4">{t("最多提供 50 页，更早的内容请使用搜索或主题页。", "Only the first 50 pages are shown. For older news, use Search or Topics.")}</p>}
     </div>
   );
 }

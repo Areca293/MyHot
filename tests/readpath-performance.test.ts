@@ -1,5 +1,5 @@
 import { sha256 } from "@aihot/backend/lib/ids";
-// Search ranking, capped totals, public scope, licensed RSS bodies, report fallback headlines and
+// Search ranking, uncapped totals, public scope, licensed RSS bodies, report fallback headlines and
 // conditional reads, on a disposable database through the real HTTP handlers and SQL.
 import { tag } from './setup.ts';
 import assert from 'node:assert/strict';
@@ -49,21 +49,33 @@ after(async () => {
   await closeDb();
 });
 
-test('relevance ranks all candidates, caps the public total at 2000 and keeps empty page totals', async () => {
+test('relevance ranks all candidates, returns uncapped totals past 50 pages and keeps empty page totals', async () => {
   const first = await loadPool({ ...filters, q: `${T} needle`, tab: 'relevance' });
-  assert.equal(first.total, 2000);
-  assert.equal(first.pageCount, 50);
+  assert.equal(first.total, 2106);
+  assert.equal(first.pageCount, 53);
   assert.equal(first.items.length, 40);
   assert.equal(first.items[0]!.id, id(1), 'title match outranks more recent body/direct matches');
   assert.equal(first.items[1]!.id, id(2107), 'ties use timeline then id descending');
-  const last = await loadPool({ ...filters, q: `${T} needle`, tab: 'relevance', page: 500 });
-  assert.equal(last.page, 50);
-  assert.equal(last.items.length, 40);
-  assert.equal(last.total, 2000);
+  const last = await loadPool({ ...filters, q: `${T} needle`, tab: 'relevance', page: 53 });
+  assert.equal(last.page, 53);
+  assert.equal(last.items.length, 26);
+  assert.equal(last.total, 2106);
+  assert.equal(last.pageCount, 53);
+  const pastEnd = await loadPool({ ...filters, q: `${T} needle`, tab: 'relevance', page: 500 });
+  assert.deepEqual([pastEnd.page, pastEnd.items.length, pastEnd.total, pastEnd.pageCount], [500, 0, 2106, 53]);
+  const timeLast = await loadPool({ ...filters, q: `${T} needle`, tab: 'time', page: 53 });
+  assert.deepEqual([timeLast.page, timeLast.items.length, timeLast.total, timeLast.pageCount], [53, 26, 2106, 53]);
+  const browsedLast = await loadPool({ ...filters, page: 53 });
+  assert.deepEqual([browsedLast.page, browsedLast.items.length, browsedLast.total, browsedLast.pageCount], [53, 26, 2106, 53]);
+  const browsedPastEnd = await loadPool({ ...filters, page: 500 });
+  assert.deepEqual([browsedPastEnd.page, browsedPastEnd.items.length, browsedPastEnd.total, browsedPastEnd.pageCount], [500, 0, 2106, 53]);
+  const httpLast = await app.inject({ method: 'GET', url: `/api/site/zh/pool?tag=${encodeURIComponent(T)}&page=53` });
+  assert.equal(httpLast.statusCode, 200);
+  assert.deepEqual([httpLast.json().page, httpLast.json().items.length, httpLast.json().total, httpLast.json().pageCount], [53, 26, 2106, 53]);
   const sparse = await loadPool({ ...filters, q: `${T} general`, tab: 'relevance', page: 2 });
   assert.deepEqual([sparse.total, sparse.items.length], [0, 0]);
   const beyond = await loadPool({ ...filters, q: `${T} bodyonly`, tab: 'relevance', page: 50 });
-  assert.deepEqual([beyond.total, beyond.items.length, beyond.pageCount], [1052, 0, 27], 'an empty deep page still has the capped total');
+  assert.deepEqual([beyond.total, beyond.items.length, beyond.pageCount], [1052, 0, 27], 'an empty deep page still has the full total');
   const empty = await loadPool({ ...filters, q: 'absent-needle-xyz', tab: 'relevance', page: 50 });
   assert.deepEqual([empty.total, empty.items.length, empty.pageCount], [0, 0, 1]);
 });
