@@ -126,7 +126,7 @@ docker compose up -d --build
 
 MyHOT の英語版は `/`、中国語版は `/zh` です。旧 `/en` のリンクは対応する英語版へ 301 リダイレクトされます。中国語版の RSS と `llms.txt` にも `/zh` が付きます。公開 API と MCP の既定言語は英語で、中国語版は `lang=zh` で取得できます。管理画面でも英語と中国語を切り替えられます。
 
-オプションで[3 段階の無料モデルルーティング](docs/ai-routing.md)（Fortytwo / OpenRouter → Gemini / Cloudflare 翻訳 → Groq）と[Twitter/X デュアルプロバイダー収集](docs/twitter-sources.md)（Weir・Bright Data、デフォルト無効）も利用できます。有効化する前に各ガイドで無料枠と課金保護を確認してください。
+オプションで[3 段階の無料モデルルーティング](docs/ai-routing.md)（OpenRouter → Gemini / Cloudflare 翻訳 → Groq）と[Twitter/X デュアルプロバイダー収集](docs/twitter-sources.md)（Weir・Bright Data、デフォルト無効）も利用できます。有効化する前に各ガイドで無料枠と課金保護を確認してください。
 
 Node のないマシン、中国本土のサーバー、ドメインと HTTPS、Docker を使わずに Linux や macOS（Windows では WSL2）で直接動かす方法については、[デプロイ](docs/deploy.md)をご覧ください。
 
@@ -170,8 +170,7 @@ When you're done, run npm run typecheck, npm test and node scripts/smoke.ts, and
 | [イベントのグループ化と関係の評価](docs/grouping.md) | イベント間の関係がどう判断されるのか、そして自分でラベル付けしたペアで評価する方法 |
 | [概要の評価](docs/story-digest-evaluation.md) | イベントの概要のプロンプトを変える前に、同じイベントでバージョンを並べて比較する方法 |
 | [デプロイ](docs/deploy.md) | Docker、ドメインと HTTPS、中国本土、更新、バックアップ、かかる費用、Docker を使わない Linux や macOS（Windows では WSL2）での実行 |
-| [3 段階無料モデルルーティング](docs/ai-routing.md) | Fortytwo、OpenRouter、Gemini、Cloudflare、Groq の無料枠ルーティングとクォータ保護 |
-| [Fortytwo 無料ルート](docs/fortytwo.md) | DeepSeek 接続、公式料金検証、上限、課金保護と容量 |
+| [3 段階無料モデルルーティング](docs/ai-routing.md) | OpenRouter、Gemini、Cloudflare、Groq の無料枠ルーティングとクォータ保護 |
 | [OpenRouter 無料ルート](docs/openrouter.md) | 無料モデルプール設定、同時実行スロット、無料検証とブレーカー |
 | [Cloudflare 無料翻訳](docs/cloudflare-translation.md) | GPT-OSS-20B 翻訳接続、アカウント確認、Neurons 保護と容量 |
 | [Twitter/X デュアルプロバイダー収集](docs/twitter-sources.md) | Weir・Bright Data の無料枠 X 収集設定とレート制限保護 |

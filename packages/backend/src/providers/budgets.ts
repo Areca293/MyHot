@@ -3,7 +3,6 @@ import { OPERATOR_IDS, type OperatorId } from "@aihot/contracts/admin";
 import { sql, type Db } from "../db.ts";
 import { configuredProviders } from "./balance-sync.ts";
 import { cloudflareLimits } from "./cloudflare.ts";
-import { fortytwoLimits } from "./fortytwo.ts";
 import { MANAGED_MODELS } from "./model-config.ts";
 import { readModelQuotaLimits } from "./model-quota.ts";
 import { providerConfig } from "./twitter/config.ts";
@@ -11,7 +10,6 @@ import { providerConfig } from "./twitter/config.ts";
 export const ENV_BUDGET_NOTE = "Synced from .env";
 
 export const BUDGET_SERVICE_BY_OPERATOR: Record<OperatorId, string> = {
-  fortytwo: "fortytwo",
   openrouter: "openrouter",
   gemini: "gemini",
   cloudflare: "cloudflare",
@@ -76,18 +74,6 @@ function aggregatedManagedLimits(service: "gemini" | "groq", sharedEnv: string):
 function budgetForOperator(id: OperatorId): ProviderBudgetTarget {
   const service = BUDGET_SERVICE_BY_OPERATOR[id];
   switch (id) {
-    case "fortytwo": {
-      let rpm = 10;
-      let rph = 250;
-      try {
-        const caps = fortytwoLimits();
-        rpm = caps.hard.rpm;
-        rph = caps.hard.rph;
-      } catch {
-        // Fallback to documented Free tier defaults when FORTYTWO_LIMITS is invalid.
-      }
-      return { operator: id, service, perMinute: rpm, perHour: rph, perDay: rph * 24 };
-    }
     case "openrouter": {
       const lim = safeModelLimits("OPENROUTER_LIMITS");
       const perMinute = Math.max(1, lim.rpm || 20);

@@ -125,7 +125,7 @@ docker compose up -d --build
 
 MyHOT 的英文主站在 `/`，中文版在 `/zh`。可在桌面或手机的「更多 → 语言」切换。旧 `/en` 链接永久重定向到对应的英文地址。RSS 和 `llms.txt` 同样使用 `/zh` 区分中文版。公开阅读 API 和 MCP 默认英文，传 `lang=zh` 获取中文。管理后台默认英文，可用「EN｜中文」切换。
 
-MyHOT 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试 Fortytwo 的免费 DeepSeek 与 OpenRouter 免费模型池，然后使用 Gemini 或仅供翻译的 Cloudflare，最后由 Groq 接续。启用 Fortytwo 前按接入指南核对账户、允许发送的公开文本和控制台费用。 [Fortytwo 配置与核账](docs/fortytwo.md) · [OpenRouter 免费路线](docs/openrouter.md)
+MyHOT 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试 OpenRouter 免费模型池，然后使用 Gemini 或仅供翻译的 Cloudflare，最后由 Groq 接续。 [OpenRouter 免费路线](docs/openrouter.md)
 
 可选的 [Twitter/X 双 Provider 采集](docs/twitter-sources.md) 默认关闭。启用前，在 Weir 确认工作区只有当月免费额度。在 Bright Data 确认免费 Scraper 权限和账单保护。无付款方式的账户可配置一把具备双权限的 Key，由 Worker 检查账单条件并预留免费额度。两家账户余额都在采集前查询，密钥只填写在后端的 `.env`。 [Weir 套餐](https://weirapp.io/pricing) · [Bright Data 免费计划](https://docs.brightdata.com/general/account/billing-and-pricing/free-tier)
 
@@ -168,8 +168,7 @@ MyHOT 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试
 | [事件归组与关系评测](docs/grouping.md) | 事件关系怎么判断，怎么用自己标注的成对样本评测 |
 | [综述评测](docs/story-digest-evaluation.md) | 改事件综述提示词前，怎么在同一批事件上并排比较 |
 | [部署](docs/deploy.md) | Docker、域名和 HTTPS、中国大陆、更新、备份、花多少钱，不用 Docker 时在 Linux、macOS（Windows 用 WSL2）上怎么跑 |
-| [三档免费模型路由](docs/ai-routing.md) | Fortytwo、OpenRouter、Gemini、Cloudflare、Groq 的免费档路由与配额保护 |
-| [Fortytwo 免费路线](docs/fortytwo.md) | DeepSeek 接入、官方价格核验、额度、账单与容量 |
+| [三档免费模型路由](docs/ai-routing.md) | OpenRouter、Gemini、Cloudflare、Groq 的免费档路由与配额保护 |
 | [OpenRouter 免费路线](docs/openrouter.md) | ERNIE 等免费模型接入、并发槽位、零价核验与熔断 |
 | [Cloudflare 免费翻译](docs/cloudflare-translation.md) | GPT-OSS-20B 翻译接入、账户核对、Neurons 保护和容量估算 |
 | [Twitter/X 双 Provider 采集](docs/twitter-sources.md) | Weir 与 Bright Data 的免费额度采集配置与限流保护 |

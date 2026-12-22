@@ -93,6 +93,10 @@ Web 的 `/internal/metrics` 只接受回环直连。API 的 `/api/internal/metri
 
 `node scripts/smoke.ts --base http://127.0.0.1:3000` 在本机直连时额外检查匿名请求的 Brotli、ETag 和 304，并打印 40 次请求的 p95。其他主机地址可按需加 `--performance`，应直接指向 Web 服务，避免代理重新编码影响结果。
 
+#### 移除 Fortytwo 免费路由
+
+本版本移除了 Fortytwo 模型供应商、后台面板、配置校验与 CLI 核账命令。升级时会执行在线迁移 `0335_drop_receipt_attempts_fortytwo_pending_idx.sql` 删除未结算核账索引，历史 `receipt_attempts` 记录继续保留。`.env` 中的 `FORTYTWO_*` 变量不再读取；若曾显式设置 `AI_PROVIDER_TIERS`，需移除其中的 `fortytwo`（新默认值为 `openrouter;gemini,cloudflare;groq`）。
+
 #### 后台清理：移除 SelectBench、飞书与钉钉集成
 
 升级时会执行迁移 `0328` 至 `0334`，删除 SelectBench 评测记录表（`selectbench_results`、`selectbench_runs`）、内容推送投递与目标表（`deliveries`、`notify_targets`、`delivery_leases`）以及反馈表上的飞书转发状态列（`feedback.forwarded_at`、`feedback.forward_error`）。已有飞书/钉钉推送历史和 SelectBench 评测数据会被删除；`.env` 中不再读取所有 `FEISHU_*` 和 `DINGTALK_*` 变量，告警通知仅通过选填的 `WEBHOOK_HUB_URL` + `WEBHOOK_HUB_KEY` 发送。
@@ -120,9 +124,9 @@ Web 的 `/internal/metrics` 只接受回环直连。API 的 `/api/internal/metri
 
 升级时应用迁移 `0266` 创建译文片段缓存。已有译文与回执继续保留。配置默认关闭。启用前确认 Cloudflare 账户的 Workers Free 套餐、创建推理与账单只读令牌，并按 [Cloudflare 免费翻译](cloudflare-translation.md) 核对用量与做真实接口验收。
 
-#### Fortytwo 与三档免费路由
+#### 三档免费路由
 
-此版本无需新的数据库迁移，额度、账单核对和熔断沿用现有回执与 settings。Fortytwo 默认关闭。原 `AI_PRIMARY_PROVIDER` 配置已由 `AI_PROVIDER_TIERS` 取代，可从本地配置移除。启用仅免费托管路由时，Cloudflare 有独立的翻译优先通道，Groq 位于通用路由最后一档。现有译文与历史用量保留。 [Fortytwo 接入](fortytwo.md) · [三档路由](ai-routing.md)
+此版本无需新的数据库迁移，额度、账单核对和熔断沿用现有回执与 settings。原 `AI_PRIMARY_PROVIDER` 配置已由 `AI_PROVIDER_TIERS` 取代，可从本地配置移除。启用仅免费托管路由时，Cloudflare 有独立的翻译优先通道，Groq 位于通用路由最后一档。现有译文与历史用量保留。 [三档路由](ai-routing.md)
 
 #### Gemini 与 Groq 免费档配置
 

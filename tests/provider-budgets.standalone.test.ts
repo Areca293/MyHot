@@ -4,7 +4,6 @@ import { after, test } from "node:test";
 import { envProviderBudgets } from "@aihot/backend/providers/budgets";
 
 const ENV_KEYS = [
-  "FORTYTWO_ENABLED", "FORTYTWO_API_KEY", "FORTYTWO_LIMITS",
   "OPENROUTER_ENABLED", "OPENROUTER_API_KEY", "OPENROUTER_LIMITS",
   "OPENROUTER_PAID_ENABLED", "OPENROUTER_PAID_API_KEY", "OPENROUTER_PAID_LIMITS",
   "GEMINI_API_KEY", "GEMINI_SMALL_MODEL", "GEMINI_SMALL_LIMITS", "GEMINI_FLASH_LITE_MODEL", "GEMINI_FLASH_LITE_LIMITS", "GEMINI_FLASH_MODEL", "GEMINI_FLASH_LIMITS", "GEMINI_PROJECT_LIMITS",
@@ -30,9 +29,6 @@ function clearAll() {
 
 test("envProviderBudgets maps configured providers and .env quota variables in operator order", () => {
   clearAll();
-  process.env.FORTYTWO_ENABLED = "true";
-  process.env.FORTYTWO_API_KEY = "ft-key";
-  process.env.FORTYTWO_LIMITS = JSON.stringify({ hard: { rpm: 10, rph: 250 } });
   process.env.OPENROUTER_ENABLED = "true";
   process.env.OPENROUTER_API_KEY = "or-key";
   process.env.OPENROUTER_LIMITS = JSON.stringify({ rpm: 20, rpd: 1000, softRpm: 18, softRpd: 999 });
@@ -64,7 +60,6 @@ test("envProviderBudgets maps configured providers and .env quota variables in o
 
   const budgets = envProviderBudgets();
   assert.deepEqual(budgets, [
-    { operator: "fortytwo", service: "fortytwo", perMinute: 10, perHour: 250, perDay: 6000 },
     { operator: "openrouter", service: "openrouter", perMinute: 20, perHour: 1000, perDay: 1000 },
     { operator: "gemini", service: "gemini", perMinute: 33, perHour: 1006, perDay: 1006 },
     { operator: "cloudflare", service: "cloudflare", perMinute: 30, perHour: 300, perDay: 1000 },

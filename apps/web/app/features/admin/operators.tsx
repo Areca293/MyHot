@@ -9,15 +9,15 @@ import { Badge, Button, Card, DataTable, Empty, Field, Input, ReasonDialog, Sele
 
 type Operator = AdminProvidersOverview["providers"][number];
 const NAMES: Record<OperatorId, Text> = {
-  fortytwo: "Fortytwo", openrouter: "OpenRouter", gemini: "Google Gemini", cloudflare: "Cloudflare Workers AI",
+  openrouter: "OpenRouter", gemini: "Google Gemini", cloudflare: "Cloudflare Workers AI",
   groq: "Groq", openrouter_paid: L("OpenRouter 付费兜底", "OpenRouter Paid"), llm: L("直连 LLM", "Direct LLM"), weir: "Weir", brightdata: "Bright Data",
 };
 const COLORS: Record<OperatorId, string> = {
-  fortytwo: "#278b8f", openrouter: "#545fbe", gemini: "#3479b7", cloudflare: "#be6c24",
+  openrouter: "#545fbe", gemini: "#3479b7", cloudflare: "#be6c24",
   groq: "#ba526c", openrouter_paid: "#d97706", llm: "#78767a", weir: "#399266", brightdata: "#8b69b1",
 };
 const BILLING: Record<Operator["billingModel"], Text> = {
-  free_rolling: L("免费滚动配额", "Rolling free quota"), free_rpd: L("免费请求与 Token 配额", "Free requests and token quota"), free_neurons: L("每日免费 Neurons", "Daily free Neurons"),
+  free_rpd: L("免费请求与 Token 配额", "Free requests and token quota"), free_neurons: L("每日免费 Neurons", "Daily free Neurons"),
   free_credits: L("每月免费 Credits", "Monthly free Credits"), free_records: L("每月免费 Records", "Monthly free Records"), token: L("按 Token 计费", "Billed by token"),
 };
 
@@ -32,8 +32,6 @@ function Costs({ usage }: { usage: AdminProviderUsage }) {
 }
 
 const QUOTA_LABELS: Record<string, Text> = {
-  dailyInput: L("24 小时未缓存输入 Token", "24h uncached input"),
-  dailyOutput: L("24 小时输出 Token", "24h output"),
   "Neurons / UTC day": L("当日 Neurons（UTC）", "Neurons / UTC day"),
   "USD / UTC day": L("当日美元预算（UTC）", "Daily USD budget (UTC)"),
   "USD / UTC month": L("本月美元预算（UTC）", "Monthly USD budget (UTC)"),
@@ -71,7 +69,7 @@ function Official({ operator }: { operator: Operator }) {
   const { money, num } = useAdminFormats();
   const tr = useAdminT();
   const stamp = useAdminTime();
-  const { official, runwayHours, priceVerifiedAt } = operator;
+  const { official, runwayHours } = operator;
   const delayed = official?.status === "delayed";
   const valid = official?.status === "official" || official?.status === "partial";
   return <div className="space-y-1 text-ui-label">
@@ -88,7 +86,6 @@ function Official({ operator }: { operator: Operator }) {
     </p>)}
     {official?.neurons && <p>{tr("官方当日", "Official usage today")} {num(official.neurons.used, 1)} Neurons · {official.neurons.day} UTC</p>}
     {runwayHours !== null && <p>{tr("按当前消耗估算可用", "Estimated remaining at current rate")} {runwayHours >= 24 ? tr(`${num(runwayHours / 24, 1)} 天`, `${num(runwayHours / 24, 1)} days`) : tr(`${num(runwayHours)} 小时`, `${num(runwayHours)} hours`)}</p>}
-    {priceVerifiedAt && <p>{tr("官方 $0 单价核验 ·", "$0 official price verified ·")} {stamp(priceVerifiedAt)}</p>}
     {operator.id === "gemini" && <a className="text-accent hover:underline" href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer">AI Studio Rate Limits</a>}
   </div>;
 }

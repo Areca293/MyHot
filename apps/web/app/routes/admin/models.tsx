@@ -94,66 +94,6 @@ function CloudflareUsage({ usage }: { usage: NonNullable<AdminModels["cloudflare
   );
 }
 
-const FORTYTWO_METRICS = {
-  dailyInput: L("未缓存输入 · 本地近 24 小时", "Uncached input · local 24 hours"),
-  dailyOutput: L("输出 · 本地近 24 小时", "Output · local 24 hours"),
-} as const;
-
-const FORTYTWO_REASONS: Record<string, Text> = {
-  disabled: L("已关闭", "Disabled"), "missing API key": L("缺少 API Key", "API key missing"), "missing stable account label": L("缺少账户标识", "Account identifier missing"),
-  "managed free-only routing is required": L("需要启用仅免费托管路由", "Enable free-only hosted routing"),
-  "only the exact free model and official endpoint are allowed": L("模型或接口未通过免费路线检查", "Model or endpoint did not pass the free-route check"),
-  "account billing and web search controls are unconfirmed": L("待确认账户计费和联网设置", "Verify billing and network settings"),
-  "invalid quota configuration": L("额度配置无效", "Invalid quota"),
-  "invalid reasoning configuration": L("推理配置无效", "Invalid reasoning config"),
-  "no approved public purposes configured": L("未配置已审核的公开用途", "No approved public purposes"),
-  "official free status could not be verified": L("官方零价核验失败", "Official $0 price verification failed"),
-  "official free status could not be verified: free model unavailable in provider catalog": L("免费模型已从供应商目录中下架", "Free model unavailable in provider catalog"),
-  "official free status could not be verified: free model not listed as $0 on pricing page": L("定价页未列为 $0 免费模型", "Model is not listed as $0 on pricing page"),
-  "provider reported a nonzero cost": L("供应商报告非零费用", "Operator reported nonzero costs"),
-  "account Logs confirmed a nonzero cost": L("账户账单确认非零费用", "Account bill shows nonzero costs"), "account Logs reconciliation is overdue": L("账户账单逾期未核对", "Account bill review overdue"),
-  "request cost could not be confirmed": L("请求费用待核对", "Request cost awaiting review"), "dispatched request has no audit result": L("已发请求缺少核账结果", "Submitted request lacks a billing result"),
-  "account/model rate limit": L("账户与模型共享额度限流", "Shared account and model quota limit"), "provider concurrency limit": L("供应商并发限流", "Operator concurrency limit"),
-  "account authentication or billing restriction": L("账户鉴权或账单限制", "Account authentication or billing restriction"), "provider capacity unavailable": L("供应商容量暂不可用", "Operator capacity unavailable"),
-  "provider model unavailable": L("模型暂不可用", "Model temporarily unavailable"), budget: L("限额或冷却", "Quota or cooldown"), off: L("路线不可用", "Route unavailable"), outage: L("供应商故障", "Operator failure"), unknown: L("结果待核对", "Outcome awaiting review"), unusable: L("输出未通过校验", "Output validation failed"),
-};
-
-function FortytwoUsage({ usage }: { usage: NonNullable<AdminModels["fortytwo"]> }) {
-  const { num } = useAdminFormats();
-  const tr = useAdminT();
-  const stamp = useAdminTime();
-  const reason = usage.billing ?? usage.blocked ?? usage.priceError;
-  const softRemaining = (key: keyof typeof FORTYTWO_METRICS) => usage.limits ? Math.max(0, usage.limits.soft[key] - usage.used[key]) : null;
-  return (
-    <Card title={tr("Fortytwo 免费额度", "Fortytwo free quota")} right={<span className="font-mono text-ui-caption text-ink-3 [overflow-wrap:anywhere]">{usage.model}</span>}>
-      <p className="mb-3 text-ui-body-sm">
-        {reason ? <span className={usage.billing || usage.priceError ? "text-hot" : ""}>{usage.billing && tr("费用熔断 · ", "Billing circuit ·")}{tr(FORTYTWO_REASONS[reason] ?? reason)}</span>
-          : usage.priceCurrent ? tr("官方零价已核验", "Zero pricing verified") : tr("等待核验官方零价", "Awaiting zero-price verification")}
-        {usage.priceVerifiedAt && tr(` · 上次核验 ${stamp(usage.priceVerifiedAt)}`, ` · Verified ${stamp(usage.priceVerifiedAt)}`)}
-      </p>
-      {usage.circuitUntil && <p className="mb-2 text-ui-body-sm">{tr("健康熔断 ·", "Health circuit ·")} {stamp(usage.circuitUntil)} {tr("后复查", " until recheck")}</p>}
-      {usage.cooldowns.map(cooldown => <p key={cooldown.reason} className="mb-2 text-ui-body-sm">{tr(FORTYTWO_REASONS[cooldown.reason] ?? cooldown.reason)} · {stamp(cooldown.until)} {tr("后复查", " until recheck")}</p>)}
-      {usage.configWarnings?.map(warning => <p key={warning} className="mb-2 text-ui-body-sm text-hot [overflow-wrap:anywhere]">{tr("配置提醒 · ", "Config warning · ")}{warning}</p>)}
-      <DataTable dense rows={Object.keys(FORTYTWO_METRICS) as Array<keyof typeof FORTYTWO_METRICS>} rowKey={key => key} columns={[
-        { key: "window", role: "primary", label: tr("本地额度窗口", "Local quota window"), render: key => tr(FORTYTWO_METRICS[key]) },
-        { key: "used", label: tr("已用含预留", "Used including reservations"), align: "right", render: key => num(usage.used[key]) },
-        { key: "cap", label: tr("软 / 硬上限", "Soft / hard limit"), align: "right", render: key => `${num(usage.limits?.soft[key])} / ${num(usage.limits?.hard[key])}` },
-        { key: "remaining", label: tr("软 / 硬限额余量", "Soft / hard remaining"), align: "right", render: key => `${num(softRemaining(key))} / ${num(usage.remaining?.[key])}` },
-      ]} />
-      <p className="mt-3 text-ui-body-sm text-ink-3">{tr("并发", "Concurrency")} {num(usage.used.inFlight)} / {num(usage.concurrency)} {tr("· 计量未结算", "· Unsettled usage")} {num(usage.used.reserved)} {tr("次 · 账单待核对", " calls · invoice reviews")} {num(usage.pendingBilling)} {tr("次", " calls")}</p>
-      {!!usage.failovers.length && <details className="mt-4">
-        <summary className="cursor-pointer text-ui-body-sm">{tr("Fortytwo 切换记录", "Fortytwo route changes")}</summary>
-        <DataTable dense rows={usage.failovers} rowKey={row => `${row.purpose}|${row.provider}|${row.model}|${row.reason}`} columns={[
-          { key: "purpose", label: tr("用途", "Purpose"), render: row => row.purpose },
-          { key: "model", label: tr("接续模型", "Fallback model"), render: row => <span className="[overflow-wrap:anywhere]">{row.provider} · {row.model}</span> },
-          { key: "reason", label: tr("原因", "Reason"), render: row => tr(FORTYTWO_REASONS[row.reason] ?? row.reason) },
-          { key: "calls", label: tr("尝试", "Attempts"), align: "right", render: row => num(row.calls) },
-        ]} />
-      </details>}
-    </Card>
-  );
-}
-
 const OPENROUTER_PAID_REASONS: Record<string, Text> = {
   "disabled or emergency stop": L("已关闭或已紧急停止", "Disabled or emergency stop active"),
   "managed routing and model calls are required": L("需要启用托管路由与模型调用", "Managed routing and model calls must be enabled"),
@@ -262,7 +202,6 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
       <div className="grid grid-cols-1 gap-5">
         <Operators overview={m.operators} />
         {m.openrouterPaid && <OpenRouterPaidUsage usage={m.openrouterPaid} />}
-        {m.fortytwo && <FortytwoUsage usage={m.fortytwo} />}
         {m.cloudflare && <CloudflareUsage usage={m.cloudflare} />}
         {m.capabilities.map((c) => {
           const total = c.usage.reduce((a, u) => a + u.calls, 0);
@@ -304,7 +243,7 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                   rows={c.usage}
                   rowKey={(u) => `${u.purpose}|${u.service}|${u.model}|${u.promptVersion}`}
                   columns={[
-                    { key: "m", role: "primary", label: tr("模型", "Model"), render: (u) => <span title={u.model ?? undefined} className="block font-mono text-ui-caption break-words @5xl:max-w-[190px]">{u.model}{(u.fortytwo || (m.cloudflare && u.translation)) && <small className="block text-ink-3">{u.service}</small>}</span> },
+                    { key: "m", role: "primary", label: tr("模型", "Model"), render: (u) => <span title={u.model ?? undefined} className="block font-mono text-ui-caption break-words @5xl:max-w-[190px]">{u.model}{m.cloudflare && u.translation && <small className="block text-ink-3">{u.service}</small>}</span> },
                     { key: "v", label: tr("提示版本", "Prompt version"), render: (u) => <span title={u.promptVersion ?? undefined} className="block max-w-[136px] truncate font-mono text-ui-caption-md text-ink-3">{u.promptVersion ?? "—"}</span> },
                     { key: "p", label: tr("用途", "Purpose"), render: (u) => <span title={u.purpose} className="block max-w-[128px] truncate font-mono text-ui-caption-md text-ink-3">{u.purpose}</span> },
                     { key: "c", label: tr("调用", "Calls"), align: "right", render: (u) => <span className="whitespace-nowrap">{num(u.calls)}</span> },
@@ -319,10 +258,6 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                     },
                     { key: "l", label: tr("耗时 p50 / p95", "Latency p50 / p95"), align: "right", render: (u) => <span className="whitespace-nowrap">{`${secs(u.p50)} / ${secs(u.p95)}`}</span> },
                     { key: "t", label: tr("输入 / 输出 token", "Input / output tokens"), align: "right", render: (u) => <span className="whitespace-nowrap">{`${num(u.tokensIn)} / ${num(u.tokensOut)}`}</span> },
-                    ...(c.usage.some(u => u.fortytwo) ? [
-                      { key: "ft-cache", label: tr("缓存 / 未缓存输入", "Cached / uncached input"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{u.fortytwo ? `${num(u.fortytwo.cachedInputTokens)} / ${num(u.fortytwo.uncachedInputTokens)}` : "—"}</span> },
-                      { key: "ft-total", label: tr("推理 / 总 token", "Reasoning / total tokens"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{u.fortytwo ? `${num(u.fortytwo.reasoningTokens)} / ${num(u.fortytwo.totalTokens)}` : "—"}</span> },
-                    ] : []),
                     ...(m.cloudflare && c.usage.some(u => u.translation) ? [
                       { key: "tt", label: tr("推理 / 总 token", "Reasoning / total tokens"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.reasoningTokens)} / {num(u.translation?.totalTokens)}</span> },
                       { key: "batch", label: tr("译成 / 平均批次 / 切换", "Translated / avg batch / failovers"), align: "right" as const, render: (u: Usage) => <span className="whitespace-nowrap">{num(u.translation?.translated)} / {num(u.translation?.averageBatch, 1)} / {num(u.translation?.failovers)}</span> },
@@ -332,15 +267,13 @@ export default function ModelsAdmin({ loaderData: m }: Route.ComponentProps) {
                       key: "$",
                       label: tr("费用", "Cost"),
                       align: "right",
-                      render: (u) => u.fortytwo ? u.actualCost === null ? <span className="whitespace-nowrap">{tr("待核对", "Awaiting review")}</span> : (
-                        <span className="whitespace-nowrap" title={tr(`已有 ${u.fortytwo.billedCalls} 笔费用记录`, `${u.fortytwo.billedCalls} billed calls`)}>${num(u.actualCost, 6)}</span>
-                      ) : u.actualCost !== null ? (
-                          <span className="whitespace-nowrap">{`${money(u.actualCost, u.currency ?? undefined)}${u.currency && u.currency !== "CNY" ? ` ${u.currency}` : ""}`}</span>
-                        ) : u.estimate ? (
-                          <span className="whitespace-nowrap" title={tr("按用量 × 单价推算", "Estimated from usage × price")}>≈ {money(u.estimate.amount, u.estimate.currency)}{u.estimate.currency !== "CNY" ? ` ${u.estimate.currency}` : ""}</span>
-                        ) : (
-                          u.service === "cloudflare" ? <span className="whitespace-nowrap">{tr("未提供", "Unavailable")}</span> : <Unpriced />
-                        ),
+                      render: (u) => u.actualCost !== null ? (
+                        <span className="whitespace-nowrap">{`${money(u.actualCost, u.currency ?? undefined)}${u.currency && u.currency !== "CNY" ? ` ${u.currency}` : ""}`}</span>
+                      ) : u.estimate ? (
+                        <span className="whitespace-nowrap" title={tr("按用量 × 单价推算", "Estimated from usage × price")}>≈ {money(u.estimate.amount, u.estimate.currency)}{u.estimate.currency !== "CNY" ? ` ${u.estimate.currency}` : ""}</span>
+                      ) : (
+                        u.service === "cloudflare" ? <span className="whitespace-nowrap">{tr("未提供", "Unavailable")}</span> : <Unpriced />
+                      ),
                     },
                   ]}
                 />

@@ -8,8 +8,6 @@ import { capabilities, capabilityAcceptsModel, fallbackModelFor, modelSources, s
 import { MODELS, modelCircuitKey } from "../providers/llm.ts";
 import { isFallbackOnlyRole, MANAGED_MODELS, managedDefault, managedRouting } from "../providers/model-config.ts";
 import { cachedTokensSql, estimatedCharge, freshTokens, priceFor } from "../providers/prices.ts";
-import { fortytwoOverview } from "../providers/fortytwo.ts";
-import { FORTYTWO_ROLE } from "../providers/fortytwo-policy.ts";
 import { activeCircuitUntil, modelCircuits } from "../providers/circuit.ts";
 import { audit } from "../audit.ts";
 import { cloudflareOverview, cloudflareTranslationPurpose, translationCacheHits } from "../providers/cloudflare.ts";
@@ -31,9 +29,6 @@ interface UsageRow {
   tokens_cached: string | null;
   cached_total: string | null;
   tokens_out: string | null;
-  fortytwo_cached: string | null;
-  fortytwo_uncached: string | null;
-  billed_calls: number;
   reasoning_tokens: string | null;
   total_tokens: string | null;
   translated: number;
@@ -50,20 +45,17 @@ interface UsageRow {
 
 export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>> {
   const since = new Date(Date.now() - days * 86400_000);
-  const [sources, circuits, usage, prices, history, cloudflare, cacheHits, recent, fortytwo, fortytwoFailovers, openrouterPaid] = await adminReads([
+  const [sources, circuits, usage, prices, history, cloudflare, cacheHits, recent, openrouterPaid] = await adminReads([
     () => modelSources(),
     () => modelCircuits(),
     () => sql<UsageRow[]>`
       SELECT r.purpose, a.service, a.model, r.request->>'promptVersion' AS prompt_version, count(*)::int AS calls,
-             count(*) FILTER (WHERE a.status = 'received' AND NOT coalesce(a.usage ?| array['translation_unusable','fortytwo_unusable'], false))::int AS ok,
-             count(*) FILTER (WHERE a.status = 'failed' OR a.usage ?| array['translation_unusable','fortytwo_unusable'])::int AS failed,
+             count(*) FILTER (WHERE a.status = 'received' AND NOT coalesce(a.usage ? 'translation_unusable', false))::int AS ok,
+             count(*) FILTER (WHERE a.status = 'failed' OR a.usage ? 'translation_unusable')::int AS failed,
              count(*) FILTER (WHERE a.status = 'unknown')::int AS unknown,
              percentile_disc(0.5) WITHIN GROUP (ORDER BY a.latency_ms) AS p50,
              percentile_disc(0.95) WITHIN GROUP (ORDER BY a.latency_ms) AS p95,
              sum((a.usage->>'prompt_tokens')::bigint) AS tokens_in, sum((a.usage->>'completion_tokens')::bigint) AS tokens_out,
-             sum((a.usage#>>'{prompt_tokens_details,cached_tokens}')::bigint) AS fortytwo_cached,
-             sum((a.usage->>'uncached_input_tokens')::bigint) FILTER (WHERE a.usage->>'fortytwo_cache_reported' = 'true') AS fortytwo_uncached,
-             count(*) FILTER (WHERE a.cost_basis = 'actual')::int AS billed_calls,
              sum((a.usage#>>'{completion_tokens_details,reasoning_tokens}')::bigint) AS reasoning_tokens,
              sum(coalesce((a.usage->>'total_tokens')::bigint,
                  (a.usage->>'prompt_tokens')::bigint + (a.usage->>'completion_tokens')::bigint)) AS total_tokens,
@@ -80,7 +72,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
              max(a.currency) AS currency
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
       WHERE a.started_at >= ${since} AND a.origin = 'live' AND a.model IS NOT NULL
-        AND NOT coalesce(a.usage ? 'cloudflare_unsent', false) AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
+        AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
         AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'
       GROUP BY 1, 2, 3, 4 ORDER BY 1, 5 DESC`,
     () => sql<{ service: string; model: string; currency: string; input_per_mtok: string | null; cached_per_mtok: string | null; output_per_mtok: string | null }[]>`
@@ -97,18 +89,11 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       WHERE a.service = 'cloudflare' AND a.origin = 'live' AND a.started_at >= ${since}
         AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
       ORDER BY a.started_at DESC, a.id DESC LIMIT 20`,
-    () => fortytwoOverview(sql),
-    () => sql<NonNullable<AdminModels["fortytwo"]>["failovers"]>`
-      SELECT r.purpose, a.service AS provider, a.model, a.usage->>'fortytwo_fallback' AS reason, count(*)::int AS calls
-      FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
-      WHERE a.origin = 'live' AND a.started_at >= ${since} AND a.model IS NOT NULL AND a.usage ? 'fortytwo_fallback'
-      GROUP BY 1, 2, 3, 4 ORDER BY calls DESC, 1, 2`,
     () => openRouterPaidOverview(days, sql),
   ]);
   // Cached prompt tokens at the cache price, the rest at the input price; calls that carry their own cost
   // are not estimated again. Match directly on the attempt's recorded service, never by guessing from MODELS.
   const priced = (u: UsageRow) => {
-    if (u.service === "fortytwo") return null;
     if (u.estimated_cost !== null) return { amount: Number(u.estimated_cost), currency: u.currency ?? "USD" };
     const p = priceFor(prices, u.service, u.model);
     if (!p || (!p.input_per_mtok && !p.output_per_mtok)) return null;
@@ -126,7 +111,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
       key,
       label: c.label,
       env: c.env,
-      defaultModel: managedDefault(key, c.default, c.purposes),
+      defaultModel: managedDefault(key, c.default),
       vision: !!c.vision,
       current: sources[key]!,
       fallback: backup ? { model: backup, primaryPaused: primaryUntil !== null, backupPaused: backupUntil !== null,
@@ -152,12 +137,6 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
             totalTokens: u.total_tokens === null ? null : Number(u.total_tokens),
             translated: u.translated, averageBatch: u.average_batch, failovers: u.failovers, neurons: u.neurons,
           } } : {}),
-          ...(u.service === "fortytwo" ? { fortytwo: {
-            cachedInputTokens: u.fortytwo_cached === null ? null : Number(u.fortytwo_cached),
-            uncachedInputTokens: u.fortytwo_uncached === null ? null : Number(u.fortytwo_uncached),
-            reasoningTokens: u.reasoning_tokens === null ? null : Number(u.reasoning_tokens),
-            totalTokens: u.total_tokens === null ? null : Number(u.total_tokens), billedCalls: u.billed_calls,
-          } } : {}),
           actualCost: u.actual_cost === null ? null : Number(u.actual_cost),
           currency: u.currency,
           estimate: priced(u),
@@ -167,9 +146,7 @@ export async function modelsOverview(days = 7): Promise<BeforeJson<AdminModels>>
   const choices = Object.values(MODELS)
     .filter(m => !isFallbackOnlyRole(m.key) && (managedRouting() || !Object.hasOwn(MANAGED_MODELS, m.key)))
     .map((m) => ({ key: m.key, service: m.service, vision: !!m.vision }));
-  const openUntil = activeCircuitUntil(circuits[modelCircuitKey(FORTYTWO_ROLE)], now);
   return { days, capabilities: steps, choices, history, cloudflare: cloudflare ? { ...cloudflare, cacheHits, recent } : null,
-    fortytwo: fortytwo ? { ...fortytwo, circuitUntil: openUntil ? new Date(openUntil).toISOString() : null, failovers: fortytwoFailovers } : null,
     openrouterPaid };
 }
 

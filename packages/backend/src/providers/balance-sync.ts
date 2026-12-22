@@ -3,7 +3,6 @@ import { OPERATOR_IDS, type OfficialQuota, type OperatorId, type ProviderBalance
 import { collectionEnabled, credential, modelCallsEnabled } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { cloudflareOverview, cloudflareTranslationEnabled } from "./cloudflare.ts";
-import { fortytwoEnabled, fortytwoKey } from "./fortytwo-policy.ts";
 import { openRouterBalance } from "./openrouter.ts";
 import { openRouterKey } from "./openrouter-policy.ts";
 import { openRouterPaidBalance } from "./openrouter-paid.ts";
@@ -31,7 +30,6 @@ function directHost() {
 export function configuredProviders(): Record<OperatorId, boolean> {
   const direct = modelKey("LLM_API_KEY");
   return {
-    fortytwo: fortytwoEnabled() || Boolean(fortytwoKey()),
     openrouter: process.env.OPENROUTER_ENABLED === "true" || Boolean(openRouterKey()),
     gemini: Boolean(modelKey("GEMINI_API_KEY")) || (directHost() === "generativelanguage.googleapis.com" && Boolean(direct)),
     groq: Boolean(modelKey("GROQ_API_KEY")) || (directHost() === "api.groq.com" && Boolean(direct)),

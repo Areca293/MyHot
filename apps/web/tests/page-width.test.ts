@@ -67,52 +67,43 @@ const api = fakeApi((url) => {
   if (path === "/api/admin/settings") return {
     contact: { wechatQr: "/contact/qr-wechat.png" },
     budgets: [
-      { service: "fortytwo", per_minute: 10, per_hour: 250, per_day: 6000, note: "Synced from .env", updated_at: ts, used_minute: 2, used_hour: 45, used_day: 320 },
       { service: "openrouter", per_minute: 20, per_hour: 1000, per_day: 1000, note: "Synced from .env", updated_at: ts, used_minute: 1, used_hour: 22, used_day: 180 },
+      { service: "gemini", per_minute: 33, per_hour: 1006, per_day: 1006, note: "Synced from .env", updated_at: ts, used_minute: 2, used_hour: 45, used_day: 320 },
       { service: "twitter-brightdata", per_minute: 30, per_hour: 140, per_day: 140, note: "Synced from .env", updated_at: ts, used_minute: 0, used_hour: 10, used_day: 60 },
     ],
   } satisfies AdminSettings;
   if (path === "/api/admin/models") return {
     days: 7,
-    fortytwo: {
-      model: "deepseek/deepseek-v4.1-flash-1017:free", blocked: null, billing: null, priceVerifiedAt: at, priceCurrent: true,
-      pendingBilling: 0,
-      used: { rpm: 3, rph: 48, hourlyInput: 120000, hourlyOutput: 24000, dailyInput: 800000, dailyOutput: 150000, reserved: 0, inFlight: 1, minuteReset: ts, hourReset: ts, dayReset: ts },
-      limits: { hard: { rpm: 10, rph: 250, hourlyInput: 500000, hourlyOutput: 100000, dailyInput: 3000000, dailyOutput: 1000000 }, soft: { rpm: 9, rph: 240, hourlyInput: 475000, hourlyOutput: 95000, dailyInput: 2850000, dailyOutput: 950000 } },
-      remaining: { rpm: 7, rph: 202, hourlyInput: 380000, hourlyOutput: 76000, dailyInput: 2200000, dailyOutput: 850000 },
-      concurrency: 4, cooldowns: [], circuitUntil: null, failovers: [],
-    },
     cloudflare: null,
     capabilities: [{
-      key: "score", label: "精选评分", env: "SCORE_MODEL", defaultModel: "fortytwo-deepseek-free", vision: false,
-      current: { model: "fortytwo-deepseek-free", source: "default" },
-      fallback: { model: "openrouter-ernie-free", primaryPaused: false, backupPaused: false, nextProbeAt: null },
+      key: "score", label: "精选评分", env: "SCORE_MODEL", defaultModel: "openrouter-nemotron-lightning-free", vision: false,
+      current: { model: "openrouter-nemotron-lightning-free", source: "default" },
+      fallback: { model: "gemini-flash-lite", primaryPaused: false, backupPaused: false, nextProbeAt: null },
       usage: [{
-        purpose: "prefilter_batch", service: "fortytwo", model: "deepseek/deepseek-v4.1-flash-1017:free",
+        purpose: "prefilter_batch", service: "openrouter", model: "nvidia/nemotron-3.5-lightning:free",
         promptVersion: "prefilter@20eab36cc7+b45f2b6869100cf04cc0931e8747f08cfd34a79be02da9d950d8b954599fbe9f",
         calls: 120, ok: 118, failed: 2, unknown: 0, p50: 1400, p95: 4200, tokensIn: 240000, tokensCached: 60000, tokensOut: 32000,
-        fortytwo: { cachedInputTokens: 60000, uncachedInputTokens: 180000, reasoningTokens: 12000, totalTokens: 272000, billedCalls: 0 },
         actualCost: 0, currency: "USD", estimate: null,
       }],
     }],
-    choices: [{ key: "fortytwo-deepseek-free", service: "fortytwo", vision: false }],
-    history: [{ id: 1, at: ts, actor: "admin:owner", subject: "capability:score", reason: "Switch to Fortytwo free route", before: { model: "default", source: "default" }, after: { model: "fortytwo-deepseek-free", source: "admin" } }],
+    choices: [{ key: "openrouter-nemotron-lightning-free", service: "openrouter", vision: false }],
+    history: [{ id: 1, at: ts, actor: "admin:owner", subject: "capability:score", reason: "Switch to OpenRouter free route", before: { model: "default", source: "default" }, after: { model: "openrouter-nemotron-lightning-free", source: "admin" } }],
   } satisfies AdminModels;
   if (path === "/api/admin/providers") return {
     days: 7,
     totals: { calls: 200, tokensFresh: 300000, tokensCached: 100000, tokensOut: 40000, neurons: 1200, credits: 50, spendByCurrency: { USD: { actual: 0, estimate: 0.12 } } },
     providers: [{
-      id: "fortytwo", configured: true, billingModel: "free_rolling", tier: 1, health: null, official: null, syncCapability: "ledger_only",
+      id: "openrouter", configured: true, billingModel: "free_rpd", tier: 1, health: null, official: null, syncCapability: "official",
       quotas: [
-        { name: "dailyInput", used: 800000, limit: 3000000, softCap: 2850000, resetAt: at, held: 0, source: "ledger_only" },
-        { name: "dailyOutput", used: 150000, limit: 1000000, softCap: 950000, resetAt: at, held: 0, source: "ledger_only" },
+        { name: "OpenRouter RPM", used: 3, limit: 20, softCap: 18, resetAt: at, held: 0, source: "ledger_only" },
+        { name: "OpenRouter RPD", used: 180, limit: 1000, softCap: 990, resetAt: at, held: 0, source: "ledger_only" },
       ],
       tariff: [], period: { calls: 120, tokensFresh: 180000, tokensCached: 60000, tokensOut: 32000, neurons: 0, credits: 0, spendByCurrency: {} },
-      runwayHours: null, priceVerifiedAt: at,
+      runwayHours: null,
     }],
-    dailySeries: [{ day: "2026-10-04", provider: "fortytwo", calls: 120, tokensFresh: 180000, tokensCached: 60000, tokensOut: 32000, neurons: 0, credits: 0, spendByCurrency: {} }],
+    dailySeries: [{ day: "2026-10-04", provider: "openrouter", calls: 120, tokensFresh: 180000, tokensCached: 60000, tokensOut: 32000, neurons: 0, credits: 0, spendByCurrency: {} }],
     byPurpose: [{ purpose: "score_article", calls: 120, tokensFresh: 180000, tokensCached: 60000, tokensOut: 32000, neurons: 0, credits: 0, spendByCurrency: { USD: { actual: 0, estimate: 0.12 } } }],
-    recentEvents: [{ at: ts, provider: "fortytwo", model: "deepseek/deepseek-v4.1-flash-1017:free", kind: "rate_limit", detail: "rpm soft quota reached, pacing inline" }],
+    recentEvents: [{ at: ts, provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free", kind: "rate_limit", detail: "rpm soft quota reached, pacing inline" }],
   } satisfies AdminProvidersOverview;
   if (path === "/api/admin/audit") return {
     page: 1,

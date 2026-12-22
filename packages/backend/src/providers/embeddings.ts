@@ -1,6 +1,5 @@
 import { providerTransport, responseText } from "./transport.ts";
 import { forEachConcurrent } from "../lib/http-fetch.ts";
-import { isFortytwoRoute } from "./fortytwo-policy.ts";
 import { managedFreeOnly } from "./model-config.ts";
 import { isOpenRouterUrl, openRouterKey } from "./openrouter-policy.ts";
 import { usesCloudflare } from "./cloudflare.ts";
@@ -53,7 +52,6 @@ async function embedBatch(texts: string[], subject: string, attemptTag?: string)
   const key = own ? credential("models", "EMBEDDING_API_KEY") : credential("models", "DASHSCOPE_API_KEY");
   if (!key) throw new ModelUnavailableError("EMBEDDING_API_KEY (or DASHSCOPE_API_KEY) missing");
   if (managedFreeOnly()) throw new ModelUnavailableError("Embeddings are unavailable in free-only routing");
-  if (isFortytwoRoute(base, key, EMBEDDING_MODEL)) throw new ModelUnavailableError("Fortytwo only accepts guarded chat requests");
   if (isOpenRouterUrl(base) || key === openRouterKey()) throw new ModelUnavailableError("OpenRouter embeddings are outside the guarded ERNIE route");
   if (usesCloudflare(base, key, EMBEDDING_MODEL)) throw new ModelUnavailableError("Cloudflare is reserved for translation");
   const request = { service: SERVICE, model: EMBEDDING_MODEL, purpose: "embedding", subject, identity: { model: EMBEDDING_MODEL, dims: EMBEDDING_DIMS, texts: texts.map((t) => sha256(t)) }, requestSummary: { count: texts.length }, attemptTag };

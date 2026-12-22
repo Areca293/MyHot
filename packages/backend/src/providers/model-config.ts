@@ -1,14 +1,13 @@
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { credential } from "../config.ts";
 import { CLOUDFLARE_ROLE, cloudflareTranslationEnabled, cloudflareTranslationPurpose } from "./cloudflare-policy.ts";
-import { FORTYTWO_CONTEXT, FORTYTWO_ENDPOINT, FORTYTWO_MODEL, FORTYTWO_OUTPUT, FORTYTWO_ROLE, fortytwoBlockReason, fortytwoEnabled, fortytwoKey, fortytwoPurposeAllowed } from "./fortytwo-policy.ts";
 import { enabledOpenRouterBackups, OPENROUTER_ENDPOINT, OPENROUTER_ROUTES, openRouterBlockReason, openRouterKey, primaryOpenRouterRoute } from "./openrouter-policy.ts";
 import {
   OPENROUTER_PAID_ROLE, OPENROUTER_PAID_SERVICE, openRouterPaidBlockReason, openRouterPaidInputLimit,
   openRouterPaidKey, openRouterPaidModel, openRouterPaidOutputLimit, openRouterPaidVision,
 } from "./openrouter-paid-policy.ts";
 
-export type ManagedProvider = "gemini" | "groq" | "openrouter" | "fortytwo" | "openrouter_paid";
+export type ManagedProvider = "gemini" | "groq" | "openrouter" | "openrouter_paid";
 export type ManagedModel = ModelPreset & {
   service: ManagedProvider;
   limitsEnv: string;
@@ -30,7 +29,7 @@ const providers = {
 };
 
 export const managedRouting = () => process.env.AI_ROUTING_ENABLED === "true";
-export const managedFreeOnly = () => process.env.OPENROUTER_ENABLED === "true" || fortytwoEnabled()
+export const managedFreeOnly = () => process.env.OPENROUTER_ENABLED === "true"
   || (managedRouting() && process.env.AI_FREE_TIER_ONLY !== "false");
 
 function model(service: "gemini" | "groq", env: [model: string, quota: string, input: string, output: string], defaultId: string,
@@ -57,12 +56,6 @@ export const MANAGED_MODELS: Record<string, ManagedModel> = {
     "openai/gpt-oss-120b", { effort: "low", tokens: 1024 }),
   [GROQ_ADVANCED]: model("groq", ["GROQ_ADVANCED_MODEL", "GROQ_ADVANCED_LIMITS", "GROQ_ADVANCED_INPUT_LIMIT", "GROQ_ADVANCED_OUTPUT_LIMIT"],
     "openai/gpt-oss-120b", { effort: "medium", tokens: 2048 }),
-  [FORTYTWO_ROLE]: {
-    service: "fortytwo", model: FORTYTWO_MODEL, limitsEnv: "FORTYTWO_LIMITS",
-    baseUrlEnv: "FORTYTWO_BASE_URL", apiKeyEnv: "FORTYTWO_API_KEY", jsonMode: true, vision: false,
-    get inputLimit() { return Math.min(aiInt("FORTYTWO_INPUT_LIMIT", FORTYTWO_CONTEXT), FORTYTWO_CONTEXT); },
-    get outputLimit() { return Math.min(aiInt("FORTYTWO_OUTPUT_LIMIT", FORTYTWO_OUTPUT), FORTYTWO_OUTPUT); },
-  },
   ...Object.fromEntries(OPENROUTER_ROUTES.map(route => [route.role, {
     service: "openrouter", model: route.id, limitsEnv: "OPENROUTER_LIMITS",
     baseUrlEnv: "OPENROUTER_BASE_URL", apiKeyEnv: "OPENROUTER_API_KEY", jsonMode: true, vision: false,
@@ -97,7 +90,6 @@ export const FREE_MODEL_IDS = {
 } as const;
 
 export function managedCredentials(model: ManagedModel, freeOnly = managedFreeOnly()): { baseUrl: string; apiKey: string | null } {
-  if (model.service === "fortytwo") return { baseUrl: FORTYTWO_ENDPOINT, apiKey: fortytwoBlockReason() ? null : fortytwoKey() };
   if (model.service === "openrouter") {
     const enabled = primaryOpenRouterRoute().id === model.model || enabledOpenRouterBackups().some(route => route.id === model.model);
     return { baseUrl: OPENROUTER_ENDPOINT, apiKey: enabled && !openRouterBlockReason() ? openRouterKey() : null };
@@ -125,21 +117,20 @@ export function usesAdvancedGemini(model: ModelPreset): boolean {
 }
 
 export function managedPurposeAllowed(model: ModelPreset, purpose: string): boolean {
-  if (model.service === "fortytwo") return fortytwoPurposeAllowed(purpose);
   if (model.service === OPENROUTER_PAID_SERVICE) return purpose !== "judge_feedback";
   return !managedRouting() || !usesAdvancedGemini(model) || ADVANCED_PURPOSES.has(purpose);
 }
 const INELIGIBLE_STEPS = new Set(["feedback"]); // Reader-submitted text may contain personal information.
 
 type FreeTierProvider = Exclude<ManagedProvider, "openrouter_paid"> | "cloudflare";
-const defaultTiers: FreeTierProvider[][] = [["fortytwo", "openrouter"], ["gemini", "cloudflare"], ["groq"]];
+const defaultTiers: FreeTierProvider[][] = [["openrouter"], ["gemini", "cloudflare"], ["groq"]];
 
 export function managedTiers(): FreeTierProvider[][] {
   const configured = process.env.AI_PROVIDER_TIERS;
   if (!configured) return defaultTiers;
   const tiers = configured.split(";").map(tier => tier.split(",").map(provider => provider.trim() as FreeTierProvider));
   const providers = tiers.flat();
-  if (tiers.length !== 3 || providers.length !== 5 || new Set(providers).size !== 5
+  if (tiers.length !== 3 || providers.length !== 4 || new Set(providers).size !== 4
     || providers.some(provider => !defaultTiers.flat().includes(provider))) {
     throw new Error("AI_PROVIDER_TIERS requires three ordered groups containing each managed provider once");
   }
@@ -151,7 +142,6 @@ function tierRoles(preferred?: string, purpose?: string, translation = false): s
   const small = purpose === "prefilter_article" || purpose === "prefilter_batch" || purpose?.startsWith("translate_copy_") || preferred === GEMINI_SMALL;
   const gemini = advanced ? [GEMINI_ADVANCED, GEMINI_LITE, GEMINI_SMALL] : small ? [GEMINI_SMALL, GEMINI_LITE] : [GEMINI_LITE, GEMINI_SMALL];
   const ordered: Record<FreeTierProvider, string[]> = {
-    fortytwo: !fortytwoBlockReason() && (!purpose || fortytwoPurposeAllowed(purpose)) ? [FORTYTWO_ROLE] : [],
     openrouter: !openRouterBlockReason() ? [primaryOpenRouterRoute().role, ...enabledOpenRouterBackups().map(route => route.role)] : [],
     gemini, cloudflare: translation && cloudflareTranslationPurpose(purpose ?? "") && cloudflareTranslationEnabled() ? [CLOUDFLARE_ROLE] : [],
     groq: advanced ? [GROQ_ADVANCED] : [GROQ_ROUTINE],
@@ -163,13 +153,12 @@ function paidOverflowRoles(purpose?: string): string[] {
   return !openRouterPaidBlockReason() && purpose !== "judge_feedback" ? [OPENROUTER_PAID_ROLE] : [];
 }
 
-export function managedDefault(capability: string, original: string, purposes?: string[]): string {
+export function managedDefault(capability: string, original: string): string {
   if (!managedRouting() || INELIGIBLE_STEPS.has(capability)) return original;
   if (original !== "default" && original !== GEMINI_ADVANCED) return original;
   const gemini = capability === "report" ? GEMINI_ADVANCED : SMALL_STEPS.has(capability) ? GEMINI_SMALL : GEMINI_LITE;
   if (!managedFreeOnly()) return gemini;
-  return tierRoles(gemini).find(role => (role !== FORTYTWO_ROLE || !purposes || purposes.some(fortytwoPurposeAllowed))
-    && managedCredentials(MANAGED_MODELS[role]!, true).apiKey) ?? gemini;
+  return tierRoles(gemini).find(role => managedCredentials(MANAGED_MODELS[role]!, true).apiKey) ?? gemini;
 }
 
 /** Explicit per-step choices remain first. Automatic candidates follow the configured free tiers, then Tier 4 paid overflow if enabled. */
