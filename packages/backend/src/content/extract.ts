@@ -1,14 +1,11 @@
-// Article body extraction: network fetch, Jina fallback and database revision persistence.
+// Article body extraction: direct network fetch and database revision persistence.
 // Pure HTML/DOM/Readability parsing lives in content/readable.ts.
-import { DEPLOYMENT } from "@aihot/site";
 import { sql, type Db, type Tx } from "../db.ts";
-import { KeyedCircuit } from "../lib/circuit.ts";
 import { guardedFetch, languageHeaders } from "../lib/http-fetch.ts";
-import { assertPageContent, UnavailablePageError } from "../lib/page-content.ts";
-import { escapeXml, stripTags } from "../lib/text.ts";
+import { assertPageContent } from "../lib/page-content.ts";
+import { escapeXml } from "../lib/text.ts";
 import { isVideoPageUrl } from "../lib/video-url.ts";
-import { jinaConfigured, jinaRead } from "../providers/jina.ts";
-import { BudgetExceededError, completeReceipt } from "../providers/receipts.ts";
+import { completeReceipt } from "../providers/receipts.ts";
 import { providerConfig, twitterEnabled } from "../providers/twitter/config.ts";
 import { chargeTwitter, settleTwitterPage, twitterReceipt } from "../providers/twitter/quota.ts";
 import { TwitterRejected, type TwitterArticle } from "../providers/twitter/types.ts";
@@ -42,53 +39,21 @@ export {
   type ExtractedBody, type PageRules, type PreserveRule,
 };
 
-/**
- * What the browser renderer leaves out of a body it reads: its answer is the whole page, so a site that
- * refuses the direct fetch had its consent dialog, navigation and footer stored and translated as the
- * article. Only what a page itself marks as not being the article: narrowing to main or running
- * Readability over the rendered page lost real text on many sites.
- */
-const PAGE_CHROME = "nav,footer,dialog,header:not(article header,main header),[role=banner],[role=navigation],[role=contentinfo],[role=dialog],[role=alertdialog],[aria-modal=true],#onetrust-consent-sdk";
-
-// Per-hostname circuit breaker for paid Jina body_fallback: when a host repeatedly returns unusable
-// pages (paywall/CAPTCHA/404) across 3 distinct URLs within a 30-minute sliding window even through
-// Jina browser rendering, pause paid fallback for that host for 30 minutes instead of spending Jina
-// credits on every queued article from the same domain.
-const jinaHostCircuit = new KeyedCircuit({
-  mode: "distinct-window",
-  threshold: 3,
-  windowMs: 30 * 60_000,
-  cooldownMs: 30 * 60_000,
-  maxEntries: 512,
-});
-
-/** Resets per-host Jina fallback circuit breaker state (for tests). */
-export function resetJinaFallbackCircuit(): void {
-  jinaHostCircuit.reset();
-}
-
-export async function extractFromUrl(url: string, subject: string, rules: PageRules = {}, opts: { paidFallback?: boolean; sourceId?: string } = {}): Promise<ExtractedBody | null> {
+export async function extractFromUrl(url: string, _subject: string, rules: PageRules = {}, opts: { sourceId?: string } = {}): Promise<ExtractedBody | null> {
   if (isVideoPageUrl(url)) return null;
   const target = new URL(url);
   if (rules.bodyUrlSuffix) target.pathname += rules.bodyUrlSuffix;
   let read: { body: ExtractedBody; pageUrl: string } | null = null;
-  let skipPaidFallback = false;
   const reqHeaders = { accept: ARTICLE_ACCEPT, ...languageHeaders(rules.acceptLanguage) };
   try {
     const res = await guardedFetch(target.href, { headers: reqHeaders, timeoutMs: 20_000, maxBytes: 16 * 1024 * 1024 });
     if (isVideoPageUrl(res.url)) return null;
     if (isSignInRedirect(url, res.url)) return null;
-    if (res.status === 410) skipPaidFallback = true;
     const type = res.headers.get("content-type") ?? "";
     const landed = res.url || target.href;
     if (res.status === 200 && /^text\/markdown\b/i.test(type)) {
       const raw = res.text();
-      const blocked = detectBlockedBody(raw, type, target.href, landed, res.status);
-      if (blocked) {
-        if (blocked.status === "blocked" && (blocked.blockKind === "captcha" || blocked.blockKind === "login_redirect" || blocked.blockKind === "geo_block")) {
-          skipPaidFallback = true;
-        }
-      } else {
+      if (!detectBlockedBody(raw, type, target.href, landed, res.status)) {
         const got = extractMarkdownBody(raw, landed);
         if (got) read = { body: got, pageUrl: landed };
       }
@@ -100,66 +65,27 @@ export async function extractFromUrl(url: string, subject: string, rules: PageRu
       return { html: `<pre>${escapeXml(text)}</pre>`, text, images: [], via: "text" };
     } else if (res.status === 200 && /html/i.test(type)) {
       const html = res.text();
-      const blocked = detectBlockedBody(html, type, target.href, landed, res.status);
-      if (blocked) {
-        if (blocked.status === "blocked" && (blocked.blockKind === "captcha" || blocked.blockKind === "login_redirect" || blocked.blockKind === "geo_block")) {
-          skipPaidFallback = true;
-        }
-      } else {
+      if (!detectBlockedBody(html, type, target.href, landed, res.status)) {
         const alt = await fetchAlternateMarkdown(html, landed, {
           headers: languageHeaders(rules.acceptLanguage),
           timeoutMs: 20_000,
           maxBytes: 16 * 1024 * 1024,
         });
-        if (alt?.status === "blocked") {
-          skipPaidFallback = true;
-        } else if (alt?.status === "ok") {
-          const altBlocked = detectBlockedBody(alt.text, alt.contentType, alt.askedUrl, alt.url, 200);
-          if (altBlocked) {
-            if (altBlocked.status === "blocked" && (altBlocked.blockKind === "captcha" || altBlocked.blockKind === "login_redirect" || altBlocked.blockKind === "geo_block")) {
-              skipPaidFallback = true;
-            }
-          } else {
-            const got = extractMarkdownBody(alt.text, alt.url, htmlPageMeta(html, landed, rules.utcOffset));
-            if (got) read = { body: got, pageUrl: landed };
-          }
+        if (alt?.status === "ok" && !detectBlockedBody(alt.text, alt.contentType, alt.askedUrl, alt.url, 200)) {
+          const got = extractMarkdownBody(alt.text, alt.url, htmlPageMeta(html, landed, rules.utcOffset));
+          if (got) read = { body: got, pageUrl: landed };
         }
-        if (!read) {
+        if (!read && alt?.status !== "blocked") {
           const got = readable(html, landed, rules) ?? extractRscBody(html, landed, rules);
           if (got) read = { body: got, pageUrl: landed };
         }
       }
     }
   } catch {
-    // fall through to Jina
+    return null;
   }
   // Outside the page's read: a failure of the store while checking the cover is no unreadable page.
-  if (read) return { ...read.body, cover: await articleCover(read.body.cover ?? null, url, read.pageUrl, opts.sourceId) };
-  if (skipPaidFallback) return null;
-  // Jina is paid, and its key is what turns it on (deploy.md): without one an unreadable page has no
-  // body, rather than a read that throws and fails the article.
-  const host = target.hostname.toLowerCase();
-  if (opts.paidFallback === false || !jinaConfigured() || jinaHostCircuit.isOpen(host)) return null;
-  try {
-    // The rendered text carries none of the page's metadata, so a body read this way has no cover.
-    const extra = (DEPLOYMENT as { renderedArticleRemoveSelectors?: Record<string, string> }).renderedArticleRemoveSelectors?.[target.hostname];
-    const page = await jinaRead(target.href, { purpose: "body_fallback", subject, removeSelector: extra ? `${PAGE_CHROME},${extra}` : PAGE_CHROME });
-    const html = markdownBody(page.markdown, url);
-    const text = stripTags(html);
-    if (text.length < MIN_BODY_CHARS) {
-      jinaHostCircuit.recordFailure(host, { itemKey: target.href });
-      return null;
-    }
-    jinaHostCircuit.recordSuccess(host);
-    return { html, text, images: [], via: "jina" };
-  } catch (error) {
-    if (error instanceof UnavailablePageError) {
-      jinaHostCircuit.recordFailure(host, { itemKey: target.href });
-      return null;
-    }
-    if (error instanceof BudgetExceededError) return null;
-    throw error;
-  }
+  return read ? { ...read.body, cover: await articleCover(read.body.cover ?? null, url, read.pageUrl, opts.sourceId) } : null;
 }
 
 /** Ordinary article pages; player pages have no article body, and social posts arrive separately. */

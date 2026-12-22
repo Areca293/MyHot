@@ -45,7 +45,7 @@ export async function settingsOverview(): Promise<BeforeJson<AdminSettings>> {
 }
 
 /** Paid services retired from active collection stay in historical receipts/budgets without exposing live budget knobs. */
-const RETIRED_BUDGET_SERVICES = ["dajiala", "fortytwo", "socialdata"];
+const RETIRED_BUDGET_SERVICES = ["dajiala", "fortytwo", "socialdata", "jina"];
 
 export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
   const configured = await syncEnvBudgets(sql);

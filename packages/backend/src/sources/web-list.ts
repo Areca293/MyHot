@@ -1,4 +1,4 @@
-// Web list pages: HTML with selectors, Markdown through Jina Reader, and dated changelog sections.
+// Web list pages: HTML with selectors, Markdown listings, and dated changelog sections.
 import * as cheerio from "cheerio";
 import { marked } from "marked";
 import { guardedFetch, languageHeaders, requireOk } from "../lib/http-fetch.ts";
@@ -12,7 +12,6 @@ import { articleCover } from "../content/cover.ts";
 import {
   detectBlockedBody, extractMarkdownBody, extractRscBody, fetchAlternateMarkdown, htmlPageMeta,
 } from "../content/web-page.ts";
-import { JINA_PREFIX, jinaRead } from "../providers/jina.ts";
 import { articleUtcOffset, readPublicationDate, readRelativeDate, type PublicationDate } from "./dates.ts";
 import { FetchError, type Candidate, type SourceRow } from "./types.ts";
 
@@ -26,7 +25,7 @@ function dateFromElement(datetime: string | null | undefined, content: string | 
   return readRelativeDate(text, new Date(), utcOffset);
 }
 
-/** Prefix rules ignore the scheme: a Jina listing of an http:// address links its posts over http. */
+/** Prefix rules ignore the scheme so http:// links under an https:// rule still match. */
 const overHttps = (url: string) => url.replace(/^http:\/\//i, "https://");
 
 export function allowed(url: string, source: SourceRow): boolean {
@@ -75,17 +74,9 @@ function absolute(href: string | undefined, base: string): string | null {
   }
 }
 
-async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {}): Promise<{ text: string; document?: ReturnType<typeof contentDocument>; viaJina: boolean; base: string; validator: ListingValidator | null; notModified: boolean; unchangedStatus?: number }> {
+async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {}): Promise<{ text: string; document?: ReturnType<typeof contentDocument>; base: string; validator: ListingValidator | null; notModified: boolean; unchangedStatus?: number }> {
   const url = String(source.config.url ?? "");
   if (!url) throw new FetchError("url missing");
-  if (url.startsWith(JINA_PREFIX)) {
-    const target = url.slice(JINA_PREFIX.length);
-    // A listing parsed with selectors asks Jina for the rendered HTML (a site our resolver cannot reach
-    // still gets its dates and titles from the markup); otherwise Jina's Markdown.
-    const format = source.config.parseMode === "html" ? "html" : undefined;
-    const page = await jinaRead(target, { purpose: "source_listing", subject: `source:${source.id}`, cacheToleranceSeconds: source.config.cacheToleranceSeconds, format, removeSelector: "script,style,svg", perRead: true });
-    return { text: page.markdown, viaJina: true, base: source.config.baseUrl ?? target, validator: null, notModified: false };
-  }
   const wantsMarkdown = source.config.parseMode === "markdown" || source.config.parseMode === "markdown_changelog";
   const plain = {
     accept: wantsMarkdown
@@ -94,14 +85,14 @@ async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {
     ...languageHeaders(source.config.acceptLanguage),
   };
   const { res, validator, notModified } = await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "listing", timeoutMs: 25_000 });
-  if (notModified) return { text: "", viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: true, unchangedStatus: res.status };
+  if (notModified) return { text: "", base: source.config.baseUrl ?? res.url, validator, notModified: true, unchangedStatus: res.status };
   requireOk(res);
   const text = res.text();
   const contentType = res.headers.get("content-type") ?? "";
   const blocked = detectBlockedBody(text, contentType, url, res.url || url, res.status);
   if (blocked) throw new UnavailablePageError(blocked.reason);
   const document = contentDocument(text);
-  return { text, document, viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: false };
+  return { text, document, base: source.config.baseUrl ?? res.url, validator, notModified: false };
 }
 
 /** A listing title that is no headline: a label that swallowed its summary, or a call to action. */
@@ -129,7 +120,7 @@ function withoutImages(md: string): string {
 export function fromMarkdown(md: string, base: string, source: SourceRow): Candidate[] {
   const seen = new Map<string, Candidate>();
   const out: Candidate[] = [];
-  const listing = String(source.config.url ?? base).replace(JINA_PREFIX, "");
+  const listing = String(source.config.url ?? base);
   // Card links wrap an image and the text, [![alt](img) ##### Title …](url "Title"): images go first so the
   // link text is plain; a bare image link is then left without a title and skipped, as are nav-length labels.
   const text = withoutImages(md);
@@ -164,7 +155,7 @@ export function fromHtml(html: string, base: string, source: SourceRow, document
   const c = source.config;
   const out: Candidate[] = [];
   const seen = new Set<string>();
-  const listing = String(c.url ?? base).replace(JINA_PREFIX, "");
+  const listing = String(c.url ?? base);
   const datePattern = c.publishedAtRegex ? new RegExp(c.publishedAtRegex) : null;
   for (const el of document.querySelectorAll(c.itemSelector ?? "a[href]")) {
     const selector = c.linkSelector ?? "a[href]";
@@ -296,9 +287,9 @@ function fromMarkdownChangelog(markdown: string, base: string, source: SourceRow
 }
 
 export async function readWebList(source: SourceRow, opts: { force?: boolean } = {}): Promise<ListingRead> {
-  const { text, document, viaJina, base, validator, notModified, unchangedStatus } = await fetchListingText(source, opts);
+  const { text, document, base, validator, notModified, unchangedStatus } = await fetchListingText(source, opts);
   if (notModified) return { candidates: [], validator, notModified: true, unchangedStatus };
-  const mode = source.config.parseMode ?? (viaJina ? "markdown" : "html");
+  const mode = source.config.parseMode ?? "html";
   let out: Candidate[];
   if (mode === "markdown") out = fromMarkdown(text, base, source);
   else if (mode === "docusaurus_changelog") out = fromDocusaurusChangelog(text, base, source);
@@ -321,29 +312,13 @@ export interface DetailNeed {
   body?: boolean;
 }
 
-/** Which detail rules read a paid Jina rendering rather than the source HTML. */
-export function jinaDetailFields(source: SourceRow) {
-  const listing = String(source.config.url ?? "").startsWith(JINA_PREFIX);
-  const detail = source.config.detail;
-  return { date: listing && !!detail?.publishedAtRegex, title: listing && !!detail?.titleRegex };
-}
-
-/**
- * What a listing's detail pages add (config.detail): the date, title and summary its rules find. Each
- * rule reads the rendering it was written for. For a listing read through Jina, regexes match Jina's
- * text ("Published Time: …", "# Heading"), so that paid rendering is bought only when such a rule is
- * needed; selectors and page metadata read the page's own HTML.
- */
+/** What a listing's detail pages add (config.detail): the date, title and summary its rules find. */
 export async function fetchDetail(url: string, source: SourceRow, need: DetailNeed): Promise<PublicationDate & { title: string | null; summary: string | null; body: ExtractedBody | null }> {
   const d = source.config.detail ?? {};
   const offset = articleUtcOffset(source.config);
-  const fields = jinaDetailFields(source);
-  const dateInJina = need.date && fields.date;
-  const titleInJina = need.title && fields.title;
-  const jina = dateInJina || titleInJina ? (await jinaRead(url, { purpose: "source_detail", subject: `source:${source.id}` })).raw : null;
   let html: string | null = null;
   let page: { document: ReturnType<typeof contentDocument>; url: string; whole: boolean } | null = null;
-  if ((need.date && !dateInJina) || (need.title && !titleInJina) || need.summary) {
+  if (need.date || need.title || need.summary) {
     // The rules read a page's head and byline. A page past the size limit (a long paper with inline
     // figures) is read up to it rather than failing on every run; a body cut there is not kept.
     const res = requireOk(await guardedFetch(url, { headers: languageHeaders(source.config.acceptLanguage), timeoutMs: 20_000, truncate: true }), "detail");
@@ -361,20 +336,18 @@ export async function fetchDetail(url: string, source: SourceRow, need: DetailNe
   if (need.date) {
     // The source's rule first. An authoritative rule is the only source of the date: when its byline is
     // missing, no other timestamp on the page (an update time, a related post) stands in for it.
-    const dateText = dateInJina ? jina : html;
-    if (document && !dateInJina && d.publishedAtSelector) {
+    if (document && d.publishedAtSelector) {
       const el = document.querySelector(d.publishedAtSelector);
       if (el) date = dateFromElement(el.getAttribute("datetime"), el.getAttribute("content"), el.getAttribute("title"), el.textContent ?? "", offset);
     }
-    if (!date.publishedAt && d.publishedAtRegex && dateText !== null) date = readPublicationDate(new RegExp(d.publishedAtRegex).exec(dateText)?.[1], offset);
+    if (!date.publishedAt && d.publishedAtRegex && html !== null) date = readPublicationDate(new RegExp(d.publishedAtRegex).exec(html)?.[1], offset);
     const authoritative = d.publishedAtAuthoritative === true && !!(d.publishedAtSelector || d.publishedAtRegex);
     if (!date.publishedAt && page && !authoritative) date = pagePublicationDate(page.document, offset);
   }
 
   let title: string | null = null;
   if (need.title) {
-    const titleText = titleInJina ? jina : html;
-    if (d.titleRegex && titleText !== null) title = collapseWhitespace(new RegExp(d.titleRegex, "m").exec(titleText)?.[1] ?? "") || null;
+    if (d.titleRegex && html !== null) title = collapseWhitespace(new RegExp(d.titleRegex, "m").exec(html)?.[1] ?? "") || null;
     else if (d.titleSelector && document) title = collapseWhitespace(document.querySelector(d.titleSelector)?.textContent ?? "") || null;
   }
 

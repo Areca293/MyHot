@@ -561,10 +561,6 @@ test("single-source server primitives are not duplicated across backend and API"
     file !== `${BACKEND}/publication/rules.ts` && /（\[\^（）\]\*）|\^X\[:：\]/.test(stripComments(text))).map(({ file }) => file);
   assert.deepEqual(sourceNameRegex, [], "use publicSourceName / publicSourceNameSql from publication/rules.ts");
 
-  const jinaUrl = serverCode.filter(({ file, text }) =>
-    file !== `${BACKEND}/providers/jina.ts` && /r\.jina\.ai/i.test(stripComments(text))).map(({ file }) => file);
-  assert.deepEqual(jinaUrl, [], "reference Jina Reader through providers/jina.ts (JINA_PREFIX / fetchViaJina)");
-
   const screenshotDir = serverCode.filter(({ file, text }) =>
     file !== `${BACKEND}/operations/feedback.ts` && /["'`]feedback-screenshots["'`]/.test(stripComments(text))).map(({ file }) => file);
   assert.deepEqual(screenshotDir, [], "use FEEDBACK_SCREENSHOTS_DIR from operations/feedback.ts");
@@ -880,7 +876,6 @@ test("public read code never transitively imports paid providers", () => {
   const paidProviders = new Set([
     `${BACKEND}/providers/llm.ts`,
     `${BACKEND}/providers/embeddings.ts`,
-    `${BACKEND}/providers/jina.ts`,
   ]);
   const reachable = (start: string): Set<string> => {
     const seen = new Set<string>([start]);
@@ -981,7 +976,7 @@ test("paid providers route through receipts and restrict unknown-outcome re-bill
 test("paid provider calls never run inside sql.begin transactions", () => {
   const paidCallNames = new Set([
     "chatJson", "chatTranslation", "chatText", "embed", "embedTexts", "embedBatch",
-    "fetchViaJina", "paidRequest",
+    "paidRequest",
   ]);
   const found: string[] = [];
   for (const { file, text } of [...sources(BACKEND), ...modules()]) {
@@ -989,7 +984,7 @@ test("paid provider calls never run inside sql.begin transactions", () => {
     const ast = parse(text, { sourceType: "module", plugins: ["typescript", ...(file.endsWith(".tsx") ? ["jsx" as const] : [])] });
     const importedPaid = new Set<string>();
     for (const node of ast.program.body) {
-      if (node.type === "ImportDeclaration" && /providers\/(?:llm|embeddings|jina|receipts)(?:\.ts)?$/.test(node.source.value)) {
+      if (node.type === "ImportDeclaration" && /providers\/(?:llm|embeddings|receipts)(?:\.ts)?$/.test(node.source.value)) {
         for (const spec of node.specifiers) {
           if (spec.type === "ImportSpecifier" && spec.imported.type === "Identifier" && paidCallNames.has(spec.imported.name)) {
             importedPaid.add(spec.local.name);

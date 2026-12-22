@@ -65,12 +65,9 @@ const page = http.createServer(async (_req, res) => {
 });
 await new Promise<void>(resolve => page.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${(page.address() as { port: number }).port}`;
-process.env.JINA_API_KEY = "test-key";
 config.allowPrivateNetworkFetch = true;
 before(async () => {
   await sql`INSERT INTO sources(id,name,kind) VALUES (${sourceId},'Extraction consistency','rss')`;
-  // Jina stopped: a page without a readable body stays without one.
-  await sql`UPDATE budgets SET per_minute=0,per_hour=0,per_day=0 WHERE service='jina'`;
 });
 after(async () => { page.close(); await stopBoss(); await closeDb(); });
 const reset = (count = 1, empty = false) => { presentationHtml = null; hold = { entered: gate(), release: gate(), count, empty }; };
@@ -84,7 +81,7 @@ test("a source can read a text alternate without losing patch lines or mistaking
   const detail = await fetchDetail(candidate!.url, source, { date: false, title: true, summary: false, body: true });
   assert.equal(detail.title, 'Commit title');
   assert.equal(detail.body, null, 'metadata extraction must leave the alternate body for extraction');
-  const got = await extractFromUrl(`${base}/commit/abc?lang=en`, "test-patch", pageRules({ detail: { bodyUrlSuffix: ".patch" } }), { paidFallback: false });
+  const got = await extractFromUrl(`${base}/commit/abc?lang=en`, "test-patch", pageRules({ detail: { bodyUrlSuffix: ".patch" } }));
   assert.ok(got);
   assert.match(got.text, /\n-Old offer ended\n\+New free model credits <100>/);
   assert.match(got.html, /&lt;100&gt;/);

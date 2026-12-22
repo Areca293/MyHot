@@ -78,7 +78,7 @@ export const SOURCE_PROBLEMS: { problem: SourceProblem; title: string; describe:
 ];
 
 /** A run error that is the network or the origin's answer, not our reading of the page (fetch_runs.error, 10-01..11-01). */
-const TRANSIENT = sql`~ ${"^([A-Za-z]*Error: )?(fetch failed|The operation was aborted due to timeout|Client network socket disconnected|other side closed|Connect Timeout Error|DNS lookup failed|((jina) )?HTTP [0-9]{3})"}`;
+const TRANSIENT = sql`~ ${"^([A-Za-z]*Error: )?(fetch failed|The operation was aborted due to timeout|Client network socket disconnected|other side closed|Connect Timeout Error|DNS lookup failed|HTTP [0-9]{3})"}`;
 
 /** Matches a saved error that is a spent provider budget. */
 const spentBudget = sql`LIKE ${budgetMessage("%", "%")}`;

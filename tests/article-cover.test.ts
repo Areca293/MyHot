@@ -171,7 +171,7 @@ test("a failure of the store while checking a cover is not taken for a page that
   // fail and be retried, not fall back to the paid renderer nor give up the body it already read.
   const lone = await site({ "/nul/story": "/images/unstored.jpg" });
   try {
-    await assert.rejects(extractFromUrl(`${lone.url}/nul/story?ref=\u0000`, "cover-store-failure", {}, { paidFallback: false }));
+    await assert.rejects(extractFromUrl(`${lone.url}/nul/story?ref=\u0000`, "cover-store-failure"));
   } finally {
     await lone.close();
   }

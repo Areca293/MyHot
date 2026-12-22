@@ -7,7 +7,7 @@
 | 类型 | 适合 | 需要 |
 |---|---|---|
 | `rss` | 有 RSS / Atom 的博客、媒体、Substack、公众号转 RSS 服务 | 无 |
-| `web_list` | 没有 RSS 的网页列表（新闻页、博客列表、更新日志） | 写选择器；按需配置 Jina Reader 渲染（按次计费） |
+| `web_list` | 没有 RSS 的网页列表（新闻页、博客列表、更新日志） | 写选择器或 Markdown 列表规则 |
 | `json_list` | 返回 JSON 的接口（GitHub Releases 等） | 写字段路径 |
 | `x_search` | X（推特）账号 | 使用免费额度控制的 [Twitter/X 双 Provider](twitter-sources.md)（Weir + Bright Data） |
 | `mp_account` | 微信公众号 | 仅用于历史归档或外部脚本上报，不由 Worker 主动抓取 |
@@ -102,7 +102,7 @@
 
 RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的整数）。后台设置、每日频率调整和模块用途只能将采集间隔保持在下限或更长；“立即抓取”仍可手动执行。
 
-预览仍会发出抓取请求；X 和 Jina 预览也可能产生费用，经过付费回执和预算。`COLLECT_ENABLED=false` 只关闭后台自动采集，不能用它来保证手动预览不访问外部服务。下面的本地 HTML/JSON 示例不需要任何 API key。
+预览仍会发出抓取请求。`COLLECT_ENABLED=false` 只关闭后台自动采集，不能用它来保证手动预览不访问外部服务。下面的本地 HTML/JSON 示例不需要任何 API key。
 
 ## 每种信源怎么配置
 
@@ -156,9 +156,9 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 - `itemSelector` 在整个页面找条目；`linkSelector`、`titleSelector` 在每个条目内取第一个匹配节点，也可以匹配条目自身。选 `.news-list` 只会得到一个容器，通常只取到第一条新闻；只写 `div` 又会混入嵌套容器。要选重复出现的新闻节点。
 - 链接取自 `href`；`/posts/first` 等相对链接按列表重定向后的最终地址解析，也可用 `baseUrl` 指定基准地址。标题取节点文字。重复链接会合并；Markdown 列表先出现“Read more”等按钮、后出现真实标题时，使用真实标题。指向列表自身的链接通常会跳过。
 - 日期在条目内查找 `publishedAtSelector`，依次尝试 `datetime`、`content`、`title` 属性和文字，无法解析的提示文字不会遮住同一节点的有效日期。没有时区的日期时间可用 `publishedAtUtcOffset`（默认 `+08:00`）；自带时区的时间保留原时区语义，纯 `YYYY-MM-DD` 按该信源时区（`publishedAtUtcOffset`）的零点读，`publicationTime` 保留这个日历日。不完整的月份、产品版本号和不存在的日历日期不作为发布日期。
-- `parseMode`：普通网页默认 `html`；`markdown` 按 Markdown 链接读；`docusaurus_changelog` 读更新日志标题；`intercom_changelog` 按 Intercom 帮助中心的日期章节读取标题和正文，每节保留自己的网址锚点，默认按 UTC 日历日读取，也可指定 `publishedAtUtcOffset`。需要 Jina 时，显式把 `url` 写成 `https://r.jina.ai/https://目标站/路径` 并配置 `JINA_API_KEY`，不是抓不到就自动切换。Jina 默认返回 Markdown；要继续使用 CSS 选择器，显式设 `parseMode: "html"`。
+- `parseMode`：普通网页默认 `html`；`markdown` 按 Markdown 链接读；`docusaurus_changelog` 读更新日志标题；`intercom_changelog` 按 Intercom 帮助中心的日期章节读取标题和正文，每节保留自己的网址锚点，默认按 UTC 日历日读取，也可指定 `publishedAtUtcOffset`。
 - `detail`：列表缺日期、标题或摘要时抓详情页补齐（`publishedAtSelector`、`titleSelector`、`summarySelector` 等）。`maxFetches` 是每轮最多读几篇详情页，不设时为 0，即一篇都不读：每读一篇就多一次请求，所以要信源自己声明。读取失败或本轮 `maxFetches` 用完的条目，后续抓取继续补全；补元数据时保留已确认的正文。已有真实标题不会因为列表仍写“Read the Blog”而被换回按钮文字，也不会仅因标题较长再次读取详情。需要强制使用详情标题时设置 `titleAuthoritative: true`。详情页和正文提取读到不带时区的时间时，先用 `detail.publishedAtUtcOffset`，未设则继承信源的 `publishedAtUtcOffset`，两处都未设时默认 `+08:00`。RSS、JSON 列表也可以用 `detail`。
-- Jina 列表的 `detail.titleRegex`、`publishedAtRegex` 匹配 Jina 文本，可共用同一次详情响应；CSS 选择器读取原站 HTML。应按实际可读取的页面选择规则。
+- 详情页的 `detail.titleSelector` / `titleRegex`、`publishedAtSelector` / `publishedAtRegex` 读取原站 HTML，按实际可读取的页面选择规则。
 - `allowUrlPrefixes` / `denyUrlPrefixes`：只收某些路径下的文章。
 
 ### json_list
@@ -285,7 +285,7 @@ http.createServer((req, res) => {
 
 可以把 HTML 的 `itemSelector` 暂改成 `.news-list` 对照：只会返回第一条。改回 `.news-list > .news-item` 后恢复两条，这就是“列表容器”和“每条新闻”的区别。
 
-抓真实网页时先看原始 HTTP 响应中有没有新闻节点。普通 HTML 模式不执行 JavaScript；浏览器里看得到、响应里没有的内容，不能靠换一个 CSS 选择器生成。优先找 RSS 或 JSON 接口，或按需配置 Jina / 自己维护的外部采集。`no items matched (html)` 还可能是选择器不匹配、没有 `href` 或标题、链接被前缀规则过滤；先核对响应与配置，不必先更换采集器。
+抓真实网页时先看原始 HTTP 响应中有没有新闻节点。普通 HTML 模式不执行 JavaScript；浏览器里看得到、响应里没有的内容，不能靠换一个 CSS 选择器生成。优先找 RSS 或 JSON 接口，或使用自己维护的外部采集。`no items matched (html)` 还可能是选择器不匹配、没有 `href` 或标题、链接被前缀规则过滤；先核对响应与配置，不必先更换采集器。
 
 ### x_search
 
@@ -325,7 +325,7 @@ http.createServer((req, res) => {
 
 质量分数用于筛选信源。编辑信源按抓取可靠性、预筛通过率、精选率和独家首发率加权。热点信号信源按抓取可靠性和贡献过的热点数加权。两种分数都会按样本量收缩，少于五个样本时显示为新信源。
 
-每个信源有自己的抓取间隔。每天 04:25 会按近 7 天的产出自动调整。免费的 T1 编辑信源默认每 10 分钟检查，普通编辑信源按产出在 15 至 60 分钟之间调整。X 账号和经 Jina 读取的网页列表最长 120 分钟，只作热度证据的信源最长 180 分钟。Jina 列表间隔至少 60 分钟，设置了 `minIntervalMinutes` 的信源遵守各自的下限。合并搜索的 X 账号跟着合并后的节奏：进精选的半小时一次，只作热度证据的一小时一次。
+每个信源有自己的抓取间隔。每天 04:25 会按近 7 天的产出自动调整。T1 编辑 HTTP 信源默认每 10 分钟检查，普通编辑信源按产出在 15 至 60 分钟之间调整，只作热度证据的信源最长 180 分钟。设置了 `minIntervalMinutes` 的信源遵守各自的下限。X 账号通过 `config.twitter.intervalMinutes` 控制轮询节奏。
 
 抓取失败不推进位置，下次从同一处继续；连续失败的信源在后台标红，每周一会生成一份信源周报（配置了 Webhook Hub 告警时发送）。
 

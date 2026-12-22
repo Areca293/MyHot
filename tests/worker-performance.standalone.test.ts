@@ -349,11 +349,10 @@ test("HTML listing cards preserve title, date, link resolution and deduplication
   assert.equal(items[0]!.publicationTime, "2025-01-23");
 });
 
-test("direct detail reads overlap and a Jina budget refusal leaves the remaining pages unattempted", () => {
+test("direct detail reads overlap up to four at a time", () => {
   execFileSync(process.execPath, ["--experimental-test-module-mocks", "--input-type=module", "-e", `
     import assert from "node:assert/strict";
     import { mock } from "node:test";
-    import { BudgetExceededError } from "@aihot/backend/providers/receipts";
     import * as webList from "@aihot/backend/sources/web-list";
     let fetchDetail;
     mock.module("@aihot/backend/sources/web-list", {namedExports: {
@@ -361,31 +360,24 @@ test("direct detail reads overlap and a Jina budget refusal leaves the remaining
     }});
     const { enrichDetails } = await import("@aihot/backend/sources/collect");
     const direct = "https://publisher.test/list";
-    const jina = "https://r.jina.ai/" + direct;
-    for (const [url, detail, paid] of [
-      [direct, {publishedAtRegex: "(.*)"}, false], [jina, {publishedAtSelector: "time"}, false],
-      [jina, {publishedAtRegex: "(.*)"}, true], [jina, {titleRegex: "(.*)", titleAuthoritative: true}, true],
-    ]) {
-      let attempts = 0, active = 0, peak = 0;
-      fetchDetail = async () => {
-        const current = ++attempts;
-        peak = Math.max(peak, ++active);
-        await new Promise(resolve => setImmediate(resolve));
-        active--;
-        if (paid && current === 2) throw new BudgetExceededError("jina", "minute", 60);
-        return {publishedAt: null, publicationTime: null, title: null, summary: null, body: null};
-      };
-      const candidates = Array.from({length: 5}, (_, i) => ({
-        identityKey: String(i), title: "Article " + i, url: "https://publisher.test/" + i,
-      }));
-      const source = {id: "fixture", participation_mode: "hot_signal", uses: [], config: {url, detail}};
-      const reads = await enrichDetails(candidates, source, new Map(),
-        {budget: 5, datedOut: {}, retries: {}, admits: () => true});
-      assert.equal(peak, paid ? 1 : 4);
-      assert.equal(attempts, paid ? 2 : 5);
-      assert.equal(reads.pending, paid ? 4 : 0);
-      assert.deepEqual(reads.failures, []);
-    }
+    let attempts = 0, active = 0, peak = 0;
+    fetchDetail = async () => {
+      attempts++;
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return {publishedAt: null, publicationTime: null, title: null, summary: null, body: null};
+    };
+    const candidates = Array.from({length: 5}, (_, i) => ({
+      identityKey: String(i), title: "Article " + i, url: "https://publisher.test/" + i,
+    }));
+    const source = {id: "fixture", participation_mode: "hot_signal", uses: [], config: {url: direct, detail: {publishedAtRegex: "(.*)"}}};
+    const reads = await enrichDetails(candidates, source, new Map(),
+      {budget: 5, datedOut: {}, retries: {}, admits: () => true});
+    assert.equal(peak, 4);
+    assert.equal(attempts, 5);
+    assert.equal(reads.pending, 0);
+    assert.deepEqual(reads.failures, []);
   `], {timeout: 10_000, stdio: "pipe"});
 });
 

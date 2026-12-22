@@ -38,7 +38,7 @@ export function bodyToMarkdown(html: string, baseUrl?: string): string {
   return turndown.turndown(sanitizeBody(html, baseUrl)).trim();
 }
 
-/** Jina returns page Markdown, which can include the publisher's navigation and recommendations. */
+/** Remote Markdown documents can include the publisher's navigation and recommendations. */
 export function markdownBody(markdown: string, url: string): string {
   const page = new URL(url);
   const openaiArticle = page.hostname === "openai.com" && page.pathname.startsWith("/index/");

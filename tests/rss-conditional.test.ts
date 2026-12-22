@@ -87,7 +87,7 @@ test('RSS first backfill, ordinary window, 304, revision and config edits preser
   assert.deepEqual(await cursor(id), cursorBefore304, 'heartbeat refresh leaves sources.cursor untouched');
   // A source recovering from a spent-budget error (health='ok', fail_count=0, last_error!=null) via 304
   // MUST record an ok fetch_runs row and clear last_error.
-  await sql`UPDATE sources SET health = 'ok', fail_count = 0, last_error = 'Budget for jina exhausted (minute)' WHERE id=${id}`;
+  await sql`UPDATE sources SET health = 'ok', fail_count = 0, last_error = 'Budget for openrouter exhausted (minute)' WHERE id=${id}`;
   assert.equal((await collectSource(id)).status, 'ok');
   assert.equal(Number((await sql<{ n: string }[]>`SELECT count(*) AS n FROM fetch_runs WHERE source_id=${id}`)[0]!.n), runsBefore304 + 2, 'budget-error recovery via 304 records an ok run');
   const [budgetRecovered] = await sql`SELECT health,fail_count,last_error FROM sources WHERE id=${id}`;

@@ -113,31 +113,33 @@ test("an unmatchable translated layout stays intact, is not a follow-up and does
 });
 
 // Failures: a listing's CTA masks a new title, or changing its detail rendering causes a known real
-// headline over 100 characters to buy another paid read. An explicit authoritative rule still wins.
+// headline over 100 characters to buy another detail read. An explicit authoritative rule still wins.
 
 const longTitle = "Protections from model supply chain attacks are inherently flawed, but Aim Labs' new generation of scanners bridges the gaps";
 const titlePublishedAt = new Date(Date.now() - 3600000);
 const detailReads: string[] = [];
-const urls = Object.fromEntries(["known", "new", "forced"].map(name => [name, `https://publisher.example/article-${name}-${T}`]));
 const titles = { known: longTitle, new: "A newly published research result", forced: "The authoritative corrected headline" };
 const titleServer = http.createServer((req, res) => {
-  const target = req.url!.slice(1);
-  const name = ["known", "new", "forced"].find(name => target.endsWith(`-${name}-${T}`))!;
-  const listing = target.includes("/list-");
+  const path = req.url ?? "/";
+  const name = ["known", "new", "forced"].find(n => path.endsWith(`-${n}-${T}`))!;
+  const listing = path.includes("/list-");
   if (!listing) detailReads.push(name);
-  res.setHeader("content-type", "text/plain");
-  res.end(`Title: A page\nURL Source: ${target}\nPublished Time: ${titlePublishedAt.toISOString()}\nMarkdown Content:\n` +
-    (listing ? `[Read the Blog](${urls[name]})` : `# ${titles[name as keyof typeof titles]}\n\nA publisher-supplied article.`));
+  if (listing) {
+    res.setHeader("content-type", "text/markdown");
+    res.end(`[Read the Blog](${urls[name]})`);
+  } else {
+    res.setHeader("content-type", "text/html");
+    res.end(`<html><head><title>${titles[name as keyof typeof titles]}</title></head><body><h1>${titles[name as keyof typeof titles]}</h1><time datetime="${titlePublishedAt.toISOString()}"></time><p>A publisher-supplied article.</p></body></html>`);
+  }
 });
 await new Promise<void>((resolve) => titleServer.listen(0, "127.0.0.1", resolve));
-process.env.JINA_BASE_URL = `http://127.0.0.1:${(titleServer.address() as { port: number }).port}`;
-process.env.JINA_API_KEY = "test-key";
+const titleBase = `http://127.0.0.1:${(titleServer.address() as { port: number }).port}`;
+const urls = Object.fromEntries(["known", "new", "forced"].map(name => [name, `${titleBase}/article-${name}-${T}`]));
 before(async () => {
-  await sql`UPDATE budgets SET per_minute=1000,per_hour=1000,per_day=1000 WHERE service='jina'`;
   for (const name of ["known", "new", "forced"] as const) {
     const id = `title-recovery-${name}-${T}`;
-    const sourceConfig = { url: `https://r.jina.ai/https://publisher.example/list-${name}-${T}`, parseMode: "markdown", detail: {
-      maxFetches: 5, titleRegex: "^#\\s+(.+)$", publishedAtRegex: "Published Time:\\s*(\\S+)", ...(name === "forced" ? { titleAuthoritative: true } : {}),
+    const sourceConfig = { url: `${titleBase}/list-${name}-${T}`, parseMode: "markdown", detail: {
+      maxFetches: 5, titleSelector: "h1", publishedAtSelector: "time", ...(name === "forced" ? { titleAuthoritative: true } : {}),
     } };
     await sql`INSERT INTO sources(id,name,kind,config,tier,participation_mode,cursor) VALUES (${id},'Title recovery','web_list',${sql.json(sourceConfig)},'T1','editorial',${sql.json({ initializedAt: new Date().toISOString() })})`;
     if (name !== "new") await upsertMaterial({ sourceId: id, url: urls[name]!, title: longTitle, publishedAt: titlePublishedAt, via: "fetch" });

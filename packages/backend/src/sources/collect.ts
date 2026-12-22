@@ -13,10 +13,9 @@ import { enqueue, QUEUES } from "../jobs/queue.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { runOwner } from "../jobs/runs.ts";
 import { queueProcessing } from "../jobs/content.ts";
-import { JINA_URL_PATTERN } from "../providers/jina.ts";
 import { BudgetExceededError } from "../providers/receipts.ts";
 import { fetchRss } from "./rss.ts";
-import { fetchDetail, isCallToActionTitle, jinaDetailFields, needsTitle, readWebList, type DetailNeed } from "./web-list.ts";
+import { fetchDetail, isCallToActionTitle, needsTitle, readWebList, type DetailNeed } from "./web-list.ts";
 import { unsupportedConfig } from "./config-keys.ts";
 import { admitListing, filterPublicationWindow } from "./filters.ts";
 import { readJsonList } from "./json-list.ts";
@@ -214,9 +213,7 @@ export async function enrichDetails(candidates: CollectionCandidate[], source: S
   let providerBudgetSpent = false;
   const start = candidates.findIndex(c => c.identityKey === opts.after) + 1;
   const ordered = [...candidates.slice(start), ...candidates.slice(0, start)];
-  // The first refusal exhausts this run's paid detail budget before another attempt starts.
-  const jina = jinaDetailFields(source);
-  await forEachConcurrent(ordered, jina.date || jina.title ? 1 : 4, async c => {
+  await forEachConcurrent(ordered, 4, async c => {
     const stored = known.get(c.identityKey!);
     if (stored && stored.source_id !== source.id) return;
     const listingTitle = c.title;
@@ -657,17 +654,12 @@ export async function scheduleDueSources(): Promise<{ enqueued: number }> {
   return { enqueued };
 }
 
-/** Listings read through Jina, paid per read. */
-const paidListing = sql`coalesce(config->>'url', '') LIKE ${JINA_URL_PATTERN}`;
-/** They are not looked at more than hourly: busy ones would outrun Jina's daily budget. */
-export const PAID_LISTING_FLOOR = 60;
 /** Sources older than 30 days with strictly zero non-backfill output converge to once-daily polling. */
 export const DORMANT_30D_MINUTES = 1440;
 
-export function listingIntervalFloor(config: Record<string, unknown>, paidListing: boolean): number {
+export function listingIntervalFloor(config: Record<string, unknown>): number {
   const minutes = config.minIntervalMinutes;
-  const configured = typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : 1;
-  return Math.max(configured, paidListing ? PAID_LISTING_FLOOR : 1);
+  return typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : 1;
 }
 
 /**
@@ -677,8 +669,8 @@ export function listingIntervalFloor(config: Record<string, unknown>, paidListin
  * hot_signal sources are allowed to be slower; the source's other uses may ask for it sooner while active.
  */
 export async function adaptIntervals(): Promise<{ updated: number }> {
-  const rows = await sql<Array<Pick<SourceRow, "id" | "tier" | "participation_mode" | "uses" | "kind" | "config" | "cursor"> & { paid_listing: boolean; per_day: number; dormant_14d: boolean; dormant_30d: boolean }>>`
-    SELECT s.id, s.tier, s.participation_mode, s.uses, s.kind, s.config, s.cursor, ${paidListing} AS paid_listing,
+  const rows = await sql<Array<Pick<SourceRow, "id" | "tier" | "participation_mode" | "uses" | "kind" | "config" | "cursor"> & { per_day: number; dormant_14d: boolean; dormant_30d: boolean }>>`
+    SELECT s.id, s.tier, s.participation_mode, s.uses, s.kind, s.config, s.cursor,
       coalesce(output.recent, 0) / 7.0 AS per_day,
       s.created_at < now() - interval '14 days' AND coalesce(output.fortnight, 0) = 0 AS dormant_14d,
       s.created_at < now() - interval '30 days' AND output.source_id IS NULL AS dormant_30d
@@ -690,32 +682,29 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
       AND coalesce(s.config->>'adapter', '') <> ALL(${[HACKER_NEWS_ADAPTER, ...COMMUNITY_ADAPTERS]}::text[])`;
   const targets = rows.map(r => {
     const perDay = Number(r.per_day);
-    // Free first-party (T1) editorial HTTP feeds/listings are polled every 10 minutes so official announcements
-    // surface promptly (conditional HTTP 304 keeps unchanged checks lightweight). Other free editorial sites check
-    // at least hourly (backing off to 3h after 14 silent days); paid Jina listings stop at two hours (4h after 14
-    // silent days, hourly floor for Jina); hot signals wait up to 3h (6h after 14 silent days). Sources older
-    // than 30 days with strictly zero non-backfill output over the last 30 days stay at or converge to 1440m.
-    const firstPartyFast = r.tier === "T1" && r.participation_mode === "editorial" && !r.paid_listing;
-    const freeEditorialHttp = r.participation_mode === "editorial" && !r.paid_listing;
+    // First-party (T1) editorial HTTP feeds/listings are polled every 10 minutes so official announcements
+    // surface promptly (conditional HTTP 304 keeps unchanged checks lightweight). Other editorial sites check
+    // at least hourly (backing off to 3h after 14 silent days); hot signals wait up to 3h (6h after 14 silent
+    // days). Sources older than 30 days with strictly zero non-backfill output over the last 30 days stay at
+    // or converge to 1440m.
+    const firstPartyFast = r.tier === "T1" && r.participation_mode === "editorial";
+    const editorialHttp = r.participation_mode === "editorial";
     const dormant = Boolean(r.dormant_14d) && !(r.tier === "T1" && r.participation_mode === "editorial");
     const max = firstPartyFast
       ? 10
       : r.participation_mode === "hot_signal"
         ? (dormant ? 360 : 180)
-        : r.paid_listing
-          ? (dormant ? 240 : 120)
-          : dormant
-            ? 180
-            : perDay >= 2 ? 30 : perDay >= 0.5 ? 45 : 60;
-    const min = r.paid_listing ? PAID_LISTING_FLOOR : firstPartyFast ? 10 : 15;
-    // Active free editorial HTTP sources (perDay >= 2) poll faster (15..30m) so busy newsrooms
-    // trickle in continuously instead of dumping multi-hour batches at once; paid Jina listings,
-    // hot signals, and explicit minIntervalMinutes floors remain untouched.
-    const divisor = freeEditorialHttp && !firstPartyFast && !dormant && perDay >= 2 ? 6 : 3;
+        : dormant
+          ? 180
+          : perDay >= 2 ? 30 : perDay >= 0.5 ? 45 : 60;
+    const min = firstPartyFast ? 10 : 15;
+    // Active editorial HTTP sources (perDay >= 2) poll faster (15..30m) so busy newsrooms trickle in
+    // continuously instead of dumping multi-hour batches at once; hot signals and minIntervalMinutes floors
+    // remain untouched.
+    const divisor = editorialHttp && !firstPartyFast && !dormant && perDay >= 2 ? 6 : 3;
     const own = perDay <= 0.15 ? max : Math.round(Math.min(max, Math.max(min, (24 * 60) / (perDay * divisor))));
-    // Another use may want the source sooner, never later, and a paid listing still waits its hour.
     if (r.dormant_30d) return DORMANT_30D_MINUTES;
-    return Math.max(listingIntervalFloor(r.config, r.paid_listing), Math.min(own, usePace(r.uses)));
+    return Math.max(listingIntervalFloor(r.config), Math.min(own, usePace(r.uses)));
   });
   const result = await sql`UPDATE sources s SET interval_minutes = v.minutes
     FROM unnest(${rows.map(r => r.id)}::text[], ${targets}::int[]) AS v(id, minutes)
@@ -725,15 +714,15 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
 
 /**
  * A source's uses just changed: from now it waits no longer than they allow, and no longer than that for its next
- * read. A faster pace it already has stays, and a paid listing still waits its hour; the next daily adaptation
- * weighs its output as usual. Kinds read on another trigger (WeChat accounts, outside reports) keep theirs.
+ * read. A faster pace it already has stays; the next daily adaptation weighs its output as usual.
+ * Kinds read on another trigger (X, WeChat accounts, outside reports) keep theirs.
  */
 export async function applyUsePace(id: string): Promise<void> {
-  const [s] = await sql<{ uses: string[]; interval_minutes: number; config: Record<string, unknown>; paid_listing: boolean }[]>`
-    SELECT uses, interval_minutes, config, ${paidListing} AS paid_listing FROM sources WHERE id = ${id} AND kind IN ('rss', 'web_list', 'json_list')`;
+  const [s] = await sql<{ uses: string[]; interval_minutes: number; config: Record<string, unknown> }[]>`
+    SELECT uses, interval_minutes, config FROM sources WHERE id = ${id} AND kind IN ('rss', 'web_list', 'json_list')`;
   if (!s) return;
   const capped = Math.min(s.interval_minutes, usePace(s.uses));
-  const target = Math.max(listingIntervalFloor(s.config, s.paid_listing), capped);
+  const target = Math.max(listingIntervalFloor(s.config), capped);
   await sql`UPDATE sources SET interval_minutes = ${target}, next_fetch_at = LEAST(coalesce(next_fetch_at, now()), now() + make_interval(mins => ${target}))
     WHERE id = ${id}`;
 }
