@@ -304,7 +304,7 @@ export async function startScheduler(
 
   // 2. Purge all legacy `cron.*` schedules/queues and explicitly retired non-cron queues from pg-boss.
   //    Durable run history in `job_runs` is untouched.
-  const retired = new Set(opts.retiredQueues ?? ["sources.mp", "free-tokens.verify-page"]);
+  const retired = new Set(opts.retiredQueues ?? ["sources.mp"]);
   if (dajialaConfigured()) retired.delete("sources.mp");
   for (const old of await boss.getQueues()) {
     if (old.name.startsWith("cron.") || retired.has(old.name)) {

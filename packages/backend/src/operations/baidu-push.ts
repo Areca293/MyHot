@@ -24,12 +24,11 @@ type Entry = Awaited<ReturnType<typeof loadDiscoveryEntries>>[number];
 // full inventory, which lists them newest first; the sort is stable and keeps that order.
 const RANK: [RegExp, number][] = [
   [/^\/(daily|weekly|monthly)(?:\/|$)/, 0],
-  [/^\/(?:leaderboard(?:\/|$)|free-tokens$|[a-z0-9-]+-reset(?:\/|$))/, 1],
-  [/^\/topics(?:\/[^/]+)?$/, 2],
-  [/^\/(?:story|stories)\//, 3],
-  [/^\/items\//, 4],
+  [/^\/topics(?:\/[^/]+)?$/, 1],
+  [/^\/(?:story|stories)\//, 2],
+  [/^\/items\//, 3],
 ];
-const rank = (loc: string) => RANK.find(([pattern]) => pattern.test(pagePath(loc)))?.[1] ?? 5;
+const rank = (loc: string) => RANK.find(([pattern]) => pattern.test(pagePath(loc)))?.[1] ?? 4;
 const time = (e: Entry) => e.newsAt?.getTime() ?? e.lastmod?.getTime() ?? 0;
 
 export async function submitBaiduPush(now = new Date()) {

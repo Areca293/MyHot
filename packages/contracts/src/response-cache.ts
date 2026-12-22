@@ -132,35 +132,22 @@ export class ResponseStore<T extends CachedResponse> {
     pending.resolve(entry);
   }
 
-  invalidate(scope: string, opts?: { preserve?: (pathname: string) => boolean }) {
-    const preserve = opts?.preserve;
+  invalidate(scope: string) {
     if (!scope || scope === "all") {
-      if (!preserve) {
-        this.epoch++;
-        this.entries.clear();
-        this.inflight.clear();
-        this.bytes = 0;
-        this.negatives.clear();
-        this.searches.clear();
-        this.searchBytes = 0;
-        return;
-      }
-      for (const [key, entry] of this.entries) {
-        if (!preserve(entry.pathname)) this.remove(key, entry);
-      }
-      for (const [key, pending] of this.inflight) {
-        if (!preserve(pending.pathname)) {
-          pending.invalidated = true;
-          this.inflight.delete(key);
-        }
-      }
+      this.epoch++;
+      this.entries.clear();
+      this.inflight.clear();
+      this.bytes = 0;
+      this.negatives.clear();
+      this.searches.clear();
+      this.searchBytes = 0;
       return;
     }
     for (const [key, entry] of this.entries) {
-      if (shouldEvictPath(scope === "english" ? key : entry.pathname, scope) && !preserve?.(entry.pathname)) this.remove(key, entry);
+      if (shouldEvictPath(scope === "english" ? key : entry.pathname, scope)) this.remove(key, entry);
     }
     for (const [key, pending] of this.inflight) {
-      if (shouldEvictPath(scope === "english" ? key : pending.pathname, scope) && !preserve?.(pending.pathname)) {
+      if (shouldEvictPath(scope === "english" ? key : pending.pathname, scope)) {
         pending.invalidated = true;
         this.inflight.delete(key);
       }

@@ -494,13 +494,12 @@ const poolCounts = new Map<string, Cached<number>>();
 
 registerLocalCacheInvalidator(scope => {
   const contentChanged = matchesCacheScope(scope, ["lists"]);
-  const leaderboardChanged = matchesCacheScope(scope, ["leaderboard"], false);
-  if (contentChanged || leaderboardChanged) {
+  if (contentChanged) {
     indexGeneration++;
     indexCaches = new WeakMap();
+    for (const count of poolCounts.values()) count.clear();
   }
-  if (contentChanged) for (const count of poolCounts.values()) count.clear();
-  if (leaderboardChanged) brandCaches = new WeakMap();
+  if (matchesCacheScope(scope, [], false)) brandCaches = new WeakMap();
 });
 
 /** Every listed report of the topic, selected or not (收录). */

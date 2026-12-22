@@ -35,7 +35,6 @@ export function matchesCacheScope(scope: string, interested: ReadonlySet<string>
   if (scope === "story-digest") return matchesCacheScope("lists", interested, matchArticle);
   if (scope.startsWith("article:")) return matchArticle || scope === "article:";
   if (scope.startsWith("content-wide:")) return matchArticle || scope === "content-wide:";
-  if (scope.startsWith("reset:")) return scope === "reset:";
   // Empty, "all", and future scopes evict every read model.
   return !namedScopes.has(scope);
 }

@@ -174,7 +174,7 @@ test('the report goes first, then pages that answer lasting searches, then stori
   let lasting: string[] = [];
   pages(() => lasting);
   await submitBaiduPush(DAY1);
-  lasting = ['/about-new', '/topics/baidu-topic', '/leaderboard/prices'];
+  lasting = ['/about-new', '/topics/baidu-topic'];
   await material('baidu-older', '2026-10-09T02:10:00Z');
   await material('baidu-older-also', '2026-10-09T02:10:00Z', 'baidu-editorial-b');
   await material('baidu-newer', '2026-10-09T02:20:00Z');
@@ -197,8 +197,7 @@ test('the report goes first, then pages that answer lasting searches, then stori
   const sent = requests.flat().map(url => new URL(url).pathname);
   const at = (path: string) => sent.indexOf(path);
   assert.equal(sent[0], '/zh/daily/2026-10-09', 'the one URL that learns the quota is the most valuable one');
-  assert.ok(at('/zh/leaderboard/prices') > 0 && at('/zh/leaderboard/prices') < at('/zh/topics/baidu-topic'));
-  assert.ok(at('/zh/topics/baidu-topic') < at(`/zh/story/${publicId}`), 'pages for lasting searches before the day\'s news');
+  assert.ok(at('/zh/topics/baidu-topic') > 0 && at('/zh/topics/baidu-topic') < at(`/zh/story/${publicId}`), 'pages for lasting searches before the day\'s news');
   assert.ok(at(`/zh/story/${publicId}`) > 0);
   assert.ok(at(`/zh/story/${publicId}`) < at(`/zh/story/${olderStory}`), 'the newer story first');
   assert.ok(at(`/zh/story/${olderStory}`) < at('/zh/items/baidu-newer'));
@@ -206,7 +205,7 @@ test('the report goes first, then pages that answer lasting searches, then stori
   assert.ok(at('/zh/items/baidu-older') < at('/zh/about-new'), 'any other page last');
 });
 
-test('root hub routes (/daily, /leaderboard, /free-tokens, /codex-reset, /topics) keep top priority without trailing slash', async () => {
+test('root hub routes (/daily, /topics) keep top priority without trailing slash', async () => {
   const { requests } = baidu(100);
   let dynamic: string[] = [];
   pages(() => dynamic);
@@ -215,14 +214,11 @@ test('root hub routes (/daily, /leaderboard, /free-tokens, /codex-reset, /topics
   await sql`UPDATE discovery_push_state SET value = jsonb_set(value, '{known}', (
     SELECT jsonb_agg(v) FROM jsonb_array_elements_text(value->'known') v WHERE v NOT IN ('/zh/daily', '/zh/topics')
   )) WHERE key = 'baidu-push.state'`;
-  dynamic = ['/about-misc', '/items/baidu-hub-item', '/codex-reset', '/free-tokens', '/leaderboard'];
+  dynamic = ['/about-misc', '/items/baidu-hub-item'];
   await submitBaiduPush(DAY1_LATER);
   const sent = requests.flat().map(url => new URL(url).pathname);
   const at = (path: string) => sent.indexOf(path);
-  assert.ok(at('/zh/daily') >= 0 && at('/zh/daily') < at('/zh/leaderboard'), '/daily ranks ahead of /leaderboard');
-  for (const hub of ['/leaderboard', '/free-tokens', '/codex-reset']) {
-    assert.ok(at('/zh' + hub) > at('/zh/daily') && at('/zh' + hub) < at('/zh/topics'), `${hub} ranks ahead of /topics and items`);
-  }
+  assert.ok(at('/zh/daily') >= 0 && at('/zh/daily') < at('/zh/topics'), '/daily ranks ahead of /topics');
   assert.ok(at('/zh/topics') < at('/zh/items/baidu-hub-item'), '/topics ranks ahead of single items');
   assert.ok(at('/zh/items/baidu-hub-item') < at('/zh/about-misc'), 'single items rank ahead of fallback pages');
 });

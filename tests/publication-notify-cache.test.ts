@@ -187,13 +187,13 @@ test("leaderboard updates refresh mention links, company marks and topic page pa
   const id = "company-cache-report";
   await article(id, company.tags);
   await check("first", "first", initialCount);
-  dispatchLocalCacheInvalidation("leaderboard");
-  await check("second", "second", initialCount);
+  dispatchLocalCacheInvalidation("module:fixture");
+  await check("second", "second", initialCount + 1);
   version = "third";
   dispatchLocalCacheInvalidation(`content-wide:${id}`);
   await check("second", "third", initialCount + 1);
 
-  for (const scope of ["future-scope", "article:", "content-wide:", "reset:"]) {
+  for (const scope of ["future-scope", "article:", "content-wide:"]) {
     version = scope;
     dispatchLocalCacheInvalidation(scope);
     await check(version, version, initialCount + 1);

@@ -3,7 +3,6 @@
 // payload carries the ones its texts name; the page links them where a reader meets them first.
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
 import { builtinMentionTargets, prepareMentionLookup, withoutSharedNames, type MentionTarget } from "@aihot/contracts/mentions";
-import { hasRegisteredPage } from "@aihot/contracts/reader-pages";
 import { ENTITIES } from "../editorial/vocabulary.ts";
 import { cached, type Cached } from "../lib/cache.ts";
 import { serverModules, type ServerModule } from "../modules.ts";
@@ -22,7 +21,7 @@ type Lookup = ReturnType<typeof prepareMentionLookup>;
 let dictionaries = new WeakMap<readonly ServerModule[], Cached<Lookup>>();
 
 registerLocalCacheInvalidator((scope) => {
-  if (matchesCacheScope(scope, ["leaderboard"], false)) dictionaries = new WeakMap();
+  if (matchesCacheScope(scope, [], false)) dictionaries = new WeakMap();
 });
 
 function dictionary(): Promise<Lookup> {
@@ -33,8 +32,6 @@ function dictionary(): Promise<Lookup> {
       const pages = await Promise.all(modules.map((m) => m.mentions?.() ?? []));
       const builtins = builtinMentionTargets({
         topicSlugs: new Set(TOPICS.map((t) => t.slug)),
-        installedModules: new Set(modules.map((m) => m.name)),
-        hasPage: hasRegisteredPage,
       });
       return prepareMentionLookup(withoutSharedNames([...pages.flat(), ...companyTargets(), ...builtins]));
     }, { freshMs: 5 * 60_000, maxStaleMs: 60 * 60_000, listenHealthy: isCacheNotifyConnected });

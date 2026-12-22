@@ -263,36 +263,21 @@ test("homepage renders Organization.sameAs without deprecated JSON-LD and keeps 
   assert.equal($openai('main a[href="/codex-reset"]').length, 0);
 });
 
-test("deterministic mentions expand cleanly to field topics and registered feature hubs while respecting perText density", () => {
+test("deterministic mentions expand cleanly to field topics while respecting perText density", () => {
   const topicSlugs = new Set(["agent", "mcp", "coding", "rag"]);
-  const bare = builtinMentionTargets({ topicSlugs, installedModules: new Set(), hasPage: () => false });
-  assert.deepEqual(bare.map((t) => t.href).sort(), ["/topics/agent", "/topics/coding", "/topics/mcp", "/topics/rag"]);
+  const targets = builtinMentionTargets({ topicSlugs });
+  assert.deepEqual(targets.map((t) => t.href).sort(), ["/topics/agent", "/topics/coding", "/topics/mcp", "/topics/rag"]);
 
-  const full = builtinMentionTargets({
-    topicSlugs,
-    installedModules: new Set(["codex-reset", "free-tokens"]),
-    hasPage: (p) => ["/codex-reset", "/claude-reset", "/free-tokens"].includes(p),
-  });
-  assert.ok(full.some((t) => t.href === "/codex-reset"));
-  assert.ok(full.some((t) => t.href === "/claude-reset"));
-  assert.ok(full.some((t) => t.href === "/free-tokens"));
-  assert.ok(!full.some((t) => t.href === "/antigravity-reset"), "unregistered route stays out");
-
-  const prepared = withoutSharedNames(full);
+  const prepared = withoutSharedNames(targets);
   const lookup = prepareMentionLookup(prepared);
-  const text = "新框架支持 MCP 协议、RAG 检索和 Vibe Coding，并附带 Token 羊毛与 Codex 额度重置说明。";
+  const text = "新框架支持 MCP 协议、RAG 检索、Vibe Coding 与 AI Agent 编排说明。";
   const runs = linkMentions([text], lookup([text]), 3)[0]!;
   const links = runs.filter((r): r is { text: string; href: string } => typeof r !== "string");
   assert.equal(links.length, 3, "respects perText = 3 density limit");
   assert.deepEqual(links.map((l) => l.href), ["/topics/mcp", "/topics/rag", "/topics/coding"]);
-
-  const resetText = "OpenAI 宣布 Codex 额度重置，社区同步整理了 Token 羊毛。";
-  const resetRuns = linkMentions([resetText], lookup([resetText]), 3)[0]!;
-  const resetLinks = resetRuns.filter((r): r is { text: string; href: string } => typeof r !== "string");
-  assert.deepEqual(resetLinks.map((l) => l.href), ["/codex-reset", "/free-tokens"]);
 });
 
-test("bilingual llms.txt and /llms.txt cover evergreen routes cleanly and stay OSS-pure when no modules are registered", () => {
+test("bilingual llms.txt and /llms.txt cover evergreen routes cleanly", () => {
   const baseOpts = {
     hasDailies: true,
     hasWeekly: true,
@@ -301,22 +286,9 @@ test("bilingual llms.txt and /llms.txt cover evergreen routes cleanly and stay O
     tools: MCP_TOOLS.map((t) => t.name),
     modules: { api: [], pace: [], pages: [], topics: [], access: [], guideClients: [], ways: [] },
   };
-  // OSS-pure: no module routes registered
   const ossZh = llmsTxt({ ...baseOpts, registered: [] });
   assert.ok(ossZh.includes("/zh/stories"), "ZH llms.txt must list /zh/stories");
   assert.ok(ossZh.includes("/zh/daily/archive"), "ZH llms.txt must list /zh/daily/archive");
-  assert.ok(!ossZh.includes("/zh/leaderboard/open-weights"), "OSS llms.txt omits unregistered module routes");
-  assert.ok(!ossZh.includes("/zh/free-tokens/api"), "OSS llms.txt omits unregistered module routes");
-
-  // With module routes registered
-  const prodZh = llmsTxt({
-    ...baseOpts,
-    registered: ["/leaderboard", "/leaderboard/open-weights", "/leaderboard/providers", "/leaderboard/providers/:slug", "/leaderboard/compare/:pair", "/free-tokens/api"],
-  });
-  assert.ok(prodZh.includes("/zh/leaderboard/open-weights"));
-  assert.ok(prodZh.includes("/zh/leaderboard/providers/{slug}"));
-  assert.ok(prodZh.includes("/zh/leaderboard/compare/{slug-a}-vs-{slug-b}"));
-  assert.ok(prodZh.includes("/zh/free-tokens/api"));
 
   if (ENGLISH) {
     assert.equal(isApiOwned("/llms.txt"), true, "/llms.txt must route to api process");
@@ -326,30 +298,5 @@ test("bilingual llms.txt and /llms.txt cover evergreen routes cleanly and stay O
     assert.ok(ossEn.includes("/feed.xml"));
     assert.ok(ossEn.includes("/api/v1/agent/latest"));
     assert.ok(ossEn.includes("/sitemaps/news.xml"));
-    assert.ok(!ossEn.includes("/leaderboard"), "OSS /llms.txt omits unregistered module routes");
-
-    const prodEn = llmsTxtEn({
-      ...baseOpts,
-      registered: ["/leaderboard", "/leaderboard/prices", "/leaderboard/open-weights", "/free-tokens", "/free-tokens/api", "/codex-reset"],
-    });
-    assert.ok(prodEn.includes("/leaderboard/open-weights"));
-    assert.ok(prodEn.includes("/free-tokens/api"));
-    assert.ok(prodEn.includes("/codex-reset"));
-
-    // Finding #7: inactiveEnPaths / inactiveZhPaths suppress 404 sub-hubs dynamically.
-    const gatedEn = llmsTxtEn({
-      ...baseOpts,
-      modules: { ...baseOpts.modules, inactiveEnPaths: ["/free-tokens/api", "/leaderboard/open-weights"] },
-      registered: ["/leaderboard", "/leaderboard/prices", "/leaderboard/open-weights", "/free-tokens", "/free-tokens/api"],
-    });
-    assert.ok(!gatedEn.includes("/free-tokens/api"), "inactiveEnPaths omits 404 /free-tokens/api");
-    assert.ok(!gatedEn.includes("/leaderboard/open-weights"), "inactiveEnPaths omits 404 /leaderboard/open-weights");
-    const gatedZh = llmsTxt({
-      ...baseOpts,
-      modules: { ...baseOpts.modules, inactiveZhPaths: ["/free-tokens/api", "/leaderboard/open-weights"] },
-      registered: ["/leaderboard/open-weights", "/free-tokens/api"],
-    });
-    assert.ok(!gatedZh.includes("/zh/free-tokens/api"), "inactiveZhPaths omits 404 /zh/free-tokens/api");
-    assert.ok(!gatedZh.includes("/zh/leaderboard/open-weights"), "inactiveZhPaths omits 404 /zh/leaderboard/open-weights");
   }
 });
