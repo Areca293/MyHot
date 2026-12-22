@@ -139,7 +139,7 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 </div>
 ```
 
-对应配置（`example.com` 是占位地址，换成目标网页；可运行版本见[本地示例](#本地跑通-htmljson-示例)）：
+对应配置（`example.com` 是占位地址，换成目标网页）：
 
 ```json
 {
@@ -160,6 +160,7 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 - `detail`：列表缺日期、标题或摘要时抓详情页补齐（`publishedAtSelector`、`titleSelector`、`summarySelector` 等）。`maxFetches` 是每轮最多读几篇详情页，不设时为 0，即一篇都不读：每读一篇就多一次请求，所以要信源自己声明。读取失败或本轮 `maxFetches` 用完的条目，后续抓取继续补全；补元数据时保留已确认的正文。已有真实标题不会因为列表仍写“Read the Blog”而被换回按钮文字，也不会仅因标题较长再次读取详情。需要强制使用详情标题时设置 `titleAuthoritative: true`。详情页和正文提取读到不带时区的时间时，先用 `detail.publishedAtUtcOffset`，未设则继承信源的 `publishedAtUtcOffset`，两处都未设时默认 `+08:00`。RSS、JSON 列表也可以用 `detail`。
 - 详情页的 `detail.titleSelector` / `titleRegex`、`publishedAtSelector` / `publishedAtRegex` 读取原站 HTML，按实际可读取的页面选择规则。
 - `allowUrlPrefixes` / `denyUrlPrefixes`：只收某些路径下的文章。
+- 抓真实网页时先看原始 HTTP 响应中有没有新闻节点。普通 HTML 模式不执行 JavaScript；浏览器里看得到、响应里没有的内容，不能靠换一个 CSS 选择器生成。优先找 RSS 或 JSON 接口，或使用自己维护的外部采集。`no items matched (html)` 还可能是选择器不匹配、没有 `href` 或标题、链接被前缀规则过滤；先核对响应与配置，不必先更换采集器。
 
 ### json_list
 
@@ -225,67 +226,6 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 - **GitHub REST API**（`https://api.github.com/...`）：选填 `GITHUB_TOKEN`，以 `Authorization: Bearer` 提升配额。
 - **Stack Exchange API**（`https://api.stackexchange.com/...`）：免密钥即可使用（300 次/天）；选填 `STACKEXCHANGE_API_KEY` 自动附加 `key` 参数，将配额提升至 10,000 次/天。
 - **YouTube Data API v3**（`https://www.googleapis.com/youtube/v3/...`）：需配置 `YOUTUBE_API_KEY`，后端自动以 `x-goog-api-key` 请求头发送（默认预置的 `json-youtube-ai-search` 保持暂停，配好 Key 后在后台启用即可）。频道订阅也可直接用免费无额度的 YouTube Atom 地址 `https://www.youtube.com/feeds/videos.xml?channel_id=<频道ID>` 接入 `rss` 信源。
-
-### 本地跑通 HTML/JSON 示例
-
-仓库提供两份虚构示例：[news.html](examples/sources/news.html) 和 [news.json](examples/sources/news.json)，各有两条新闻。它们用于核对选择器和字段映射，不是运营信源；示例文章链接不提供正文。
-
-在仓库根目录、Node.js 24.22.1 以上运行以下命令。服务只监听本机，只提供这两份文件；用 `Ctrl+C` 停止。
-
-```bash
-node --input-type=module -e '
-import http from "node:http";
-import { readFileSync } from "node:fs";
-const files = {
-  "/news.html": ["text/html; charset=utf-8", readFileSync("docs/examples/sources/news.html")],
-  "/news.json": ["application/json", readFileSync("docs/examples/sources/news.json")]
-};
-http.createServer((req, res) => {
-  const file = files[req.url];
-  res.writeHead(file ? 200 : 404, { "content-type": file ? file[0] : "text/plain" });
-  res.end(file ? file[1] : "Not found");
-}).listen(8787, "127.0.0.1");'
-```
-
-在同一台机器上，按[非 Docker 部署方式](deploy.md#不用-docker)准备好数据库，用 `npm run dev:api`、`npm run dev:web` 运行开发 API 和网页，保持采集、模型和 IndexNow 开关关闭，不启动 worker。仅为此次本机示例，在开发 API 进程设置 `ALLOW_PRIVATE_NETWORK_FETCH=true` 后重启；默认禁止抓内网地址，生产环境拒绝启用此项，验证后移除。若 API 在容器或另一台服务器，`127.0.0.1` 指向它自己，此命令的地址不能直接用于该部署。
-
-分别选择 `web_list`、`json_list`，粘贴配置并点“预览抓取”，无需创建信源：
-
-```json
-{
-  "url": "http://127.0.0.1:8787/news.html",
-  "parseMode": "html",
-  "itemSelector": ".news-list > .news-item",
-  "linkSelector": "h2 a",
-  "titleSelector": "h2 a",
-  "publishedAtSelector": "time",
-  "allowUrlPrefixes": ["http://127.0.0.1:8787/posts/"]
-}
-```
-
-```json
-{
-  "url": "http://127.0.0.1:8787/news.json",
-  "mode": "json_api",
-  "itemsPath": "data.items",
-  "titlePaths": ["title"],
-  "urlTemplate": "http://127.0.0.1:8787/posts/{id}",
-  "summaryPaths": ["summary"],
-  "publishedAtPath": "published_at",
-  "externalIdPath": "id"
-}
-```
-
-两次都应显示 **2 条**，依次为下表内容。JSON 示例还显示对应摘要，HTML 示例没有配置摘要提取。预览 API 的日期是 UTC，后台界面按 `+08:00` 显示为 09:00 和 10:00。
-
-| 标题 | 原文链接 | 预览 API 的 publishedAt |
-|---|---|---|
-| 第一条示例新闻 | `http://127.0.0.1:8787/posts/first` | `2026-10-01T01:00:00.000Z` |
-| 第二条示例新闻 | `http://127.0.0.1:8787/posts/second` | `2026-10-01T02:00:00.000Z` |
-
-可以把 HTML 的 `itemSelector` 暂改成 `.news-list` 对照：只会返回第一条。改回 `.news-list > .news-item` 后恢复两条，这就是“列表容器”和“每条新闻”的区别。
-
-抓真实网页时先看原始 HTTP 响应中有没有新闻节点。普通 HTML 模式不执行 JavaScript；浏览器里看得到、响应里没有的内容，不能靠换一个 CSS 选择器生成。优先找 RSS 或 JSON 接口，或使用自己维护的外部采集。`no items matched (html)` 还可能是选择器不匹配、没有 `href` 或标题、链接被前缀规则过滤；先核对响应与配置，不必先更换采集器。
 
 ### x_search
 

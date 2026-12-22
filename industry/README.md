@@ -14,6 +14,3 @@
 | `additional-twitter-sources.json` | 本项目验证过的扩展 X 账号，通过 X 导入命令启用并错峰采集 |
 | `prompts/` | 每一步的提示词：预筛、评分、写作、结构化、归组、事件综述、周报月报、翻译 |
 | `selection.ts` | 入选门槛 |
-| `gold.example.jsonl` | 精选评测样本的格式示例 |
-| `relation-gold.example.jsonl` | 事件关系评测样本的格式示例 |
-| `story-digest-eval.example.jsonl` | 事件综述评测案例的格式示例 |

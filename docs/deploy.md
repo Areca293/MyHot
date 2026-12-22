@@ -67,7 +67,7 @@ Docker 桥接网络部署时，`scripts/init-env.ts` 会自动生成 `INTERNAL_A
 
 #### 中英文列表可读状态与索引切换
 
-本次更新的验证记录见 [系统优化验收](system-optimization.md)。常规发布会执行 `0304` 至 `0319`。最后两条迁移仅新增可空的 `zh_ready`、`en_ready` 列。历史行的空值在读取时沿用原判断。发布、撤回、抑制原文和保存翻译时，写入进程在同一事务内维护状态。
+常规发布会执行 `0304` 至 `0319`。最后两条迁移仅新增可空的 `zh_ready`、`en_ready` 列。历史行的空值在读取时沿用原判断。发布、撤回、抑制原文和保存翻译时，写入进程在同一事务内维护状态。
 
 1. 先完成全部写入进程的升级。混用旧写入程序会使已计算的值过期。升级全部进程后再开始回填。
 2. 在项目目录运行 `node scripts/backfill-reader-ready.ts`，或在 Compose 下运行 `docker compose run --rm --no-deps setup node scripts/backfill-reader-ready.ts`。脚本使用当前部署的数据库连接，每批 200 行，间隔 100 毫秒，跳过锁定行。退出码非零时查明原因并重跑，直到输出 `remaining` 为 0。
@@ -184,17 +184,7 @@ docker compose run --rm setup && docker compose up -d
 
 软件版本（`software-release`）、可安装技能（`agent-skill`）和具体漏洞公告（`security-advisory`）使用新主分类。六个原分类继续使用已有 API、网页和 RSS 路径。分类升级复用 `category` 和 `tags`，无需数据库迁移。发布后，报告按新栏目编排，已出刊的旧内容沿用既有记录。
 
-按本节常规步骤备份数据库、更新代码与服务。新导入的目录信源自动带上已核对的领域和发布渠道。先在备份副本预览并验证，审核要写入的生产库和变更清单后，再选择应用。Docker Compose 部署可运行：
-
-```bash
-docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts > source-taxonomy-preview.json
-docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts --apply
-docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts
-```
-
-本地部署可为同一个脚本传入明确的 `DATABASE_URL`。默认预览只读。应用按每次最多 100 条提交，追加领域或发布渠道标签并记录审计。已有人工标签的信源保留原设置，无法确认领域的信源在后台显示“领域待识别”。脚本不会创建信源、访问外部站点或安排重处理。若运行期间有信源更新导致跳过，重新预览即可核对剩余计划。
-
-历史文章可在后台“内容诊断”按旧主分类或“领域待识别”筛选。打开文章后使用“人工修正”，依据原文选主分类、勾选领域并填写理由。修改沿用现有版本校验、审计和重新发布机制，对相关已出刊报告应用现有更正策略。此步骤无需重新抓取或调用模型。启用新版模型提示词前，可使用标注样本按 [精选与校准](selection.md#校准) 核对真实模型表现。该评测会使用部署所配置的模型并产生正常调用费用。
+新导入的目录信源自动带上已核对的领域和发布渠道。历史文章可在后台“内容诊断”按旧主分类或“领域待识别”筛选。打开文章后使用“人工修正”，依据原文选主分类、勾选领域并填写理由。修改沿用现有版本校验、审计和重新发布机制，对相关已出刊报告应用现有更正策略。此步骤无需重新抓取或调用模型。启用新版模型提示词前，可使用标注样本按 [精选与校准](selection.md#校准) 核对真实模型表现。该评测会使用部署所配置的模型并产生正常调用费用。
 
 #### 界面文字中英文并排（2026 年 11 月 24 日）
 
