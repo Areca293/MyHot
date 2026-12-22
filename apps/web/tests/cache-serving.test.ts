@@ -54,14 +54,14 @@ test("SSR keeps unrelated renders public, coalesces invalidated followers and fi
   const unrelated = get("/about.data");
   const leader = get("/hot.data");
   const followers = Array.from({ length: 8 }, () => get("/hot.data?ref=share"));
-  await pollFor(() => calls.has("/api/site/contact") && calls.has("/api/site/hot"), "held renders");
+  await pollFor(() => calls.has("/api/site/stats") && calls.has("/api/site/hot"), "held renders");
   response.write("data: lists\n\n");
   gate.resolve();
   assert.equal((await leader).headers["cache-control"], "private, no-store");
   assert.match(String((await unrelated).headers["cache-control"]), /^public/);
   for (const answer of await Promise.all(followers)) assert.match(String(answer.headers["cache-control"]), /^public/);
   assert.equal((await get("/about.data?utm_source=x")).statusCode, 200);
-  assert.equal(calls.get("/api/site/contact"), 1);
+  assert.equal(calls.get("/api/site/stats"), 1);
   assert.equal(calls.get("/api/site/hot"), 2);
 
   cache.store.invalidate("lists");

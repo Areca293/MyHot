@@ -9,11 +9,11 @@ import { startWebServer, type WebServer } from "./web-server.ts";
 
 let web: WebServer;
 let origin: string;
-let contactQr = "/qr-v1.png";
-let contactHits = 0;
+let statsTitle = "stats-v1";
+let statsHits = 0;
 let sentinelVersion = "before-cache-race";
 let sseConnected = false;
-let contactGate: Promise<void> | null = null;
+let statsGate: Promise<void> | null = null;
 const sseClients = new Set<ServerResponse>();
 
 const api = createServer(async (req, res) => {
@@ -31,12 +31,15 @@ const api = createServer(async (req, res) => {
     return;
   }
   res.setHeader("Content-Type", "application/json");
-  if (url.pathname === "/api/site/stats") return void res.end(JSON.stringify({ sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } }));
-  if (url.pathname === "/api/site/contact") {
-    contactHits++;
-    const wechatQr = contactQr;
-    if (contactGate) await contactGate;
-    return void res.end(JSON.stringify({ wechatQr }));
+  if (url.pathname === "/api/site/stats") {
+    statsHits++;
+    const title = statsTitle;
+    if (statsGate) await statsGate;
+    return void res.end(JSON.stringify({
+      sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0,
+      day: { collected: 0, selected: 0 }, sampleSources: [],
+      latest: [{ id: "item-1", title, source: "src" }],
+    }));
   }
   if (url.pathname === "/api/site/reports/daily") {
     return void res.end(JSON.stringify({ items: [{ key: "2026-10-15", title: sentinelVersion, issueNumber: 1, itemCount: 1, generatedAt: "2026-10-15T00:00:00Z" }] }));
@@ -79,27 +82,27 @@ before(async () => {
 after(() => web?.stop());
 
 test("SSR cache coalesces concurrent requests, serves pre-compressed br and 304 without upstream calls, and evicts on SSE", async () => {
-  const beforeHits = contactHits;
+  const beforeHits = statsHits;
   const burstGate = Promise.withResolvers<void>();
-  contactGate = burstGate.promise;
+  statsGate = burstGate.promise;
 
-  // 5 concurrent misses coalesce into 1 upstream contact fetch + 1 SSR render.
+  // 5 concurrent misses coalesce into 1 upstream stats fetch + 1 SSR render.
   const burstPromise = Promise.all(Array.from({ length: 5 }, () => rawGet("/about", { "accept-encoding": "br, gzip" })));
   try {
-    await pollFor(() => contactHits > beforeHits, "leader reached contact API");
+    await pollFor(() => statsHits > beforeHits, "leader reached stats API");
   } finally {
-    contactGate = null;
+    statsGate = null;
     burstGate.resolve();
   }
   const burst = await burstPromise;
-  assert.equal(contactHits - beforeHits, 1, "singleflight must render /about once");
+  assert.equal(statsHits - beforeHits, 1, "singleflight must render /about once");
 
   for (const res of burst) {
     assert.equal(res.status, 200);
     assert.equal(res.headers["content-encoding"], "br");
     assert.equal(Number(res.headers["content-length"]), res.body.length);
     const html = brotliDecompressSync(res.body).toString("utf8");
-    assert.match(html, /qr-v1\.png/);
+    assert.match(html, /stats-v1/);
   }
   const etag = String(burst[0]!.headers.etag);
   assert.match(etag, /^W\/"p-[0-9a-f]{16}"$/);
@@ -108,51 +111,51 @@ test("SSR cache coalesces concurrent requests, serves pre-compressed br and 304 
   const cached = await rawGet("/about", { "accept-encoding": "br" });
   assert.equal(cached.status, 200);
   assert.equal(cached.headers["content-encoding"], "br");
-  assert.equal(contactHits - beforeHits, 1);
+  assert.equal(statsHits - beforeHits, 1);
 
   const notMod = await rawGet("/about", { "accept-encoding": "br", "if-none-match": etag });
   assert.equal(notMod.status, 304);
   assert.equal(notMod.body.length, 0);
   assert.equal(notMod.headers.etag, etag);
-  assert.equal(contactHits - beforeHits, 1);
+  assert.equal(statsHits - beforeHits, 1);
 
   // SSE invalidation evicts /about immediately so updated content is visible right away.
-  contactQr = "/qr-v2.png";
+  statsTitle = "stats-v2";
   for (const client of sseClients) client.write("data: all\n\n");
   const updated = await pollFor(async () => {
     const res = await rawGet("/about", { "accept-encoding": "br", "if-none-match": etag });
     return res.status === 200 ? res : undefined;
   }, "SSE invalidation refreshed /about");
   assert.notEqual(updated.headers.etag, etag);
-  assert.match(brotliDecompressSync(updated.body).toString("utf8"), /qr-v2\.png/);
-  assert.equal(contactHits - beforeHits, 2);
+  assert.match(brotliDecompressSync(updated.body).toString("utf8"), /stats-v2/);
+  assert.equal(statsHits - beforeHits, 2);
 
   // Mid-flight invalidation: a render racing with invalidation returns private, no-store to the leader,
   // while waiting followers re-render fresh content instead of receiving the pre-invalidation snapshot.
   assert.ok((await rawGet("/daily/archive")).body.includes(sentinelVersion));
   await invalidateAndWait("cold-cache-race");
-  const hitsBeforeRace = contactHits;
+  const hitsBeforeRace = statsHits;
   const raceGate = Promise.withResolvers<void>();
-  contactGate = raceGate.promise;
-  contactQr = "/qr-v2-stale.png";
+  statsGate = raceGate.promise;
+  statsTitle = "stats-v2-stale";
   const leaderPromise = rawGet("/about", { "accept-encoding": "identity" });
   let followerPromise: ReturnType<typeof rawGet>;
   try {
-    await pollFor(() => contactHits > hitsBeforeRace, "raced SSR leader started");
+    await pollFor(() => statsHits > hitsBeforeRace, "raced SSR leader started");
     followerPromise = rawGet("/about", { "accept-encoding": "identity" });
-    contactQr = "/qr-v2-fresh.png";
+    statsTitle = "stats-v2-fresh";
     await invalidateAndWait("invalidated-cache-race");
   } finally {
-    contactGate = null;
+    statsGate = null;
     raceGate.resolve();
   }
   const [leaderRes, followerRes] = await Promise.all([leaderPromise, followerPromise]);
   assert.equal(leaderRes.headers["cache-control"], "private, no-store");
-  assert.match(leaderRes.body.toString("utf8"), /qr-v2-stale\.png/);
-  assert.match(followerRes.body.toString("utf8"), /qr-v2-fresh\.png/);
+  assert.match(leaderRes.body.toString("utf8"), /stats-v2-stale/);
+  assert.match(followerRes.body.toString("utf8"), /stats-v2-fresh/);
 
   // Upstream PG LISTEN pause event clears and disables SSR cache even while SSE heartbeats keep arriving.
-  contactQr = "/qr-v3-paused.png";
+  statsTitle = "stats-v3-paused";
   for (const client of sseClients) {
     client.write("event: paused\ndata: 1\n\n");
     client.write(": ping\n\n");
@@ -162,7 +165,7 @@ test("SSR cache coalesces concurrent requests, serves pre-compressed br and 304 
     const body = res.headers["content-encoding"] === "br"
       ? brotliDecompressSync(res.body).toString("utf8")
       : res.body.toString("utf8");
-    return body.includes("qr-v3-paused.png") && !res.headers["content-encoding"] ? res : undefined;
+    return body.includes("stats-v3-paused") && !res.headers["content-encoding"] ? res : undefined;
   }, "paused SSE event disabled SSR cache despite heartbeat");
   assert.equal(afterPause.status, 200);
 
@@ -173,13 +176,13 @@ test("SSR cache coalesces concurrent requests, serves pre-compressed br and 304 
     return res.headers["content-encoding"] === "br" ? true : undefined;
   }, "ready SSE event restored SSR cache");
 
-  contactQr = "/qr-v4.png";
+  statsTitle = "stats-v4";
   for (const client of sseClients) client.end();
   sseClients.clear();
   const afterDrop = await pollFor(async () => {
     const res = await rawGet("/about", { "accept-encoding": "identity" });
     const body = res.body.toString("utf8");
-    return body.includes("qr-v4.png") ? res : undefined;
+    return body.includes("stats-v4") ? res : undefined;
   }, "SSE drop cleared SSR cache");
   assert.equal(afterDrop.status, 200);
 });

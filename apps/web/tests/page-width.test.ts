@@ -65,7 +65,6 @@ const api = fakeApi((url) => {
     }],
   } satisfies AdminSources;
   if (path === "/api/admin/settings") return {
-    contact: { wechatQr: "/contact/qr-wechat.png" },
     budgets: [
       { service: "openrouter", per_minute: 20, per_hour: 1000, per_day: 1000, note: "Synced from .env", updated_at: ts, used_minute: 1, used_hour: 22, used_day: 180 },
       { service: "gemini", per_minute: 33, per_hour: 1006, per_day: 1006, note: "Synced from .env", updated_at: ts, used_minute: 2, used_hour: 45, used_day: 320 },

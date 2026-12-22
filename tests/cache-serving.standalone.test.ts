@@ -71,7 +71,7 @@ test("scope matching covers both languages, feeds, pages, JSON and Agent Markdow
 });
 
 test("cache keys preserve data selectors and distinguish strict query errors", () => {
-  for (const path of ["/zh/feed.xml", "/feed/full.xml", "/.well-known/security.txt", "/sitemaps/a.xml", "/contact/qr",
+  for (const path of ["/zh/feed.xml", "/feed/full.xml", "/.well-known/security.txt", "/sitemaps/a.xml",
     "/api/site/zh/search/suggestions", "/api/site/reports/daily/latest-page", "/api/site/items/abc/original"]) {
     assert.equal(originCacheKey(path, "?ref=a&x=9&cb=rand"), path);
   }

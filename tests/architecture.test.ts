@@ -187,7 +187,6 @@ const SETTINGS_OWNERS: ReadonlyArray<{ pattern: RegExp; key: string; owner: stri
   { pattern: /["'`]models\./, key: "models.*", owner: "editorial/models.ts" },
   { pattern: /["'`]heartbeat\./, key: "heartbeat.*", owner: "operations/heartbeat.ts" },
   { pattern: /["'`]backup\.last["'`]/, key: "backup.last", owner: "operations/backup.ts" },
-  { pattern: /["'`]contact_qr["'`]/, key: "contact_qr", owner: "site/contact.ts" },
 ];
 
 test("the tables that carry a rule are written only by the code that owns it", () => {

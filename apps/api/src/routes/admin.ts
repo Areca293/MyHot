@@ -14,7 +14,7 @@ import { detachFromFact, mergeStories } from "@aihot/backend/events/corrections"
 import { banFeedbackEmail, banSource, eraseFeedback, feedbackScreenshot, listFeedback, unbanSource, updateFeedback } from "@aihot/backend/admin/feedback";
 import { requeueFailedArticles, runsOverview } from "@aihot/backend/admin/runs";
 import { releaseReceipt } from "@aihot/backend/operations/recover";
-import { replaceContactQr, settingsOverview, syncBudgetsFromEnv, updateBudget } from "@aihot/backend/admin/settings";
+import { settingsOverview, syncBudgetsFromEnv, updateBudget } from "@aihot/backend/admin/settings";
 import { batchSourceUpdate, createSource, fetchNow, listSources, previewSource, previewStoredSource, sourceDetail, updateSource, type SourceListFilters } from "@aihot/backend/admin/sources";
 import { cachedByKey } from "@aihot/backend/lib/cache";
 import { clampedInt, sendProblem } from "../http/respond.ts";
@@ -35,12 +35,6 @@ const sourceList = cachedByKey((filters: SourceListFilters) => JSON.stringify(fi
 
 function positiveIntParam(req: FastifyRequest): number {
   return z.string().regex(/^[0-9]+$/).transform(Number).pipe(positiveInt).parse(param(req, "id"));
-}
-
-function decodeImage(dataUrl: unknown): Buffer {
-  const m = /^data:image\/(png|jpeg|webp);base64,(.+)$/s.exec(String(dataUrl ?? ""));
-  if (!m) throw Object.assign(new Error("image must be a PNG, JPEG or WebP data URL"), { statusCode: 400 });
-  return Buffer.from(m[2]!, "base64");
 }
 
 export function registerAdmin(app: FastifyInstance) {
@@ -136,10 +130,6 @@ export function registerAdmin(app: FastifyInstance) {
 
   // Settings
   app.get("/api/admin/settings", adminHandler(async () => settingsOverview()));
-  app.post("/api/admin/settings/contact-qr", { bodyLimit: 10 * 1024 * 1024 }, adminHandler(async (req, _reply, admin) => {
-    const b = z.object({ slot: z.enum(["wechatQr"]), image: z.string().nullable() }).parse(req.body);
-    return replaceContactQr({ slot: b.slot, data: b.image === null ? null : decodeImage(b.image) }, actorOf(admin));
-  }));
   app.post("/api/admin/budgets/sync-env", adminHandler(async (_req, _reply, admin) => syncBudgetsFromEnv(actorOf(admin))));
   app.put("/api/admin/budgets/:service", adminHandler(async (req, _reply, admin) => updateBudget(param(req, "service"), body(req) as never, actorOf(admin))));
 

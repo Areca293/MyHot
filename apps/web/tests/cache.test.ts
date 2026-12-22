@@ -13,7 +13,7 @@ import { fakeApi, startWebServer, type WebServer } from "./web-server.ts";
 let web: WebServer;
 let origin: string;
 let deadline: number;
-let contactQr = "/qr.png";
+let statsTitle = "stats-v1";
 const apiCookies: Array<string | undefined> = [];
 const api = fakeApi(async (url, res, req) => {
   apiCookies.push(req.headers.cookie);
@@ -36,8 +36,7 @@ const api = fakeApi(async (url, res, req) => {
     res.setHeader("Content-Disposition", 'attachment; filename="article.md"');
     return res.end("# Article");
   }
-  if (url.pathname === "/api/site/stats") return { sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } };
-  if (url.pathname === "/api/site/contact") return { wechatQr: contactQr };
+  if (url.pathname === "/api/site/stats") return { sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 }, sampleSources: [], latest: [{ id: "item-1", title: statsTitle, source: "src" }] };
   if (url.pathname === "/api/site/stories/merged") {
     res.statusCode = 308;
     return { mergedInto: "surviving-story" };
@@ -240,14 +239,14 @@ test("an unchanged shared page answers revalidation with an empty 304; a changed
   const before = await fetch(`${origin}/zh/about`);
   const tag = before.headers.get("ETag")!;
   await before.text();
-  contactQr = "/qr-new.png";
+  statsTitle = "stats-v2";
   try {
     const changed = await fetch(`${origin}/zh/about`, { headers: { "If-None-Match": tag } });
     assert.equal(changed.status, 200);
     assert.notEqual(changed.headers.get("ETag"), tag);
-    assert.match(await changed.text(), /qr-new\.png/);
+    assert.match(await changed.text(), /stats-v2/);
   } finally {
-    contactQr = "/qr.png";
+    statsTitle = "stats-v1";
   }
   for (const pathname of ["/items/missing", "/items/missing.data"]) {
     const missing = await fetch(origin + pathname);

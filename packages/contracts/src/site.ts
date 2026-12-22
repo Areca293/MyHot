@@ -395,15 +395,6 @@ export interface StoryDetail {
   mentions: MentionTarget[];
 }
 
-/**
- * The about page's contact codes (uploaded in the admin or shipped with the site; null when there is
- * none) and the maker's avatar through the image proxy.
- */
-export interface SiteContact {
-  wechatQr: string | null;
-  makerAvatar: string | null;
-}
-
 /** Figures and samples for the about page (site-only; not part of v1). */
 export interface SiteStats {
   /** Sources collected from now. */

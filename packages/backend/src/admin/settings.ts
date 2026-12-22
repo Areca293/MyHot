@@ -1,47 +1,12 @@
-import { adminReads } from "./parallel.ts";
-// Operator settings: about-page QR code (replaced without a release) and per-service
-// request budgets (the circuit breaker paid calls check before sending).
+// Operator settings: per-service request budgets (the circuit breaker paid calls check before sending).
 import type { AdminBudget, AdminSettings, BeforeJson } from "@aihot/contracts/admin";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-import sharp from "sharp";
-import { config } from "../config.ts";
 import { adminSql as sql } from "../db.ts";
-import { sha256 } from "../lib/ids.ts";
-import { loadContact, saveContact, type ContactSettings } from "../site/contact.ts";
 import { audit } from "../audit.ts";
 import { envProviderBudgets, syncEnvBudgets } from "../providers/budgets.ts";
 
-const MAX_QR_BYTES = 2 * 1024 * 1024;
-
-async function storeQr(_slot: keyof ContactSettings, image: Buffer): Promise<string> {
-  const invalid = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
-  if (image.length > MAX_QR_BYTES) throw invalid("QR images must be at most 2 MB.");
-  const meta = await sharp(image).metadata().catch(() => null);
-  if (!meta || !["png", "jpeg", "webp"].includes(meta.format ?? "")) throw invalid("Use a PNG, JPEG or WebP image.");
-  if ((meta.width ?? 0) < 120 || (meta.height ?? 0) < 120) throw invalid("The QR image must be at least 120 by 120 pixels.");
-  const ext = meta.format === "jpeg" ? "jpg" : meta.format!;
-  const name = `qr-wechat-${sha256(image).slice(0, 8)}.${ext}`;
-  const dir = path.join(config.dataDir, "uploads");
-  await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, name), image);
-  return `/contact/${name}`;
-}
-
-export async function replaceContactQr(input: { slot: keyof ContactSettings; data: Buffer | null }, actor: string) {
-  const { slot } = input;
-  const url = input.data === null ? null : await storeQr(slot, input.data);
-  return sql.begin(async db => {
-    const { before, after } = await saveContact(db, slot, url, actor);
-    await audit(actor, "settings.contact_qr", "settings:contact_qr", null, { [slot]: before[slot] }, { [slot]: after[slot] }, { db });
-    return after;
-  });
-}
-
-/** The settings page: contact QR code and paid-service budgets. */
+/** The settings page: paid-service budgets. */
 export async function settingsOverview(): Promise<BeforeJson<AdminSettings>> {
-  const [contact, budgets] = await adminReads([() => loadContact(sql), listBudgets]);
-  return { contact, budgets };
+  return { budgets: await listBudgets() };
 }
 
 /** Paid services retired from active collection stay in historical receipts/budgets without exposing live budget knobs. */
