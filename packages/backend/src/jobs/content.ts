@@ -16,7 +16,6 @@ import { isHistorical, STALE_ON_DISCOVERY_MS } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
 import { managedRouting } from "../providers/model-config.ts";
 import { MODEL_RECHECK_SECONDS, modelRetrySeconds } from "../providers/model-quota.ts";
-import { isFortytwoShortWindowBudget } from "../providers/fortytwo.ts";
 import { isOpenRouterMinuteBudget } from "../providers/openrouter.ts";
 import { BudgetExceededError, budgetMessage, failedReceiptId, failureKind } from "../providers/receipts.ts";
 import { editorialPolicy } from "../modules.ts";
@@ -213,7 +212,7 @@ async function afterFailure(articleId: string, revision: number, error: unknown)
     // Not the article's fault: the same request is in flight, or the budget window is full.
     const seconds = error instanceof BudgetExceededError ? modelRetrySeconds(error) : 60;
     const retryAt = new Date(Date.now() + seconds * 1000);
-    if (isOpenRouterMinuteBudget(error, true) || isFortytwoShortWindowBudget(error)
+    if (isOpenRouterMinuteBudget(error, true)
       || (error instanceof BudgetExceededError && error.service !== "openrouter_paid" && error.retryAfterSeconds <= 90)) {
       // Keep the article in the priority queue when the next minute slot opens, including when
       // the optional batch prefilter could not start. No application-level retry of a sent POST.

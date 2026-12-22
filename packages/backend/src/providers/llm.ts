@@ -22,8 +22,6 @@ import { isOpenRouterUrl, openRouterKey, openRouterRoute, openRouterWire, parseO
 import { prepareOpenRouterPrice, admitOpenRouter, auditOpenRouter, checkOpenRouterDispatch, openRouterReservation, inOpenRouterDispatchOrder, recordOpenRouterTransportLoss } from "./openrouter.ts";
 import { openRouterPaidKey, openRouterPaidStructuredOutputs, openRouterPaidWire, OPENROUTER_PAID_SERVICE, requireOpenRouterPaid } from "./openrouter-paid-policy.ts";
 import { admitOpenRouterPaid, auditOpenRouterPaid, openRouterPaidReservation, recordOpenRouterPaidTransportLoss } from "./openrouter-paid.ts";
-import { prepareFortytwoPrice, auditFortytwo, dispatchFortytwo, fortytwoRequestId, isFortytwoShortWindowBudget, paceFortytwo, recordFortytwoLoss, reserveFortytwo } from "./fortytwo.ts";
-import { FORTYTWO_TIMEOUT_MS, fortytwoAccount, fortytwoBlockReason, fortytwoEffort, fortytwoWire, isFortytwoRoute } from "./fortytwo-policy.ts";
 import { OpenRouterRouteLimitError } from "./openrouter-throttle.ts";
 import {
   CLOUDFLARE_MODEL, CLOUDFLARE_ROLE, CLOUDFLARE_TIMEOUT_MS, CloudflareHttpError, checkCloudflareDispatch, cloudflareUnsent,
@@ -183,7 +181,7 @@ function jsonSchema(schema: z.ZodType, mode: "validation" | "input" | "output") 
 
 function formatFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpec, groq: boolean) {
   if (!spec.jsonMode || opts.json === false) return undefined;
-  const extendedSchema = spec.service === "gemini" || spec.service === "openrouter" || spec.service === OPENROUTER_PAID_SERVICE || spec.service === "fortytwo";
+  const extendedSchema = spec.service === "gemini" || spec.service === "openrouter" || spec.service === OPENROUTER_PAID_SERVICE;
   const openRouter = MANAGED_MODELS[spec.key]?.service === "openrouter";
   if (openRouter && !openRouterRoute(spec.model)?.schema) return undefined;
   const openRouterPaid = MANAGED_MODELS[spec.key]?.service === OPENROUTER_PAID_SERVICE;
@@ -201,10 +199,7 @@ function formatFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpe
 function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpec) {
   const temperature = opts.temperature ?? 0.2;
   // Never below 512: a smaller cap cut short structured answers down to an empty response.
-  const fortytwo = spec.service === "fortytwo";
-  const effort = fortytwo ? fortytwoEffort(opts.purpose) : null;
-  const reasoningTokens = fortytwo ? effort === "none" ? 0 : effort === "low" || effort === "minimal" ? 512 : effort === "medium" ? 1024 : 2048
-    : spec.reasoningTokens ?? 0;
+  const reasoningTokens = spec.reasoningTokens ?? 0;
   const maxTokens = Math.max(opts.maxTokens ?? 1500, 512) + reasoningTokens;
   const userText = typeof opts.user === "string" ? opts.user : JSON.stringify(opts.user);
   const managed = MANAGED_MODELS[spec.key];
@@ -226,12 +221,12 @@ function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSp
   const request: ReceiptRequest = {
     service: spec.service, model: spec.model, purpose: opts.purpose, subject: opts.subject,
     identity: { model: spec.model, promptVersion: opts.promptVersion, system: systemHash, user: userHash, temperature, maxTokens, extra: spec.extra ?? null,
-      ...(managed ? { wireFormat, validatedSchema, adapter: 1 } : {}), ...(fortytwo ? { effort } : {}), ...(cloudflare ? { validatedSchema, adapter: 1 } : {}) },
+      ...(managed ? { wireFormat, validatedSchema, adapter: 1 } : {}), ...(cloudflare ? { validatedSchema, adapter: 1 } : {}) },
     requestSummary: { promptVersion: opts.promptVersion, systemHash, userHash, userChars: userText.length, temperature, maxTokens,
       ...(opts.batchSize ? { batchSize: opts.batchSize } : {}) },
     attemptTag: opts.attemptTag,
   };
-  return { request, temperature, maxTokens, userText, wireFormat, system, localGroqSchema, effort };
+  return { request, temperature, maxTokens, userText, wireFormat, system, localGroqSchema };
 }
 
 /** A call without a backup waits this long for its answer. */
@@ -279,14 +274,14 @@ export async function chatTranslation<S extends z.ZodType>(opts: ChatJsonOptions
   if (!cloudflareTranslationEnabled()) return chatJson(opts);
   if (!modelCallsEnabled()) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");
   if (allowFallback && managedRouting() && managedFreeOnly()) {
-    const configured = MANAGED_MODELS[opts.model] ? opts.model : managedDefault(opts.purpose.startsWith("translate_copy_") ? "translateCopy" : "translate", "default", [opts.purpose]);
+    const configured = MANAGED_MODELS[opts.model] ? opts.model : managedDefault(opts.purpose.startsWith("translate_copy_") ? "translateCopy" : "translate", "default");
     const [primary, ...backups] = managedTranslationRoles(configured, opts.purpose);
     if (!primary) throw new BudgetExceededError("ai", "no eligible free translation route", 300);
     return chatManagedRoutes({ ...opts, model: primary }, backups, { tiered: true });
   }
   const primary = { ...opts, model: CLOUDFLARE_ROLE, temperature: 0.1 };
   const fallbackFor = logicalKeyFor(requestFor(primary, cloudflareSpec).request);
-  const configured = MANAGED_MODELS[opts.model] ? opts.model : managedDefault(opts.purpose.startsWith("translate_copy_") ? "translateCopy" : "translate", "default", [opts.purpose]);
+  const configured = MANAGED_MODELS[opts.model] ? opts.model : managedDefault(opts.purpose.startsWith("translate_copy_") ? "translateCopy" : "translate", "default");
   const roles = !allowFallback || process.env.AI_FALLBACK_ENABLED === "false" || !managedRouting() ? []
     : [...new Set([configured, ...managedFallbacks(configured, opts.fallbackModel), ...managedFallbacks(configured)])]
       .filter(role => MANAGED_MODELS[role] && managedPurposeAllowed(MODELS[role]!, opts.purpose));
@@ -393,14 +388,13 @@ async function chatManagedRoutes<S extends z.ZodType>(
   let fallbackFrom = fallbackReason ? "cloudflare" : undefined;
   let cloudflareFallback = fallbackFrom === "cloudflare";
   let openRouterAccountBlocked = false;
-  let fortytwoFailure: string | undefined;
   for (const role of [...saved, opts.model, ...remaining]) {
     if (openRouterAccountBlocked && MANAGED_MODELS[role]?.service === "openrouter") continue;
     // Never spill into paid Tier 4 while a free route only needs a short minute-window wait.
     if (isFallbackOnlyRole(role) && !saved.includes(role) && freeShortWindow) throw freeShortWindow;
     try {
       const linked = translation && "fallbackFor" in translation ? translation.fallbackFor : role === opts.model ? undefined : fallbackFor;
-      return await managedChat({ ...optionsFor(role), fallbackReason, fallbackFrom, fortytwoFailure, cloudflareFallback }, linked, Boolean(translation));
+      return await managedChat({ ...optionsFor(role), fallbackReason, fallbackFrom, cloudflareFallback }, linked, Boolean(translation));
     } catch (error) {
       const kind = failureKind(error);
       if (!modelCallsEnabled() || shutdownSignal.signal.aborted) throw error;
@@ -420,7 +414,6 @@ async function chatManagedRoutes<S extends z.ZodType>(
           possiblyBilled = error;
         }
       } else if (error instanceof BudgetExceededError) {
-        if (isFortytwoShortWindowBudget(error) && !opts.priority) throw error;
         if (error.service === "openrouter" && !(error instanceof OpenRouterRouteLimitError)
           && error.message !== budgetMessage("openrouter", "provider configuration")
           && error.message !== budgetMessage("openrouter", "model cooldown")) {
@@ -438,7 +431,6 @@ async function chatManagedRoutes<S extends z.ZodType>(
       fallbackFrom = specFor(role)?.service;
       if (kind === "off") logUnavailableFallback(fallbackFrom, role, opts.purpose, error);
       if (fallbackFrom === "cloudflare") cloudflareFallback = true;
-      if (fallbackFrom === "fortytwo") fortytwoFailure = kind;
       last = error;
     }
   }
@@ -451,15 +443,15 @@ async function chatManagedRoutes<S extends z.ZodType>(
 }
 
 async function managedChat<S extends z.ZodType>(opts: ChatJsonOptions<S> & {
-  fallbackReason?: string; fallbackFrom?: string; fortytwoFailure?: string; cloudflareFallback?: boolean;
+  fallbackReason?: string; fallbackFrom?: string; cloudflareFallback?: boolean;
 }, fallbackFor?: string, strictFree = false): Promise<ChatJsonResult<z.infer<S>>> {
   const spec = opts.model === CLOUDFLARE_ROLE && strictFree ? cloudflareSpec : MODELS[opts.model]!;
-  const limitedRetries = !!fallbackFor || (process.env.AI_FALLBACK_ENABLED !== "false" && managedFallbacks(opts.model).length > 0) || ["openrouter", OPENROUTER_PAID_SERVICE, "fortytwo", "cloudflare"].includes(spec.service) || usesAdvancedGemini(spec);
+  const limitedRetries = !!fallbackFor || (process.env.AI_FALLBACK_ENABLED !== "false" && managedFallbacks(opts.model).length > 0) || ["openrouter", OPENROUTER_PAID_SERVICE, "cloudflare"].includes(spec.service) || usesAdvancedGemini(spec);
   const maxRetries = Math.min(limitedRetries ? 1 : 5, aiInt("AI_MAX_RETRIES", 2, 0));
   for (let attempt = 0; ; attempt++) {
     try {
       return await chatOnce(opts, true, fallbackFor, opts.fallbackReason, strictFree,
-        opts.fallbackFrom, opts.fortytwoFailure, opts.cloudflareFallback);
+        opts.fallbackFrom, opts.cloudflareFallback);
     } catch (error) {
       // Fetch has no SDK retry. The adapter handles 429 with durable scoped cooldowns, never inline.
       const transient = error instanceof ProviderRejectedError && error.retryable
@@ -556,7 +548,7 @@ function groqCall(spec: ModelSpec, estimatedTokens: number, call: ThrottledCall)
 }
 
 async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit = false, fallbackFor?: string, fallbackReason?: string,
-  strictFree = false, fallbackFrom?: string, fortytwoFailure?: string, cloudflareFallback = false): Promise<ChatJsonResult<z.infer<S>>> {
+  strictFree = false, fallbackFrom?: string, cloudflareFallback = false): Promise<ChatJsonResult<z.infer<S>>> {
   const dedicated = strictFree && opts.model === CLOUDFLARE_ROLE;
   const spec = dedicated ? cloudflareSpec : MODELS[opts.model];
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
@@ -571,19 +563,12 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   if (Array.isArray(opts.user) && opts.user.some(part => part.type === "image_url") && !spec.vision && managedFreeOnly()) {
     throw new ModelUnavailableError("Model lacks the required image capability");
   }
-  if (!managedPurposeAllowed(spec, opts.purpose)) throw new ModelUnavailableError(spec.service === "fortytwo"
-    ? "Fortytwo purpose has not been approved for public content" : "The advanced Gemini model is reserved for weekly and monthly reports");
+  if (!managedPurposeAllowed(spec, opts.purpose)) throw new ModelUnavailableError("The advanced Gemini model is reserved for weekly and monthly reports");
   if (managed && opts.purpose === "judge_feedback") throw new ModelUnavailableError("Free-tier AI does not process reader feedback");
   const openRouter = managed?.service === "openrouter" ? requireOpenRouter(spec.model) : null;
   const openRouterPaid = managed?.service === OPENROUTER_PAID_SERVICE ? requireOpenRouterPaid(spec.model) : null;
   if (openRouterPaid && !fallbackFor) {
     throw new ModelUnavailableError("OpenRouter paid route is reserved for Tier 4 overflow fallback");
-  }
-  const fortytwo = managed?.service === "fortytwo";
-  const fortytwoAccountId = fortytwo ? fortytwoAccount() : null;
-  if (fortytwo) {
-    const block = fortytwoBlockReason();
-    if (block) throw new ModelUnavailableError(`Fortytwo ${block}`);
   }
   const { baseUrl, apiKey } = cloudflare ? { baseUrl: `${cloudflare.baseUrl}/ai/v1`, apiKey: cloudflare.apiKey }
     : managed ? managedCredentials(managed, strictFree || managedFreeOnly()) : {
@@ -600,12 +585,12 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     throw new ModelUnavailableError("Cloudflare credentials, models and endpoints require the protected translation route");
   }
 
-  const { request, temperature, maxTokens, userText, wireFormat, system, localGroqSchema, effort } = requestFor(opts, spec);
+  const { request, temperature, maxTokens, userText, wireFormat, system, localGroqSchema } = requestFor(opts, spec);
   if (fallbackReason) request.requestSummary!.fallbackReason = fallbackReason;
   if (fallbackFor) request.requestSummary!.fallback = true;
   if (fallbackFrom) request.requestSummary!.fallbackFrom = fallbackFrom;
   const timeout = opts.timeoutMs ?? (circuit && !managed ? FAILOVER_TIMEOUT_MS : TIMEOUT_MS);
-  const timeoutMs = cloudflare ? Math.min(CLOUDFLARE_TIMEOUT_MS, timeout) : fortytwo ? Math.min(FORTYTWO_TIMEOUT_MS, timeout) : openRouter || openRouterPaid ? Math.min(TIMEOUT_MS, timeout) : timeout;
+  const timeoutMs = cloudflare ? Math.min(CLOUDFLARE_TIMEOUT_MS, timeout) : openRouter || openRouterPaid ? Math.min(TIMEOUT_MS, timeout) : timeout;
   let permit: CircuitPermit;
   const circuitKey = cloudflare ? `cloudflare:${cloudflare.account}` : modelCircuitKey(spec.key);
   const groq = managed?.service === "groq" || (URL.canParse(baseUrl) && new URL(baseUrl).hostname === "api.groq.com");
@@ -627,12 +612,8 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     throw new ModelUnavailableError("Cloudflare models require the protected translation route");
   }
 
-  if (!fortytwo && isFortytwoRoute(baseUrl, apiKey, body.model)) {
-    throw new ModelUnavailableError("Fortytwo credentials, models and endpoints require the protected free route");
-  }
   const wire = openRouter ? openRouterWire(body)
     : openRouterPaid ? openRouterPaidWire(body, openRouterPaid)
-    : fortytwo ? fortytwoWire(body, opts.purpose, effort, opts.subject)
     : JSON.stringify(body);
   let cloudflareReservation = 0;
   if (cloudflare) {
@@ -643,13 +624,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     request.estimatedUsage = { estimated_prompt_tokens: estimatedInput, estimated_completion_tokens: maxTokens };
     cloudflareReservation = cloudflareMicroNeurons(estimatedInput, maxTokens);
   }
-  if (fortytwo && managed) {
-    const estimatedInput = Buffer.byteLength(wire) + 128;
-    if (estimatedInput + maxTokens > managed.inputLimit || maxTokens > managed.outputLimit) {
-      throw new ModelCapacityError("Fortytwo request exceeds the configured context or output limit");
-    }
-    request.estimatedUsage = { estimated_prompt_tokens: estimatedInput, estimated_completion_tokens: maxTokens };
-  } else if (managed) {
+  if (managed) {
     // Image tokens follow tiling rules, not the number of characters in the base64 transport.
     const parts = Array.isArray(opts.user) ? opts.user : [{ type: "text" as const, text: opts.user }];
     const imageTokens = parts.filter(part => part.type === "image_url").length * 4096;
@@ -668,16 +643,12 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   let openRouterPaidReservedUsd = 0;
   let openRouterCooldown: BudgetExceededError | undefined;
   let cloudflareCooldown: BudgetExceededError | undefined;
-  let fortytwoCooldown: BudgetExceededError | undefined;
-  let fortytwoVerifiedAt: number;
   const send: ThrottledCall = observe => paidRequest(
     { ...request, fallbackFor, attemptUsage: () => ({
       ...(openRouter && openRouterReservation(priceVerifiedAt)),
       ...(openRouterPaid && openRouterPaidReservation(openRouterPaid, openRouterPaidReservedUsd, fallbackFrom, fallbackReason)),
       ...(cloudflare && { cloudflare_account: cloudflare.account, cloudflare_reserved_micro: cloudflareReservation }),
-      ...(fortytwoAccountId && { fortytwo_account: fortytwoAccountId, fortytwo_state: "dispatched", fortytwo_price_verified_at: fortytwoVerifiedAt }),
       ...(cloudflareFallback && { cloudflare_fallback: true }),
-      ...(fortytwoFailure && { fortytwo_fallback: fortytwoFailure }),
     }) },
     async attemptId => {
       const started = performance.now();
@@ -686,16 +657,11 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       let sent = false;
       let settlement: Record<string, unknown> | undefined;
       let headerGenerationId: string | null = null;
-      let fortytwoId: string | null = null;
       try {
         if (openRouter) await checkOpenRouterDispatch(attemptId, openRouter, priceVerifiedAt);
         if (cloudflare) {
           cloudflareCooldown = (await checkCloudflareDispatch(cloudflare, attemptId)) ?? undefined;
           if (cloudflareCooldown) throw new ProviderRejectedError(cloudflareCooldown.message, null, false);
-        }
-        if (fortytwoAccountId) {
-          fortytwoCooldown = (await dispatchFortytwo(attemptId, fortytwoAccountId, fortytwoVerifiedAt)) ?? undefined;
-          if (fortytwoCooldown) throw new ProviderRejectedError(fortytwoCooldown.message, null, false);
         }
       } catch (error) {
         if (permit?.probe) await releaseProbe(circuitKey, permit.probe);
@@ -712,24 +678,20 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         });
         sent = true;
         if (openRouter || openRouterPaid) headerGenerationId = res.headers.get("x-generation-id");
-        if (fortytwo) fortytwoId = fortytwoRequestId(res);
         text = await responseText(res);
       } catch (error) {
         const unsent = !sent && isConnectFailure(error);
         if (cloudflare && unsent) await cloudflareUnsent(attemptId);
         if (openRouter) await recordOpenRouterTransportLoss(attemptId, openRouter, headerGenerationId, unsent);
         if (openRouterPaid) await recordOpenRouterPaidTransportLoss(attemptId, openRouterPaidReservedUsd, headerGenerationId, unsent);
-        if (fortytwoAccountId) await recordFortytwoLoss(fortytwoAccountId, attemptId, fortytwoId, unsent);
         const failure = unsent ? new ProviderRejectedError(`connect failed: ${String(error)}`, null, true) : error;
         if (circuit) await recordModelHealth(circuitKey, permit!, true);
         if (openRouter && !unsent) throw new Error("OpenRouter transport outcome could not be verified");
-        if (fortytwo && !unsent) throw new Error("Fortytwo transport outcome could not be verified");
         throw failure;
       }
       let billing: Awaited<ReturnType<typeof auditOpenRouter>> | undefined;
       let paidBilling: Awaited<ReturnType<typeof auditOpenRouterPaid>> | undefined;
       let cloudflareUsage: Record<string, unknown> | null = null;
-      let fortytwoBilling: Awaited<ReturnType<typeof auditFortytwo>> | undefined;
       try {
         observe?.(res, text);
         if (groq && new URL(baseUrl).hostname === "api.groq.com") {
@@ -739,12 +701,6 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
           let reply: Record<string, unknown> | null = null;
           try { reply = record(parseOpenRouterJson(text)); } catch { /* Missing usage stays reserved. */ }
           ({ usage: cloudflareUsage, settlement } = await cloudflareResponse(cloudflare, attemptId, res, reply, cloudflareReservation));
-        }
-        if (fortytwoAccountId) {
-          fortytwoBilling = await auditFortytwo(fortytwoAccountId, attemptId, res, text);
-          fortytwoCooldown = fortytwoBilling.cooldown;
-          if (fortytwoBilling.rejection) throw fortytwoBilling.rejection;
-          settlement = { fortytwo_state: "policy_zero" };
         }
         if (openRouter && managed) {
           let reply: Record<string, unknown> | null = null;
@@ -797,7 +753,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         }
         // A refusal is the provider answering; any other failure counts against its availability.
         if (circuit) await recordModelHealth(circuitKey, permit!, error instanceof ManagedHttpError
-          ? error.circuitFailure : fortytwo ? res.status >= 500 : !["refused", "budget", "off"].includes(failureKind(error)));
+          ? error.circuitFailure : !["refused", "budget", "off"].includes(failureKind(error)));
         throw error;
       }
       if (circuit) await recordModelHealth(circuitKey, permit!, false);
@@ -816,10 +772,10 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         if (settlement) await annotateReceiptAttempt(sql, attemptId, settlement);
         throw new ProviderRejectedError(`${spec.service} finish_reason=${finishReason}: content_filter`, 200, false, false);
       }
-      const usage = fortytwoBilling ? fortytwoBilling.usage : cloudflare ? cloudflareUsage : managed ? managedUsage(json.usage) : (json.usage as Record<string, unknown> | undefined) ?? null;
+      const usage = cloudflare ? cloudflareUsage : managed ? managedUsage(json.usage) : (json.usage as Record<string, unknown> | undefined) ?? null;
       return {
         response: { ...(managed || cloudflare ? { choices: [{ finish_reason: finishReason, message: { content: typeof first?.message?.content === "string" ? first.message.content : null } }], usage } : json), _latencyMs: Math.round(performance.now() - started) },
-        requestId: fortytwoBilling ? fortytwoBilling.requestId : billing ? billing.requestId : paidBilling ? paidBilling.requestId : (json.id as string | undefined) ?? res.headers.get("x-request-id"),
+        requestId: billing ? billing.requestId : paidBilling ? paidBilling.requestId : (json.id as string | undefined) ?? res.headers.get("x-request-id"),
         usage,
         attemptUsage: settlement,
         cost: billing?.cost ?? paidBilling?.cost ?? null,
@@ -827,9 +783,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     },
     circuit || openRouter || openRouterPaid ? async tx => {
       permit = await enterModelCircuit(tx, circuitKey, timeoutMs, async () => {
-        if (fortytwoAccountId) fortytwoVerifiedAt = await reserveFortytwo(tx, fortytwoAccountId,
-          request.estimatedUsage!.estimated_prompt_tokens, maxTokens, opts.priority);
-        else if (managed) await reserveModelQuota(tx, managed, request.estimatedUsage!, opts.priority ?? false);
+        if (managed) await reserveModelQuota(tx, managed, request.estimatedUsage!, opts.priority ?? false);
         if (openRouter) priceVerifiedAt = await admitOpenRouter(tx, openRouter, request.estimatedUsage!.estimated_prompt_tokens, maxTokens);
         if (openRouterPaid) openRouterPaidReservedUsd = await admitOpenRouterPaid(tx, openRouterPaid, request.estimatedUsage!.estimated_prompt_tokens, maxTokens);
         if (cloudflare) await reserveCloudflare(tx, cloudflare, cloudflareReservation, opts.priority);
@@ -839,19 +793,16 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
     async () => {
       if (managed || cloudflare) checkLocalCircuit(circuitKey);
       if (openRouter) await prepareOpenRouterPrice(openRouter, () => reserveModelQuota(sql, managed!, request.estimatedUsage!, opts.priority ?? false));
-      if (fortytwoAccountId) await prepareFortytwoPrice(fortytwoAccountId, apiKey);
     },
   );
 
   let receipt: ReceiptResult;
   try {
     receipt = openRouter ? await inOpenRouterDispatchOrder(send)
-      : fortytwo ? await paceFortytwo(send)
       : groq && !managed ? await groqCall(spec, Math.ceil((Buffer.byteLength(opts.system) + Buffer.byteLength(userText)) / 3.5) + 640, send)
         : await send();
   } catch (error) {
     if (cloudflareCooldown) throw cloudflareCooldown;
-    if (fortytwoCooldown) throw fortytwoCooldown;
     if (openRouterCooldown && error instanceof ManagedHttpError) throw openRouterCooldown;
     if (managed && error instanceof ManagedHttpError) throw await managedRejection(managed, error);
     throw error;
@@ -880,7 +831,7 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
       ? `output token limit reached (finish_reason=length): a reasoning model may have spent it reasoning; give it room with ${spec.key === "default" ? "LLM_REASONING_TOKENS" : `reasoningTokens on preset ${spec.key}`}. ${explanation}`
       : explanation;
     if (strictFree && !receipt.reused) await recordTranslationResult(receipt.receiptId, 0);
-    await rejectReceivedResponse(receipt.receiptId, `unusable output: ${detail.slice(0, 500)}`, fortytwo ? { fortytwo_unusable: true } : undefined);
+    await rejectReceivedResponse(receipt.receiptId, `unusable output: ${detail.slice(0, 500)}`);
     throw new ModelOutputError(`Model ${opts.model} returned unusable output for ${opts.subject}: ${detail.slice(0, 300)}`, receipt.receiptId);
   }
   if (strictFree && receipt.reused) await countTranslationCacheHits(opts.batchSize ?? 1);

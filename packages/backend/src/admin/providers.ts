@@ -7,8 +7,6 @@ import { audit } from "../audit.ts";
 import { adminSql as sql } from "../db.ts";
 import { canSyncProvider, configuredProviders, readProviderBalances, syncProviderBalance } from "../providers/balance-sync.ts";
 import { CLOUDFLARE_MODEL, CLOUDFLARE_ROLE, cloudflareBlockReason, cloudflareOverview, cloudflareTranslationEnabled } from "../providers/cloudflare.ts";
-import { fortytwoOverview } from "../providers/fortytwo.ts";
-import { FORTYTWO_MODEL, FORTYTWO_ROLE, fortytwoBlockReason } from "../providers/fortytwo-policy.ts";
 import { isFallbackOnlyRole, MANAGED_MODELS, managedCredentials, managedRouting, managedTiers } from "../providers/model-config.ts";
 import { modelQuotaOverview } from "../providers/model-quota.ts";
 import { enabledOpenRouterBackups, openRouterBlockReason, primaryOpenRouterRoute } from "../providers/openrouter-policy.ts";
@@ -20,7 +18,7 @@ import { adminReads } from "./parallel.ts";
 
 type Provider = AdminProvidersOverview["providers"][number];
 const BILLING_MODELS: Record<OperatorId, Provider["billingModel"]> = {
-  fortytwo: "free_rolling", openrouter: "free_rpd", gemini: "free_rpd", cloudflare: "free_neurons",
+  openrouter: "free_rpd", gemini: "free_rpd", cloudflare: "free_neurons",
   groq: "free_rpd", openrouter_paid: "token", llm: "token", weir: "free_credits", brightdata: "free_records",
 };
 const SERVICES: Partial<Record<string, OperatorId>> = { "twitter-weir": "weir", "twitter-brightdata": "brightdata", deepseek: "llm" };
@@ -59,9 +57,6 @@ const quota = (name: string, used: number, limit: number, softCap: number | null
 
 /** Automatically discovers every currently configured model for an operator from live env/registry. */
 function operatorModels(id: OperatorId): AdminProviderModel[] {
-  if (id === "fortytwo") {
-    return [{ id: FORTYTWO_MODEL, role: FORTYTWO_ROLE, active: managedRouting() && !fortytwoBlockReason() }];
-  }
   if (id === "openrouter") {
     const active = managedRouting() && !openRouterBlockReason();
     return [primaryOpenRouterRoute(), ...enabledOpenRouterBackups()].map(route => ({
@@ -109,7 +104,7 @@ export async function providersOverview(days: number, includeUnconfigured: boole
   const active = OPERATOR_IDS.filter(id => configured[id]);
   const services = [...ids, ...Object.entries(SERVICES).filter(([, id]) => id && ids.includes(id)).map(([service]) => service)];
   const managed = (["gemini", "groq", "openrouter", "openrouter_paid"] as const).filter(id => configured[id]);
-  const [official, prices, rows, recent, fortytwo, cloudflare, x, modelLimits, [openrouterBilling], openrouterPaid] = await adminReads([
+  const [official, prices, rows, recent, cloudflare, x, modelLimits, [openrouterBilling], openrouterPaid] = await adminReads([
     () => readProviderBalances(sql),
     () => sql<Price[]>`SELECT service, model, currency, input_per_mtok, cached_per_mtok, output_per_mtok
       FROM service_prices WHERE service = ANY(${services}) ORDER BY service, model`,
@@ -128,18 +123,17 @@ export async function providersOverview(days: number, includeUnconfigured: boole
       FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
       LEFT JOIN twitter_quota_charges q ON q.attempt_id = a.id
       WHERE a.origin = 'live' AND a.started_at >= ${since} AND a.service = ANY(${services})
-        AND NOT coalesce(a.usage ? 'cloudflare_unsent', false) AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
+        AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
         AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent'
       GROUP BY 1, 2, 3, 4, 5 ORDER BY 4, 1, 2`,
     () => sql<{ at: Date; service: string; model: string | null; kind: string; detail: string }[]>`
       SELECT a.started_at AS at, a.service, a.model,
-        CASE WHEN a.usage ?| array['fortytwo_fallback','cloudflare_fallback','openrouter_paid_fallback'] THEN 'fallback'
+        CASE WHEN a.usage ?| array['cloudflare_fallback','openrouter_paid_fallback'] THEN 'fallback'
              WHEN a.error LIKE '%429%' THEN 'rate_limit' ELSE a.status END AS kind,
-        left(coalesce(a.error, a.usage->>'fortytwo_fallback', a.usage->>'cloudflare_fallback', a.usage->>'openrouter_paid_fallback', a.status), 220) AS detail
+        left(coalesce(a.error, a.usage->>'cloudflare_fallback', a.usage->>'openrouter_paid_fallback', a.status), 220) AS detail
       FROM receipt_attempts a WHERE a.origin = 'live' AND a.started_at >= ${since} AND a.service = ANY(${services})
-        AND (a.status IN ('failed', 'unknown') OR a.usage ?| array['fortytwo_fallback','cloudflare_fallback','openrouter_paid_fallback'])
+        AND (a.status IN ('failed', 'unknown') OR a.usage ?| array['cloudflare_fallback','openrouter_paid_fallback'])
       ORDER BY a.started_at DESC, a.id DESC LIMIT 40`,
-    () => active.includes("fortytwo") ? fortytwoOverview(sql) : Promise.resolve(null),
     () => active.includes("cloudflare") ? cloudflareOverview(now, sql) : Promise.resolve(null),
     () => active.includes("weir") || active.includes("brightdata") ? twitterStatus(sql) : Promise.resolve(null),
     () => managed.length ? modelQuotaOverview(now, sql, managed) : Promise.resolve([]),
@@ -183,14 +177,6 @@ export async function providersOverview(days: number, includeUnconfigured: boole
     const xProvider = x?.providers.find(p => p.name === id);
     const limitRows = modelLimits.filter(row => row.provider === id);
     let health: string | null = null;
-    if (id === "fortytwo" && fortytwo) {
-      health = fortytwo.blocked ?? fortytwo.cooldowns[0]?.reason ?? fortytwo.priceError ?? fortytwo.configWarnings[0] ?? null;
-      if (fortytwo.limits) {
-        for (const metric of ["dailyInput", "dailyOutput"] as const) {
-          quotas.push(quota(metric, fortytwo.used[metric], fortytwo.limits.hard[metric], fortytwo.limits.soft[metric], fortytwo.used.dayReset));
-        }
-      }
-    }
     if (id === "cloudflare" && cloudflare) {
       health = cloudflare.block ?? cloudflare.cooldown?.reason ?? null;
       quotas.push(quota("Neurons / UTC day", cloudflare.used, cloudflare.hard ?? cloudflare.free, cloudflare.soft, cloudflare.resetAt, cloudflare.held));
@@ -243,7 +229,6 @@ export async function providersOverview(days: number, includeUnconfigured: boole
       })();
     return { id, configured: configured[id], billingModel: BILLING_MODELS[id], tier,
       health, official: snapshot, models: operatorModels(id), quotas, period, runwayHours: runways.length ? Math.min(...runways) : null,
-      priceVerifiedAt: id === "fortytwo" ? fortytwo?.priceVerifiedAt ?? null : null,
       syncCapability: id === "groq" ? "passive" : canSyncProvider(id) ? "official" : "ledger_only",
       tariff: prices.filter(p => operator(p.service) === id).map(p => ({
         model: p.model, currency: p.currency, input: p.input_per_mtok, cached: p.cached_per_mtok, output: p.output_per_mtok,

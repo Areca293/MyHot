@@ -49,7 +49,7 @@ export function readModelQuotaLimits(name: string): Limits {
 
 const overrideSoft = (value: number | undefined) => value === undefined || value > 0;
 const sharedEnv = (model: ManagedModel) => ({
-  fortytwo: "FORTYTWO_LIMITS", gemini: "GEMINI_PROJECT_LIMITS", groq: "GROQ_ORG_LIMITS",
+  gemini: "GEMINI_PROJECT_LIMITS", groq: "GROQ_ORG_LIMITS",
   openrouter: "OPENROUTER_LIMITS", openrouter_paid: "OPENROUTER_PAID_LIMITS",
 })[model.service];
 const coolKey = (model: ManagedModel, shared = false) => `model.quota.${model.service}${shared ? "" : ":" + encodeURIComponent(model.model)}`;
@@ -114,7 +114,7 @@ export const MODEL_RECHECK_SECONDS = 5 * 60;
 
 /** A job can reconsider its eligible routes while each provider keeps its own cooldown. */
 export function modelRetrySeconds(error: BudgetExceededError): number {
-  return managedRouting() && (error.service === "gemini" || error.service === "groq" || error.service === "openrouter" || error.service === "openrouter_paid" || error.service === "fortytwo" || error.service === "cloudflare" || error.service === "ai")
+  return managedRouting() && (error.service === "gemini" || error.service === "groq" || error.service === "openrouter" || error.service === "openrouter_paid" || error.service === "cloudflare" || error.service === "ai")
     ? Math.min(error.retryAfterSeconds, MODEL_RECHECK_SECONDS) : error.retryAfterSeconds;
 }
 
@@ -190,7 +190,7 @@ export function estimateModelInput(wire: string): number {
 export async function modelQuotaOverview(at?: Date, db: Db = sql, providers?: readonly ManagedModel["service"][]) {
   const { now, exact } = at ? { now: at, exact: at.toISOString() } : await modelQuotaClock(db);
   return Promise.all(Object.entries(MANAGED_MODELS)
-    .filter(([, model]) => providers ? providers.includes(model.service) : model.service !== "fortytwo").map(async ([role, model]) => {
+    .filter(([, model]) => !providers || providers.includes(model.service)).map(async ([role, model]) => {
     const [[used, shared], cooldown] = await Promise.all([
       windowUsage(db, model, exact),
       db<{ key: string; value: { until: number; reason: string } }[]>`SELECT key, value FROM settings
@@ -212,9 +212,6 @@ export async function modelQuotaOverview(at?: Date, db: Db = sql, providers?: re
 
 /** Planning hint only. Admission still reserves under the provider lock against fresh usage. */
 export async function modelBatchHeadroom(model: ManagedModel): Promise<number> {
-  // The Fortytwo wire reserves UTF-8 bytes. The batch planner uses the shared half-byte heuristic.
-  // Keep the batch intact when the primary is saturated so a fallback can process it.
-  if (model.service === "fortytwo") return Math.floor(model.inputLimit / 2);
   const limits = modelLimits(model);
   const shared = readLimits(sharedEnv(model));
   const now = new Date();

@@ -1,12 +1,6 @@
-// Verifies resilient Fortytwo reasoning validation, unified provider config checks, and purpose registry coverage.
+// Verifies unified provider config checks and OpenRouter paid Tier 4 safety rules.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { after, test } from "node:test";
-import {
-  FORTYTWO_MODEL, FORTYTWO_PURPOSES, fortytwoBlockReason, fortytwoEffort, fortytwoPurposeAllowed, fortytwoWire,
-  inspectFortytwoConfig, isFortytwoKnownPurpose,
-} from "@aihot/backend/providers/fortytwo-policy";
 import {
   OPENROUTER_PAID_DEFAULT_MODEL, OPENROUTER_PAID_ROLE, inspectOpenRouterPaidConfig,
   openRouterPaidBlockReason, openRouterPaidWire,
@@ -16,10 +10,6 @@ import { validateProviderConfig } from "@aihot/backend/providers/config-validati
 const ENV_KEYS = [
   "MODEL_CALLS_ENABLED", "AI_ROUTING_ENABLED", "AI_FREE_TIER_ONLY", "AI_PROVIDER_TIERS", "AI_MAX_RETRIES",
   "AI_BATCH_SIZE", "PREFILTER_BATCH_SIZE", "AI_BATCH_INPUT_TOKENS",
-  "FORTYTWO_ENABLED", "FORTYTWO_API_KEY", "FORTYTWO_ACCOUNT_ID", "FORTYTWO_ACCOUNT_CONFIRMED",
-  "FORTYTWO_PUBLIC_PURPOSES", "FORTYTWO_REASONING_EFFORT", "FORTYTWO_REASONING_BY_PURPOSE",
-  "FORTYTWO_REVIEWED_INPUTS", "FORTYTWO_LIMITS", "FORTYTWO_INPUT_LIMIT", "FORTYTWO_OUTPUT_LIMIT",
-  "FORTYTWO_MODEL", "FORTYTWO_BASE_URL",
   "OPENROUTER_ENABLED", "OPENROUTER_API_KEY", "OPENROUTER_WORKSPACE_CONFIRMED", "OPENROUTER_FALLBACK_MODELS",
   "OPENROUTER_LIMITS", "OPENROUTER_MAX_CONCURRENCY", "OPENROUTER_PRICE_CACHE_TTL_SECONDS",
   "OPENROUTER_INPUT_LIMIT", "OPENROUTER_OUTPUT_LIMIT", "OPENROUTER_KILL_SWITCH",
@@ -52,167 +42,12 @@ function withEnv(values: Record<string, string>) {
   Object.assign(process.env, values);
 }
 
-const baseFortytwoEnv = {
-  MODEL_CALLS_ENABLED: "true",
-  AI_ROUTING_ENABLED: "true",
-  AI_FREE_TIER_ONLY: "true",
-  FORTYTWO_ENABLED: "true",
-  FORTYTWO_API_KEY: "ft-test-key",
-  FORTYTWO_ACCOUNT_ID: "myhot-free-account",
-  FORTYTWO_ACCOUNT_CONFIRMED: "true",
-  FORTYTWO_PUBLIC_PURPOSES: "prefilter_article,prefilter_batch,score_article,structure_article",
-};
-
-const sampleBody = () => ({
-  model: FORTYTWO_MODEL,
-  messages: [{ role: "user", content: "Public AI news item." }],
-  temperature: 0.2,
-  max_tokens: 512,
-});
-
-test("unknown or retired keys in FORTYTWO_REASONING_BY_PURPOSE warn without blocking valid purposes", () => {
-  const retired = [
-    "group_article", "group_signal", "group_story", "group_card",
-    "group_review", "group_story_review", "group_card_review",
-  ];
-  withEnv({
-    ...baseFortytwoEnv,
-    FORTYTWO_REASONING_BY_PURPOSE: JSON.stringify({
-      prefilter_article: "none",
-      score_article: "high",
-      structure_article: "low",
-      ...Object.fromEntries(retired.map(key => [key, "medium"])),
-    }),
-  });
-
-  assert.equal(fortytwoBlockReason(), null);
-  assert.equal(fortytwoEffort("prefilter_article"), "none");
-  assert.equal(fortytwoEffort("prefilter_batch"), "none");
-  assert.equal(fortytwoEffort("score_article"), "high");
-  assert.equal(fortytwoEffort("structure_article"), "low");
-
-  for (const purpose of ["prefilter_article", "score_article", "structure_article"] as const) {
-    const wire = JSON.parse(fortytwoWire(sampleBody(), purpose, fortytwoEffort(purpose))) as { reasoning_effort: string };
-    assert.equal(wire.reasoning_effort, fortytwoEffort(purpose));
-  }
-
-  const inspection = inspectFortytwoConfig();
-  assert.deepEqual(inspection.unknownReasoningPurposes, retired);
-  assert.deepEqual(inspection.errors, []);
-
-  const issues = validateProviderConfig();
-  assert.equal(issues.length, 1);
-  assert.equal(issues[0]!.severity, "warning");
-  assert.equal(issues[0]!.env, "FORTYTWO_REASONING_BY_PURPOSE");
-  assert.equal(issues[0]!.code, "unknown_purposes");
-  assert.deepEqual(issues[0]!.invalidKeys, retired);
-});
-
-test("invalid effort on a single known purpose isolates that purpose without breaking others", () => {
-  withEnv({
-    ...baseFortytwoEnv,
-    FORTYTWO_REASONING_BY_PURPOSE: JSON.stringify({
-      prefilter_article: "none",
-      score_article: "turbo",
-      structure_article: "low",
-    }),
-  });
-
-  assert.equal(fortytwoBlockReason(), null);
-  assert.equal(fortytwoEffort("prefilter_article"), "none");
-  assert.equal(fortytwoEffort("structure_article"), "low");
-  assert.equal(fortytwoEffort("score_article"), null);
-  assert.throws(() => fortytwoWire(sampleBody(), "score_article", fortytwoEffort("score_article")), /reasoning effort is invalid/);
-
-  const issues = validateProviderConfig();
-  assert.ok(issues.some(issue => issue.severity === "error" && issue.env === "FORTYTWO_REASONING_BY_PURPOSE"
-    && issue.code === "invalid_effort" && issue.invalidKeys?.includes("score_article")));
-
-  // If the only approved purpose has an invalid effort, Fortytwo surfaces as blocked globally.
-  process.env.FORTYTWO_PUBLIC_PURPOSES = "score_article";
-  assert.equal(fortytwoBlockReason(), "invalid reasoning configuration");
-});
-
-test("malformed FORTYTWO_REASONING_BY_PURPOSE JSON blocks Fortytwo and reports an error", () => {
-  for (const bad of ["{not-json", "[]", '"low"', "42"]) {
-    withEnv({ ...baseFortytwoEnv, FORTYTWO_REASONING_BY_PURPOSE: bad });
-    assert.equal(fortytwoEffort("prefilter_article"), null);
-    assert.equal(fortytwoBlockReason(), "invalid reasoning configuration");
-    const issues = validateProviderConfig();
-    assert.ok(issues.some(issue => issue.severity === "error" && issue.env === "FORTYTWO_REASONING_BY_PURPOSE" && issue.code === "malformed_json"));
-  }
-});
-
-test("empty or whitespace FORTYTWO_REASONING_EFFORT falls back to defaults while invalid non-empty fails closed", () => {
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_REASONING_EFFORT: "", FORTYTWO_REASONING_BY_PURPOSE: "   " });
-  assert.equal(fortytwoBlockReason(), null);
-  assert.equal(fortytwoEffort("score_article"), "medium");
-  assert.equal(fortytwoEffort("prefilter_article"), "none");
-  assert.deepEqual(validateProviderConfig(), []);
-
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_REASONING_EFFORT: "   " });
-  assert.equal(fortytwoBlockReason(), null);
-  assert.equal(fortytwoEffort("score_article"), "medium");
-
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_REASONING_EFFORT: "turbo" });
-  assert.equal(fortytwoEffort("score_article"), null);
-  assert.equal(fortytwoBlockReason(), "invalid reasoning configuration");
-  assert.ok(validateProviderConfig().some(issue => issue.severity === "error" && issue.env === "FORTYTWO_REASONING_EFFORT"));
-
-  // A valid per-purpose override still works even if the global fallback is misconfigured, while flagging the error.
-  process.env.FORTYTWO_REASONING_BY_PURPOSE = JSON.stringify({ score_article: "medium" });
-  assert.equal(fortytwoEffort("score_article"), "medium");
-  assert.equal(fortytwoEffort("prefilter_article"), null);
-  assert.equal(fortytwoBlockReason(), null);
-  assert.ok(validateProviderConfig().some(issue => issue.severity === "error" && issue.env === "FORTYTWO_REASONING_EFFORT"));
-});
-
-test("FORTYTWO_PUBLIC_PURPOSES warns on unknown entries and blocks when zero valid purposes remain", () => {
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_PUBLIC_PURPOSES: "score_article, group_article, judge_feedback" });
-  assert.equal(fortytwoPurposeAllowed("score_article"), true);
-  assert.equal(fortytwoPurposeAllowed("group_article"), false);
-  assert.equal(fortytwoPurposeAllowed("judge_feedback"), false);
-  assert.equal(fortytwoBlockReason(), null);
-  const partial = validateProviderConfig();
-  assert.ok(partial.some(issue => issue.severity === "warning" && issue.env === "FORTYTWO_PUBLIC_PURPOSES"
-    && issue.invalidKeys?.includes("group_article") && issue.invalidKeys?.includes("judge_feedback")));
-
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_PUBLIC_PURPOSES: "group_article,group_signal" });
-  assert.equal(fortytwoBlockReason(), "no approved public purposes configured");
-  const noneValid = validateProviderConfig();
-  assert.ok(noneValid.some(issue => issue.severity === "error" && issue.env === "FORTYTWO_PUBLIC_PURPOSES" && issue.code === "no_approved_purposes"));
-
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_PUBLIC_PURPOSES: "prefilter_article,structure_article,summarize_article" });
-  const paired = validateProviderConfig();
-  assert.ok(paired.some(issue => issue.code === "missing_paired_purpose" && issue.invalidKeys?.includes("prefilter_batch")));
-  assert.ok(paired.some(issue => issue.code === "missing_paired_purpose" && issue.invalidKeys?.includes("structure_summarize_article")));
-});
-
-test("FORTYTWO_LIMITS, capacity caps, and FORTYTWO_REVIEWED_INPUTS are validated", () => {
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_LIMITS: "   ", FORTYTWO_REVIEWED_INPUTS: "" });
-  assert.equal(fortytwoBlockReason(), null);
-  assert.ok(validateProviderConfig().some(issue => issue.severity === "warning" && issue.env === "FORTYTWO_REVIEWED_INPUTS" && issue.code === "empty_reviewed_inputs"));
-
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_REVIEWED_INPUTS: "not-a-sha256-secret-token" });
-  const badFp = validateProviderConfig();
-  assert.ok(badFp.some(issue => issue.severity === "warning" && issue.env === "FORTYTWO_REVIEWED_INPUTS"
-    && issue.code === "invalid_fingerprints" && !issue.message.includes("not-a-sha256-secret-token")));
-
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_LIMITS: '{"hard":{"unknownMetric":5}}' });
-  assert.equal(fortytwoBlockReason(), "invalid quota configuration");
-  assert.ok(validateProviderConfig().some(issue => issue.severity === "error" && issue.env === "FORTYTWO_LIMITS"));
-
-  withEnv({ ...baseFortytwoEnv, FORTYTWO_INPUT_LIMIT: "0" });
-  assert.equal(fortytwoBlockReason(), "invalid quota configuration");
-  assert.ok(validateProviderConfig().some(issue => issue.severity === "error" && issue.env === "FORTYTWO_INPUT_LIMIT"));
-});
-
 test("validateProviderConfig checks tiers, OpenRouter, Gemini, Groq, Cloudflare, and direct LLM settings", () => {
   withEnv({
     MODEL_CALLS_ENABLED: "true",
     AI_ROUTING_ENABLED: "true",
     AI_FREE_TIER_ONLY: "true",
-    AI_PROVIDER_TIERS: "fortytwo,fortytwo;gemini,cloudflare;groq",
+    AI_PROVIDER_TIERS: "openrouter,openrouter;gemini,cloudflare;groq",
     OPENROUTER_ENABLED: "true",
     OPENROUTER_API_KEY: "or-key",
     OPENROUTER_WORKSPACE_CONFIRMED: "true",
@@ -237,38 +72,6 @@ test("validateProviderConfig checks tiers, OpenRouter, Gemini, Groq, Cloudflare,
   assert.equal(codes.has("CLOUDFLARE_ENABLED:provider_blocked"), true);
   assert.equal(codes.has("LLM_EXTRA_JSON:malformed_json"), true);
   assert.equal(codes.has("LLM_REASONING_TOKENS:invalid_integer"), true);
-});
-
-test("every active non-feedback LLM purpose in backend source is registered in Fortytwo policy", () => {
-  const root = path.resolve(import.meta.dirname, "../packages/backend/src");
-  const files: string[] = [];
-  const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name.endsWith(".ts")) files.push(full);
-    }
-  };
-  walk(root);
-
-  const discovered = new Set<string>();
-  const excluded = new Set(["judge_feedback"]);
-  for (const file of files) {
-    const content = readFileSync(file, "utf8");
-    if (!/\bchat(?:Json|Translation)\s*\(/.test(content)) continue;
-    for (const match of content.matchAll(/\bpurpose\s*:\s*["']([a-z0-9_]+)["']/g)) {
-      const purpose = match[1]!;
-      if (!excluded.has(purpose) && !purpose.startsWith("eval_")) discovered.add(purpose);
-    }
-    if (content.includes("purpose: `report_${kind}`")) {
-      discovered.add("report_weekly");
-      discovered.add("report_monthly");
-    }
-  }
-
-  assert.ok(discovered.size >= 15, `expected to discover active LLM purposes, found ${discovered.size}`);
-  const missing = [...discovered].filter(purpose => !isFortytwoKnownPurpose(purpose));
-  assert.deepEqual(missing, [], `active LLM purposes missing from FORTYTWO_PURPOSES (${FORTYTWO_PURPOSES.join(", ")})`);
 });
 
 test("OpenRouter paid Tier 4 config validation catches shared keys, bad prices/budgets, invalid models, and direct step assignment", () => {

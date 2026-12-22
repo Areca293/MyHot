@@ -45,7 +45,7 @@ export async function settingsOverview(): Promise<BeforeJson<AdminSettings>> {
 }
 
 /** Paid services retired from active collection stay in historical receipts/budgets without exposing live budget knobs. */
-const RETIRED_BUDGET_SERVICES = ["dajiala"];
+const RETIRED_BUDGET_SERVICES = ["dajiala", "fortytwo"];
 
 export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
   const configured = await syncEnvBudgets(sql);
@@ -58,7 +58,6 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
               AND NOT coalesce(a.service = 'openrouter' AND a.status = 'failed' AND a.usage#>>'{openrouter,status}' = 'rejected' AND a.error LIKE 'openrouter HTTP 400:%', false)
               AND NOT coalesce(a.service = 'gemini' AND a.status = 'failed' AND a.error LIKE 'gemini HTTP 503:%', false)
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
-              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
               AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_minute,
            (SELECT count(*)::int FROM receipt_attempts a
             WHERE a.service = b.service AND a.origin = 'live' AND a.started_at > clock_timestamp() - interval '1 hour'
@@ -66,7 +65,6 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
               AND NOT coalesce(a.service = 'openrouter' AND a.status = 'failed' AND a.usage#>>'{openrouter,status}' = 'rejected' AND a.error LIKE 'openrouter HTTP 400:%', false)
               AND NOT coalesce(a.service = 'gemini' AND a.status = 'failed' AND a.error LIKE 'gemini HTTP 503:%', false)
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
-              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
               AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_hour,
            (SELECT count(*)::int FROM receipt_attempts a
             WHERE a.service = b.service AND a.origin = 'live'
@@ -79,7 +77,6 @@ export async function listBudgets(): Promise<BeforeJson<AdminBudget>[]> {
               AND NOT coalesce(a.service = 'openrouter' AND a.status = 'failed' AND a.usage#>>'{openrouter,status}' = 'rejected' AND a.error LIKE 'openrouter HTTP 400:%', false)
               AND NOT coalesce(a.service = 'gemini' AND a.status = 'failed' AND a.error LIKE 'gemini HTTP 503:%', false)
               AND NOT coalesce(a.usage ? 'cloudflare_unsent', false)
-              AND a.usage->>'fortytwo_state' IS DISTINCT FROM 'unsent'
               AND a.usage#>>'{openrouter_paid,status}' IS DISTINCT FROM 'unsent') AS used_day
     FROM budgets b
     WHERE b.service <> ALL(${RETIRED_BUDGET_SERVICES}::text[])

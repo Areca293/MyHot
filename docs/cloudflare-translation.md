@@ -7,7 +7,7 @@ MyHOT 的 API、网页和 PostgreSQL／pg-boss Worker 分开运行。`content.tr
 启用后，这些纯翻译入口预先读取已存译文和回执，未命中时按免费档路由：
 
 ```text
-已存译文、片段缓存或回执 → Cloudflare GPT-OSS-20B（默认翻译首选） → Fortytwo / OpenRouter → Gemini → Groq → 延期
+已存译文、片段缓存或回执 → Cloudflare GPT-OSS-20B（默认翻译首选） → OpenRouter → Gemini → Groq → 延期
 ```
 
 中文文案 Worker 每分钟检查标题、摘要和推荐理由，每次最多处理六批近期文案。单批没有合格译文时，未通过的文章按退避规则重试，Worker 继续处理其他就绪文案。分析队列积压时，中文补稿仍可直接用独立的 Cloudflare 配额，共享模型留给分析。独立启用 Cloudflare 翻译时也可沿用直连。升级中文文案提示词后，之前用尽尝试次数的未译文案有一次新的重试周期，已有译文和结果未知的回执继续保留。

@@ -2,7 +2,6 @@
 // Used at worker startup, by `scripts/ai-usage.ts --check-config`, and by diagnostic tests.
 import { credential, modelCallsEnabled } from "../config.ts";
 import { cloudflareBlockReason, cloudflareTranslationEnabled } from "./cloudflare.ts";
-import { fortytwoBlockReason, fortytwoEnabled, inspectFortytwoConfig } from "./fortytwo-policy.ts";
 import { aiInt, FREE_MODEL_IDS, managedFreeOnly, managedTiers } from "./model-config.ts";
 import { readModelQuotaLimits } from "./model-quota.ts";
 import { openRouterBlockReason, openRouterConfigured, unknownOpenRouterBackups } from "./openrouter-policy.ts";
@@ -12,7 +11,7 @@ import {
 
 export interface ProviderConfigIssue {
   severity: "error" | "warning";
-  provider: "routing" | "fortytwo" | "openrouter" | "openrouter_paid" | "gemini" | "groq" | "cloudflare" | "llm";
+  provider: "routing" | "openrouter" | "openrouter_paid" | "gemini" | "groq" | "cloudflare" | "llm";
   env: string;
   code: string;
   message: string;
@@ -94,108 +93,7 @@ export function validateProviderConfig(): ProviderConfigIssue[] {
   checkIntEnv(issues, "routing", "PREFILTER_BATCH_SIZE", 1);
   checkIntEnv(issues, "routing", "AI_BATCH_INPUT_TOKENS", 1);
 
-  // 2. Fortytwo
-  const fortytwoTouched = fortytwoEnabled() || [
-    "FORTYTWO_REASONING_BY_PURPOSE", "FORTYTWO_REASONING_EFFORT", "FORTYTWO_PUBLIC_PURPOSES",
-    "FORTYTWO_LIMITS", "FORTYTWO_INPUT_LIMIT", "FORTYTWO_OUTPUT_LIMIT",
-  ].some(name => Boolean(process.env[name]?.trim())) || (fortytwoEnabled() && process.env.FORTYTWO_REVIEWED_INPUTS !== undefined);
-
-  if (fortytwoTouched) {
-    const ft = inspectFortytwoConfig();
-    if (ft.malformedReasoningMap) {
-      issues.push({
-        severity: "error", provider: "fortytwo", env: "FORTYTWO_REASONING_BY_PURPOSE", code: "malformed_json",
-        message: "FORTYTWO_REASONING_BY_PURPOSE must be a JSON object",
-      });
-    }
-    if (ft.unknownReasoningPurposes.length) {
-      issues.push({
-        severity: "warning", provider: "fortytwo", env: "FORTYTWO_REASONING_BY_PURPOSE", code: "unknown_purposes",
-        message: `FORTYTWO_REASONING_BY_PURPOSE ignores unknown purpose(s): ${ft.unknownReasoningPurposes.join(", ")}`,
-        invalidKeys: ft.unknownReasoningPurposes,
-      });
-    }
-    if (ft.invalidOverridePurposes.length) {
-      const invalidKeys = ft.invalidOverridePurposes.map(item => item.purpose);
-      issues.push({
-        severity: "error", provider: "fortytwo", env: "FORTYTWO_REASONING_BY_PURPOSE", code: "invalid_effort",
-        message: `FORTYTWO_REASONING_BY_PURPOSE has invalid effort for: ${invalidKeys.join(", ")}`,
-        invalidKeys,
-      });
-    }
-    if (ft.invalidGlobalEffort !== null) {
-      issues.push({
-        severity: "error", provider: "fortytwo", env: "FORTYTWO_REASONING_EFFORT", code: "invalid_effort",
-        message: `FORTYTWO_REASONING_EFFORT has invalid effort "${ft.invalidGlobalEffort}"`,
-      });
-    }
-    if (ft.unknownPublicPurposes.length) {
-      issues.push({
-        severity: "warning", provider: "fortytwo", env: "FORTYTWO_PUBLIC_PURPOSES", code: "unknown_purposes",
-        message: `FORTYTWO_PUBLIC_PURPOSES ignores unknown purpose(s): ${ft.unknownPublicPurposes.join(", ")}`,
-        invalidKeys: ft.unknownPublicPurposes,
-      });
-    }
-    if (fortytwoEnabled() && !ft.approvedPurposes.length) {
-      issues.push({
-        severity: "error", provider: "fortytwo", env: "FORTYTWO_PUBLIC_PURPOSES", code: "no_approved_purposes",
-        message: "FORTYTWO_ENABLED=true but FORTYTWO_PUBLIC_PURPOSES has no recognized approved purposes",
-      });
-    }
-    const approvedSet = new Set<string>(ft.approvedPurposes);
-    if (approvedSet.has("prefilter_article") && !approvedSet.has("prefilter_batch")) {
-      issues.push({
-        severity: "warning", provider: "fortytwo", env: "FORTYTWO_PUBLIC_PURPOSES", code: "missing_paired_purpose",
-        message: "FORTYTWO_PUBLIC_PURPOSES approves prefilter_article without prefilter_batch; batched prefilter calls will skip Fortytwo",
-        invalidKeys: ["prefilter_batch"],
-      });
-    }
-    if (approvedSet.has("structure_article") && approvedSet.has("summarize_article") && !approvedSet.has("structure_summarize_article")) {
-      issues.push({
-        severity: "warning", provider: "fortytwo", env: "FORTYTWO_PUBLIC_PURPOSES", code: "missing_paired_purpose",
-        message: "FORTYTWO_PUBLIC_PURPOSES approves structure_article and summarize_article without structure_summarize_article; combined structure+summarize calls will skip Fortytwo",
-        invalidKeys: ["structure_summarize_article"],
-      });
-    }
-    if (fortytwoEnabled() && ft.reviewedInputsEmpty) {
-      issues.push({
-        severity: "warning", provider: "fortytwo", env: "FORTYTWO_REVIEWED_INPUTS", code: "empty_reviewed_inputs",
-        message: "FORTYTWO_REVIEWED_INPUTS is set to empty, blocking all Fortytwo requests",
-      });
-    }
-    if (ft.invalidReviewedInputCount > 0) {
-      issues.push({
-        severity: "warning", provider: "fortytwo", env: "FORTYTWO_REVIEWED_INPUTS", code: "invalid_fingerprints",
-        message: `FORTYTWO_REVIEWED_INPUTS contains ${ft.invalidReviewedInputCount} invalid SHA-256 fingerprint(s)`,
-      });
-    }
-    if (ft.invalidLimits) {
-      issues.push({
-        severity: "error", provider: "fortytwo", env: "FORTYTWO_LIMITS", code: "invalid_limits",
-        message: "FORTYTWO_LIMITS must be a valid quota JSON object",
-      });
-    }
-    for (const envName of ft.invalidCapacityEnv) {
-      issues.push({
-        severity: "error", provider: "fortytwo", env: envName, code: "invalid_integer",
-        message: `${envName} must be an integer >= 1`,
-      });
-    }
-    if (fortytwoEnabled()) {
-      const block = fortytwoBlockReason();
-      const alreadyReported = block === "invalid quota configuration"
-        || block === "invalid reasoning configuration"
-        || block === "no approved public purposes configured";
-      if (block && !alreadyReported && !onlyModelCallsOff(block)) {
-        issues.push({
-          severity: "error", provider: "fortytwo", env: "FORTYTWO_ENABLED", code: "provider_blocked",
-          message: `Fortytwo is enabled but blocked: ${block}`,
-        });
-      }
-    }
-  }
-
-  // 3. OpenRouter
+  // 2. OpenRouter
   const unknownBackups = unknownOpenRouterBackups();
   if (unknownBackups.length) {
     issues.push({

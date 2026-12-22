@@ -17,7 +17,6 @@ export async function loader({ request }: Route.LoaderArgs) {
 export const meta: Route.MetaFunction = () => [{ title: `Settings · ${SITE.name} Admin` }];
 
 const SERVICE_NAMES: Record<string, Text> = {
-  fortytwo: "Fortytwo",
   openrouter: "OpenRouter",
   openrouter_paid: L("OpenRouter 付费兜底", "OpenRouter Paid"),
   gemini: "Google Gemini",
@@ -78,8 +77,8 @@ function BudgetItem({ b }: { b: AdminSettings["budgets"][number] }) {
   const changed = v.perMinute !== b.per_minute || v.perHour !== b.per_hour || v.perDay !== b.per_day;
   const label = SERVICE_NAMES[b.service] ? tr(SERVICE_NAMES[b.service]!) : b.service;
   const fields = [
-    { key: "perMinute", label: tr("每分钟上限", "Per minute"), used: b.service === "fortytwo" ? null : b.used_minute },
-    { key: "perHour", label: tr("每小时上限", "Per hour"), used: b.service === "fortytwo" ? null : b.used_hour },
+    { key: "perMinute", label: tr("每分钟上限", "Per minute"), used: b.used_minute },
+    { key: "perHour", label: tr("每小时上限", "Per hour"), used: b.used_hour },
     { key: "perDay", label: tr("每天上限", "Per day"), used: b.used_day },
   ] as const;
   return (

@@ -124,7 +124,7 @@ docker compose up -d --build
 
 Open <http://localhost:3000>. Content starts to appear after a minute or two, and the first import takes about half an hour to process. Open `/admin` (using the `ADMIN_PASSWORD` printed by `init-env` or set in `.env`) to manage sources and operations; `industry/sources.json` and `packages/backend/src/admin/` are also available for seeding and scripting.
 
-MyHOT can optionally enable [three-tier free model routing](docs/ai-routing.md) (Fortytwo / OpenRouter → Gemini / Cloudflare translation → Groq) and [dual-provider Twitter/X collection](docs/twitter-sources.md) (Weir and Bright Data, off by default). Review each provider's free-tier terms and quota limits in the linked guides before enabling.
+MyHOT can optionally enable [three-tier free model routing](docs/ai-routing.md) (OpenRouter → Gemini / Cloudflare translation → Groq) and [dual-provider Twitter/X collection](docs/twitter-sources.md) (Weir and Bright Data, off by default). Review each provider's free-tier terms and quota limits in the linked guides before enabling.
 
 For machines without Node, servers in mainland China, domains and HTTPS, or running directly on Linux or macOS without Docker (WSL2 on Windows), see [Deployment](docs/deploy.md).
 
@@ -174,8 +174,7 @@ The documents below are in Chinese.
 | [Event grouping and relation evaluation](docs/grouping.md) | How relations between events are judged, and how to evaluate with your own labelled pairs |
 | [Overview evaluation](docs/story-digest-evaluation.md) | Before changing the event overview prompt, how to compare versions side by side on the same events |
 | [Deployment](docs/deploy.md) | Docker, domains and HTTPS, mainland China, updates, backups, what it costs, and running on Linux or macOS (WSL2 on Windows) without Docker |
-| [Three-tier free model routing](docs/ai-routing.md) | Free-tier routing and quota protection across Fortytwo, OpenRouter, Gemini, Cloudflare, and Groq |
-| [Fortytwo free route](docs/fortytwo.md) | DeepSeek setup, official pricing verification, quotas, billing, and capacity |
+| [Three-tier free model routing](docs/ai-routing.md) | Free-tier routing and quota protection across OpenRouter, Gemini, Cloudflare, and Groq |
 | [OpenRouter free route](docs/openrouter.md) | Free model pool setup, concurrency slots, zero-price checks, and circuit breakers |
 | [Cloudflare free translation](docs/cloudflare-translation.md) | GPT-OSS-20B translation setup, account verification, Neurons guard, and capacity |
 | [Twitter/X dual-provider sources](docs/twitter-sources.md) | Optional Weir and Bright Data free-tier X collection and rate-limit protection |

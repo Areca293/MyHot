@@ -390,8 +390,6 @@ export interface AdminSettings {
 
 // Models and evaluation
 
-export type FortytwoQuota = Record<"rpm" | "rph" | "hourlyInput" | "hourlyOutput" | "dailyInput" | "dailyOutput", number>;
-
 export interface AdminModelUsage {
   purpose: string;
   service: string;
@@ -407,13 +405,12 @@ export interface AdminModelUsage {
   tokensCached: number;
   tokensOut: number;
   translation?: { reasoningTokens: number | null; totalTokens: number | null; translated: number; averageBatch: number | null; failovers: number; neurons: number | null };
-  fortytwo?: { cachedInputTokens: number | null; uncachedInputTokens: number | null; reasoningTokens: number | null; totalTokens: number | null; billedCalls: number };
   actualCost: number | null;
   currency: string | null;
   estimate: { amount: number; currency: string } | null;
 }
 
-export const OPERATOR_IDS = ["fortytwo", "openrouter", "gemini", "cloudflare", "groq", "openrouter_paid", "llm", "weir", "brightdata"] as const;
+export const OPERATOR_IDS = ["openrouter", "gemini", "cloudflare", "groq", "openrouter_paid", "llm", "weir", "brightdata"] as const;
 export type OperatorId = typeof OPERATOR_IDS[number];
 export type ProviderCurrency = "USD" | "CNY";
 
@@ -479,7 +476,7 @@ export interface AdminProvidersOverview {
   providers: {
     id: OperatorId;
     configured: boolean;
-    billingModel: "free_rolling" | "free_rpd" | "free_neurons" | "free_credits" | "free_records" | "token";
+    billingModel: "free_rpd" | "free_neurons" | "free_credits" | "free_records" | "token";
     tier: number | null;
     health: string | null;
     syncCapability: "official" | "passive" | "ledger_only";
@@ -489,7 +486,6 @@ export interface AdminProvidersOverview {
     tariff: AdminProviderPrice[];
     period: AdminProviderUsage;
     runwayHours: number | null;
-    priceVerifiedAt: string | null;
   }[];
   dailySeries: (AdminProviderUsage & { day: string; provider: OperatorId })[];
   byPurpose: (AdminProviderUsage & { purpose: string })[];
@@ -534,13 +530,6 @@ export interface AdminOpenRouterPaid {
 export interface AdminModels {
   days: number;
   openrouterPaid?: AdminOpenRouterPaid | null;
-  fortytwo: {
-    model: string; blocked: string | null; billing: string | null; priceVerifiedAt: string | null; priceCurrent: boolean; priceError?: string | null;
-    pendingBilling: number; used: FortytwoQuota & { reserved: number; inFlight: number; minuteReset: Timestamp | null; hourReset: Timestamp | null; dayReset: Timestamp | null }; limits: { hard: FortytwoQuota; soft: FortytwoQuota } | null;
-    remaining: FortytwoQuota | null; concurrency: number; cooldowns: Array<{ reason: string; until: string }>; circuitUntil: string | null;
-    failovers: Array<{ purpose: string; provider: string; model: string; reason: string; calls: number }>;
-    configWarnings?: string[];
-  } | null;
   cloudflare: {
     model: string; enabled: boolean; block: string | null; billingStop: string | null;
     checkedToday: boolean; cooldown: { reason: string; until: string } | null; circuitUntil: string | null;
