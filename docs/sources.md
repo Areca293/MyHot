@@ -10,7 +10,7 @@
 | `web_list` | 没有 RSS 的网页列表（新闻页、博客列表、更新日志） | 写选择器；按需配置 Jina Reader 渲染（按次计费） |
 | `json_list` | 返回 JSON 的接口（GitHub Releases 等） | 写字段路径 |
 | `x_search` | X（推特）账号 | SocialData，或使用现有免费额度控制的 [Twitter/X 双 Provider](twitter-sources.md) |
-| `mp_account` | 微信公众号 | 极致了（Dajiala）的 key，按请求计费 |
+| `mp_account` | 微信公众号 | 仅用于历史归档或外部脚本上报，不由 Worker 主动抓取 |
 | `external` | 你自己的脚本推送进来的内容 | `INGEST_TOKEN`，见下文 |
 
 `json_list` 的地址或配置可能携带凭据，只跟随同源重定向（协议、主机和端口都相同）。若接口搬到另一个来源，请直接更新信源地址；不要依赖跨源跳转传递认证信息。
@@ -309,7 +309,7 @@ http.createServer((req, res) => {
 { "ghid": "gh_xxxxxxxx", "nickname": "公众号名称" }
 ```
 
-`ghid` 填公众号原始 ID，`nickname` 填公众号名称。在后端 `.env` 配置 `DAJIALA_KEY` 后，Worker 会按计划通过极致了（Dajiala）接口采集新文章（经过付费回执与预算上限）。若由自有外部采集工具推送，可使用 `external` 类型并调用[外部推送接口](#外部推送接口)。
+`ghid` 填公众号原始 ID，`nickname` 填公众号名称。Worker 不主动抓取公众号；若由自有外部采集工具推送，可使用 `external` 类型并调用[外部推送接口](#外部推送接口)。
 
 ## 分级、参与方式与全文
 

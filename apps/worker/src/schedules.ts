@@ -16,8 +16,6 @@ import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/colle
 import { twitterEnabled } from "@aihot/backend/providers/twitter/config";
 import { canSyncProvider, syncProviderBalance } from "@aihot/backend/providers/balance-sync";
 import { collectTwitter } from "@aihot/backend/sources/twitter/collect";
-import { dajialaConfigured } from "@aihot/backend/providers/dajiala";
-import { scheduleMpReconcile } from "@aihot/backend/sources/mp";
 import { followXRenames } from "@aihot/backend/sources/x-renames";
 import { refreshSourceIcons } from "@aihot/backend/sources/icons";
 import { computeHotRanking, snapshotHeat } from "@aihot/backend/events/hot";
@@ -103,7 +101,6 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "ops.digest", cron: "0 9 * * *", missed: "once", run: () => sendDigest() },
   { name: "ops.backup", cron: "10 4 * * *", missed: "once", run: () => runBackup(), when: backupConfigured },
   { name: "reports.source-health", cron: "0 9 * * 1", missed: "once", run: () => sourceHealthWeekly() },
-  { name: "sources.mp-reconcile", cron: "7-59/15 * * * *", run: () => scheduleMpReconcile(), when: () => collectionEnabled() && dajialaConfigured() },
   { name: "sources.schedule", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !!(asRecord(r).enqueued || asRecord(r).shards), cron: "* * * * *", run: () => scheduleDueSources(), when: collectionEnabled },
   { name: "sources.twitter", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !asRecord(r).skipped || !!asRecord(r).errors?.length, cron: "* * * * *", when: twitterEnabled, run: async () => {
     const result = await collectTwitter();

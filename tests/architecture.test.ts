@@ -992,7 +992,7 @@ test("paid provider calls never run inside sql.begin transactions", () => {
     const ast = parse(text, { sourceType: "module", plugins: ["typescript", ...(file.endsWith(".tsx") ? ["jsx" as const] : [])] });
     const importedPaid = new Set<string>();
     for (const node of ast.program.body) {
-      if (node.type === "ImportDeclaration" && /providers\/(?:llm|embeddings|jina|socialdata|dajiala|receipts)(?:\.ts)?$/.test(node.source.value)) {
+      if (node.type === "ImportDeclaration" && /providers\/(?:llm|embeddings|jina|socialdata|receipts)(?:\.ts)?$/.test(node.source.value)) {
         for (const spec of node.specifiers) {
           if (spec.type === "ImportSpecifier" && spec.imported.type === "Identifier" && paidCallNames.has(spec.imported.name)) {
             importedPaid.add(spec.local.name);

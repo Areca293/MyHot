@@ -25,7 +25,6 @@ export interface JobData {
   "events.group-signal": { articleId: string; signalOnly?: boolean; regroup?: boolean };
   "events.rematch": RematchTask;
   "events.digest": { storyId: number; recheck?: boolean };
-  "sources.mp": { sourceId: string; reason?: "schedule" | "manual" };
   "sources.fetch": { sourceId: string; force?: boolean };
   "sources.fetch-x": { key: string; sourceIds: string[] };
   "publication.republish-source": { sourceId: string };
@@ -34,7 +33,6 @@ export interface JobData {
 export type QueueName = keyof JobData;
 
 export const QUEUES = {
-  mpCheck: "sources.mp",
   analyze: "content.analyze",
   prefilter: "content.prefilter",
   extractBody: "content.extract-body",
@@ -86,7 +84,6 @@ export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
   [QUEUES.prefilter]: { notify: true, policy: "short", retryLimit: 3, retryDelay: 30, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.analyze]: { notify: true, policy: "short", retryLimit: 4, retryDelay: 30, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.extractBody]: { notify: true, policy: "short", retryLimit: 2, retryDelay: 120, expireInSeconds: 300 },
-  [QUEUES.mpCheck]: { notify: true, policy: "short", retryLimit: 3, retryDelay: 60, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.group]: { notify: true, policy: "short", retryLimit: 4, retryDelay: 20, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.groupSignal]: { notify: true, policy: "short", retryLimit: 4, retryDelay: 20, retryBackoff: true, expireInSeconds: 600 },
   [QUEUES.rematch]: { notify: true, retryLimit: 2, retryDelay: 30, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
