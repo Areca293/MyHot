@@ -25,7 +25,7 @@ test("an array-valued schedule result keeps its owner without adding a false res
 
 test("a run stopped by a paid-call budget is recorded as skipped, not failed", async () => {
   const job = `budget-${tag()}`;
-  await assert.rejects(recordRun(job, async () => { throw new BudgetExceededError("socialdata", "hour", 600); }), /Budget/);
+  await assert.rejects(recordRun(job, async () => { throw new BudgetExceededError("openrouter", "hour", 600); }), /Budget/);
   const [skipped] = await sql`SELECT status,error FROM job_runs WHERE job=${job}`;
   assert.equal(skipped!.status, "skipped", "a budget pause is not a failure");
   assert.match(String(skipped!.error), /Budget/);

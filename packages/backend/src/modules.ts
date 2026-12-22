@@ -188,12 +188,6 @@ export interface SourceUse {
   /** The longest it lets its sources wait between reads, in minutes; a faster pace of their own stays. */
   minutes?: number;
   /**
-   * Whether hot_signal X accounts serving this use need unfiltered, real-time reads (`min_faves:0`,
-   * no maturity delay) rather than keeping hot_signal's engagement-filtered delayed shards.
-   * Omit or false: T2 hot_signal X accounts keep filtered 120m shards while T1/T1_5 official accounts stay unfiltered.
-   */
-  unfilteredX?: boolean;
-  /**
    * When a non-editorial source only extracts full bodies for this use, decide from what the listing
    * already gave whether fetching the article page or X Article is worth the cost. Omit to read every post whole.
    */

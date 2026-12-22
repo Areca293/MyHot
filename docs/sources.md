@@ -9,7 +9,7 @@
 | `rss` | 有 RSS / Atom 的博客、媒体、Substack、公众号转 RSS 服务 | 无 |
 | `web_list` | 没有 RSS 的网页列表（新闻页、博客列表、更新日志） | 写选择器；按需配置 Jina Reader 渲染（按次计费） |
 | `json_list` | 返回 JSON 的接口（GitHub Releases 等） | 写字段路径 |
-| `x_search` | X（推特）账号 | SocialData，或使用现有免费额度控制的 [Twitter/X 双 Provider](twitter-sources.md) |
+| `x_search` | X（推特）账号 | 使用免费额度控制的 [Twitter/X 双 Provider](twitter-sources.md)（Weir + Bright Data） |
 | `mp_account` | 微信公众号 | 仅用于历史归档或外部脚本上报，不由 Worker 主动抓取 |
 | `external` | 你自己的脚本推送进来的内容 | `INGEST_TOKEN`，见下文 |
 
@@ -289,19 +289,16 @@ http.createServer((req, res) => {
 
 ### x_search
 
-这类信源使用 SocialData 搜索，不是把 X 个人主页 URL 填入网页列表。以 `https://x.com/SomeAccount` 为例，取用户名 `SomeAccount`，不要包含 `@` 或整段 URL：
+这类信源由 [Twitter/X 双 Provider](twitter-sources.md)（Weir + Bright Data）采集，不是把 X 个人主页 URL 填入网页列表。以 `https://x.com/SomeAccount` 为例，取用户名 `SomeAccount`，不要包含 `@` 或整段 URL：
 
 ```json
-{ "query": "from:SomeAccount -filter:replies", "searchType": "Latest" }
+{
+  "query": "from:SomeAccount -filter:replies",
+  "twitter": { "priority": 2, "language": "en", "intervalMinutes": 120 }
+}
 ```
 
-`SomeAccount` 是占位用户名，换成你要关注的真实账号。`-filter:replies` 排除回复；`Latest` 按最新内容查找。
-
-在后端运行环境的 `.env` 配置 `SOCIALDATA_API_KEY`，重启 API（预览）和 worker（定时采集）后生效；不要把 key 写进信源 JSON 或提交到仓库。先在后台“设置 → 付费请求上限”检查 SocialData 额度，再按需预览。未配置 key 会报 `SOCIALDATA_API_KEY is not configured`；服务拒绝请求或预算熔断时看后台错误原因。预览可能有付费请求，本文不要求用真实服务验证，结果取决于账号和服务当时的返回。
-
-生产自动采集时，普通账号会被自动合并成一次搜索（每次最多二十几个账号），省请求数；单个信源的手动预览不是合并采集。
-
-通过 Weir 或 Bright Data 托管采集的 X 信源会保存提供方返回的原帖正文、图片及可用的 X 视频地址。Weir 搜索返回 X 长文时，正文任务使用该帖子的 ID 补取长文、原图和可用视频，并记入同一套免费额度与回执。网页的正文抽取和 X 的原文采集都不调用大模型。获准在站内展示全文时，详情页以内嵌播放器提供 X 的 MP4，只有预览图的视频保留原帖入口。
+`SomeAccount` 是占位用户名，换成你要关注的真实账号；`-filter:replies` 排除回复。通过 Weir 或 Bright Data 托管采集的 X 信源会保存提供方返回的原帖正文、图片及可用的 X 视频地址。Weir 搜索返回 X 长文时，正文任务使用该帖子的 ID 补取长文、原图和可用视频，并记入同一套免费额度与回执。网页的正文抽取和 X 的原文采集都不调用大模型。获准在站内展示全文时，详情页以内嵌播放器提供 X 的 MP4，只有预览图的视频保留原帖入口。
 
 ### mp_account
 

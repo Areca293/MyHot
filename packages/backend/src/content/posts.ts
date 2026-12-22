@@ -15,10 +15,30 @@ export function quotedTweetId(xPost: { quoted?: { tweetId?: string | null; url?:
   return url ? tweetIdFromUrl(url) ?? (/\/status(?:es)?\/(\d+)/.exec(url)?.[1] ?? null) : null;
 }
 
+/** Twitter/X Snowflake epoch (2010-11-04T01:42:54.657Z). */
+export const X_SNOWFLAKE_EPOCH_MS = 1288834974657;
+const X_SNOWFLAKE_EPOCH = BigInt(X_SNOWFLAKE_EPOCH_MS);
+
+/** The smallest X Snowflake id created at or after `ms`. */
+export const xIdAt = (ms: number): bigint => BigInt(Math.max(0, ms - X_SNOWFLAKE_EPOCH_MS)) << 22n;
+
+/** The millisecond timestamp encoded in an X Snowflake id. */
+export const xIdTimestampMs = (id: string): number => Number((BigInt(id) >> 22n) + X_SNOWFLAKE_EPOCH);
+
 export const isEmptyOrLinkOnly = (text: string) => !text.replace(/https?:\/\/\S+/giu, "").trim();
 
 /** A link to an X Article, the long-form text a post publishes. */
 export const X_ARTICLE_LINK = /https?:\/\/(?:www\.)?(?:x|twitter)\.com\/i\/article\/\d+/gi;
+
+/** The post links an X Article (long-form text posted on X): its body is fetched before judging. */
+export function linksXArticle(text: string | null | undefined): boolean {
+  return new RegExp(X_ARTICLE_LINK.source, "i").test(text ?? "");
+}
+
+/** Nothing but the article's link: without the article there is nothing to judge (under 30 characters left). */
+export function onlyXArticleLink(text: string | null | undefined): boolean {
+  return linksXArticle(text) && (text ?? "").replace(X_ARTICLE_LINK, "").trim().length < 30;
+}
 
 /** What a post says besides the link to the long article it publishes (the page shows that article itself). */
 const postWords = (text: string) => text.replace(X_ARTICLE_LINK, "").trim();

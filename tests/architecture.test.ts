@@ -208,9 +208,7 @@ test("the tables that carry a rule are written only by the code that owns it", (
 // withdrawal skip the new image, or another article's withdrawal revoke an image still shown.
 const MEDIA_WRITE = /\bUPDATE\s+articles\b[^`]*?\bSET\b[^`]*?\b(?:body_html|cover|media|x_post|x_article)\s*=|\b(?:INSERT\s+INTO|UPDATE)\s+translations\b[^`]*?\bbody_html\b/i;
 const MEDIA_RECORDED = /\b(?:refreshShownMedia|updatePresentation|reviseMaterial|publishArticleTx|publishArticle)\(/;
-const MEDIA_WRITES_SHOWING_NOTHING: Record<string, string> = {
-  "packages/backend/src/sources/x-renames.ts": "sets the post author's ID, never its media",
-};
+const MEDIA_WRITES_SHOWING_NOTHING: Record<string, string> = {};
 test("writes of an article's media re-record what its public pages show", () => {
   const found: string[] = [];
   for (const { file, text } of [...sources("packages/backend/src"), ...modules()]) {
@@ -883,7 +881,6 @@ test("public read code never transitively imports paid providers", () => {
     `${BACKEND}/providers/llm.ts`,
     `${BACKEND}/providers/embeddings.ts`,
     `${BACKEND}/providers/jina.ts`,
-    `${BACKEND}/providers/socialdata.ts`,
   ]);
   const reachable = (start: string): Set<string> => {
     const seen = new Set<string>([start]);
@@ -984,7 +981,7 @@ test("paid providers route through receipts and restrict unknown-outcome re-bill
 test("paid provider calls never run inside sql.begin transactions", () => {
   const paidCallNames = new Set([
     "chatJson", "chatTranslation", "chatText", "embed", "embedTexts", "embedBatch",
-    "fetchViaJina", "paidRequest", "fetchXPosts", "fetchXUser", "fetchXThread", "socialDataRequest",
+    "fetchViaJina", "paidRequest",
   ]);
   const found: string[] = [];
   for (const { file, text } of [...sources(BACKEND), ...modules()]) {
@@ -992,7 +989,7 @@ test("paid provider calls never run inside sql.begin transactions", () => {
     const ast = parse(text, { sourceType: "module", plugins: ["typescript", ...(file.endsWith(".tsx") ? ["jsx" as const] : [])] });
     const importedPaid = new Set<string>();
     for (const node of ast.program.body) {
-      if (node.type === "ImportDeclaration" && /providers\/(?:llm|embeddings|jina|socialdata|receipts)(?:\.ts)?$/.test(node.source.value)) {
+      if (node.type === "ImportDeclaration" && /providers\/(?:llm|embeddings|jina|receipts)(?:\.ts)?$/.test(node.source.value)) {
         for (const spec of node.specifiers) {
           if (spec.type === "ImportSpecifier" && spec.imported.type === "Identifier" && paidCallNames.has(spec.imported.name)) {
             importedPaid.add(spec.local.name);

@@ -27,7 +27,6 @@ import { applyUsePace, enrichDetails, listingEntries, listingIntervalFloor, PAID
 import { filterPublicationWindow } from "../sources/filters.ts";
 import { FetchError, type Candidate, type SourceRow } from "../sources/types.ts";
 import { fetchWebList } from "../sources/web-list.ts";
-import { fetchXSearch } from "../sources/x.ts";
 import { twitterAccount } from "../sources/twitter/accounts.ts";
 import { xHandle } from "../sources/account.ts";
 import { SourceUses, useLabels } from "../sources/uses.ts";
@@ -175,8 +174,7 @@ export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "conf
   else if (source.kind === "web_list") found = await fetchWebList(source);
   else if (source.kind === "json_list") found = await fetchJsonList(source);
   else if (source.kind === "x_search") {
-    if (Object.hasOwn(source.config, "twitter")) throw new UnsupportedConfig("此类 X 信源使用共享额度，请用「立即抓取」运行并在后台运行页查看结果");
-    found = (await fetchXSearch(source)).candidates;
+    throw new UnsupportedConfig("X 信源使用共享额度，请用「立即抓取」运行并在后台运行页查看结果");
   }
   else throw new Error(`preview is not available for ${source.kind} sources`);
   // The listing and its detail pages as collection reads them, within the fixed publication boundary;

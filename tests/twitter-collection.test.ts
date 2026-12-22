@@ -15,7 +15,7 @@ import { inspectBrightData, syncBrightDataUsage } from "@aihot/backend/providers
 import { weirProvider } from "@aihot/backend/providers/twitter/weir";
 import { chargeTwitter, saveTwitterState, settleTwitterPage, twitterBudget, twitterReceipt } from "@aihot/backend/providers/twitter/quota";
 import { collectTwitter, recoverTwitterSnapshot, twitterStatus } from "@aihot/backend/sources/twitter/collect";
-import { xIdAt } from "@aihot/backend/sources/x";
+import { xIdAt } from "@aihot/backend/content/posts";
 
 const empty = { posts: [], urls: [], returned: 0, rejected: 0, units: 1 };
 const weirUsage = (free = 5000) => ({ data: { freeGrant: { granted: free, remaining: free, resetsAt: nextUtcMonth() },

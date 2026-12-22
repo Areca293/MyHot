@@ -26,7 +26,6 @@ export interface JobData {
   "events.rematch": RematchTask;
   "events.digest": { storyId: number; recheck?: boolean };
   "sources.fetch": { sourceId: string; force?: boolean };
-  "sources.fetch-x": { key: string; sourceIds: string[] };
   "publication.republish-source": { sourceId: string };
   "media.prepare": { articleId: string } | { url: string; mode: string; format?: "avif" | "mp4" };
 }
@@ -41,7 +40,6 @@ export const QUEUES = {
   digest: "events.digest",
   rematch: "events.rematch",
   fetchSource: "sources.fetch",
-  fetchXShard: "sources.fetch-x",
   republishSource: "publication.republish-source",
   prepareMedia: "media.prepare",
 } as const satisfies Record<string, QueueName>;
@@ -89,7 +87,6 @@ export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
   [QUEUES.rematch]: { notify: true, retryLimit: 2, retryDelay: 30, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
   [QUEUES.digest]: { notify: true, policy: "short", retryLimit: 3, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
   [QUEUES.fetchSource]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
-  [QUEUES.fetchXShard]: { notify: true, policy: "short", retryLimit: 0, expireInSeconds: 900, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
   [QUEUES.republishSource]: { notify: true, policy: "short", retryLimit: 2, retryDelay: 60, expireInSeconds: 3600 },
   [QUEUES.prepareMedia]: { notify: true, policy: "short", retryLimit: 1, retryDelay: 120, expireInSeconds: 600, deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS },
 };

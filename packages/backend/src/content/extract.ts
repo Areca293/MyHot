@@ -9,13 +9,12 @@ import { escapeXml, stripTags } from "../lib/text.ts";
 import { isVideoPageUrl } from "../lib/video-url.ts";
 import { jinaConfigured, jinaRead } from "../providers/jina.ts";
 import { BudgetExceededError, completeReceipt } from "../providers/receipts.ts";
-import { getArticle } from "../providers/socialdata.ts";
 import { providerConfig, twitterEnabled } from "../providers/twitter/config.ts";
 import { chargeTwitter, settleTwitterPage, twitterReceipt } from "../providers/twitter/quota.ts";
 import { TwitterRejected, type TwitterArticle } from "../providers/twitter/types.ts";
 import { weirProvider } from "../providers/twitter/weir.ts";
 import type { SourceRow } from "../sources/types.ts";
-import { onlyXArticleLink, xArticleText } from "../sources/x.ts";
+import { onlyXArticleLink } from "./posts.ts";
 import { contentHash, fillPublicationTime, reviseMaterial, updatePresentation, type MediaItem } from "./materials.ts";
 import { markdownBody } from "./markdown.ts";
 import { articleCover } from "./cover.ts";
@@ -176,15 +175,14 @@ export function pageFetchable(url: string, sourceKind: string): boolean {
 
 /** Fetches and stores the body of one article. Unconfirmed bodies are recorded as such. */
 export async function extractArticleBody(articleId: string): Promise<"ok" | "unconfirmed" | "skipped"> {
-  const [a] = await sql<{ id: string; source_id: string; url: string; body_status: string; revision: number; x_post: { tweetId?: string } | null; config: SourceRow["config"]; managed_x: boolean; weir_article: boolean }[]>`
-    SELECT a.id, a.source_id, a.url, a.body_status, a.revision, a.x_post, s.config, (a.raw ? 'twitter') AS managed_x,
+  const [a] = await sql<{ id: string; source_id: string; url: string; body_status: string; revision: number; x_post: { tweetId?: string } | null; config: SourceRow["config"]; weir_article: boolean }[]>`
+    SELECT a.id, a.source_id, a.url, a.body_status, a.revision, a.x_post, s.config,
       (a.raw->'twitter'->>'provider' = 'weir' AND a.raw->'twitter' ? 'xArticleId') AS weir_article
     FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
   if (!a || a.body_status === "ok") return "skipped";
   if (a.x_post?.tweetId) {
     if (a.weir_article) return extractWeirArticle(a.id, a.x_post.tweetId, a.url, a.revision);
-    if (a.managed_x) return markUnconfirmed(a.id, a.revision);
-    return extractXArticle(a.id, a.x_post.tweetId, a.revision);
+    return markUnconfirmed(a.id, a.revision);
   }
   const got = await extractFromUrl(a.url, `article:${a.id}`, pageRules(a.config), { sourceId: a.source_id });
   if (!got) {
@@ -218,21 +216,6 @@ async function markUnconfirmed(articleId: string, revision: number, db: Db = sql
   const rows = await db`UPDATE articles SET body_status = 'unconfirmed', updated_at = now()
     WHERE id = ${articleId} AND revision = ${revision} AND body_status <> 'ok' RETURNING id`;
   return rows.length ? "unconfirmed" : "skipped";
-}
-
-/**
- * The X Article a post published (SocialData, paid, by the post's own id). The article joins the
- * post's body as a new revision; a post that is only the article's link takes the article's title.
- * No article (the link points at someone else's, or X has none) leaves the post "unconfirmed", and
- * the judging steps are told the article was not fetched.
- */
-async function extractXArticle(articleId: string, tweetId: string, revision: number): Promise<"ok" | "unconfirmed" | "skipped"> {
-  const found = await getArticle(tweetId, { purpose: "x_article", subject: `article:${articleId}` });
-  const got = found ? xArticleText(found, `https://x.com/i/status/${tweetId}`) : null;
-  if (!got) {
-    return markUnconfirmed(articleId, revision);
-  }
-  return sql.begin(tx => storeXArticle(tx, articleId, revision, got));
 }
 
 function weirArticleHtml(article: TwitterArticle, url: string): string {

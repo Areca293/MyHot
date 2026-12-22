@@ -6,7 +6,7 @@ import { describePublicationTime } from "../sources/dates.ts";
 import { IDENTITY_CONTEXT_ALIASES, IDENTITY_LEXICON, PUBLISHER_DOMAINS } from "@aihot/industry/taxonomy";
 import { stripTagMarkup, isChineseText as looksZh } from "../lib/text.ts";
 export { isChineseText as looksZh } from "../lib/text.ts";
-import { onlyXArticleLink } from "../sources/x.ts";
+import { onlyXArticleLink } from "../content/posts.ts";
 import type { AnalyzeInputArticle } from "./input.ts";
 import { promptText } from "./prompts.ts";
 

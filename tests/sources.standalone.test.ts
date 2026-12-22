@@ -18,7 +18,7 @@ import { stripJinaPrefix } from "@aihot/backend/providers/jina";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { parseBlueskyFeed, parseBlueskyReplies, parseMastodonContext, parseMastodonStatuses } from "@aihot/backend/sources/community";
 import { sourceFetchesBody } from "@aihot/backend/sources/uses";
-import { xIdAt, xIdTimestampMs } from "@aihot/backend/sources/x";
+import { xIdAt, xIdTimestampMs } from "@aihot/backend/content/posts";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
 import { fetchRss } from "@aihot/backend/sources/rss";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
