@@ -384,7 +384,6 @@ export interface AdminBudget {
 }
 
 export interface AdminSettings {
-  contact: { wechatQr: string | null };
   budgets: AdminBudget[];
 }
 

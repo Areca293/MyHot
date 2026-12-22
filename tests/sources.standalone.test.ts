@@ -14,11 +14,10 @@ import { extractFromUrl, pageRules } from "@aihot/backend/content/extract";
 import { sanitizeBody, trimTrailingChrome } from "@aihot/backend/content/sanitize";
 import { isValidPublisherPrefix } from "@aihot/backend/content/provenance";
 import { ANALYSIS_PURPOSES } from "@aihot/backend/editorial/models";
-import { stripJinaPrefix } from "@aihot/backend/providers/jina";
 import { unsupportedConfig } from "@aihot/backend/sources/config-keys";
 import { parseBlueskyFeed, parseBlueskyReplies, parseMastodonContext, parseMastodonStatuses } from "@aihot/backend/sources/community";
 import { sourceFetchesBody } from "@aihot/backend/sources/uses";
-import { xIdAt, xIdTimestampMs } from "@aihot/backend/sources/x";
+import { xIdAt, xIdTimestampMs } from "@aihot/backend/content/posts";
 import { fetchDetail, fetchWebList, fromHtml, fromMarkdown } from "@aihot/backend/sources/web-list";
 import { fetchRss } from "@aihot/backend/sources/rss";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
@@ -161,7 +160,7 @@ const site = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 config.allowPrivateNetworkFetch = true;
 after(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-test("Jina card links become posts with their own titles", () => {
+test("Markdown card links become posts with their own titles", () => {
   const md = [
     "[Skip to main content](http://example.org/blog/#main)",
     "[![Image 1: hero](https://cdn.example.org/a.jpg) ##### 智元发布GE-Act 2.0 新闻资讯 | 2026-09-20](https://example.org/blog/220.html \"智元发布GE-Act 2.0\")",
@@ -170,7 +169,7 @@ test("Jina card links become posts with their own titles", () => {
     "# [Introducing v6](http://example.org/blog/introducing-v6)",
     "[2026](http://example.org/blog/2026) [Algorithms & Theory](http://example.org/blog/label/algorithms) [Next page](http://example.org/blog/page/2)",
   ].join("\n\n");
-  const out = fromMarkdown(md, "https://example.org", source({ url: "https://r.jina.ai/http://example.org/blog/", allowUrlPrefixes: ["https://example.org/blog/"] }));
+  const out = fromMarkdown(md, "https://example.org", source({ url: "http://example.org/blog/", allowUrlPrefixes: ["https://example.org/blog/"] }));
   assert.deepEqual(out, [
     { url: "https://example.org/blog/220.html", title: "智元发布GE-Act 2.0" },
     { url: "https://example.org/blog/784.html", title: "小米18 Pro Max 测评 尾巴视频" },
@@ -198,7 +197,7 @@ test("posts addressed by a query on the listing's path are posts, its pages and 
   const md = links.map(([href, text]) => `[${text}](https://example.org${href})`).join("\n\n");
   const posts = ["https://example.org/?p=123", "https://example.org/?p=456&lang=en"];
   assert.deepEqual(fromHtml(html, "https://example.org/", source({ url: "https://example.org/" })).map((c) => c.url), posts);
-  assert.deepEqual(fromMarkdown(md, "https://example.org/", source({ url: "https://r.jina.ai/https://example.org/" })).map((c) => c.url), posts);
+  assert.deepEqual(fromMarkdown(md, "https://example.org/", source({ url: "https://example.org/" })).map((c) => c.url), posts);
   // The listing's own query in another order, with tracking and a page number, is still the listing.
   const filtered = source({ url: "https://example.org/news?lang=en&kind=ai" });
   const out = fromHtml('<a href="/news?kind=ai&lang=en&utm_medium=x&page=2">Next page of news</a><a href="/news?kind=ai&lang=en&id=7">A news post</a>', "https://example.org/", filtered);
@@ -259,7 +258,7 @@ test("a listing that links other articles in its teasers takes only the links th
     "**Why it matters:** AI is energy-hungry. [Political divides](https://example.org/2026/09/24/climate-politics) can slow progress.",
     "[Go deeper (3 min. read)](https://example.org/2026/09/25/sheeran)",
   ].join("\n\n");
-  const config = { url: "https://r.jina.ai/https://example.org/technology", allowUrlPrefixes: ["https://example.org/2"], linksStartLine: true };
+  const config = { url: "https://example.org/technology", allowUrlPrefixes: ["https://example.org/2"], linksStartLine: true };
   assert.deepEqual(fromMarkdown(md, "https://example.org", source(config)).map((c) => c.title), [
     "Amodei critics target Trump with hit piece before White House dinner",
     "Scoop: Anthropic's Dario Amodei to have White House dinner",
@@ -550,19 +549,13 @@ test("a source's language reaches its listing, detail page and article body, whi
 });
 
 test("a page of several megabytes is read directly, keeping its tables", async () => {
-  const body = await extractFromUrl(`${site}/large/post`, "article:fixture", {}, { paidFallback: false });
+  const body = await extractFromUrl(`${site}/large/post`, "article:fixture");
   assert.equal(body?.via, "readability");
   assert.match(body?.html ?? "", /<table>.*LiveClaw.*45\.60.*<\/table>/s);
 });
 
-test("without a Jina key a page that cannot be read is no body, not a thrown error", async () => {
-  const key = process.env.JINA_API_KEY;
-  delete process.env.JINA_API_KEY;
-  try {
-    assert.equal(await extractFromUrl(`${site}/unreadable`, "article:fixture"), null);
-  } finally {
-    if (key !== undefined) process.env.JINA_API_KEY = key;
-  }
+test("a page that cannot be read returns null, not a thrown error", async () => {
+  assert.equal(await extractFromUrl(`${site}/unreadable`, "article:fixture"), null);
 });
 
 test("a source's language is an Accept-Language value, refused by kinds that read no pages", () => {
@@ -647,15 +640,11 @@ test("generic detail metadata does not promote modified or unlabelled time eleme
   assert.equal(published.publishedAt?.toISOString(), "2020-02-15T00:00:00.000Z");
 });
 
-test("single-source backend helpers agree on body fetching, Jina prefixes, X snowflakes, publisher prefixes and analysis steps", () => {
+test("single-source backend helpers agree on body fetching, X snowflakes, publisher prefixes and analysis steps", () => {
   assert.equal(sourceFetchesBody("web_list", {}), true);
   assert.equal(sourceFetchesBody("rss", { fetchPublicContent: true }), true);
   assert.equal(sourceFetchesBody("rss", { detail: { maxFetches: 1 } }), true);
   assert.equal(sourceFetchesBody("rss", {}), false);
-
-  assert.equal(stripJinaPrefix("https://r.jina.ai/https://example.com/a"), "https://example.com/a");
-  assert.equal(stripJinaPrefix("http://r.jina.ai/https://example.com/a"), "https://example.com/a");
-  assert.equal(stripJinaPrefix("https://example.com/a"), "https://example.com/a");
 
   const ms = Date.parse("2026-10-01T00:00:00Z");
   assert.equal(xIdTimestampMs(String(xIdAt(ms))), ms);

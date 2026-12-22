@@ -258,16 +258,6 @@ export function storyForDevelopment(cands: CandidateView[], verdicts: Map<number
     .sort((a, b) => b.score - a.score)[0] ?? null;
 }
 
-export function signalTarget(cands: CandidateView[], verdicts: Map<number, Verdict>, minReactionConfidence = 0.82): CandidateView | null {
-  return (
-    sameOccurrence(cands, verdicts).filter((c) => (verdicts.get(c.factId)?.confidence ?? 0) >= 0.78)[0] ??
-    cands
-      .filter((c) => verdicts.get(c.factId)?.relation === "SAME_STORY" && verdicts.get(c.factId)!.confidence >= minReactionConfidence)
-      .sort((a, b) => b.score - a.score)[0] ??
-    null
-  );
-}
-
 /** How sure a relation must be before a report counts as evidence that two stories are one. */
 export const TIE_MIN_CONFIDENCE = 0.8;
 

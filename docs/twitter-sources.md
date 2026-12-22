@@ -1,6 +1,6 @@
 # Twitter/X 双 Provider 采集
 
-现有 `x_search` 信源加上 `config.twitter` 后会由 Twitter 采集任务接管。worker 每分钟检查到期信源，默认把同语言的账号合成一批交给 Weir。Bright Data 可以接管账号批次。设置关键词的信源使用 Weir 搜索。既有 SocialData 信源仍由原路径读取。
+`x_search` 信源配置 `config.twitter` 后由 Twitter 采集任务接管。worker 每分钟检查到期信源，默认把同语言的账号合成一批交给 Weir。Bright Data 可以接管账号批次。设置关键词的信源使用 Weir 搜索。
 
 ## 启用
 
@@ -19,7 +19,7 @@ npm run dev:worker
 npm run dev:web
 ```
 
-三个 dev 进程分别使用独立终端。使用 Docker 时，先执行 `docker compose up -d --build`，再运行 `docker compose exec worker node scripts/twitter.ts --seed`。种子脚本跳过已存在的账号。已配置 SocialData 的同一账号如果要切换，在后台给现有信源的配置加 `twitter`。
+三个 dev 进程分别使用独立终端。使用 Docker 时，先执行 `docker compose up -d --build`，再运行 `docker compose exec worker node scripts/twitter.ts --seed`。种子脚本跳过已存在的账号。
 
 ```bash
 node --env-file=.env scripts/twitter.ts --status
@@ -78,4 +78,4 @@ Weir 按时间边界和 Tweet ID 增量搜索，最多读取三页。每页读�
 
 以每天 24 次 Weir 搜索及 50 条返回为例，消耗约 74 Credits，30 天约 2,220 Credits。实际翻页和重复返回都计入支出。备用线路每批默认最多 8 个账号，每账号 3 条，发现阶段上限 24 Records，必要的详情阶段也单独预留，默认单日累计上限 140。两条线路各自月上限为 4,500，默认每日上限在 28 至 31 天的实际月封顶为 3,920 至 4,340。更小的免费授予会降低上限。100 是本地新帖目标，额度耗尽、数据授权或找不到新贴时可以少于目标。
 
-配置完整清单及默认值见 [`.env.example`](../.env.example)。每个数据库同一时间只推进一个 Twitter 采集批次，多个 worker 共享账本。已有 SocialData、RSS、网页和 GitHub 信源预算照自己的路径执行。
+配置完整清单及默认值见 [`.env.example`](../.env.example)。每个数据库同一时间只推进一个 Twitter 采集批次，多个 worker 共享账本。已有 RSS、网页和 GitHub 信源预算照自己的路径执行。

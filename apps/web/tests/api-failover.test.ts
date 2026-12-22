@@ -14,7 +14,7 @@ import { startWebServer } from "./web-server.ts";
 function fixture(name: string) {
   const calls: string[] = [];
   const streams = new Set<ServerResponse>();
-  const state = { qr: "/" + name + ".png", archiveStatus: 200 };
+  const state = { marker: `latest-${name}`, archiveStatus: 200 };
   const server = createServer((req, res) => {
     const path = req.url!;
     calls.push(path);
@@ -27,8 +27,7 @@ function fixture(name: string) {
     }
     res.setHeader("content-type", "application/json");
     switch (path) {
-      case "/api/site/stats": return res.end(JSON.stringify({ sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 } }));
-      case "/api/site/contact": return res.end(JSON.stringify({ wechatQr: state.qr }));
+      case "/api/site/stats": return res.end(JSON.stringify({ sourceKinds: {}, sources: 0, items: 0, selected: 0, dailies: 0, day: { collected: 0, selected: 0 }, sampleSources: [], latest: [{ id: "item-1", title: state.marker, source: "src" }] }));
       case "/api/site/reports/daily":
         res.statusCode = state.archiveStatus;
         return res.end(JSON.stringify({ items: [] }));
@@ -67,10 +66,10 @@ test("SSR, proxy and cache invalidations stay available when the preferred API s
   await pollFor(() => primary.streams.size, "primary SSE connection");
   await pollFor(async () => {
     const page = await about();
-    assert.ok(page.html.includes(primary.state.qr));
+    assert.ok(page.html.includes(primary.state.marker));
     return page.encoding === "br";
   }, "compressed primary page");
-  assert.ok(primary.calls.includes("/api/site/contact"));
+  assert.ok(primary.calls.includes("/api/site/stats"));
   assert.deepEqual(await (await fetch(web.origin + "/api/v1/probe")).json(), { name: "primary" });
   for (const [upstream, page] of [[500, 503], [404, 404]]) {
     primary.state.archiveStatus = upstream;
@@ -82,7 +81,7 @@ test("SSR, proxy and cache invalidations stay available when the preferred API s
 
   await stopApi(primary.server);
   // Bypass the existing public page so the first render must read the surviving API.
-  assert.ok((await about({ cookie: "aihot_session=test" })).html.includes(fallback.state.qr));
+  assert.ok((await about({ cookie: "myhot_admin=test" })).html.includes(fallback.state.marker));
   // A new write must use the failure the built loader just observed, without needing a retry.
   const write = await fetch(web.origin + "/api/v1/probe", { method: "POST", body: "write once" });
   assert.equal(write.status, 200);
@@ -93,14 +92,14 @@ test("SSR, proxy and cache invalidations stay available when the preferred API s
   await pollFor(() => fallback.streams.size, "fallback SSE connection");
   await pollFor(async () => {
     const page = await about();
-    return page.encoding === "br" && page.html.includes(fallback.state.qr);
+    return page.encoding === "br" && page.html.includes(fallback.state.marker);
   }, "compressed fallback page");
-  fallback.state.qr = "/fallback-updated.png";
-  assert.ok(!(await about()).html.includes(fallback.state.qr), "old content is still cached");
+  fallback.state.marker = "latest-fallback-updated";
+  assert.ok(!(await about()).html.includes(fallback.state.marker), "old content is still cached");
   for (const stream of fallback.streams) stream.write("data: all\n\n");
   await pollFor(async () => {
     const page = await about();
-    return page.encoding === "br" && page.html.includes(fallback.state.qr);
+    return page.encoding === "br" && page.html.includes(fallback.state.marker);
   }, "fallback invalidation evicts the cached page");
 });
 

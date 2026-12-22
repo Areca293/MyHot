@@ -2,7 +2,6 @@
 import { load } from "cheerio";
 import { credential } from "../config.ts";
 import { languageHeaders, requireOk } from "../lib/http-fetch.ts";
-import { JINA_PREFIX, jinaRead } from "../providers/jina.ts";
 import { fetchConditionalListing, fetchListing, type ListingRead, type ListingValidator } from "./listing-fetch.ts";
 import { collapseWhitespace, stripTags } from "../lib/text.ts";
 import { readPublicationDate, type PublicationDate } from "./dates.ts";
@@ -208,10 +207,7 @@ export async function readJsonList(source: SourceRow, opts: { force?: boolean } 
   const method = String(c.method ?? "GET").toUpperCase();
   let text: string;
   let validator: ListingValidator | null = null;
-  // A page that blocks our addresses can be read through Jina's rendered HTML, which keeps its scripts.
-  if (embedded && url.startsWith(JINA_PREFIX)) {
-    text = (await jinaRead(url.slice(JINA_PREFIX.length), { purpose: "source_listing", subject: `source:${source.id}`, format: "html", removeSelector: "style,svg", perRead: true })).markdown;
-  } else if (!url.startsWith(JINA_PREFIX) && method === "GET" && !c.bodyJson) {
+  if (method === "GET" && !c.bodyJson) {
     const cond = await fetchConditionalListing(url, source, headers, {
       force: opts.force,
       cursorKey: "listing",

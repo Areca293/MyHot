@@ -213,34 +213,6 @@ export function breadcrumbLd(items: Array<{ name: Text; path: string }>, locale:
   };
 }
 
-/** A public structured Dataset node (leaderboard prices, model or benchmark pages). */
-export function datasetLd(input: {
-  locale: Locale;
-  path: string;
-  name: string;
-  description: string;
-  dateModified?: string | null;
-  creator?: { name: string; url?: string };
-  variableMeasured?: string[];
-  sameAs?: string | null;
-}) {
-  const creator = input.creator
-    ? { "@type": "Organization", name: input.creator.name, ...(input.creator.url ? { url: input.creator.url } : {}) }
-    : { "@type": "Organization", name: SITE.name, url: siteUrl() };
-  return {
-    "@context": "https://schema.org",
-    "@type": "Dataset",
-    name: input.name,
-    description: input.description,
-    url: address(input.path, input.locale),
-    creator,
-    ...(input.dateModified ? { dateModified: input.dateModified } : {}),
-    ...(input.variableMeasured?.length ? { variableMeasured: input.variableMeasured } : {}),
-    isAccessibleForFree: true,
-    ...(input.sameAs ? { sameAs: input.sameAs } : {}),
-  };
-}
-
 const orgRef = () => ({ "@id": `${siteUrl()}/#organization` });
 
 /**

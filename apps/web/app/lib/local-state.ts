@@ -170,17 +170,6 @@ export function toggleStar(item: Omit<StarredItem, "savedAt">): boolean {
   return saved && !exists;
 }
 
-/** Calls `listener` whenever the stars change, in this tab or another, for code outside React (a sync). */
-export const watchStarred = (listener: () => void) => subscribeStarred(listener);
-
-/** Stores this list as the stars, newest first; false when nothing was saved. */
-// Account merges can exceed the ordinary 500-item local window; never trim an imported account snapshot.
-export function replaceStarred(items: StarredItem[]): boolean {
-  const saved = writeRaw(KEYS.starred, JSON.stringify(items));
-  invalidate(KEYS.starred);
-  return saved;
-}
-
 export function removeStar(id: string) {
   if (starredUnreadable()) return;
   cache.delete(KEYS.starred);
@@ -497,9 +486,6 @@ function mergeLocalData(incoming: { starred: unknown[]; read: unknown[]; theme: 
   emit();
   return { starredAdded: accepted.length, starredSkipped, readAdded: readFailed ? 0 : Math.min(readAdditions.length, readRoom), readSkipped, themeApplied, fontApplied, readFailed };
 }
-
-/** Imports from elsewhere (the site's modules') merge through the same path. */
-export { mergeLocalData };
 
 // React hooks
 const EMPTY_STARRED: StarredItem[] = [];

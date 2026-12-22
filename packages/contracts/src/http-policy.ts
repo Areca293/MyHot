@@ -1,14 +1,14 @@
 // Outward HTTP behaviour, defined once: CORS, the public interface version, redirects and which process
 // owns a path, the engine's and then those of the site's modules. The API server and the web server both
 // read this module.
-import { ABOUT, POLICY, SITE } from "@aihot/site";
+import { POLICY, SITE } from "@aihot/site";
 import { MODULES } from "@aihot/site/modules";
 import { hasRegisteredPage, localizePath, registeredPages, READER_PAGES } from "./reader-pages.ts";
 import { inLanguage, localeOf, pagePath } from "./i18n.ts";
 import { ENGLISH } from "./english.ts";
 
 export const ADMIN_SESSION_COOKIES = ["myhot_admin", "aihot_admin"] as const;
-const authCookies = new Set([...ADMIN_SESSION_COOKIES, "aihot_session", ...MODULES.flatMap(m => m.authCookies ?? [])]);
+const authCookies = new Set([...ADMIN_SESSION_COOKIES, ...MODULES.flatMap(m => m.authCookies ?? [])]);
 
 export function hasCredentials(headers: { cookie?: string; authorization?: string }): boolean {
   return headers.authorization !== undefined || !!headers.cookie?.split(";").some(pair => {
@@ -315,12 +315,6 @@ export const OAUTH_PROBE_PATHS = [
   "/api/mcp/.well-known/openid-configuration",
 ];
 
-/** Root addresses of the about page's contact codes that were linked from outside (ABOUT.maker), served by routes/static.ts. */
-export const CONTACT_ALIASES = (["wechat"] as const).flatMap((slot) => {
-  const file = ABOUT.maker?.[slot]?.alias;
-  return file ? [{ slot, file }] : [];
-});
-
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -340,8 +334,7 @@ const ENGINE_API_PATHS: RegExp[] = [
   /^\/\.well-known\//,
   new RegExp(`^\\/(${STANDARD_ROOT_ICONS.map(literal).join("|")})$`),
   ...(SITE.rootIcons.length ? [new RegExp(`^\\/(${SITE.rootIcons.map(literal).join("|")})$`)] : []),
-  /^\/(og|contact)\//,
-  ...(CONTACT_ALIASES.length ? [new RegExp(`^\\/(${CONTACT_ALIASES.map((a) => literal(a.file)).join("|")})$`)] : []),
+  /^\/og\//,
   /^\/[0-9a-f]{32}\.txt$/,
   /^\/(?:(?:zh|en)\/)?items\/[^/]+\/markdown$/,
 ];
@@ -382,11 +375,6 @@ function tables() {
     publicRoutes: compilePublicRoutes(),
   };
   return built;
-}
-
-/** The engine's api paths, then the site's modules'. */
-export function apiOwnedPatterns(): readonly RegExp[] {
-  return tables().apiPaths;
 }
 
 export function isApiOwned(pathname: string): boolean {

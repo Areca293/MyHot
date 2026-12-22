@@ -2,7 +2,7 @@
 import { PUBLIC_INTERFACE_VERSION } from "@aihot/contracts/http-policy";
 import { ENGLISH } from "@aihot/contracts/english";
 import { MCP_TOOL_NAMES as T, MCP_TOOLS, mcpToolName } from "@aihot/contracts/mcp";
-import { hasEnglish, hasRegisteredPage, localizePath, registeredPages } from "@aihot/contracts/reader-pages";
+import { localizePath, registeredPages } from "@aihot/contracts/reader-pages";
 import { PUBLIC_API_CATEGORY_KEYS, topicDefinition, topicName } from "@aihot/contracts/taxonomy";
 import { ACCESS, EDITION_WHEN, POLICY, REPORTS, SITE, subjectAfter, withSubject } from "@aihot/site";
 import { siteUrl } from "./links.ts";
@@ -18,10 +18,7 @@ export interface LlmsAvailability {
   topics: Array<{ slug: string; name: string; definition: string }>;
   /** Every MCP tool, the engine's and the modules'. */
   tools: string[];
-  modules: Omit<Required<LlmsLines>, "inactiveZhPaths" | "inactiveEnPaths"> & {
-    inactiveZhPaths?: string[];
-    inactiveEnPaths?: string[];
-  };
+  modules: Required<LlmsLines>;
   /** Optional override for tests to simulate installed module pages without mutating global config. */
   registered?: readonly string[];
 }
@@ -52,8 +49,6 @@ export async function loadLlmsAvailability() {
       access: extra.flatMap((l) => l.access ?? []),
       guideClients: extra.flatMap((l) => l.guideClients ?? []),
       ways: extra.flatMap((l) => l.ways ?? []),
-      inactiveZhPaths: extra.flatMap((l) => l.inactiveZhPaths ?? []),
-      inactiveEnPaths: extra.flatMap((l) => l.inactiveEnPaths ?? []),
     },
   };
 }
@@ -68,9 +63,6 @@ export function llmsTxt(opts: LlmsAvailability): string {
   };
   const v = PUBLIC_INTERFACE_VERSION;
   const routes = opts.registered ?? registeredPages();
-  const inactiveZh = new Set(opts.modules.inactiveZhPaths ?? []);
-  const hasRoute = (pattern: string) => !inactiveZh.has(pattern) && (opts.registered ? routes.includes(pattern) : hasRegisteredPage(pattern) || routes.includes(pattern));
-  const hasPrefix = (prefix: string) => !inactiveZh.has(prefix) && routes.some((r) => r.startsWith(prefix));
   const rss = (name: string, id: Parameters<typeof feedMeta>[0]) => {
     const { path, description } = feedMeta(id, "zh");
     return `- [${name}](${siteUrl(path)}): ${description}`;
@@ -147,18 +139,7 @@ export function llmsTxt(opts: LlmsAvailability): string {
   if (opts.hasWeekly) lines.push(`- [${withSubject("周报")}](${u("/weekly")}): ${REPORTS.descriptions.weekly}（含往期）；也可用 /api/v1/weeklies、给 Agent 的 /api/v1/agent/weekly、MCP 工具 ${T.weekly} 读取，或用 /zh/feed/weekly.xml 订阅`);
   if (opts.hasMonthly) lines.push(`- [${withSubject("月报")}](${u("/monthly")}): ${REPORTS.descriptions.monthly}（含往期）；也可用 /api/v1/monthlies、给 Agent 的 /api/v1/agent/monthly、MCP 工具 ${T.monthly} 读取，或用 /zh/feed/monthly.xml 订阅`);
   lines.push(`- [主题](${u("/topics")}): 按${TOPIC_GROUPS.map((g) => g.name).join("、")}${subjectAfter("追踪", "最新动态")}${opts.topics.length ? `（${opts.topics.length} 个主题，下一节逐个列出）` : ""}`);
-  const modulePagesText = opts.modules.pages.join("\n");
   lines.push(...opts.modules.pages);
-  // Dynamically surface newly registered evergreen module sub-hubs without duplicating module-provided lines.
-  const extraEvergreenZh: Array<[boolean, string, string]> = [
-    [hasRoute("/leaderboard/open-weights"), "/leaderboard/open-weights", `- [开源模型榜](${u("/leaderboard/open-weights")}): 开放权重模型的第三方综合排名、参数规模与推理定价`],
-    [hasRoute("/leaderboard/providers") || hasPrefix("/leaderboard/providers/"), "/leaderboard/providers", `- [厂商模型榜](${u(hasRoute("/leaderboard/providers") ? "/leaderboard/providers" : "/leaderboard")}): 按模型厂商查看全线模型评分与 API 价格（路径 /zh/leaderboard/providers/{slug}）`],
-    [hasPrefix("/leaderboard/compare/"), "/leaderboard/compare/", `- [模型两两对比](${u("/leaderboard")}): 重点模型在各评测维度与官方价格上的同页对比（路径 /zh/leaderboard/compare/{slug-a}-vs-{slug-b}）`],
-    [hasRoute("/free-tokens/api"), "/free-tokens/api", `- [免费 API 额度](${u("/free-tokens/api")}): 可直接用 API 调用的免费模型额度汇总与领取条件`],
-  ];
-  for (const [enabled, token, line] of extraEvergreenZh) {
-    if (enabled && !modulePagesText.includes(token)) lines.push(line);
-  }
   if (opts.topics.length) {
     lines.push("", `## 主题：各公司与${field}的最新动态`, "");
     lines.push(`每个主题页持续更新最新精选${opts.modules.topics.map((clause) => `；${clause}`).join("")}。`);
@@ -182,11 +163,6 @@ export function llmsTxt(opts: LlmsAvailability): string {
 export function llmsTxtEn(opts: LlmsAvailability): string {
   const u = siteUrl;
   const v = PUBLIC_INTERFACE_VERSION;
-  const routes = opts.registered ?? registeredPages();
-  const inactive = new Set(opts.modules.inactiveEnPaths ?? []);
-  const hasRoute = (pattern: string) => (opts.registered ? routes.includes(pattern) : hasRegisteredPage(pattern) || routes.includes(pattern));
-  const hasPrefix = (prefix: string) => routes.some((r) => r.startsWith(prefix));
-  const enAvailable = (path: string) => !inactive.has(path) && (opts.registered ? hasRoute(path) : hasRoute(path) && hasEnglish(path));
   const sample = PUBLIC_API_CATEGORY_KEYS.at(-2) ?? PUBLIC_API_CATEGORY_KEYS[0];
   const lines: string[] = [];
   lines.push(`# ${SITE.name} (English)`, "");
@@ -224,37 +200,6 @@ export function llmsTxtEn(opts: LlmsAvailability): string {
   if (opts.hasWeekly) lines.push(`- [${SITE.subject} Weekly](${u("/weekly")}): Weekly highlights and past issues.`);
   if (opts.hasMonthly) lines.push(`- [${SITE.subject} Monthly](${u("/monthly")}): Monthly reviews and past issues.`);
   lines.push(`- [Topics Directory](${u("/topics")}): Track major AI companies, research areas and content types${opts.topics.length ? ` (${opts.topics.length} indexed hubs listed below)` : ""}.`);
-  if (enAvailable("/leaderboard")) {
-    lines.push(`- [LLM Leaderboard](${u("/leaderboard")}): Independent third-party benchmark rankings, domain scores and official API pricing (Chinese Markdown at ${u("/leaderboard.md")}).`);
-  }
-  if (enAvailable("/leaderboard/prices")) {
-    lines.push(`- [LLM API Prices](${u("/leaderboard/prices")}): Official per-million-token input, output and cache pricing across ranked models.`);
-  }
-  if (enAvailable("/leaderboard/open-weights")) {
-    lines.push(`- [Open-Weight Models Leaderboard](${u("/leaderboard/open-weights")}): Independent rankings and inference pricing for open-weight models.`);
-  }
-  if (enAvailable("/leaderboard/providers") || (hasPrefix("/leaderboard/providers/") && enAvailable("/leaderboard"))) {
-    lines.push(`- [Provider Rankings](${u(enAvailable("/leaderboard/providers") ? "/leaderboard/providers" : "/leaderboard")}): Model lineups and pricing by provider (\`/leaderboard/providers/{slug}\`).`);
-  }
-  if (hasPrefix("/leaderboard/compare/") && enAvailable("/leaderboard")) {
-    lines.push(`- [Model Comparisons](${u("/leaderboard")}): Side-by-side benchmark and pricing comparisons (\`/leaderboard/compare/{slug-a}-vs-{slug-b}\`).`);
-  }
-  if (enAvailable("/free-tokens")) {
-    lines.push(`- [Free LLM Token Offers](${u("/free-tokens")}): Verified globally claimable free model credit promotions and eligibility rules (Markdown at ${u("/free-tokens.md")}).`);
-  }
-  if (enAvailable("/free-tokens/api")) {
-    lines.push(`- [Free API Credits](${u("/free-tokens/api")}): Free API-accessible model quotas and developer credits.`);
-  }
-  const resetTrackers: Array<[string, string]> = [
-    ["/codex-reset", "Codex Reset Tracker"],
-    ["/claude-reset", "Claude Reset Tracker"],
-    ["/antigravity-reset", "Antigravity Reset Tracker"],
-    ["/grok-bot-reset", "Grok Bot Reset Tracker"],
-  ];
-  const activeResets = resetTrackers.filter(([p]) => enAvailable(p));
-  if (activeResets.length) {
-    lines.push(`- Quota Reset Trackers: ${activeResets.map(([p, label]) => `[${label}](${u(p)})`).join(", ")}.`);
-  }
 
   if (opts.topics.length) {
     lines.push("", "## Indexed Topics", "");

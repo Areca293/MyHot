@@ -59,7 +59,7 @@ test("parseCron and matchesCron evaluate Beijing-time 5-field expressions accura
 test("all legacy cron.* queues are retired from pg-boss while worker.schedules, business queues and job_runs history remain", async () => {
   const boss = await getBoss({ supervise: true });
   const retired = ["cron.retired.scheduled", "cron.retired.unscheduled", "cron.paused", "cron.renamed.old"];
-  const retiredBusiness = ["sources.mp"];
+  const retiredBusiness = ["sources.mp", "sources.fetch-x"];
   for (const name of [...retired, ...retiredBusiness, "cron.kept", "cron.renamed.new", "business.kept"]) {
     await boss.createQueue(name);
     await boss.send(name, { fixture: true }, { startAfter: "2099-01-01" });

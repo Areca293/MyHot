@@ -12,7 +12,6 @@ import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import {
   canonicalCachePath,
-  isFailOpenReadPath,
   originCacheKey,
   pageCacheKey,
   parseCacheLifetime,
@@ -118,16 +117,12 @@ export function isLoopbackDirect(req: FastifyRequest): boolean {
   return /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress ?? "");
 }
 
-function normalizeUrl(rawUrl: string): { key: string | null; pathname: string; actorExit: "rss" | "skill" | null } {
+function normalizeUrl(rawUrl: string): { key: string | null; pathname: string; actorExit: "rss" | null } {
   const qi = rawUrl.indexOf("?");
   const rawPathname = qi >= 0 ? rawUrl.slice(0, qi) : rawUrl;
   const search = qi < 0 ? "" : rawUrl.slice(qi);
   const pathname = canonicalCachePath(rawPathname);
-  const actorExit: "rss" | "skill" | null = /^\/(?:en\/)?feed(?:\.xml|\/|$)/.test(pathname)
-    ? "rss"
-    : pathname.startsWith("/aihot-skill/")
-      ? "skill"
-      : null;
+  const actorExit: "rss" | null = /^\/(?:zh\/)?feed(?:\.xml|\/|$)/.test(pathname) ? "rss" : null;
 
   if (!rawPathname.startsWith("/") || rawPathname.startsWith("//")) {
     return { key: null, pathname, actorExit };
@@ -204,7 +199,7 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
   let everConnected = false;
   let closing = false;
   let unlisten: (() => Promise<void>) | null = null;
-  const canCachePath = (pathname: string) => cacheActive || isFailOpenReadPath(pathname);
+  const canCachePath = (_pathname: string) => cacheActive;
 
   const unbroadcast = registerLocalCacheBroadcaster((scope) => {
     store.invalidate(scope || "all");
@@ -237,13 +232,13 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
       cacheActive = true;
       opts.onActiveChange?.(true, wasInactive);
       if (wasInactive) {
-        store.invalidate("all", { preserve: isFailOpenReadPath });
+        store.invalidate("all");
         dispatchLocalCacheInvalidation("all");
       }
     } else {
       cacheActive = false;
       opts.onActiveChange?.(false, false);
-      store.invalidate("all", { preserve: isFailOpenReadPath });
+      store.invalidate("all");
       dispatchLocalCacheInvalidation("all");
     }
   }
@@ -256,7 +251,7 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
     req: FastifyRequest,
     reply: FastifyReply,
     entry: CacheEntry,
-    actorExit: "rss" | "skill" | null,
+    actorExit: "rss" | null,
   ): Promise<boolean> {
     const notModified = entry.etag && etagMatches(headerString(req.headers["if-none-match"]), entry.etag);
     const enc = !notModified && entry.compressible && entry.raw.length >= MIN_COMPRESS_BYTES
@@ -509,14 +504,14 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
             cacheActive = true;
             opts.onActiveChange?.(true, reconnected);
             if (reconnected) {
-              store.invalidate("all", { preserve: isFailOpenReadPath });
+              store.invalidate("all");
               dispatchLocalCacheInvalidation("all");
             }
           },
           onDisconnect: () => {
             cacheActive = false;
             opts.onActiveChange?.(false, false);
-            store.invalidate("all", { preserve: isFailOpenReadPath });
+            store.invalidate("all");
             dispatchLocalCacheInvalidation("all");
           },
         },

@@ -78,10 +78,6 @@ export const SITE = {
   contactEmail: null as string | null,
   /** 关于页底部的一行小字（选填）。 */
   footerNote: "MyHOT 持续追踪值得关注的 AI 行业动态。",
-  /** 中国大陆网站的 ICP 备案号（选填），填了就显示在侧栏底部和“我的”页底部，并链接到工信部备案系统。 */
-  icp: null as string | null,
-  /** 中国大陆网站的公安备案信息（选填），填了显示在侧栏底部和“我的”页底部。 */
-  psb: null as string | null,
   /** 源码的 GitHub 仓库地址（选填），填了就在侧栏底部和“我的”页底部显示“GitHub 开源”。 */
   github: null as string | null,
   /** 页脚的“由 X 驱动”（选填）：填了就在侧栏底部和“我的”页底部显示，链到它的网址。 */
@@ -150,15 +146,6 @@ export const ITEM_COPY = {
   showScore: true,
 };
 
-/** 关于页的一张二维码卡片。 */
-interface ContactCard {
-  kind: string;
-  title: string;
-  note: string;
-  /** 站外链接过的根目录文件名（选填），比如 qr-wechat.jpg：这个地址总是跳到现在的二维码。 */
-  alias?: string;
-}
-
 /** 关于页的文案。数字（信源数、收录数、精选数、日报期数）来自站内实时统计，不用写在这里。 */
 export const ABOUT = {
   kicker: `关于 ${SITE.name}`,
@@ -175,17 +162,6 @@ export const ABOUT = {
     store: "抓到的都存下来，同一件事的报道归到一起，热点榜就是从这里算出来的。",
     select: `模型先看是不是这个行业的事、有没有实际信息，再写中文标题、摘要和${ITEM_COPY.reasonLabel}；营销稿和重复转发进不来。`,
     publish: `${EDITION_WHEN.daily} 出日报，${EDITION_WHEN.weekly} 出周报，${EDITION_WHEN.monthly} 出月报。`,
-  },
-  /**
-   * 作者块（选填），null 就不显示。
-   * avatarSourceId：一个 X 账号信源的 id，头像取它的（选填）。
-   * 二维码在后台“设置”里上传，或者放进 site/brand/contact/；没有二维码就不显示那张卡片。
-   */
-  maker: null as null | {
-    name: string;
-    avatarSourceId?: string | null;
-    greeting: string[];
-    wechat?: ContactCard;
   },
   /** 页面底部的版权与下架说明，中间接“反馈页”的链接。 */
   copyright: [`${SITE.name} 是聚合摘要和阅读索引，原文版权归各来源所有。如果你是来源方，希望更正、下架或调整展示方式，可以通过`, "联系我们。"] as [string, string],
@@ -320,12 +296,6 @@ export const DEPLOYMENT = {
   selectionGold: null as null | { file: string; sample: number; split: string; sweep: [number, number] },
 };
 
-/** RSS 订阅源的说明里随站点而变的说法。 */
-export const FEED_COPY = {
-  /** “全部动态”源的说明里，除了未审内容、低相关条目、低分条目和已合并重复条目，还写明不含的内容（选填）。 */
-  allLeavesOut: [] as string[],
-};
-
 /**
  * 公开接口（API、RSS、MCP）里和网页不同的类别（选填）。上线后不要改：接口参数和订阅地址里有类别的 key。
  * merge：并进另一类发布的类别，key 是行业包里的类别，值是它并进的类别（公开接口比网页少一类时用）；
@@ -433,7 +403,6 @@ export const ENGLISH = {
       select: "We select reports for their relevance and substance and provide a headline, summary and reason to read.",
       publish: "We publish briefings daily, weekly and monthly.",
     },
-    maker: null,
     copyright: [`${SITE.name} indexes and summarizes reporting. Original material belongs to its respective publishers. `, "Contact us", " to request a correction, removal or change in how your material is shown."],
   },
   agent: { search: { scope: "Search the last seven days by company, product, person or topic", ask: "What has this company released recently?" } },

@@ -1,9 +1,9 @@
-// Web list pages: HTML with selectors, Markdown through Jina Reader, and dated changelog sections.
+// Web list pages: HTML with selectors, Markdown listings, and dated changelog sections.
 import * as cheerio from "cheerio";
 import { marked } from "marked";
 import { guardedFetch, languageHeaders, requireOk } from "../lib/http-fetch.ts";
 import { contentDocument, UnavailablePageError } from "../lib/page-content.ts";
-import { fetchConditionalListing, fetchListing, type ListingRead, type ListingValidator } from "./listing-fetch.ts";
+import { fetchConditionalListing, type ListingRead, type ListingValidator } from "./listing-fetch.ts";
 import { identityKeyForUrl, normalizeUrl } from "../lib/url.ts";
 import { collapseWhitespace, stripTags } from "../lib/text.ts";
 import { isSignInRedirect, isSignInUrl, pagePublicationDate, pageRules, readableDocument, type ExtractedBody } from "../content/readable.ts";
@@ -12,7 +12,6 @@ import { articleCover } from "../content/cover.ts";
 import {
   detectBlockedBody, extractMarkdownBody, extractRscBody, fetchAlternateMarkdown, htmlPageMeta,
 } from "../content/web-page.ts";
-import { JINA_PREFIX, jinaRead } from "../providers/jina.ts";
 import { articleUtcOffset, readPublicationDate, readRelativeDate, type PublicationDate } from "./dates.ts";
 import { FetchError, type Candidate, type SourceRow } from "./types.ts";
 
@@ -26,7 +25,7 @@ function dateFromElement(datetime: string | null | undefined, content: string | 
   return readRelativeDate(text, new Date(), utcOffset);
 }
 
-/** Prefix rules ignore the scheme: a Jina listing of an http:// address links its posts over http. */
+/** Prefix rules ignore the scheme so http:// links under an https:// rule still match. */
 const overHttps = (url: string) => url.replace(/^http:\/\//i, "https://");
 
 export function allowed(url: string, source: SourceRow): boolean {
@@ -75,17 +74,9 @@ function absolute(href: string | undefined, base: string): string | null {
   }
 }
 
-async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {}): Promise<{ text: string; document?: ReturnType<typeof contentDocument>; viaJina: boolean; base: string; validator: ListingValidator | null; notModified: boolean; unchangedStatus?: number }> {
+async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {}): Promise<{ text: string; document?: ReturnType<typeof contentDocument>; base: string; validator: ListingValidator | null; notModified: boolean; unchangedStatus?: number }> {
   const url = String(source.config.url ?? "");
   if (!url) throw new FetchError("url missing");
-  if (url.startsWith(JINA_PREFIX)) {
-    const target = url.slice(JINA_PREFIX.length);
-    // A listing parsed with selectors asks Jina for the rendered HTML (a site our resolver cannot reach
-    // still gets its dates and titles from the markup); otherwise Jina's Markdown.
-    const format = source.config.parseMode === "html" ? "html" : undefined;
-    const page = await jinaRead(target, { purpose: "source_listing", subject: `source:${source.id}`, cacheToleranceSeconds: source.config.cacheToleranceSeconds, format, removeSelector: "script,style,svg", perRead: true });
-    return { text: page.markdown, viaJina: true, base: source.config.baseUrl ?? target, validator: null, notModified: false };
-  }
   const wantsMarkdown = source.config.parseMode === "markdown" || source.config.parseMode === "markdown_changelog";
   const plain = {
     accept: wantsMarkdown
@@ -93,18 +84,15 @@ async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {
       : "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
     ...languageHeaders(source.config.acceptLanguage),
   };
-  // The MiMo homepage's validators only cover the shell. Its blog list lives in a separate script.
-  const { res, validator, notModified } = source.config.adapter === "mimo_home"
-    ? { res: await fetchListing(url, { headers: plain, timeoutMs: 25_000 }), validator: null, notModified: false }
-    : await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "listing", timeoutMs: 25_000 });
-  if (notModified) return { text: "", viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: true, unchangedStatus: res.status };
+  const { res, validator, notModified } = await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "listing", timeoutMs: 25_000 });
+  if (notModified) return { text: "", base: source.config.baseUrl ?? res.url, validator, notModified: true, unchangedStatus: res.status };
   requireOk(res);
   const text = res.text();
   const contentType = res.headers.get("content-type") ?? "";
   const blocked = detectBlockedBody(text, contentType, url, res.url || url, res.status);
   if (blocked) throw new UnavailablePageError(blocked.reason);
   const document = contentDocument(text);
-  return { text, document, viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: false };
+  return { text, document, base: source.config.baseUrl ?? res.url, validator, notModified: false };
 }
 
 /** A listing title that is no headline: a label that swallowed its summary, or a call to action. */
@@ -132,7 +120,7 @@ function withoutImages(md: string): string {
 export function fromMarkdown(md: string, base: string, source: SourceRow): Candidate[] {
   const seen = new Map<string, Candidate>();
   const out: Candidate[] = [];
-  const listing = String(source.config.url ?? base).replace(JINA_PREFIX, "");
+  const listing = String(source.config.url ?? base);
   // Card links wrap an image and the text, [![alt](img) ##### Title …](url "Title"): images go first so the
   // link text is plain; a bare image link is then left without a title and skipped, as are nav-length labels.
   const text = withoutImages(md);
@@ -167,7 +155,7 @@ export function fromHtml(html: string, base: string, source: SourceRow, document
   const c = source.config;
   const out: Candidate[] = [];
   const seen = new Set<string>();
-  const listing = String(c.url ?? base).replace(JINA_PREFIX, "");
+  const listing = String(c.url ?? base);
   const datePattern = c.publishedAtRegex ? new RegExp(c.publishedAtRegex) : null;
   for (const el of document.querySelectorAll(c.itemSelector ?? "a[href]")) {
     const selector = c.linkSelector ?? "a[href]";
@@ -298,81 +286,12 @@ function fromMarkdownChangelog(markdown: string, base: string, source: SourceRow
   return out;
 }
 
-async function fetchScript(url: string): Promise<string> {
-  return requireOk(await guardedFetch(url, { timeoutMs: 25_000 }), url).text();
-}
-
-/** A double-quoted string literal in minified script. */
-const SCRIPT_STRING = String.raw`"(?:[^"\\]|\\.)*"`;
-function scriptString(literal: string): string {
-  try {
-    return JSON.parse(literal.replace(/\\x([0-9a-f]{2})/gi, "\\u00$1").replace(/\\'/g, "'"));
-  } catch {
-    return literal.slice(1, -1);
-  }
-}
-
-/**
- * mimo.xiaomi.com (config.adapter "mimo_home"). The homepage's post rows navigate by script: its HTML has
- * their titles but no links, so the generic parse found only the menu (MiMo Desktop, 简体中文, #paper).
- * The rows are a prop of the homepage's own chunk, `sectionTitle:"Blog", … blogs:[{title:"…",
- * link:"/blog/…", desc:"…"}, …]`; the site's route table names the chunks of path "/" and the runtime's
- * chunk map their files, both in the scripts the homepage loads. A homepage that no longer looks like
- * this fails the fetch instead of falling back to the menu.
- */
-async function fromMimoHome(html: string, base: string, source: SourceRow): Promise<Candidate[]> {
-  let routeChunks: string[] = [];
-  let chunkFile: ((id: string) => string | null) | null = null;
-  // Entry scripts come last; the libraries loaded before them hold neither table.
-  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)].map((m) => absolute(m[1], base)).filter((u) => u !== null);
-  for (const src of scripts.reverse()) {
-    if (routeChunks.length && chunkFile) break;
-    const js = await fetchScript(src);
-    const route = /\{path:"\/",[^{}]*\}/.exec(js)?.[0];
-    if (route) routeChunks = [...route.matchAll(/\.e\("([^"]+)"\)/g)].map((m) => m[1]!);
-    const map = /"(static\/js\/async\/)"\+\w+\+"\."\+\(?\{([^}]*)\}\)?\[\w+\]\+"\.js"/.exec(js);
-    const publicPath = /\b\w+\.p="([^"]*)"/.exec(js)?.[1];
-    if (map && publicPath !== undefined) {
-      const names = new Map([...map[2]!.matchAll(/"?(\w+)"?:"(\w+)"/g)].map((m) => [m[1]!, m[2]!]));
-      const root = new URL(publicPath, src);
-      chunkFile = (id) => (names.has(id) ? new URL(`${map[1]}${id}.${names.get(id)}.js`, root).toString() : null);
-    }
-  }
-  if (!routeChunks.length || !chunkFile) throw new FetchError("mimo_home: no route table or chunk map in the homepage scripts");
-  const listing = String(source.config.url ?? base);
-  // The page's own chunk is the last one its route loads.
-  for (const id of routeChunks.reverse()) {
-    const file = chunkFile(id);
-    if (!file) continue;
-    const js = await fetchScript(file);
-    const at = js.indexOf('sectionTitle:"Blog"');
-    if (at < 0) continue;
-    const next = js.indexOf("sectionTitle:", at + 1);
-    const section = js.slice(at, next < 0 ? undefined : next);
-    const out: Candidate[] = [];
-    for (const [row] of section.matchAll(new RegExp(String.raw`\{(?:[^{}"]|${SCRIPT_STRING})*\}`, "g"))) {
-      const field = (name: string) => {
-        const m = new RegExp(String.raw`\b${name}:(${SCRIPT_STRING})`).exec(row);
-        return m ? collapseWhitespace(scriptString(m[1]!)) : "";
-      };
-      const url = absolute(field("link"), base);
-      const title = field("title");
-      if (!url || !title || out.some((c) => c.url === url) || !allowed(url, source) || listingItself(url, listing)) continue;
-      const desc = field("desc");
-      out.push({ url, title, excerpt: desc && desc !== title ? desc : null });
-    }
-    return out;
-  }
-  throw new FetchError("mimo_home: no Blog list in the homepage's chunks");
-}
-
 export async function readWebList(source: SourceRow, opts: { force?: boolean } = {}): Promise<ListingRead> {
-  const { text, document, viaJina, base, validator, notModified, unchangedStatus } = await fetchListingText(source, opts);
+  const { text, document, base, validator, notModified, unchangedStatus } = await fetchListingText(source, opts);
   if (notModified) return { candidates: [], validator, notModified: true, unchangedStatus };
-  const mode = source.config.adapter === "mimo_home" ? "mimo_home" : source.config.parseMode ?? (viaJina ? "markdown" : "html");
+  const mode = source.config.parseMode ?? "html";
   let out: Candidate[];
-  if (mode === "mimo_home") out = await fromMimoHome(text, base, source);
-  else if (mode === "markdown") out = fromMarkdown(text, base, source);
+  if (mode === "markdown") out = fromMarkdown(text, base, source);
   else if (mode === "docusaurus_changelog") out = fromDocusaurusChangelog(text, base, source);
   else if (mode === "markdown_changelog") out = fromMarkdownChangelog(text, base, source);
   else if (mode === "intercom_changelog") out = fromIntercomChangelog(text, base, source);
@@ -393,29 +312,13 @@ export interface DetailNeed {
   body?: boolean;
 }
 
-/** Which detail rules read a paid Jina rendering rather than the source HTML. */
-export function jinaDetailFields(source: SourceRow) {
-  const listing = String(source.config.url ?? "").startsWith(JINA_PREFIX);
-  const detail = source.config.detail;
-  return { date: listing && !!detail?.publishedAtRegex, title: listing && !!detail?.titleRegex };
-}
-
-/**
- * What a listing's detail pages add (config.detail): the date, title and summary its rules find. Each
- * rule reads the rendering it was written for. For a listing read through Jina, regexes match Jina's
- * text ("Published Time: …", "# Heading"), so that paid rendering is bought only when such a rule is
- * needed; selectors and page metadata read the page's own HTML.
- */
+/** What a listing's detail pages add (config.detail): the date, title and summary its rules find. */
 export async function fetchDetail(url: string, source: SourceRow, need: DetailNeed): Promise<PublicationDate & { title: string | null; summary: string | null; body: ExtractedBody | null }> {
   const d = source.config.detail ?? {};
   const offset = articleUtcOffset(source.config);
-  const fields = jinaDetailFields(source);
-  const dateInJina = need.date && fields.date;
-  const titleInJina = need.title && fields.title;
-  const jina = dateInJina || titleInJina ? (await jinaRead(url, { purpose: "source_detail", subject: `source:${source.id}` })).raw : null;
   let html: string | null = null;
   let page: { document: ReturnType<typeof contentDocument>; url: string; whole: boolean } | null = null;
-  if ((need.date && !dateInJina) || (need.title && !titleInJina) || need.summary) {
+  if (need.date || need.title || need.summary) {
     // The rules read a page's head and byline. A page past the size limit (a long paper with inline
     // figures) is read up to it rather than failing on every run; a body cut there is not kept.
     const res = requireOk(await guardedFetch(url, { headers: languageHeaders(source.config.acceptLanguage), timeoutMs: 20_000, truncate: true }), "detail");
@@ -433,20 +336,18 @@ export async function fetchDetail(url: string, source: SourceRow, need: DetailNe
   if (need.date) {
     // The source's rule first. An authoritative rule is the only source of the date: when its byline is
     // missing, no other timestamp on the page (an update time, a related post) stands in for it.
-    const dateText = dateInJina ? jina : html;
-    if (document && !dateInJina && d.publishedAtSelector) {
+    if (document && d.publishedAtSelector) {
       const el = document.querySelector(d.publishedAtSelector);
       if (el) date = dateFromElement(el.getAttribute("datetime"), el.getAttribute("content"), el.getAttribute("title"), el.textContent ?? "", offset);
     }
-    if (!date.publishedAt && d.publishedAtRegex && dateText !== null) date = readPublicationDate(new RegExp(d.publishedAtRegex).exec(dateText)?.[1], offset);
+    if (!date.publishedAt && d.publishedAtRegex && html !== null) date = readPublicationDate(new RegExp(d.publishedAtRegex).exec(html)?.[1], offset);
     const authoritative = d.publishedAtAuthoritative === true && !!(d.publishedAtSelector || d.publishedAtRegex);
     if (!date.publishedAt && page && !authoritative) date = pagePublicationDate(page.document, offset);
   }
 
   let title: string | null = null;
   if (need.title) {
-    const titleText = titleInJina ? jina : html;
-    if (d.titleRegex && titleText !== null) title = collapseWhitespace(new RegExp(d.titleRegex, "m").exec(titleText)?.[1] ?? "") || null;
+    if (d.titleRegex && html !== null) title = collapseWhitespace(new RegExp(d.titleRegex, "m").exec(html)?.[1] ?? "") || null;
     else if (d.titleSelector && document) title = collapseWhitespace(document.querySelector(d.titleSelector)?.textContent ?? "") || null;
   }
 

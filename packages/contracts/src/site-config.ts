@@ -80,8 +80,6 @@ export interface EnglishEdition {
     lead: string;
     sourcesFallback: string;
     steps: { collect: string; store: string; select: string; publish: string };
-    /** Under the maker's greeting, or null to leave the maker block out. */
-    maker: { name: string; greeting: string[] } | null;
     /** Copyright and takedown copy, with the feedback link in the middle. */
     copyright: [string, string, string];
   };

@@ -1,11 +1,4 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
-    <img src="docs/assets/banner-light.png" alt="AIHOT：每个行业，都可以有自己的 AIHOT。很多条信源流进中间的精选，再分给法律、人力资源、金融等各个行业" width="100%">
-  </picture>
-</p>
-
-<p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-176b75?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-24-176b75?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 24">
   <img src="https://img.shields.io/badge/PostgreSQL-17-176b75?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 17">
@@ -16,10 +9,6 @@
 <p align="center">
   <b>一个自己找热点、自己写日报的网站框架。</b><br>
   把信源换成你的，把精选标准换成你的 KnowHow，它就是你的行业热点站。
-</p>
-
-<p align="center">
-  <b>简体中文</b> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a>
 </p>
 
 <p align="center">
@@ -57,36 +46,19 @@
 
 ## 它是怎么工作的
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-dark.png">
-  <img src="docs/assets/how-light.png" alt="六步：采集、预筛、评分、写作、聚簇、热点与成刊" width="100%">
-</picture>
-
 一条资料从信源进来，先判重，再预筛；可能重要的先打分，距入选线不超过 12 分时独立复评，写好中文标题和摘要，和别的报道聚成事件，算进热度。X 帖子没有正文或只有链接时，保留原帖的链接和图片，不调用写作或翻译模型。分数过了门槛、又不是精选里已有新闻的重复，才进精选；日报按规则编出当天要闻，周报、月报再从日报里汇编。每一步的提示词都在 [`industry/prompts/`](industry/prompts/)，改标准不用改代码。详见 [精选与校准](docs/selection.md)。
 
 ### 聚簇与热点
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cluster-dark.png">
-  <img src="docs/assets/cluster-light.png" alt="五个来源的报道聚成一个事件，事件进入当前热点榜" width="100%">
-</picture>
 
 同一件事，官网发一篇、媒体转十篇、X 上吵一天，读者只需要看到一次。AIHOT 把它们聚成一个**事件**：先用标题摘要的向量（没配向量服务时比文字重合度）在最近两周里找候选，再让模型判断是同一件事、后续进展，还是两件事（归组模型可通过 `GROUP_MODEL` 单独指定）。
 
 **热度**按事件算，不按文章算：48 小时内，每个独立来源只算一次，24 小时减半。重复抓取不会多算，一家媒体发十篇也只算一次，所以排在前面的，是真正有很多人在说的事。
 
-### 速度
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/perf-dark.png">
-  <img src="docs/assets/perf-light.png" alt="AIHOT 线上实测：页面中位数 10 毫秒，95% 在 50 毫秒内；接口中位数 6 毫秒，95% 在 12 毫秒内；文章页 95% 在 14 毫秒内" width="100%">
-</picture>
-
 ## 你会得到什么
 
 | | |
 |---|---|
-| **六种信源** | RSS、网页列表、JSON 接口、X 账号、微信公众号（配置极致了 `DAJIALA_KEY` 后由 Worker 定时采集），以及你自己脚本推送进来的其他内容（`external`）。信源分三级（官方一手、官方账号与准官方、媒体与个人），各级入选门槛不同。定时抓取的信源按产出自动调整频率 |
+| **多种信源** | RSS、网页列表、JSON 接口、X 账号，以及你自己脚本推送进来的其他内容（`external`）。信源分三级（官方一手、官方账号与准官方、媒体与个人），各级入选门槛不同。定时抓取的信源按产出自动调整频率 |
 | **精选** | 预筛，先按信源分级的门槛评分，距入选线不超过 12 分时独立复评；同一条新闻只占一条，换个说法的重复不进。提示词和门槛全部公开，全部可以改；可用你自己标注的样本配合评测脚本校准 |
 | **写作** | 中文标题、答案先行的摘要、推荐理由，外文全文翻译；分类、标签和新闻事实单独抽取；防止模型把原文没提到的公司写进标题 |
 | **聚簇** | 不同来源报道的同一件事聚成一个事件，后续进展挂在同一个事件下，事件页有综述；进展和报道时间线可一起切换“最新在前”或“最早在前”；人工改过的归属不会被覆盖 |
@@ -96,15 +68,6 @@
 | **阅读设置** | 深浅色外观、网站默认字体或浏览器默认字体；收藏和阅读设置只保存在本机，可以导出、导入备份 |
 | **给 Agent 用** | RSS（精选、全部、全文、日报、周报、月报）、公开 API、MCP、Agent Markdown、`llms.txt`，同一份内容给人看也给 Agent 用 |
 | **后台** | 信源管理与试抓、内容诊断与人工评分更正、精选评测、每一步单独换模型、付费服务的预算熔断、运行记录与告警 |
-
-## 看一眼
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/shots-dark.png">
-  <img src="docs/assets/shots-light.png" alt="首页的每日精选，关于页的信源河" width="100%">
-</picture>
-
-<p align="center"><sub>截图来自用示范信源跑起来的本地站，站名是默认的 MyHOT。</sub></p>
 
 ## 跑起来
 
@@ -172,7 +135,6 @@ MyHOT 可启用 [三档免费模型路由](docs/ai-routing.md)。默认先尝试
 | [OpenRouter 免费路线](docs/openrouter.md) | ERNIE 等免费模型接入、并发槽位、零价核验与熔断 |
 | [Cloudflare 免费翻译](docs/cloudflare-translation.md) | GPT-OSS-20B 翻译接入、账户核对、Neurons 保护和容量估算 |
 | [Twitter/X 双 Provider 采集](docs/twitter-sources.md) | Weir 与 Bright Data 的免费额度采集配置与限流保护 |
-| [系统性能优化记录](docs/system-optimization.md) | 缓存事件、L0 快照、媒体拆分与性能基准 |
 | [架构](docs/architecture.md) | 进程架构、几条不变的规则、目录、模块、数据库迁移、对外出口、测试 |
 
 技术栈：Node.js 24 · TypeScript · React Router（服务端渲染）· Fastify · PostgreSQL · pg-boss · Tailwind CSS · Docker Compose。

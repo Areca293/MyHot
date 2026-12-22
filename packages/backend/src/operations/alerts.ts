@@ -83,7 +83,6 @@ const ALL_CHECKS: Check[] = [
   ...INCIDENT_CHECKS,
   sourceFollowUps,
   missedHotStories,
-  baiduPushFailing,
   unknownOutcomes,
   waitingQueues,
   moduleFollowUps,
@@ -312,27 +311,6 @@ async function backupAge(now: number): Promise<Finding[]> {
   return [];
 }
 
-/**
- * Baidu's push (operations/baidu-push.ts) failing for a whole day: a revoked token or a site that lost its
- * verification does not heal, while Baidu answering "please retry later" for an hour does. Readers see
- * nothing; new pages reach Baidu later, so it is a follow-up.
- */
-async function baiduPushFailing(now: number): Promise<FollowUp[]> {
-  const [r] = await sql<{ since: Date | null; error: string | null }[]>`
-    WITH last_ok AS (SELECT max(started_at) AS at FROM job_runs WHERE job = 'seo.baidu-push' AND status = 'ok')
-    SELECT min(f.started_at) AS since, (array_agg(f.error ORDER BY f.started_at DESC))[1] AS error
-    FROM job_runs f, last_ok
-    WHERE f.job = 'seo.baidu-push' AND f.status = 'failed' AND f.started_at > coalesce(last_ok.at, '-infinity') AND f.started_at <= ${new Date(now)}`;
-  if (!r?.since || now - r.since.getTime() < DAY_MS) return [];
-  return [{
-    key: "seo.baidu-push",
-    level: "later",
-    title: "百度主动推送一天没成功",
-    detail: `从 ${beijingStamp(r.since)} 起 seo.baidu-push 一直失败，最近一次：${(r.error ?? "").slice(0, 200)}；401 是令牌失效（百度搜索资源平台 · 普通收录 · API提交 重新取，写进生产 backend.env 的 BAIDU_PUSH_TOKEN），400 site error 是站点掉了验证（首页的 baidu-site-verification 标签）`,
-    since: r.since,
-  }];
-}
-
 /** What the site's modules find. */
 async function moduleAlerts(now: number): Promise<Finding[]> {
   const batches = await Promise.all(serverModules().map((m) => (m.alerts ? m.alerts(now) : Promise.resolve([]))));
@@ -445,8 +423,6 @@ const PROVIDERS: Record<string, { name: string; where: string; stops?: string }>
   dashscope: { name: "阿里云百炼", where: "阿里云百炼控制台" },
   deepseek: { name: "DeepSeek", where: "DeepSeek 开放平台" },
   mimo: { name: "小米 MiMo", where: "小米 MiMo 开放平台" },
-  socialdata: { name: "SocialData", stops: "X（推特）上的新内容收不到", where: "SocialData 后台" },
-  jina: { name: "Jina", stops: "部分文章取不到正文", where: "Jina 后台" },
   openrouter: { name: "OpenRouter", where: "OpenRouter 控制台" },
   openrouter_paid: { name: "OpenRouter 付费兜底", where: "OpenRouter 控制台" },
   gemini: { name: "Google Gemini", where: "Google AI Studio" },

@@ -7,7 +7,7 @@ import { ENGLISH, readingApi, READER_LANGUAGES, WAITING_ENGLISH_SECONDS } from "
 import { inLanguage, type Locale } from "@aihot/contracts/i18n";
 import { ARTICLE_ID_PATTERN, isCategoryKey, isChannelKey, type CategoryKey } from "@aihot/contracts/taxonomy";
 import { isReportKey, isReportKind, type ReportIndexResponse, type ReportLatestPage, type ReportNavigationResponse } from "@aihot/contracts/reports";
-import { FEED_COUNT_BATCH, STORY_INDEX_MIN_SOURCES, type SearchSuggestions, type SiteContact, type TimelineFilters } from "@aihot/contracts/site";
+import { FEED_COUNT_BATCH, STORY_INDEX_MIN_SOURCES, type SearchSuggestions, type TimelineFilters } from "@aihot/contracts/site";
 import { feedDay, monthRange } from "@aihot/contracts/time";
 import { InvalidCursorError } from "@aihot/backend/lib/cursor";
 import { exportMarkdown, loadItemDetail, pendingEditionOriginal } from "@aihot/backend/publication/detail";
@@ -17,7 +17,6 @@ import { loadTimeline, timelineDayCounts } from "@aihot/backend/publication/time
 import { loadStoryFollowups } from "@aihot/backend/publication/followups";
 import { loadGroupReports, MAX_ALSO_FACTS } from "@aihot/backend/publication/groups";
 import { hotSearchLinks, loadHotStrip } from "@aihot/backend/publication/hot";
-import { loadContact, loadMakerAvatar } from "@aihot/backend/site/contact";
 import { loadSiteStats } from "@aihot/backend/site/stats";
 import { itemAvailability } from "@aihot/backend/publication/availability";
 import { listTopicSummaries, loadTopicPage, topicBrowseLinks, topicLastPage } from "@aihot/backend/publication/topics";
@@ -66,16 +65,9 @@ function parseFeedFilters(q: Record<string, string>): TimelineFilters {
 
 
 export function registerSite(app: FastifyInstance) {
-  app.get("/api/site/contact", siteHandler(async (req, reply) => {
-    const [contact, makerAvatar] = await Promise.all([loadContact(), loadMakerAvatar()]);
-    const body: SiteContact = { ...contact, makerAvatar };
-    return sendJsonWithEtag(req, reply, body, { etagPrefix: "contact", cacheControl: "public, max-age=300, s-maxage=300" });
-  }));
-
   registerFeedback(app);
 
   for (const lang of READER_LANGUAGES) registerReading(app, lang, readingApi("", lang));
-  if (ENGLISH) registerReading(app, "en", "/api/site/en");
 
   // Markdown export: attachment, 404 when there is nothing to export (same predicate as the button).
   for (const lang of READER_LANGUAGES) app.get(inLanguage("/items/:id/markdown", lang), siteHandler(async (req, reply) => {

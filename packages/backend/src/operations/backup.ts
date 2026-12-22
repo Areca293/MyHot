@@ -221,10 +221,10 @@ export async function runBackup(now = new Date()) {
   // No archive when there are no attachments. A failure to read or pack existing files is
   // tried once more and otherwise reported: the database dump still ships, but the run fails.
   const kept: string[] = [];
-  // Keep uploads, page snapshots, and local feedback screenshots in the files archive.
+  // Keep uploads and local feedback screenshots in the files archive.
   let filesError: string | null = null;
   try {
-    for (const d of ["uploads", "page-snapshots", FEEDBACK_SCREENSHOTS_DIR]) {
+    for (const d of ["uploads", FEEDBACK_SCREENSHOTS_DIR]) {
       const info = await stat(path.join(config.dataDir, d)).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return null;
         throw error;

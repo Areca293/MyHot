@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { etagMatches } from "@aihot/contracts/http-policy";
 import { dueForRefresh, ResponseStore, type CachedResponse } from "@aihot/contracts/response-cache";
-import { isFailOpenReadPath, isSnapshotPage, shouldEvictPath, selectContentEncoding, type PrecompressedEncoding } from "@aihot/contracts/http-cache";
+import { isSnapshotPage, shouldEvictPath, selectContentEncoding, type PrecompressedEncoding } from "@aihot/contracts/http-cache";
 
 const compressBr = promisify(brotliCompress);
 const compressGzip = promisify(gzip);
@@ -206,7 +206,7 @@ export class SsrCache {
             } else if (eventName === "paused") {
               this.connected = false;
               this.paused = true;
-              this.store.invalidate("all", { preserve: isFailOpenReadPath });
+              this.store.invalidate("all");
             } else if (dataLines.length > 0) {
               this.invalidate(dataLines.join("\n"));
             }
@@ -244,7 +244,7 @@ export class SsrCache {
   }
 
   getFresh(key: string, nowMs = Date.now()) {
-    if (!this.connected && !(this.paused && isFailOpenReadPath(key))) return null;
+    if (!this.connected) return null;
     const entry = this.store.getFresh(key, nowMs);
     if (entry?.status === 410 && entry.deadlineSec - entry.origSharedSec + 60 <= nowMs / 1000) return null;
     return entry;

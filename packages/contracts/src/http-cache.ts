@@ -139,7 +139,6 @@ const REPORT_PATH = /^\/(?:zh\/)?(?:daily|weekly|monthly|feed\/(?:daily|weekly|m
 const REPORT_API = /^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:dailies|weeklies|monthlies|reports|agent\/(?:daily|weekly|monthly))(?:\/|$)/;
 const STORY_OR_FULL_FEED = /^\/(?:zh\/)?(?:stories(?:\/|\.data|$)|story\/|feed\/full|sitemap)|^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:agent\/)?stories(?:\/|$)/;
 const STORIES_ONLY = /^\/(?:zh\/)?(?:stories(?:\/|\.data|$)|story\/|sitemap)|^\/api\/(?:v1|site)\/(?:(?:zh|en)\/)?(?:agent\/)?stories(?:\/|$)/;
-const TOPIC_PATH = /^\/(?:zh\/)?topics(?:\/|\.data|$)|^\/api\/site\/(?:(?:zh|en)\/)?topics(?:\/|$)/;
 
 /** Single source of truth for every static public-cache invalidation scope. */
 export const STATIC_CACHE_SCOPES = [
@@ -151,8 +150,6 @@ export const STATIC_CACHE_SCOPES = [
   "hot",
   "stories",
   "reports",
-  "leaderboard",
-  "free-tokens",
   "media-revocations",
 ] as const;
 
@@ -160,7 +157,6 @@ export const STATIC_CACHE_SCOPES = [
 export const PREFIXED_CACHE_SCOPES = [
   "article:",
   "content-wide:",
-  "reset:",
 ] as const;
 
 export type StaticCacheScope = (typeof STATIC_CACHE_SCOPES)[number];
@@ -212,23 +208,11 @@ export function shouldEvictPath(pathname: string, scope: string): boolean {
   if (scope === "reports") {
     return REPORT_PATH.test(path) || REPORT_API.test(path);
   }
-  if (scope.startsWith("reset:")) {
-    if (/^\/(?:zh\/)?resets(?:\.data)?$/.test(path)) return true;
-    const product = scope.slice("reset:".length);
-    if (!product || product === "all") return path.includes("-reset") || path.startsWith("/sitemap");
-    return path.includes(`${product}-reset`) || path.startsWith("/sitemap");
-  }
-  if (scope === "free-tokens") {
-    return path.includes("free-tokens") || path.startsWith("/sitemap");
-  }
-  if (scope === "leaderboard") {
-    return path.includes("leaderboard") || path.startsWith("/sitemap") || TOPIC_PATH.test(path);
-  }
   return true;
 }
 
-const QUERYLESS_FILES = /^\/(?:robots\.txt|manifest\.webmanifest|openapi-v1\.json|openapi\.yaml|(?:zh\/)?llms\.txt|sitemap\.xml|favicon\.ico|icon\.png|icon-192\.png|apple-icon\.png|logo\.svg|(?:zh\/)?free-tokens\.md|\.well-known\/(?:security\.txt|ai-plugin\.json|skills\/index\.json)|(?:zh\/)?feed\.xml|(?:zh\/)?feed\/.*|(?:zh\/)?leaderboard(?:\/.*)?\.md|(?:aihot-skill|sitemaps|contact)\/.*)$/;
-const SITE_QUERYLESS = /^\/(?:contact|stats|topics|hot|free-tokens(?:\/ended)?|search\/suggestions|leaderboard(?:\/.+)?|items\/(?!availability$)[^/]+(?:\/original)?|stories\/[^/]+|reports\/.+)$/;
+const QUERYLESS_FILES = /^\/(?:robots\.txt|manifest\.webmanifest|openapi-v1\.json|openapi\.yaml|(?:zh\/)?llms\.txt|sitemap\.xml|favicon\.ico|icon\.png|icon-192\.png|apple-icon\.png|logo\.svg|\.well-known\/(?:security\.txt|ai-plugin\.json|skills\/index\.json)|(?:zh\/)?feed\.xml|(?:zh\/)?feed\/.*|sitemaps\/.*)$/;
+const SITE_QUERYLESS = /^\/(?:stats|topics|hot|search\/suggestions|items\/(?!availability$)[^/]+(?:\/original)?|stories\/[^/]+|reports\/.+)$/;
 const FOLLOWUP_PARAMS = new Set(["exclude"]);
 const GROUP_PARAMS = new Set(["also", "channel", "category", "tag"]);
 const ITEM_DETAIL = /^\/items\/(?!availability$)[^/]+$/;
@@ -284,7 +268,7 @@ export function pageCacheKey(path: string, search: string): string {
   if (path.startsWith("/zh/items/") && ITEM_DETAIL.test(route)) {
     return new URLSearchParams(search).get("body") === "zh" ? path + "?body=zh" : path;
   }
-  if (/^\/(?:hot|about|privacy|terms|more|starred|feedback|(?:items|story)\/.+|(?:daily|weekly|monthly|topics|stories|leaderboard|free-tokens)(?:\/.*)?)$/.test(route)) return path;
+  if (/^\/(?:hot|about|privacy|terms|more|starred|feedback|(?:items|story)\/.+|(?:daily|weekly|monthly|topics|stories)(?:\/.*)?)$/.test(route)) return path;
   const allow = route === "/" || route === "/_" ? HOME_PARAMS : route === "/all" ? POOL_PARAMS : undefined;
   const params = new URLSearchParams(search);
   if (route === "/agent") return sortedKey(path, params, AGENT_PARAMS);
@@ -299,23 +283,11 @@ export function isSnapshotPage(path: string): boolean {
   return /^\/(?:zh(?:\/(?:hot|all|daily))?|hot|all|daily)?$/.test(path);
 }
 
-const FAIL_OPEN_READ_PATH = /^\/(?:zh\/)?leaderboard(?:\/|\.data|$)/;
-
-/**
- * Public read-only snapshot pages backed by immutable disk bundles and periodic materialized indexes.
- * They stay cached in SSR memory while PG LISTEN is paused or the SSE stream drops, and refresh via
- * disk snapshot version broadcasts (`event: snapshot`) on switch or reconnect; all other routes stay
- * strictly fail-closed.
- */
-export function isFailOpenReadPath(pathname: string): boolean {
-  return FAIL_OPEN_READ_PATH.test(canonicalCachePath(pathname));
-}
-
 export type L0SnapshotKind = "page" | "md" | "rss" | "sitemap" | "v1";
 
 /** Canonical queryless public route eligible for L0 pre-compressed disk snapshots. */
 export interface L0SnapshotRoute {
-  /** Exact canonical queryless pathname (e.g. "/", "/free-tokens.md", "/api/v1/items"). */
+  /** Exact canonical queryless pathname (e.g. "/", "/sitemap.xml", "/api/v1/items"). */
   path: string;
   /** Fixed relative path under `<AIHOT_DATA_DIR>/snapshots/slot-<port>/` (never derived from untrusted `$uri`). */
   file: string;

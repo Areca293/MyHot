@@ -160,7 +160,7 @@ async function runs(sourceId: string, ok: number, failed: number, error: string)
 test("intermittent network and origin errors do not make a source unstable; parsing that comes back empty does", async () => {
   const unstable = async (id: string) => (await collectFindings(now)).some(f => f.key === `sources.unstable.${id}`);
   for (const [name, error] of [["timeout", "The operation was aborted due to timeout"], ["tls", "Client network socket disconnected before secure TLS connection was established"],
-    ["fetch", "TypeError: fetch failed"], ["origin", "HTTP 404"], ["dns", "DNS lookup failed for example.test"], ["jina", "jina HTTP 503: upstream connect error"]] as const) {
+    ["fetch", "TypeError: fetch failed"], ["origin", "HTTP 404"], ["dns", "DNS lookup failed for example.test"], ["server", "HTTP 503: upstream connect error"]] as const) {
     const id = await source(`flaky-${name}`, "editorial", new Date(now));
     await runs(id, 80, 20, error);
     assert.equal(await unstable(id), false, error);

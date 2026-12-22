@@ -22,8 +22,7 @@ run_ci() {
     AIHOT_CREDENTIALS_DIR="$ci_temp/credentials" AIHOT_DATA_DIR="$ci_temp/data" \
     SITE_URL=http://127.0.0.1:34324 API_BASE_URL=http://127.0.0.1:34323 API_PORT=34323 WEB_PORT=34324 \
     SESSION_SECRET=ci-session-secret-0123456789abcdef IMG_PROXY_SIGN_SECRET=ci-img-secret-0123456789abcdef \
-    INDEXNOW_SUBMIT_ENABLED=false BAIDU_PUSH_ENABLED=false FEISHU_ENABLED=false \
-    FEISHU_CONTENT_PUSH_ENABLED=false DINGTALK_CONTENT_PUSH_ENABLED=false "$@"
+    INDEXNOW_SUBMIT_ENABLED=false "$@"
 }
 run_ci node scripts/check-migrations.ts --base "$MIGRATION_BASE"
 run_ci npm run typecheck

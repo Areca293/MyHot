@@ -1,6 +1,6 @@
 // Cron-style schedules (Asia/Shanghai), the engine's and then the site's modules'. Runs inside the
 // single worker's EventLoopScheduler; high-frequency ticks throttle idle job_runs heartbeats to 1h.
-import { collectionEnabled, modelCallsEnabled } from "@aihot/backend/config";
+import { collectionEnabled, config, modelCallsEnabled } from "@aihot/backend/config";
 import type { PgBoss } from "pg-boss";
 import { startScheduler, type SchedulerHandle } from "@aihot/backend/jobs/scheduler";
 import { serverModules, type Scheduled } from "@aihot/backend/modules";
@@ -16,16 +16,12 @@ import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/colle
 import { twitterEnabled } from "@aihot/backend/providers/twitter/config";
 import { canSyncProvider, syncProviderBalance } from "@aihot/backend/providers/balance-sync";
 import { collectTwitter } from "@aihot/backend/sources/twitter/collect";
-import { dajialaConfigured } from "@aihot/backend/providers/dajiala";
-import { scheduleMpReconcile } from "@aihot/backend/sources/mp";
-import { followXRenames } from "@aihot/backend/sources/x-renames";
 import { refreshSourceIcons } from "@aihot/backend/sources/icons";
 import { computeHotRanking, snapshotHeat } from "@aihot/backend/events/hot";
 import { linkRelatedStories } from "@aihot/backend/events/related";
 import { composeDueReports } from "@aihot/backend/reports/compose";
 import { dailyRetention } from "@aihot/backend/operations/retention";
 import { submitIndexNow } from "@aihot/backend/operations/indexnow";
-import { submitBaiduPush } from "@aihot/backend/operations/baidu-push";
 import { checkAlerts, sendDigest } from "@aihot/backend/operations/alerts";
 import { recoverStaleWork } from "@aihot/backend/operations/recover";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
@@ -81,10 +77,8 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   // The deletions the privacy notice promises, once their retention periods are over.
   { name: "ops.retention", cron: "30 3 * * *", missed: "once", run: () => dailyRetention() },
   // IndexNow for added, changed and removed discovery URLs, hourly so a new story or report reaches Bing,
-  // and the AI answers that search it, within the hour (off unless INDEXNOW_SUBMIT_ENABLED).
-  { name: "seo.indexnow", cron: "50 * * * *", missed: "once", run: () => submitIndexNow() },
-  // Baidu's push for URLs new since the last run, within its daily quota (off unless BAIDU_PUSH_ENABLED).
-  { name: "seo.baidu-push", cron: "55 * * * *", missed: "once", run: () => submitBaiduPush() },
+  // and the AI answers that search it, within the hour (off unless INDEXNOW_SUBMIT_ENABLED and INDEXNOW_KEY).
+  { name: "seo.indexnow", cron: "50 * * * *", missed: "once", when: () => config.indexNowSubmitEnabled && Boolean(config.indexNowKey), run: () => submitIndexNow() },
   // Work a stopped process left half way becomes visible, and unknown paid requests get their one
   // automatic release; ops.alerts runs in parallel and sees the result by its next run at the latest.
   {
@@ -103,8 +97,7 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "ops.digest", cron: "0 9 * * *", missed: "once", run: () => sendDigest() },
   { name: "ops.backup", cron: "10 4 * * *", missed: "once", run: () => runBackup(), when: backupConfigured },
   { name: "reports.source-health", cron: "0 9 * * 1", missed: "once", run: () => sourceHealthWeekly() },
-  { name: "sources.mp-reconcile", cron: "7-59/15 * * * *", run: () => scheduleMpReconcile(), when: () => collectionEnabled() && dajialaConfigured() },
-  { name: "sources.schedule", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !!(asRecord(r).enqueued || asRecord(r).shards), cron: "* * * * *", run: () => scheduleDueSources(), when: collectionEnabled },
+  { name: "sources.schedule", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !!asRecord(r).enqueued, cron: "* * * * *", run: () => scheduleDueSources(), when: collectionEnabled },
   { name: "sources.twitter", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !asRecord(r).skipped || !!asRecord(r).errors?.length, cron: "* * * * *", when: twitterEnabled, run: async () => {
     const result = await collectTwitter();
     return { ...result, skipped: ["idle", "busy", "unavailable", "target-reached", "pending"].includes(result.status) };
@@ -116,8 +109,6 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "models.cloudflare-usage", cron: "6-59/15 * * * *", when: () => canSyncProvider("cloudflare"), run: () => syncProviderBalance("cloudflare") },
   { name: "models.direct-usage", cron: "8-59/15 * * * *", when: () => canSyncProvider("llm"), run: () => syncProviderBalance("llm") },
   { name: "sources.adapt-intervals", cron: "25 4 * * *", missed: "once", run: adaptIntervals, when: collectionEnabled },
-  // X accounts quiet for three days: checked weekly so a renamed one is followed to its new handle (SocialData, paid per lookup).
-  { name: "sources.x-renames", cron: "55 4 * * 1", missed: "once", run: () => followXRenames(), when: collectionEnabled },
   // Icons are read from the sources' own sites, so they stop with collection.
   { name: "sources.icons", cron: "40 4 * * *", missed: "once", run: () => refreshSourceIcons(), when: collectionEnabled },
 ];

@@ -51,10 +51,7 @@ test("http-cache pure helpers negotiate encoding, clamp remaining TTL without re
   assert.equal(shouldEvictPath("/items/xyz", "article:abc"), false);
   assert.equal(shouldEvictPath("/api/v1/items", "article:abc"), false);
   assert.equal(shouldEvictPath("/api/v1/items", "content-wide:abc"), true);
-  assert.equal(shouldEvictPath("/leaderboard/gpt-5", "content-wide:abc"), false);
-  assert.equal(shouldEvictPath("/leaderboard/gpt-5", "leaderboard"), true);
-  assert.equal(shouldEvictPath("/codex-reset", "reset:codex"), true);
-  assert.equal(shouldEvictPath("/claude-reset", "reset:codex"), false);
+  assert.equal(shouldEvictPath("/about", "content-wide:abc"), false);
   assert.equal(shouldEvictPath("/daily/2026-10-01", "reports"), true);
   assert.equal(shouldEvictPath("/about", "all"), true);
 });
@@ -91,13 +88,13 @@ test("origin cache pre-compresses, coalesces singleflight, short-circuits 304, h
     });
   });
 
-  app.get("/leaderboard", async (_req, reply) => {
+  app.get("/about", async (_req, reply) => {
     pageHits++;
     return reply
       .header("Content-Type", "text/html; charset=utf-8")
       .header("Cache-Control", "public, max-age=60, s-maxage=600, must-revalidate")
-      .header("ETag", `W/"p-lb-${version}"`)
-      .send(`<html><body>${"leaderboard-".repeat(120)}${version}</body></html>`);
+      .header("ETag", `W/"p-about-${version}"`)
+      .send(`<html><body>${"about-".repeat(250)}${version}</body></html>`);
   });
 
   app.get("/api/v1/private-only", async (req, reply) => {
@@ -168,16 +165,16 @@ test("origin cache pre-compresses, coalesces singleflight, short-circuits 304, h
   const p2 = await app.inject({ method: "GET", url: "/api/v1/private-only", headers: { "if-none-match": String(p1.headers.etag) } });
   assert.equal(p2.statusCode, 304);
 
-  // Warm a fail-open page entry in the unified cache.
-  const lb1 = await app.inject({ method: "GET", url: "/leaderboard", headers: { "accept-encoding": "br" } });
-  assert.equal(lb1.statusCode, 200);
-  assert.equal(lb1.headers["content-encoding"], "br");
+  // Warm an unrelated page entry in the unified cache.
+  const about1 = await app.inject({ method: "GET", url: "/about", headers: { "accept-encoding": "br" } });
+  assert.equal(about1.statusCode, 200);
+  assert.equal(about1.headers["content-encoding"], "br");
   assert.equal(pageHits, 1);
 
   // PostgreSQL NOTIFY immediately evicts matching cache entries in-process.
   version = 2;
   await notifyPublicCache("lists");
-  await pollFor(async () => (cache.stats().entries === 1 ? true : undefined), "lists entry evicted while leaderboard kept");
+  await pollFor(async () => (cache.stats().entries === 1 ? true : undefined), "lists entry evicted while /about kept");
 
   // Mid-flight invalidation: a leader racing with withdrawal returns private, no-store,
   // and waiting followers re-fetch fresh data instead of receiving the pre-withdrawal snapshot.
@@ -200,7 +197,7 @@ test("origin cache pre-compresses, coalesces singleflight, short-circuits 304, h
   assert.equal(leaderRes.headers["cache-control"], "private, no-store", "raced leader must not be publicly cached");
   assert.equal(JSON.parse(followerRes.body).version, 3, "waiting follower must see fresh post-invalidation content");
 
-  // Dropping the dedicated PG LISTEN backend pauses fail-closed caching while retaining fail-open pages, then recovers.
+  // Dropping the dedicated PG LISTEN backend pauses fail-closed caching and clears entries, then recovers.
   await sql`
     SELECT pg_terminate_backend(pid)
     FROM pg_stat_activity
@@ -208,9 +205,10 @@ test("origin cache pre-compresses, coalesces singleflight, short-circuits 304, h
       AND pid <> pg_backend_pid()
       AND query ILIKE 'LISTEN %aihot_public_cache%'`;
   await pollFor(async () => (!cache.stats().active ? true : undefined), "cache paused on PG LISTEN drop");
-  const lbDuringPause = await app.inject({ method: "GET", url: "/leaderboard", headers: { "accept-encoding": "identity" } });
-  assert.equal(lbDuringPause.statusCode, 200);
-  assert.equal(pageHits, 1, "fail-open /leaderboard stays cached while PG LISTEN reconnects");
+  assert.equal(cache.stats().entries, 0, "fail-closed cache clears entries when PG LISTEN drops");
+  const aboutDuringPause = await app.inject({ method: "GET", url: "/about", headers: { "accept-encoding": "identity" } });
+  assert.equal(aboutDuringPause.statusCode, 200);
+  assert.equal(pageHits, 2, "fail-closed /about bypasses cache while PG LISTEN reconnects");
   await pollFor(async () => (cache.stats().active ? true : undefined), "PG LISTEN reconnected and reactivated cache");
 
   await app.close();

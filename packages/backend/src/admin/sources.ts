@@ -15,7 +15,6 @@ import { enqueue, QUEUES } from "../jobs/queue.ts";
 import { republishKey, requestRepublish } from "../jobs/publication.ts";
 import { normalizeUrl } from "../lib/url.ts";
 import { emit, serverModules } from "../modules.ts";
-import { JINA_PREFIX, stripJinaPrefix } from "../providers/jina.ts";
 import { fetchJsonList } from "../sources/json-list.ts";
 import { fetchRss } from "../sources/rss.ts";
 import { assertSupportedConfig, UnsupportedConfig } from "../sources/config-keys.ts";
@@ -23,11 +22,10 @@ import { matchCommunityThreads } from "../events/community.ts";
 import { isCommunityAdapter } from "../sources/community.ts";
 import { HACKER_NEWS_ADAPTER } from "../sources/hacker-news.ts";
 import { matchHackerNews } from "../events/hacker-news.ts";
-import { applyUsePace, enrichDetails, listingEntries, listingIntervalFloor, PAID_LISTING_FLOOR, storedDetails } from "../sources/collect.ts";
+import { applyUsePace, enrichDetails, listingEntries, listingIntervalFloor, storedDetails } from "../sources/collect.ts";
 import { filterPublicationWindow } from "../sources/filters.ts";
 import { FetchError, type Candidate, type SourceRow } from "../sources/types.ts";
 import { fetchWebList } from "../sources/web-list.ts";
-import { fetchXSearch } from "../sources/x.ts";
 import { twitterAccount } from "../sources/twitter/accounts.ts";
 import { xHandle } from "../sources/account.ts";
 import { SourceUses, useLabels } from "../sources/uses.ts";
@@ -175,8 +173,7 @@ export async function previewSource(draft: Pick<SourceRow, "id" | "kind" | "conf
   else if (source.kind === "web_list") found = await fetchWebList(source);
   else if (source.kind === "json_list") found = await fetchJsonList(source);
   else if (source.kind === "x_search") {
-    if (Object.hasOwn(source.config, "twitter")) throw new UnsupportedConfig("此类 X 信源使用共享额度，请用「立即抓取」运行并在后台运行页查看结果");
-    found = (await fetchXSearch(source)).candidates;
+    throw new UnsupportedConfig("X 信源使用共享额度，请用「立即抓取」运行并在后台运行页查看结果");
   }
   else throw new Error(`preview is not available for ${source.kind} sources`);
   // The listing and its detail pages as collection reads them, within the fixed publication boundary;
@@ -261,7 +258,7 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
     }
     const nextConfig = (patch.config ?? before.config) as Record<string, unknown>;
     assertSourceParticipation(patch.kind ?? String(before.kind), nextConfig, patch.participation_mode ?? String(before.participation_mode));
-    const floor = listingIntervalFloor(nextConfig, String(nextConfig.url ?? "").startsWith(JINA_PREFIX));
+    const floor = listingIntervalFloor(nextConfig);
     if ((patch.interval_minutes ?? Number(before.interval_minutes)) < floor) patch.interval_minutes = floor;
     const keys = Object.keys(patch) as Array<keyof typeof patch>;
     if (!keys.length) return before;
@@ -373,7 +370,7 @@ export function sourceIdentity(kind: string, config: Record<string, unknown>): s
     return id ? `mp:${id}` : null;
   }
   if (!raw) return null;
-  return normalizeUrl(stripJinaPrefix(String(raw))) ?? String(raw);
+  return normalizeUrl(String(raw)) ?? String(raw);
 }
 
 export async function findDuplicateSource(kind: string, config: Record<string, unknown>, exceptId?: string, db: Db = sql) {
@@ -385,12 +382,10 @@ export async function findDuplicateSource(kind: string, config: Record<string, u
 
 export async function createSource(input: unknown, actor: string, nextFetchAt = new Date()): Promise<BeforeJson<AdminSourceCreated>> {
   const parsed = CreateSchema.parse(input);
-  const paidListing = String(parsed.config.url ?? "").startsWith(JINA_PREFIX);
   const firstPartyFast = parsed.tier === "T1" && parsed.participation_mode === "editorial"
-    && parsed.kind !== "x_search" && parsed.kind !== "mp_account" && parsed.kind !== "external"
-    && !paidListing;
-  const rawInterval = parsed.interval_minutes ?? (paidListing ? PAID_LISTING_FLOOR : firstPartyFast ? 10 : 30);
-  const s = { ...parsed, interval_minutes: Math.max(listingIntervalFloor(parsed.config, paidListing), rawInterval) };
+    && parsed.kind !== "x_search" && parsed.kind !== "mp_account" && parsed.kind !== "external";
+  const rawInterval = parsed.interval_minutes ?? (firstPartyFast ? 10 : 30);
+  const s = { ...parsed, interval_minutes: Math.max(listingIntervalFloor(parsed.config), rawInterval) };
   assertSupportedConfig(s.kind, s.config);
   assertSourceParticipation(s.kind, s.config, s.participation_mode);
   const result = await sql.begin(async (tx) => {
@@ -429,10 +424,7 @@ export async function fetchNow(id: string, actor: string) {
     await audit(actor, "source.fetch", `source:${id}`, null, null, await own(s));
     return { jobId: null };
   }
-  const jobId =
-    s.kind === "mp_account"
-      ? await enqueue(QUEUES.mpCheck, { sourceId: id, reason: "manual" }, { singletonKey: `mp:${id}` })
-      : await enqueue(QUEUES.fetchSource, { sourceId: id, force: true }, { singletonKey: `manual:${id}` });
+  const jobId = await enqueue(QUEUES.fetchSource, { sourceId: id, force: true }, { singletonKey: `manual:${id}` });
   await audit(actor, "source.fetch", `source:${id}`, null, null, { jobId });
   return { jobId };
 }

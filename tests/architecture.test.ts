@@ -105,18 +105,11 @@ test("workspace package.json dependencies form a cycle-free DAG and contracts st
   assert.deepEqual(cycles, [], `workspace package.json 存在循环依赖环：\n${cycles.join("\n")}`);
 });
 
-test("web routes stay isolated from backend internals and the in-process SSR bridge never reaches DB or paid providers", () => {
+test("web routes stay isolated from backend internals", () => {
   const server = /^(?:packages\/backend\/|apps\/(?:api|worker)\/|modules\/[^/]+\/(?:backend\/|api\/|server(?:\.|$))|site\/modules\/server(?:\.|$))/;
   const webViolations = violations([...sources("apps/web/app"), ...moduleWeb()], (file, spec) =>
     spec === "postgres" || spec === "pg-boss" || server.test(workspaceImportPath(file, spec) ?? ""));
   assert.deepEqual(webViolations, [], "网页只能通过统一只读请求层获取数据，不得直接引入服务端实现或数据库；共享定义放在契约中");
-
-  const bridgeForbidden = /^(?:packages\/backend\/src\/(?:db\.ts|providers\/|admin\/|jobs\/|editorial\/|events\/|sources\/|notify\/)|apps\/worker\/|modules\/[^/]+\/(?:backend\/|api\/|server(?:\.|$)))/;
-  const bridgeViolations = violations(
-    sources("apps/api/src/http").filter(({ file }) => file === "apps/api/src/http/web.ts"),
-    (file, spec) => spec === "postgres" || spec === "pg-boss" || bridgeForbidden.test(workspaceImportPath(file, spec) ?? ""),
-  );
-  assert.deepEqual(bridgeViolations, [], "apps/api/src/http/web.ts 只负责进程内分发只读请求与渲染页面，不得直接引入数据库、写模块或付费 provider");
 });
 
 test("packages never import the apps, contracts stay pure, and nothing below the admin imports it", () => {
@@ -194,7 +187,6 @@ const SETTINGS_OWNERS: ReadonlyArray<{ pattern: RegExp; key: string; owner: stri
   { pattern: /["'`]models\./, key: "models.*", owner: "editorial/models.ts" },
   { pattern: /["'`]heartbeat\./, key: "heartbeat.*", owner: "operations/heartbeat.ts" },
   { pattern: /["'`]backup\.last["'`]/, key: "backup.last", owner: "operations/backup.ts" },
-  { pattern: /["'`]contact_qr["'`]/, key: "contact_qr", owner: "site/contact.ts" },
 ];
 
 test("the tables that carry a rule are written only by the code that owns it", () => {
@@ -215,9 +207,7 @@ test("the tables that carry a rule are written only by the code that owns it", (
 // withdrawal skip the new image, or another article's withdrawal revoke an image still shown.
 const MEDIA_WRITE = /\bUPDATE\s+articles\b[^`]*?\bSET\b[^`]*?\b(?:body_html|cover|media|x_post|x_article)\s*=|\b(?:INSERT\s+INTO|UPDATE)\s+translations\b[^`]*?\bbody_html\b/i;
 const MEDIA_RECORDED = /\b(?:refreshShownMedia|updatePresentation|reviseMaterial|publishArticleTx|publishArticle)\(/;
-const MEDIA_WRITES_SHOWING_NOTHING: Record<string, string> = {
-  "packages/backend/src/sources/x-renames.ts": "sets the post author's ID, never its media",
-};
+const MEDIA_WRITES_SHOWING_NOTHING: Record<string, string> = {};
 test("writes of an article's media re-record what its public pages show", () => {
   const found: string[] = [];
   for (const { file, text } of [...sources("packages/backend/src"), ...modules()]) {
@@ -300,7 +290,7 @@ const ENGINE_TABLE_RETENTION: Readonly<Record<string, TableRetentionClass>> = {
   prefilter_cache: "core",
   translation_segment_cache: "bounded",
   twitter_quota_charges: "core",
-  // Pending blue/green removal (engine web admin login retired).
+  // Admin password authentication sessions and accounts.
   admin_sessions: "bounded",
   admin_users: "core",
   // Automatically pruned or payload-compacted by daily retention (operations/retention.ts) / refresh.
@@ -495,7 +485,7 @@ test("every active table declares a valid retention class backed by real pruning
     if (!LARGE_BLOB_COLUMN_PATTERN.test(column)) continue;
     const ref = `${table}.${column}`;
     if (CORE_ENGINE_HTML_COLUMNS.has(ref) || pendingRemovalCols.has(ref)) continue;
-    colIssues.push(`${ref} (${dataType}): store web page snapshots and raw HTML on local compressed disk (content/web-page.ts writePageSnapshot), not in PostgreSQL`);
+    colIssues.push(`${ref} (${dataType}): store web page snapshots and raw HTML on local compressed disk, not in PostgreSQL`);
   }
   assert.deepEqual(colIssues, [], colIssues.join("\n"));
 });
@@ -570,10 +560,6 @@ test("single-source server primitives are not duplicated across backend and API"
     file !== `${BACKEND}/publication/rules.ts` && /（\[\^（）\]\*）|\^X\[:：\]/.test(stripComments(text))).map(({ file }) => file);
   assert.deepEqual(sourceNameRegex, [], "use publicSourceName / publicSourceNameSql from publication/rules.ts");
 
-  const jinaUrl = serverCode.filter(({ file, text }) =>
-    file !== `${BACKEND}/providers/jina.ts` && /r\.jina\.ai/i.test(stripComments(text))).map(({ file }) => file);
-  assert.deepEqual(jinaUrl, [], "reference Jina Reader through providers/jina.ts (JINA_PREFIX / fetchViaJina)");
-
   const screenshotDir = serverCode.filter(({ file, text }) =>
     file !== `${BACKEND}/operations/feedback.ts` && /["'`]feedback-screenshots["'`]/.test(stripComments(text))).map(({ file }) => file);
   assert.deepEqual(screenshotDir, [], "use FEEDBACK_SCREENSHOTS_DIR from operations/feedback.ts");
@@ -604,8 +590,6 @@ const convertsBeijingTime = (line: string) =>
 const CONVERTS_BEIJING_TIME: Record<string, string> = {
   "packages/contracts/src/time.ts": "the conversions themselves",
   "packages/backend/src/editorial/analyze.ts": "the score input keeps the form its prompt was tuned on (whole seconds without .000)",
-  "clients/watchdog/watchdog.mjs": "installed as one file away from the repository, so it cannot import time.ts",
-  "clients/mp-watch/articles.ts": "installed away from the repository with only its module's contracts, so it cannot import time.ts",
 };
 
 test("Beijing time is converted only in contracts/time.ts", () => {
@@ -857,7 +841,6 @@ test("public web loaders use loadOr404, meta titles use titled/pageMeta, and tou
   assert.deepEqual(hardcodedTitle, [], "use pageMeta() or titled() from lib/seo.ts instead of hardcoding the site title suffix");
 
   const controls = readFileSync(path.join(ROOT, "apps/web/app/components/ui/Controls.tsx"), "utf8");
-  const filterSearch = readFileSync(path.join(ROOT, "apps/web/app/components/ui/FilterSearch.tsx"), "utf8");
   assert.ok(controls.includes("touch:h-11"), "Controls.tsx must keep 44px touch targets on coarse pointers");
   assert.ok(/buttonClass[\s\S]*rounded-full/.test(controls), "buttonClass in Controls.tsx must keep pill rounded-full styling");
   const sizeEntries = [...controls.matchAll(/^\s+(sm|md|lg)\s*:\s*"([^"]+)"/gm)];
@@ -868,7 +851,6 @@ test("public web loaders use loadOr404, meta titles use titled/pageMeta, and tou
       assert.ok(/\btouch:h-11\b/.test(classes), `Controls.tsx SIZES.${size} must restore 44px height via touch:h-11 on coarse pointers`);
     }
   }
-  assert.ok(filterSearch.includes("touch:h-11"), "FilterSearch.tsx must keep 44px touch targets on coarse pointers");
 
   const { MODULES } = await import("@aihot/site/modules");
   const adminModuleFiles = new Set(
@@ -893,8 +875,6 @@ test("public read code never transitively imports paid providers", () => {
   const paidProviders = new Set([
     `${BACKEND}/providers/llm.ts`,
     `${BACKEND}/providers/embeddings.ts`,
-    `${BACKEND}/providers/jina.ts`,
-    `${BACKEND}/providers/socialdata.ts`,
   ]);
   const reachable = (start: string): Set<string> => {
     const seen = new Set<string>([start]);
@@ -910,7 +890,6 @@ test("public read code never transitively imports paid providers", () => {
   const publicEntries = [
     ...sourceFiles(`${BACKEND}/publication/**/*.ts`),
     ...["v1.ts", "agent.ts", "feeds.ts", "mcp.ts", "static.ts", "media.ts"].map((f) => `apps/api/src/routes/${f}`),
-    "apps/api/src/http/web.ts",
     ...sourceFiles("apps/web/app/**/*.{ts,tsx}"),
   ].filter((f) => graph.has(f));
   const found: string[] = [];
@@ -996,7 +975,7 @@ test("paid providers route through receipts and restrict unknown-outcome re-bill
 test("paid provider calls never run inside sql.begin transactions", () => {
   const paidCallNames = new Set([
     "chatJson", "chatTranslation", "chatText", "embed", "embedTexts", "embedBatch",
-    "fetchViaJina", "paidRequest", "fetchXPosts", "fetchXUser", "fetchXThread", "socialDataRequest",
+    "paidRequest",
   ]);
   const found: string[] = [];
   for (const { file, text } of [...sources(BACKEND), ...modules()]) {
@@ -1004,7 +983,7 @@ test("paid provider calls never run inside sql.begin transactions", () => {
     const ast = parse(text, { sourceType: "module", plugins: ["typescript", ...(file.endsWith(".tsx") ? ["jsx" as const] : [])] });
     const importedPaid = new Set<string>();
     for (const node of ast.program.body) {
-      if (node.type === "ImportDeclaration" && /providers\/(?:llm|embeddings|jina|socialdata|dajiala|receipts)(?:\.ts)?$/.test(node.source.value)) {
+      if (node.type === "ImportDeclaration" && /providers\/(?:llm|embeddings|receipts)(?:\.ts)?$/.test(node.source.value)) {
         for (const spec of node.specifiers) {
           if (spec.type === "ImportSpecifier" && spec.imported.type === "Identifier" && paidCallNames.has(spec.imported.name)) {
             importedPaid.add(spec.local.name);

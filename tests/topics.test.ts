@@ -132,7 +132,7 @@ test("every topic has a page; unknown topics have none, and a page past the end 
   assert.deepEqual(empty.items, []);
   assert.equal(await loadTopicPage("not-a-topic", 1, new Date()), null);
   assert.equal(await loadTopicPage("cursor", 2, new Date()), null);
-  for (const base of ["/api/site", ...(ENGLISH ? ["/api/site/en"] : [])]) {
+  for (const base of ["/api/site", ...(ENGLISH ? ["/api/site/zh"] : [])]) {
     const past = await app.inject({ method: "GET", url: `${base}/topics/cursor?page=2` });
     assert.equal(past.statusCode, 307, "for now, not for good");
     assert.equal(past.headers.location, `${base}/topics/cursor?page=1`);

@@ -528,17 +528,9 @@ test("Gate 6c: withdrawn articles and isolated sources revoke 30-day /api/img-pr
     }));
     assert.equal((await app.inject(signedOldRev)).statusCode, 410, "reviseMaterial must revoke overwritten prior image URLs");
 
-    // purgeableMediaUrls includes both 30-day windows and, while any can still be live, the daily boundaries the
-    // former signing issued (up to eight days ahead, until it was replaced on 2026-12-09).
-    const lastDailySigning = Date.UTC(2026, 11, 9, 17);
-    const purgeUrls = purgeableMediaUrls(withdrawnImgUrl, lastDailySigning);
-    const legacy1dExp = Math.ceil((lastDailySigning / 1000 + 48 * 3600) / 86_400) * 86_400;
-    const legacy7dExp = Math.ceil((lastDailySigning / 1000 + 7 * 86_400) / 86_400) * 86_400;
-    assert.ok(purgeUrls.some((u) => u.includes(`exp=${legacy1dExp}`)), "purgeableMediaUrls must include legacy 48h daily boundary");
-    assert.ok(purgeUrls.some((u) => u.includes(`exp=${legacy7dExp}`)), "purgeableMediaUrls must include legacy 7d daily boundary");
-    // Once no daily URL can be live, an image is its two 30-day windows across the renditions only.
-    const afterDaily = purgeableMediaUrls(withdrawnImgUrl, Date.UTC(2026, 11, 18, 1));
-    assert.equal(new Set(afterDaily.map((u) => new URL(u).searchParams.get("exp"))).size, 2, "no perpetual daily boundaries after the last daily signature expired");
+    // purgeableMediaUrls covers the two 30-day signing windows across every rendition.
+    const purgeUrls = purgeableMediaUrls(withdrawnImgUrl, Date.UTC(2026, 11, 22, 1));
+    assert.equal(new Set(purgeUrls.map((u) => new URL(u).searchParams.get("exp"))).size, 2, "purgeableMediaUrls covers the two active 30-day windows");
 
     // In-flight cold image request racing with withdrawal must return 410 no-store instead of 200 OK.
     const inflightStarted = Promise.withResolvers<void>();

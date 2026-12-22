@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { IntentLink } from "../components/ui/IntentLink";
 import { useLoaderData } from "react-router";
-import type { SiteContact, SiteStats } from "@aihot/contracts/site";
+import type { SiteStats } from "@aihot/contracts/site";
 import { ABOUT, POLICY, REPORTS, SEO_TITLES, SITE, subjectAfter } from "@aihot/site";
 import { ENGLISH } from "@aihot/contracts/english";
 import type { Route } from "./+types/about";
@@ -16,20 +16,16 @@ import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
 import { Link } from "../lib/link";
 import { useSwapped } from "../lib/motion";
-import { apiIn, L, localeOf, translator, useLocale, useT, type Text, type Translate } from "../lib/i18n";
+import { apiIn, L, localeOf, translator, useT, type Text, type Translate } from "../lib/i18n";
 
 export const handle: Screen = { tab: "me", name: L("关于", "About") };
 export { pageHeaders as headers } from "../lib/api.server";
 export const { clientLoader, shouldRevalidate } = pageReuse<typeof loader>();
 
 export async function loader({ request }: { request: Request }) {
-  const upstream = new Headers();
   const statsHeaders = new Headers();
-  const [contact, stats] = await Promise.all([
-    apiGet<SiteContact>("/api/site/contact", { responseHeaders: upstream, signal: request.signal }).catch(() => null),
-    apiGet<SiteStats>(apiIn("/stats", localeOf(pagePathname(request))), { responseHeaders: statsHeaders, signal: request.signal }).catch(() => null),
-  ]);
-  return cachedPage(contact && stats ? 86_400 : 0, { contact, stats }, upstream, statsHeaders);
+  const stats = await apiGet<SiteStats>(apiIn("/stats", localeOf(pagePathname(request))), { responseHeaders: statsHeaders, signal: request.signal }).catch(() => null);
+  return cachedPage(stats ? 86_400 : 0, { stats }, statsHeaders);
 }
 
 export function meta({ location }: Route.MetaArgs) {
@@ -140,82 +136,6 @@ function stagesOf(stats: SiteStats | null, t: Translate): Stage[] {
   ];
 }
 
-/** The maker's round avatar before the greeting; it steps aside if the image fails. */
-function MakerFace({ src }: { src: string }) {
-  const t = useT();
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return <img src={src} alt={t(`${ABOUT.maker?.name ?? ""}的头像`, `${EN?.maker?.name ?? ABOUT.maker?.name ?? ""}'s photo`)} width={48} height={48} onError={() => setFailed(true)} className="size-11 shrink-0 rounded-full bg-bg-sunk object-cover ring-1 ring-line xl:size-12" />;
-}
-
-function QrCard({ src, kind, title, note }: { src: string; kind: string; title: string; note: string }) {
-  const t = useT();
-  return (
-    <figure className="card flex items-center gap-5 p-5">
-      <img src={src} alt={t(`${kind}二维码`, `${kind} QR code`)} width={112} height={112} loading="lazy" className="size-[104px] shrink-0 rounded-tile border border-line bg-white object-contain p-1.5 sm:size-[112px]" />
-      <figcaption className="min-w-0">
-        <div className="text-ui-caption text-ink-4">{kind}</div>
-        <div className="mt-1 text-ui-body-lg font-semibold leading-snug text-ink">{title}</div>
-        <p className="mt-2 text-ui-label leading-[1.7] text-ink-3">{note}</p>
-      </figcaption>
-    </figure>
-  );
-}
-
-/**
- * The optional maker block (ABOUT.maker): a greeting on the left, the contact codes that are set on the
- * right. Without the contact settings (the api did not answer) the codes stay out, as the figures do.
- */
-function Maker({ maker, contact }: { maker: NonNullable<typeof ABOUT.maker>; contact: SiteContact | null }) {
-  const t = useT();
-  // The WeChat code is for readers in China: English pages leave it out.
-  const codes = t([
-    contact?.wechatQr && maker.wechat ? <QrCard key="wechat" src={contact.wechatQr} kind={maker.wechat.kind} title={maker.wechat.title} note={maker.wechat.note} /> : null,
-  ], []).filter(Boolean);
-  return (
-    <section aria-labelledby="maker" className="mt-20 grid gap-10 xl:mt-28 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-16">
-      <div>
-        <Kicker>{t("做这个站的人", "Who's behind this")}</Kicker>
-        <h2 id="maker" className="mt-4 flex items-center gap-3.5 text-ui-title-2 font-black leading-[1.3] tracking-[-0.02em] text-ink xl:gap-4 xl:text-ui-display-1">
-          {contact?.makerAvatar && <MakerFace src={contact.makerAvatar} />}
-          <span>
-            {t(<>嗨，我是 <span className="whitespace-nowrap text-accent">{maker.name}</span></>, <>Hi, I'm <span className="whitespace-nowrap text-accent">{EN?.maker?.name ?? maker.name}</span></>)}
-          </span>
-        </h2>
-        <div className="mt-5 space-y-4 text-ui-body-plus leading-[1.9] text-ink-2 xl:text-ui-body-xl">
-          {t(maker.greeting, EN?.maker?.greeting ?? maker.greeting).map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-          <p className="text-ink-3">
-            {t(
-              <>
-                有想法、遇到问题，去
-                <Link viewTransition to="/feedback" className="text-accent hover:underline">
-                  反馈页
-                </Link>
-                告诉我。
-              </>,
-              <>
-                Have an idea or hit a problem? Tell me on the{" "}
-                <Link viewTransition to="/feedback" className="text-accent hover:underline">
-                  feedback page
-                </Link>
-                .
-              </>,
-            )}
-          </p>
-        </div>
-      </div>
-      {codes.length > 0 && (
-        <div className="grid content-start gap-3">
-          <h3 className="text-ui-body font-semibold text-ink">{t("如果觉得有点用，欢迎加入", "If you find it useful, come join us")}</h3>
-          {codes}
-        </div>
-      )}
-    </section>
-  );
-}
-
 /** The latest 精选 under the river's paper; it moves on each time an item reaches the paper. */
 function Latest({ item, className = "" }: { item: SiteStats["latest"][number] | undefined; className?: string }) {
   const t = useT();
@@ -236,8 +156,7 @@ function Latest({ item, className = "" }: { item: SiteStats["latest"][number] | 
 
 export default function AboutPage() {
   const t = useT();
-  const locale = useLocale();
-  const { contact, stats } = useLoaderData<typeof loader>();
+  const { stats } = useLoaderData<typeof loader>();
   const [focus, setFocus] = useState<number | null>(null);
   const [at, setAt] = useState(0);
   const shown = useRef(0);
@@ -320,8 +239,6 @@ export default function AboutPage() {
           ))}
         </ol>
       </section>
-
-      {ABOUT.maker && (locale === "zh" || EN?.maker) && <Maker maker={ABOUT.maker} contact={contact} />}
 
       <p className="mt-16 well rounded-card px-5 py-4 text-ui-label leading-[1.85] text-ink-3">
         {t(

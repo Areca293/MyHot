@@ -38,15 +38,6 @@ function skeleton(text: string): { text: string; at: number[] } {
 
 const stripped = (s: string) => [...s].filter((c) => !SEPARATOR.test(c)).join("");
 
-/**
- * What a lowercased text whose whitespace runs are single spaces (the site's search text) holds where it
- * mentions `name`: `key`, once `separators` are taken out. Holding it is not yet a mention; `linkMentions`
- * reads the edges and the case.
- */
-export function mentionSearch(name: string): { key: string; separators: string } {
-  return { key: skeleton(name).text, separators: ` ${HYPHENS}` };
-}
-
 interface Name {
   text: string;
   key: string;
@@ -195,31 +186,13 @@ export const TOPIC_MENTION_ALIASES: Readonly<Record<string, readonly string[]>> 
   rag: ["RAG", "检索增强生成"],
 };
 
-/** Optional feature-hub auto-link targets; activated only when both module and route are registered. */
-export const REGISTERED_HUB_MENTIONS: ReadonlyArray<{ module: string; href: string; names: readonly string[] }> = [
-  { module: "codex-reset", href: "/codex-reset", names: ["Codex 额度重置", "Codex 重置卡", "Codex quota reset"] },
-  { module: "codex-reset", href: "/claude-reset", names: ["Claude 额度重置", "Claude quota reset"] },
-  { module: "codex-reset", href: "/antigravity-reset", names: ["Antigravity 额度重置", "Antigravity quota reset"] },
-  { module: "codex-reset", href: "/grok-bot-reset", names: ["Grok Bot 额度重置", "Grok Bot quota reset"] },
-  { module: "free-tokens", href: "/free-tokens", names: ["Token 羊毛", "免费 Token", "免费 API 额度"] },
-];
-
-/** Deterministic mention targets for registered engine topics and optional feature hubs. */
+/** Deterministic mention targets for registered engine topics. */
 export function builtinMentionTargets(opts: {
   topicSlugs: ReadonlySet<string>;
-  installedModules?: ReadonlySet<string>;
-  hasPage?: (path: string) => boolean;
 }): MentionTarget[] {
   const out: MentionTarget[] = [];
   for (const [slug, names] of Object.entries(TOPIC_MENTION_ALIASES)) {
     if (opts.topicSlugs.has(slug)) out.push({ href: `/topics/${slug}`, names: [...names] });
-  }
-  if (opts.installedModules || opts.hasPage) {
-    for (const hub of REGISTERED_HUB_MENTIONS) {
-      if (opts.installedModules && !opts.installedModules.has(hub.module)) continue;
-      if (opts.hasPage && !opts.hasPage(hub.href)) continue;
-      out.push({ href: hub.href, names: [...hub.names] });
-    }
   }
   return out;
 }

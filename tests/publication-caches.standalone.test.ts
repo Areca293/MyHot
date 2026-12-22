@@ -122,18 +122,17 @@ test("scope matching and listener state respect independent subscriptions", t =>
     if (matchesCacheScope(scope, [], false)) allOnly.push(scope);
   });
   t.after(stop);
-  const unrecognized = ["future-scope", "article:", "content-wide:", "reset:"];
-  for (const scope of ["", "all", "lists", "hot", "reports", "article:abc", "content-wide:abc", "leaderboard", "free-tokens", "reset:codex", ...unrecognized]) {
+  const unrecognized = ["future-scope", "article:", "content-wide:"];
+  for (const scope of ["", "all", "lists", "hot", "reports", "article:abc", "content-wide:abc", ...unrecognized]) {
     dispatchLocalCacheInvalidation(scope);
   }
   stop();
   dispatchLocalCacheInvalidation("all");
   assert.deepEqual(seen, ["", "all", "lists", "hot", "reports", "article:abc", "content-wide:abc", ...unrecognized]);
   assert.deepEqual(allOnly, ["", "all", ...unrecognized]);
-  assert.equal(matchesCacheScope("reset:codex", ["reset:codex"], false), true);
 });
 
-test("the mention dictionary follows leaderboard updates and ignores unrelated known scopes", async t => {
+test("the mention dictionary refreshes on full/module invalidation and ignores unrelated known scopes", async t => {
   const previous = serverModules();
   t.after(() => installModules(previous));
   const names = ["Fixture Model"];
@@ -141,11 +140,11 @@ test("the mention dictionary follows leaderboard updates and ignores unrelated k
   installModules([{ name: "fixture", mentions: async () => [{ href, names }] }]);
   assert.deepEqual(await mentionsIn(names), [{ href, names }]);
   href = "/models/second";
-  for (const scope of ["lists", "article:abc", "content-wide:abc", "reports", "hot", "free-tokens", "reset:codex"]) {
+  for (const scope of ["lists", "article:abc", "content-wide:abc", "reports", "hot"]) {
     dispatchLocalCacheInvalidation(scope);
     assert.deepEqual(await mentionsIn(names), [{ href: "/models/first", names }], scope);
   }
-  dispatchLocalCacheInvalidation("leaderboard");
+  dispatchLocalCacheInvalidation("module:fixture");
   assert.deepEqual(await mentionsIn(names), [{ href, names }]);
 });
 

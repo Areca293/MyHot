@@ -7,10 +7,10 @@
 | 类型 | 适合 | 需要 |
 |---|---|---|
 | `rss` | 有 RSS / Atom 的博客、媒体、Substack、公众号转 RSS 服务 | 无 |
-| `web_list` | 没有 RSS 的网页列表（新闻页、博客列表、更新日志） | 写选择器；按需配置 Jina Reader 渲染（按次计费） |
+| `web_list` | 没有 RSS 的网页列表（新闻页、博客列表、更新日志） | 写选择器或 Markdown 列表规则 |
 | `json_list` | 返回 JSON 的接口（GitHub Releases 等） | 写字段路径 |
-| `x_search` | X（推特）账号 | SocialData，或使用现有免费额度控制的 [Twitter/X 双 Provider](twitter-sources.md) |
-| `mp_account` | 微信公众号 | 极致了（Dajiala）的 key，按请求计费 |
+| `x_search` | X（推特）账号 | 使用免费额度控制的 [Twitter/X 双 Provider](twitter-sources.md)（Weir + Bright Data） |
+| `mp_account` | 微信公众号 | 仅用于历史归档或外部脚本上报，不由 Worker 主动抓取 |
 | `external` | 你自己的脚本推送进来的内容 | `INGEST_TOKEN`，见下文 |
 
 `json_list` 的地址或配置可能携带凭据，只跟随同源重定向（协议、主机和端口都相同）。若接口搬到另一个来源，请直接更新信源地址；不要依赖跨源跳转传递认证信息。
@@ -102,7 +102,7 @@
 
 RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的整数）。后台设置、每日频率调整和模块用途只能将采集间隔保持在下限或更长；“立即抓取”仍可手动执行。
 
-预览仍会发出抓取请求；X 和 Jina 预览也可能产生费用，经过付费回执和预算。`COLLECT_ENABLED=false` 只关闭后台自动采集，不能用它来保证手动预览不访问外部服务。下面的本地 HTML/JSON 示例不需要任何 API key。
+预览仍会发出抓取请求。`COLLECT_ENABLED=false` 只关闭后台自动采集，不能用它来保证手动预览不访问外部服务。下面的本地 HTML/JSON 示例不需要任何 API key。
 
 ## 每种信源怎么配置
 
@@ -139,7 +139,7 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 </div>
 ```
 
-对应配置（`example.com` 是占位地址，换成目标网页；可运行版本见[本地示例](#本地跑通-htmljson-示例)）：
+对应配置（`example.com` 是占位地址，换成目标网页）：
 
 ```json
 {
@@ -156,10 +156,11 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 - `itemSelector` 在整个页面找条目；`linkSelector`、`titleSelector` 在每个条目内取第一个匹配节点，也可以匹配条目自身。选 `.news-list` 只会得到一个容器，通常只取到第一条新闻；只写 `div` 又会混入嵌套容器。要选重复出现的新闻节点。
 - 链接取自 `href`；`/posts/first` 等相对链接按列表重定向后的最终地址解析，也可用 `baseUrl` 指定基准地址。标题取节点文字。重复链接会合并；Markdown 列表先出现“Read more”等按钮、后出现真实标题时，使用真实标题。指向列表自身的链接通常会跳过。
 - 日期在条目内查找 `publishedAtSelector`，依次尝试 `datetime`、`content`、`title` 属性和文字，无法解析的提示文字不会遮住同一节点的有效日期。没有时区的日期时间可用 `publishedAtUtcOffset`（默认 `+08:00`）；自带时区的时间保留原时区语义，纯 `YYYY-MM-DD` 按该信源时区（`publishedAtUtcOffset`）的零点读，`publicationTime` 保留这个日历日。不完整的月份、产品版本号和不存在的日历日期不作为发布日期。
-- `parseMode`：普通网页默认 `html`；`markdown` 按 Markdown 链接读；`docusaurus_changelog` 读更新日志标题；`intercom_changelog` 按 Intercom 帮助中心的日期章节读取标题和正文，每节保留自己的网址锚点，默认按 UTC 日历日读取，也可指定 `publishedAtUtcOffset`。需要 Jina 时，显式把 `url` 写成 `https://r.jina.ai/https://目标站/路径` 并配置 `JINA_API_KEY`，不是抓不到就自动切换。Jina 默认返回 Markdown；要继续使用 CSS 选择器，显式设 `parseMode: "html"`。
+- `parseMode`：普通网页默认 `html`；`markdown` 按 Markdown 链接读；`docusaurus_changelog` 读更新日志标题；`intercom_changelog` 按 Intercom 帮助中心的日期章节读取标题和正文，每节保留自己的网址锚点，默认按 UTC 日历日读取，也可指定 `publishedAtUtcOffset`。
 - `detail`：列表缺日期、标题或摘要时抓详情页补齐（`publishedAtSelector`、`titleSelector`、`summarySelector` 等）。`maxFetches` 是每轮最多读几篇详情页，不设时为 0，即一篇都不读：每读一篇就多一次请求，所以要信源自己声明。读取失败或本轮 `maxFetches` 用完的条目，后续抓取继续补全；补元数据时保留已确认的正文。已有真实标题不会因为列表仍写“Read the Blog”而被换回按钮文字，也不会仅因标题较长再次读取详情。需要强制使用详情标题时设置 `titleAuthoritative: true`。详情页和正文提取读到不带时区的时间时，先用 `detail.publishedAtUtcOffset`，未设则继承信源的 `publishedAtUtcOffset`，两处都未设时默认 `+08:00`。RSS、JSON 列表也可以用 `detail`。
-- Jina 列表的 `detail.titleRegex`、`publishedAtRegex` 匹配 Jina 文本，可共用同一次详情响应；CSS 选择器读取原站 HTML。应按实际可读取的页面选择规则。
+- 详情页的 `detail.titleSelector` / `titleRegex`、`publishedAtSelector` / `publishedAtRegex` 读取原站 HTML，按实际可读取的页面选择规则。
 - `allowUrlPrefixes` / `denyUrlPrefixes`：只收某些路径下的文章。
+- 抓真实网页时先看原始 HTTP 响应中有没有新闻节点。普通 HTML 模式不执行 JavaScript；浏览器里看得到、响应里没有的内容，不能靠换一个 CSS 选择器生成。优先找 RSS 或 JSON 接口，或使用自己维护的外部采集。`no items matched (html)` 还可能是选择器不匹配、没有 `href` 或标题、链接被前缀规则过滤；先核对响应与配置，不必先更换采集器。
 
 ### json_list
 
@@ -226,82 +227,18 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 - **Stack Exchange API**（`https://api.stackexchange.com/...`）：免密钥即可使用（300 次/天）；选填 `STACKEXCHANGE_API_KEY` 自动附加 `key` 参数，将配额提升至 10,000 次/天。
 - **YouTube Data API v3**（`https://www.googleapis.com/youtube/v3/...`）：需配置 `YOUTUBE_API_KEY`，后端自动以 `x-goog-api-key` 请求头发送（默认预置的 `json-youtube-ai-search` 保持暂停，配好 Key 后在后台启用即可）。频道订阅也可直接用免费无额度的 YouTube Atom 地址 `https://www.youtube.com/feeds/videos.xml?channel_id=<频道ID>` 接入 `rss` 信源。
 
-### 本地跑通 HTML/JSON 示例
-
-仓库提供两份虚构示例：[news.html](examples/sources/news.html) 和 [news.json](examples/sources/news.json)，各有两条新闻。它们用于核对选择器和字段映射，不是运营信源；示例文章链接不提供正文。
-
-在仓库根目录、Node.js 24.22.1 以上运行以下命令。服务只监听本机，只提供这两份文件；用 `Ctrl+C` 停止。
-
-```bash
-node --input-type=module -e '
-import http from "node:http";
-import { readFileSync } from "node:fs";
-const files = {
-  "/news.html": ["text/html; charset=utf-8", readFileSync("docs/examples/sources/news.html")],
-  "/news.json": ["application/json", readFileSync("docs/examples/sources/news.json")]
-};
-http.createServer((req, res) => {
-  const file = files[req.url];
-  res.writeHead(file ? 200 : 404, { "content-type": file ? file[0] : "text/plain" });
-  res.end(file ? file[1] : "Not found");
-}).listen(8787, "127.0.0.1");'
-```
-
-在同一台机器上，按[非 Docker 部署方式](deploy.md#不用-docker)准备好数据库，用 `npm run dev:api`、`npm run dev:web` 运行开发 API 和网页，保持采集、模型和 IndexNow 开关关闭，不启动 worker。仅为此次本机示例，在开发 API 进程设置 `ALLOW_PRIVATE_NETWORK_FETCH=true` 后重启；默认禁止抓内网地址，生产环境拒绝启用此项，验证后移除。若 API 在容器或另一台服务器，`127.0.0.1` 指向它自己，此命令的地址不能直接用于该部署。
-
-分别选择 `web_list`、`json_list`，粘贴配置并点“预览抓取”，无需创建信源：
-
-```json
-{
-  "url": "http://127.0.0.1:8787/news.html",
-  "parseMode": "html",
-  "itemSelector": ".news-list > .news-item",
-  "linkSelector": "h2 a",
-  "titleSelector": "h2 a",
-  "publishedAtSelector": "time",
-  "allowUrlPrefixes": ["http://127.0.0.1:8787/posts/"]
-}
-```
-
-```json
-{
-  "url": "http://127.0.0.1:8787/news.json",
-  "mode": "json_api",
-  "itemsPath": "data.items",
-  "titlePaths": ["title"],
-  "urlTemplate": "http://127.0.0.1:8787/posts/{id}",
-  "summaryPaths": ["summary"],
-  "publishedAtPath": "published_at",
-  "externalIdPath": "id"
-}
-```
-
-两次都应显示 **2 条**，依次为下表内容。JSON 示例还显示对应摘要，HTML 示例没有配置摘要提取。预览 API 的日期是 UTC，后台界面按 `+08:00` 显示为 09:00 和 10:00。
-
-| 标题 | 原文链接 | 预览 API 的 publishedAt |
-|---|---|---|
-| 第一条示例新闻 | `http://127.0.0.1:8787/posts/first` | `2026-10-01T01:00:00.000Z` |
-| 第二条示例新闻 | `http://127.0.0.1:8787/posts/second` | `2026-10-01T02:00:00.000Z` |
-
-可以把 HTML 的 `itemSelector` 暂改成 `.news-list` 对照：只会返回第一条。改回 `.news-list > .news-item` 后恢复两条，这就是“列表容器”和“每条新闻”的区别。
-
-抓真实网页时先看原始 HTTP 响应中有没有新闻节点。普通 HTML 模式不执行 JavaScript；浏览器里看得到、响应里没有的内容，不能靠换一个 CSS 选择器生成。优先找 RSS 或 JSON 接口，或按需配置 Jina / 自己维护的外部采集。`no items matched (html)` 还可能是选择器不匹配、没有 `href` 或标题、链接被前缀规则过滤；先核对响应与配置，不必先更换采集器。
-
 ### x_search
 
-这类信源使用 SocialData 搜索，不是把 X 个人主页 URL 填入网页列表。以 `https://x.com/SomeAccount` 为例，取用户名 `SomeAccount`，不要包含 `@` 或整段 URL：
+这类信源由 [Twitter/X 双 Provider](twitter-sources.md)（Weir + Bright Data）采集，不是把 X 个人主页 URL 填入网页列表。以 `https://x.com/SomeAccount` 为例，取用户名 `SomeAccount`，不要包含 `@` 或整段 URL：
 
 ```json
-{ "query": "from:SomeAccount -filter:replies", "searchType": "Latest" }
+{
+  "query": "from:SomeAccount -filter:replies",
+  "twitter": { "priority": 2, "language": "en", "intervalMinutes": 120 }
+}
 ```
 
-`SomeAccount` 是占位用户名，换成你要关注的真实账号。`-filter:replies` 排除回复；`Latest` 按最新内容查找。
-
-在后端运行环境的 `.env` 配置 `SOCIALDATA_API_KEY`，重启 API（预览）和 worker（定时采集）后生效；不要把 key 写进信源 JSON 或提交到仓库。先在后台“设置 → 付费请求上限”检查 SocialData 额度，再按需预览。未配置 key 会报 `SOCIALDATA_API_KEY is not configured`；服务拒绝请求或预算熔断时看后台错误原因。预览可能有付费请求，本文不要求用真实服务验证，结果取决于账号和服务当时的返回。
-
-生产自动采集时，普通账号会被自动合并成一次搜索（每次最多二十几个账号），省请求数；单个信源的手动预览不是合并采集。
-
-通过 Weir 或 Bright Data 托管采集的 X 信源会保存提供方返回的原帖正文、图片及可用的 X 视频地址。Weir 搜索返回 X 长文时，正文任务使用该帖子的 ID 补取长文、原图和可用视频，并记入同一套免费额度与回执。网页的正文抽取和 X 的原文采集都不调用大模型。获准在站内展示全文时，详情页以内嵌播放器提供 X 的 MP4，只有预览图的视频保留原帖入口。
+`SomeAccount` 是占位用户名，换成你要关注的真实账号；`-filter:replies` 排除回复。通过 Weir 或 Bright Data 托管采集的 X 信源会保存提供方返回的原帖正文、图片及可用的 X 视频地址。Weir 搜索返回 X 长文时，正文任务使用该帖子的 ID 补取长文、原图和可用视频，并记入同一套免费额度与回执。网页的正文抽取和 X 的原文采集都不调用大模型。获准在站内展示全文时，详情页以内嵌播放器提供 X 的 MP4，只有预览图的视频保留原帖入口。
 
 ### mp_account
 
@@ -309,7 +246,7 @@ http.createServer((req, res) => {
 { "ghid": "gh_xxxxxxxx", "nickname": "公众号名称" }
 ```
 
-`ghid` 填公众号原始 ID，`nickname` 填公众号名称。在后端 `.env` 配置 `DAJIALA_KEY` 后，Worker 会按计划通过极致了（Dajiala）接口采集新文章（经过付费回执与预算上限）。若由自有外部采集工具推送，可使用 `external` 类型并调用[外部推送接口](#外部推送接口)。
+`ghid` 填公众号原始 ID，`nickname` 填公众号名称。Worker 不主动抓取公众号；若由自有外部采集工具推送，可使用 `external` 类型并调用[外部推送接口](#外部推送接口)。
 
 ## 分级、参与方式与全文
 
@@ -328,7 +265,7 @@ http.createServer((req, res) => {
 
 质量分数用于筛选信源。编辑信源按抓取可靠性、预筛通过率、精选率和独家首发率加权。热点信号信源按抓取可靠性和贡献过的热点数加权。两种分数都会按样本量收缩，少于五个样本时显示为新信源。
 
-每个信源有自己的抓取间隔。每天 04:25 会按近 7 天的产出自动调整。免费的 T1 编辑信源默认每 10 分钟检查，普通编辑信源按产出在 15 至 60 分钟之间调整。X 账号和经 Jina 读取的网页列表最长 120 分钟，只作热度证据的信源最长 180 分钟。Jina 列表间隔至少 60 分钟，设置了 `minIntervalMinutes` 的信源遵守各自的下限。合并搜索的 X 账号跟着合并后的节奏：进精选的半小时一次，只作热度证据的一小时一次。
+每个信源有自己的抓取间隔。每天 04:25 会按近 7 天的产出自动调整。T1 编辑 HTTP 信源默认每 10 分钟检查，普通编辑信源按产出在 15 至 60 分钟之间调整，只作热度证据的信源最长 180 分钟。设置了 `minIntervalMinutes` 的信源遵守各自的下限。X 账号通过 `config.twitter.intervalMinutes` 控制轮询节奏。
 
 抓取失败不推进位置，下次从同一处继续；连续失败的信源在后台标红，每周一会生成一份信源周报（配置了 Webhook Hub 告警时发送）。
 

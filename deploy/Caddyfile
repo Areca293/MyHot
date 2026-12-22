@@ -29,7 +29,7 @@
 			flush_interval -1
 		}
 	}
-	@api path_regexp api ^/(api/.*|(?:en/)?feed(?:\.xml|/.*)?|rss(?:\.xml)?|atom\.xml|openapi-v1\.json|(?:en/)?llms\.txt|robots\.txt|sitemap\.xml|sitemaps/.*|manifest\.webmanifest|\.well-known/.*|contact/.*|[0-9a-f]{32}\.txt|(?:en/)?items/[^/]+/markdown|favicon\.ico|icon\.png|apple-touch-icon\.png)$
+	@api path_regexp api ^/(api/.*|(?:en/)?feed(?:\.xml|/.*)?|rss(?:\.xml)?|atom\.xml|openapi-v1\.json|(?:en/)?llms\.txt|robots\.txt|sitemap\.xml|sitemaps/.*|manifest\.webmanifest|\.well-known/.*|[0-9a-f]{32}\.txt|(?:en/)?items/[^/]+/markdown|favicon\.ico|icon\.png|apple-touch-icon\.png)$
 	handle @api {
 		reverse_proxy api:3001
 	}

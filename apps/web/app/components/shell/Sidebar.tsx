@@ -7,7 +7,6 @@ import { LogoMark, Wordmark } from "@aihot/site/brand/Logo.tsx";
 import { activeSidebarItem, rail, railIsActive, sidebar, type NavItem } from "./nav";
 import { useScreen } from "./screens";
 import { MoreMenu } from "./MoreMenu";
-import { Filings } from "./Filings";
 import { IconGithub } from "../icons";
 import { Link } from "../../lib/link";
 import { pagePath, useLocale, useT } from "../../lib/i18n";
@@ -126,15 +125,13 @@ export function Sidebar() {
             )}
             <MoreMenu anchor={() => footRef.current} />
           </div>
-          {/* Centred under the buttons; the full width keeps the longer public-security number on one line. */}
-          <div className="-mx-1 flex flex-col items-center gap-1.5">
-            {SITE.poweredBy && (
+          {SITE.poweredBy && (
+            <div className="-mx-1 flex flex-col items-center gap-1.5">
               <a href={SITE.poweredBy.url} target="_blank" rel="noopener" className="whitespace-nowrap text-ui-micro-6 leading-[1.3] text-ink-4 hover:text-ink-3">
                 {t(<>由 {SITE.poweredBy.name} 驱动</>, <>Powered by {SITE.poweredBy.name}</>)}
               </a>
-            )}
-            <Filings className="whitespace-nowrap text-ui-micro-6 leading-[1.3] text-ink-4 hover:text-ink-3" badgeSize={10} />
-          </div>
+            </div>
+          )}
         </div>
       </aside>
     </>

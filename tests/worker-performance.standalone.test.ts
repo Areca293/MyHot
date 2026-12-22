@@ -5,9 +5,7 @@ import { test } from "node:test";
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { config } from "@aihot/backend/config";
 import { guardedFetch, setOriginConcurrencyLimit } from "@aihot/backend/lib/http-fetch";
-import { sha256, stableJson } from "@aihot/backend/lib/ids";
-import { ssim } from "@aihot/backend/media/similarity";
-import { fromHtml, readWebList } from "@aihot/backend/sources/web-list";
+import { fromHtml } from "@aihot/backend/sources/web-list";
 import { fetchListing } from "@aihot/backend/sources/listing-fetch";
 import type { SourceRow } from "@aihot/backend/sources/types";
 import { reconcileMaterialSource } from "@aihot/backend/content/provenance";
@@ -351,44 +349,10 @@ test("HTML listing cards preserve title, date, link resolution and deduplication
   assert.equal(items[0]!.publicationTime, "2025-01-23");
 });
 
-test("a validated MiMo homepage still reads changing blog chunks without conditional headers", async t => {
-  const mock = new MockAgent();
-  const original = getGlobalDispatcher();
-  const previous = { allowPrivateNetworkFetch: config.allowPrivateNetworkFetch, egressProxyUrl: config.egressProxyUrl };
-  t.after(async () => {
-    Object.assign(config, previous);
-    setGlobalDispatcher(original);
-    await mock.close();
-  });
-  config.allowPrivateNetworkFetch = true;
-  config.egressProxyUrl = null;
-  mock.disableNetConnect();
-  setGlobalDispatcher(mock);
-  const origin = "https://publisher.invalid";
-  const feed = { adapter: "mimo_home", url: origin + "/" };
-  const listing = { configHash: sha256(stableJson(feed)), responseUrl: feed.url, etag: '"shell"', lastModified: "Thu, 01 Oct 2026 00:00:00 GMT" };
-  const source: SourceRow = { id: "blog", name: "Blog", kind: "web_list", tier: "T1", enabled: true,
-    participation_mode: "editorial", uses: [], interval_minutes: 30, fail_count: 0, config: feed, cursor: { listing } };
-  const site = mock.get(origin);
-  site.intercept({ path: "/", headers: h => !("if-none-match" in h || "if-modified-since" in h) })
-    .reply(200, '<html><body><script src="/app.js"></script></body></html>', {headers: {etag: listing.etag}}).times(2);
-  site.intercept({ path: "/app.js" }).reply(200,
-    '{path:"/",load:()=>r.e("blog")};r.p="/";"static/js/async/"+i+"."+{blog:"abc"}[i]+".js"').times(2);
-  for (const slug of ["first", "second"]) {
-    site.intercept({ path: "/static/js/async/blog.abc.js" }).reply(200,
-      `sectionTitle:"Blog",blogs:[{title:"${slug}",link:"/blog/${slug}"}]`);
-    const result = await readWebList(source);
-    assert.equal(result.notModified, false);
-    assert.equal(result.validator, null);
-    assert.deepEqual(result.candidates.map(c => c.url), [origin + "/blog/" + slug]);
-  }
-});
-
-test("direct detail reads overlap and a Jina budget refusal leaves the remaining pages unattempted", () => {
+test("direct detail reads overlap up to four at a time", () => {
   execFileSync(process.execPath, ["--experimental-test-module-mocks", "--input-type=module", "-e", `
     import assert from "node:assert/strict";
     import { mock } from "node:test";
-    import { BudgetExceededError } from "@aihot/backend/providers/receipts";
     import * as webList from "@aihot/backend/sources/web-list";
     let fetchDetail;
     mock.module("@aihot/backend/sources/web-list", {namedExports: {
@@ -396,40 +360,25 @@ test("direct detail reads overlap and a Jina budget refusal leaves the remaining
     }});
     const { enrichDetails } = await import("@aihot/backend/sources/collect");
     const direct = "https://publisher.test/list";
-    const jina = "https://r.jina.ai/" + direct;
-    for (const [url, detail, paid] of [
-      [direct, {publishedAtRegex: "(.*)"}, false], [jina, {publishedAtSelector: "time"}, false],
-      [jina, {publishedAtRegex: "(.*)"}, true], [jina, {titleRegex: "(.*)", titleAuthoritative: true}, true],
-    ]) {
-      let attempts = 0, active = 0, peak = 0;
-      fetchDetail = async () => {
-        const current = ++attempts;
-        peak = Math.max(peak, ++active);
-        await new Promise(resolve => setImmediate(resolve));
-        active--;
-        if (paid && current === 2) throw new BudgetExceededError("jina", "minute", 60);
-        return {publishedAt: null, publicationTime: null, title: null, summary: null, body: null};
-      };
-      const candidates = Array.from({length: 5}, (_, i) => ({
-        identityKey: String(i), title: "Article " + i, url: "https://publisher.test/" + i,
-      }));
-      const source = {id: "fixture", participation_mode: "hot_signal", uses: [], config: {url, detail}};
-      const reads = await enrichDetails(candidates, source, new Map(),
-        {budget: 5, datedOut: {}, retries: {}, admits: () => true});
-      assert.equal(peak, paid ? 1 : 4);
-      assert.equal(attempts, paid ? 2 : 5);
-      assert.equal(reads.pending, paid ? 4 : 0);
-      assert.deepEqual(reads.failures, []);
-    }
+    let attempts = 0, active = 0, peak = 0;
+    fetchDetail = async () => {
+      attempts++;
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return {publishedAt: null, publicationTime: null, title: null, summary: null, body: null};
+    };
+    const candidates = Array.from({length: 5}, (_, i) => ({
+      identityKey: String(i), title: "Article " + i, url: "https://publisher.test/" + i,
+    }));
+    const source = {id: "fixture", participation_mode: "hot_signal", uses: [], config: {url: direct, detail: {publishedAtRegex: "(.*)"}}};
+    const reads = await enrichDetails(candidates, source, new Map(),
+      {budget: 5, datedOut: {}, retries: {}, admits: () => true});
+    assert.equal(peak, 4);
+    assert.equal(attempts, 5);
+    assert.equal(reads.pending, 0);
+    assert.deepEqual(reads.failures, []);
   `], {timeout: 10_000, stdio: "pipe"});
-});
-
-test("large-image SSIM preserves fine-detail differences and scores identical inputs one", () => {
-  const width = 1024, height = 16;
-  const values = Float32Array.from({length: width * height}, (_, i) => i % 2 ? 255 : 0);
-  const reference = { values, width, height };
-  assert.equal(ssim(reference, reference), 1);
-  assert.ok(ssim(reference, {values: values.map(v => 255 - v), width, height})! < 0);
 });
 
 test("every engine queue wakes the worker on enqueue", () => {
@@ -712,14 +661,8 @@ test("the English worker avoids SQL SHA-256 full-table scans on publications", (
 });
 
 
-test("unified KeyedCircuit, WindowBudgetCircuit, and gzipped page snapshot store honor cooldown, snapshot/restore, and legacy fallback", async (t) => {
-  const { mkdtempSync, rmSync, existsSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const path = await import("node:path");
+test("unified KeyedCircuit and WindowBudgetCircuit honor cooldown and snapshot/restore", async () => {
   const { KeyedCircuit, WindowBudgetCircuit } = await import("@aihot/backend/lib/circuit");
-  const {
-    canonicalizePageText, computeLineDiff, deletePageSnapshot, hasPageSnapshot, pageSnapshotPath, prunePageSnapshots, readPageSnapshot, writePageSnapshot,
-  } = await import("@aihot/backend/content/web-page");
 
   // 1. KeyedCircuit distinct-window + snapshot/restore.
   const distinct = new KeyedCircuit({ mode: "distinct-window", threshold: 3, windowMs: 1000, cooldownMs: 5000, maxEntries: 2 });
@@ -755,37 +698,4 @@ test("unified KeyedCircuit, WindowBudgetCircuit, and gzipped page snapshot store
   budget.record(80, 120_000);
   assert.deepEqual(budget.allowed(120_000), { ok: false, reason: "exceeded:day" });
   assert.deepEqual(trips, ["minute", "day"]);
-
-  // 3. Canonicalize + compact diff + content-addressed gzipped local snapshot store with legacy DB fallback.
-  const a = canonicalizePageText("<html><body><nav>Menu</nav><main><p>Free tier: 100k tokens</p><p>Updated at: 2026-12-10 10:00</p></main></body></html>");
-  const b = canonicalizePageText("<html><body><nav>Other</nav><main><p>Free tier: 100k tokens</p><p>Updated at: 2026-12-11 15:30</p></main></body></html>");
-  assert.equal(a.hash, b.hash, "volatile timestamp and nav chrome do not change canonical hash");
-  const diff = computeLineDiff("line1\nFree: 100k\nline3", "line1\nFree: 50k\nline3");
-  assert.match(diff, /- Free: 100k\n\+ Free: 50k/);
-
-  const tempDir = mkdtempSync(path.join(tmpdir(), "aihot-snap-"));
-  const prevDataDir = process.env.AIHOT_DATA_DIR;
-  process.env.AIHOT_DATA_DIR = tempDir;
-  t.after(() => {
-    if (prevDataDir === undefined) delete process.env.AIHOT_DATA_DIR;
-    else process.env.AIHOT_DATA_DIR = prevDataDir;
-    rmSync(tempDir, { recursive: true, force: true });
-  });
-
-  assert.equal(await hasPageSnapshot("ns", "k1", "h1", null), false);
-  assert.equal(await readPageSnapshot("ns", "k1", "h1", "legacy-pg-value"), "legacy-pg-value", "missing local file falls back to legacy DB text");
-  const payload = "Official free credits documentation.\n".repeat(500);
-  await writePageSnapshot("ns", "k1", "h1", payload);
-  await writePageSnapshot("ns", "k1", "h2", "v2 payload");
-  assert.equal(existsSync(pageSnapshotPath("ns", "k1", "h1")), true);
-  assert.equal(await hasPageSnapshot("ns", "k1", "h1"), true);
-  assert.equal(await readPageSnapshot("ns", "k1", "h1", "stale-legacy"), payload, "content-addressed h1 stays isolated from h2");
-  assert.equal(await readPageSnapshot("ns", "k1", "h2"), "v2 payload");
-  await deletePageSnapshot("ns", "k1", "h1");
-  assert.equal(await readPageSnapshot("ns", "k1", "h1", null), null);
-  assert.equal(await readPageSnapshot("ns", "k1", "h2"), "v2 payload", "deleting h1 never touches h2");
-  // prunePageSnapshots retains unreferenced files inside the 1h backup grace window and reclaims expired ones.
-  assert.equal(await prunePageSnapshots("ns", [], { minAgeMs: 60 * 60_000 }), 0, "fresh snapshot stays within backup grace window");
-  assert.equal(await prunePageSnapshots("ns", [{ key: "k1", contentHash: "h2" }], { minAgeMs: 0, now: Date.now() + 10_000 }), 0, "active hash is kept");
-  assert.equal(await prunePageSnapshots("ns", [], { minAgeMs: 0, now: Date.now() + 10_000 }), 1, "expired unreferenced hash is reclaimed");
 });

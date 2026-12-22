@@ -35,7 +35,6 @@ docker compose up -d --build
 - 构建时 npm 走国内镜像：`docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com`，然后 `docker compose up -d`。
 - 拉取 Docker 镜像慢，先给 Docker 配置镜像加速。
 - 海外信源抓不到时，在 `.env` 里设置 `EGRESS_PROXY_URL`：抓信源和图片时走这个代理，调用模型接口不走。
-- 对外提供网站服务需要先完成 ICP 备案，备案号填在 `site/site.ts` 的 `icp`。
 
 ### 配域名和 HTTPS
 
@@ -68,7 +67,7 @@ Docker 桥接网络部署时，`scripts/init-env.ts` 会自动生成 `INTERNAL_A
 
 #### 中英文列表可读状态与索引切换
 
-本次更新的验证记录见 [系统优化验收](system-optimization.md)。常规发布会执行 `0304` 至 `0319`。最后两条迁移仅新增可空的 `zh_ready`、`en_ready` 列。历史行的空值在读取时沿用原判断。发布、撤回、抑制原文和保存翻译时，写入进程在同一事务内维护状态。
+常规发布会执行 `0304` 至 `0319`。最后两条迁移仅新增可空的 `zh_ready`、`en_ready` 列。历史行的空值在读取时沿用原判断。发布、撤回、抑制原文和保存翻译时，写入进程在同一事务内维护状态。
 
 1. 先完成全部写入进程的升级。混用旧写入程序会使已计算的值过期。升级全部进程后再开始回填。
 2. 在项目目录运行 `node scripts/backfill-reader-ready.ts`，或在 Compose 下运行 `docker compose run --rm --no-deps setup node scripts/backfill-reader-ready.ts`。脚本使用当前部署的数据库连接，每批 200 行，间隔 100 毫秒，跳过锁定行。退出码非零时查明原因并重跑，直到输出 `remaining` 为 0。
@@ -185,17 +184,7 @@ docker compose run --rm setup && docker compose up -d
 
 软件版本（`software-release`）、可安装技能（`agent-skill`）和具体漏洞公告（`security-advisory`）使用新主分类。六个原分类继续使用已有 API、网页和 RSS 路径。分类升级复用 `category` 和 `tags`，无需数据库迁移。发布后，报告按新栏目编排，已出刊的旧内容沿用既有记录。
 
-按本节常规步骤备份数据库、更新代码与服务。新导入的目录信源自动带上已核对的领域和发布渠道。先在备份副本预览并验证，审核要写入的生产库和变更清单后，再选择应用。Docker Compose 部署可运行：
-
-```bash
-docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts > source-taxonomy-preview.json
-docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts --apply
-docker compose run --rm --no-deps setup node scripts/backfill-source-taxonomy.ts
-```
-
-本地部署可为同一个脚本传入明确的 `DATABASE_URL`。默认预览只读。应用按每次最多 100 条提交，追加领域或发布渠道标签并记录审计。已有人工标签的信源保留原设置，无法确认领域的信源在后台显示“领域待识别”。脚本不会创建信源、访问外部站点或安排重处理。若运行期间有信源更新导致跳过，重新预览即可核对剩余计划。
-
-历史文章可在后台“内容诊断”按旧主分类或“领域待识别”筛选。打开文章后使用“人工修正”，依据原文选主分类、勾选领域并填写理由。修改沿用现有版本校验、审计和重新发布机制，对相关已出刊报告应用现有更正策略。此步骤无需重新抓取或调用模型。启用新版模型提示词前，可使用标注样本按 [精选与校准](selection.md#校准) 核对真实模型表现。该评测会使用部署所配置的模型并产生正常调用费用。
+新导入的目录信源自动带上已核对的领域和发布渠道。历史文章可在后台“内容诊断”按旧主分类或“领域待识别”筛选。打开文章后使用“人工修正”，依据原文选主分类、勾选领域并填写理由。修改沿用现有版本校验、审计和重新发布机制，对相关已出刊报告应用现有更正策略。此步骤无需重新抓取或调用模型。启用新版模型提示词前，可使用标注样本按 [精选与校准](selection.md#校准) 核对真实模型表现。该评测会使用部署所配置的模型并产生正常调用费用。
 
 #### 界面文字中英文并排（2026 年 11 月 24 日）
 
@@ -268,7 +257,6 @@ MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 
   - `ABOUT`、`CARDS` 里提到出刊时间和推荐理由的文案改成引用上面几项。
   - `DEPLOYMENT.directImageHosts` 改名为 `directFetchHosts`，采集和图片共用这份直连名单。
   - `SITE.feedbackLead`、`SITE.feedbackEmailHint`：反馈页标题下的一句话和邮箱框提示，原来写死在代码里。
-  - `SITE.psb`：可选的公安备案号，未办理或不适用时填 `null`。
   - `ABOUT.lead` 里 `{sources}` 两边不再写空格，页面会自动加。
 - `site/models.ts`：评分调用参数现在由具名预设的 `scoreCall` 配置；保留 `glm-5.3-flash-selection` 时同步示例中的温度、输出额度和超时。已有自定义模型没写这一项时沿用引擎默认值。
 - `site/models.ts` 的 `ModelPreset` 和 `site/site.ts` 的 `Founder` 类型统一从 `@aihot/contracts/site-config` 导入，原有站点配置值保留；自定义过这两个文件时同步类型导入，避免漏掉引擎新增的可选字段。
@@ -284,7 +272,7 @@ MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 
 - **没有可信发布时间的新资料先不公开**：先不进公开列表、精选、报告、热点和推送，从原信源或原文页读到日期后再判断新旧。日期未知时，文章页、结构化数据和 Agent Markdown 标“收录时间”，RSS 不写 `pubDate`；OpenAPI 注明事件时间线和日报快讯的 `publishedAt` 这时是收录时间。
 - **JSON 接口里不带时区的时间**（如 `2026-09-30 17:43:58`）按信源的 `publishedAtUtcOffset` 读，默认 `+08:00`。以前按服务器时区读，Docker 里是 UTC，所以已有这类信源的新条目时间会提前 8 小时，变成正确值。
 - **文章页日期使用同一来源时区**：详情页补日期与正文提取先用 `detail.publishedAtUtcOffset`，未设则继承信源的 `publishedAtUtcOffset`，再默认 `+08:00`。只作用于之后的采集和补日期，不批量重写已有发布时间。
-- **详情补全**：失败或超出本轮次数限制的日期、标题、摘要会在后续采集中补齐，已确认的正文保持原样；信源请求成功却漏掉日期、标题或正文时也会补全，并记进信源健康。Jina 详情规则要与实际返回格式匹配；固定采集起点、Intercom 日期章节及视频描述的配置见 [信源](sources.md)。
+- **详情补全**：失败或超出本轮次数限制的日期、标题、摘要会在后续采集中补齐，已确认的正文保持原样；信源请求成功却漏掉日期、标题或正文时也会补全，并记进信源健康。固定采集起点、Intercom 日期章节及视频描述的配置见 [信源](sources.md)。
 - **视频播放页不当正文**：对所有信源生效，YouTube、Vimeo 播放页不再作为文章正文抓取，YouTube 视频页也不再被当成图片。RSS 的视频描述只作摘要，订阅直接提供的真实文字保留。升级不会批量删除或重新分析已有正文；旧视频记录混入播放器导航的，先逐条核实，可在后台“内容诊断”的详情页设为仅摘要，停止展示错误正文。
 - **RSS**：确认摘要就是全文的文字订阅可以设 `summaryIsBody`（Atom 的 `summary` 也算）。没有网页的播客单集，原文链接改为音频或视频文件，不再去抓网页。
 - **预览和正式采集用同一组过滤**：后台“预览抓取”也套用地址前缀、分类、噪声词、地址改写和 `publishedAfter`，预览里看到的条目就是正式采集会存下的。
@@ -392,7 +380,7 @@ docker compose logs -f --tail 100 api media worker web
 ## 花多少钱
 
 - **模型**：每条新资料先预筛一次；过了预筛的再评分，距入选线不超过 12 分才独立复评，然后结构化并写标题摘要，然后归组（有相近的报道时才调用），另外还有事件综述、周报月报的总述和精选的全文翻译。空正文、纯链接的 X 帖子不调用写作或翻译模型。日报按规则编排，不调用模型。我们用示范信源在本地试跑，第一次导入的 152 条资料一共用了大约 930 次模型调用。之后每天用多少，取决于你的信源每天更新多少条。后台“模型与评测”页能看到每一步的调用次数和输入输出 token 数。
-- **付费采集**（X、公众号、Jina）：按请求计费，默认不启用，填了 key 才会用。
+- **受控配额采集**（Weir / Bright Data 等）：默认受每日和每月免费配额与预算上限保护，未配置 key 时不启用。
 - 所有付费服务都有每分钟、每小时、每天的调用上限（后台“设置 → 付费请求上限”），超过就暂停，不会一夜之间刷爆账单。填 0 表示立即停用这个服务。
 
 想省钱，按这个顺序来：

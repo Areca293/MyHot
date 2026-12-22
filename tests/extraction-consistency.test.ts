@@ -2,7 +2,7 @@ import { pollFor } from "./poll.ts";
 // Failure cases: two workers finish the same extraction; a report revises the article while a page
 // or X Article is in flight; an obsolete empty response marks new input unconfirmed; an admin
 // repeats extraction of unchanged HTML. Neither content nor revision history may go backwards.
-import { gate, Reply, stub, tag } from "./setup.ts";
+import { gate, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
 import sharp from "sharp";
@@ -16,7 +16,6 @@ import { queueProcessing, registerExtractionJobs } from "@aihot/backend/jobs/con
 import { rerun } from "@aihot/backend/admin/content";
 import { fetchDetail } from "@aihot/backend/sources/web-list";
 import { fetchJsonList } from "@aihot/backend/sources/json-list";
-import { serverErrorRetryDelaysMs } from "@aihot/backend/providers/socialdata";
 import { loadItemDetail } from "@aihot/backend/publication/detail";
 import { loadPool } from "@aihot/backend/publication/pool";
 import { loadTimeline } from "@aihot/backend/publication/timeline";
@@ -57,30 +56,20 @@ const page = http.createServer(async (_req, res) => {
   }
   if (--hold.count === 0) hold.entered.open();
   await hold.release.promise;
+  if (hold.failed) {
+    res.writeHead(503, { "content-type": "text/plain" });
+    return res.end("Temporary extraction failure");
+  }
   res.writeHead(200, { "content-type": "text/html" });
   res.end(hold.empty ? "<html><body>Empty</body></html>" : `<html><head><title>Original</title></head><body><article><h1>Original</h1>${presentationHtml ?? `<p>${body}</p>`}</article></body></html>`);
 });
 await new Promise<void>(resolve => page.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${(page.address() as { port: number }).port}`;
-const socialdata = await stub(async () => {
-  hold.entered.open();
-  await hold.release.promise;
-  if (hold.failed) return new Reply(503, { error: "Temporary extraction failure" });
-  return hold.empty ? {} : { article: { title: "Old X Article", content_state: { blocks: [{ text: body }] } } };
-});
-process.env.SOCIALDATA_API_KEY = "test-key";
-process.env.SOCIALDATA_BASE_URL = socialdata.url;
-process.env.JINA_API_KEY = "test-key";
 config.allowPrivateNetworkFetch = true;
-// Server errors are asked again at once here, not after the production waits.
-serverErrorRetryDelaysMs.fill(0);
 before(async () => {
   await sql`INSERT INTO sources(id,name,kind) VALUES (${sourceId},'Extraction consistency','rss')`;
-  await sql`UPDATE budgets SET per_minute=1000,per_hour=1000,per_day=1000 WHERE service='socialdata'`;
-  // Jina stopped: a page without a readable body stays without one.
-  await sql`UPDATE budgets SET per_minute=0,per_hour=0,per_day=0 WHERE service='jina'`;
 });
-after(async () => { page.close(); await socialdata.close(); await stopBoss(); await closeDb(); });
+after(async () => { page.close(); await stopBoss(); await closeDb(); });
 const reset = (count = 1, empty = false) => { presentationHtml = null; hold = { entered: gate(), release: gate(), count, empty }; };
 const state = async (id: string) => ({ ...(await sql`SELECT title,body_text,body_status,revision,content_hash FROM articles WHERE id=${id}`)[0] });
 
@@ -92,18 +81,16 @@ test("a source can read a text alternate without losing patch lines or mistaking
   const detail = await fetchDetail(candidate!.url, source, { date: false, title: true, summary: false, body: true });
   assert.equal(detail.title, 'Commit title');
   assert.equal(detail.body, null, 'metadata extraction must leave the alternate body for extraction');
-  const got = await extractFromUrl(`${base}/commit/abc?lang=en`, "test-patch", pageRules({ detail: { bodyUrlSuffix: ".patch" } }), { paidFallback: false });
+  const got = await extractFromUrl(`${base}/commit/abc?lang=en`, "test-patch", pageRules({ detail: { bodyUrlSuffix: ".patch" } }));
   assert.ok(got);
   assert.match(got.text, /\n-Old offer ended\n\+New free model credits <100>/);
   assert.match(got.html, /&lt;100&gt;/);
 });
 
-for (const x of [false, true]) for (const empty of [false, true]) {
-  test(`a stale ${x ? "X Article" : "page"} ${empty ? "empty" : "successful"} response cannot change newer material`, async () => {
+for (const empty of [false, true]) {
+  test(`a stale page ${empty ? "empty" : "successful"} response cannot change newer material`, async () => {
     reset(1, empty);
-    const tweetId = `${Date.now()}${empty ? 2 : 1}`;
-    const material = { sourceId, url: `${base}/${tag()}`, title: "Original", via: "fetch" as const,
-      ...(x ? { xPost: { tweetId, authorName: "Author", handle: "author", text: "https://x.com/i/article/123" } } : {}) };
+    const material = { sourceId, url: `${base}/${tag()}`, title: "Original", via: "fetch" as const };
     const { articleId } = await upsertMaterial(material);
     const pending = extractArticleBody(articleId);
     await hold.entered.promise;
@@ -196,10 +183,8 @@ test("an obsolete extraction failure cannot penalize a newer complete report", a
   reset();
   hold.failed = true;
   const source = `${sourceId}-worker`;
-  await sql`INSERT INTO sources(id,name,kind) VALUES (${source},'Extraction worker','x_search')`;
-  const postIdForFixture = "90000000000059";
-  const material = { sourceId: source, url: `https://x.com/author/status/${postIdForFixture}`, title: "Original", via: "fetch" as const,
-    xPost: { tweetId: postIdForFixture, authorName: "Author", handle: "author", text: "https://x.com/i/article/123" } };
+  await sql`INSERT INTO sources(id,name,kind) VALUES (${source},'Extraction worker','rss')`;
+  const material = { sourceId: source, url: `${base}/${tag()}`, title: "Original", via: "fetch" as const };
   const { articleId } = await upsertMaterial(material);
   const job = await queueProcessing(articleId);
   await registerExtractionJobs(await getBoss());
@@ -264,7 +249,7 @@ test("licensed originals show inline and attached images and warm the lead", asy
   if (ENGLISH) {
     const app = await buildApp();
     try {
-      const pending = (await app.inject(`/api/site/en/items/${articleId}`)).json();
+      const pending = (await app.inject(`/api/site/items/${articleId}`)).json();
       assert.equal(pending.editionPending, true);
       assert.equal(pending.availableLanguage, "zh");
       assert.ok(pending.original.html.includes(original));

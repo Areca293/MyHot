@@ -345,7 +345,7 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
       const remainingSec = lifetime ? Math.floor((lifetime.expiresAtMs - nowMs) / 1000) : 0;
       if (!lifetime || remainingSec < MIN_MATERIALIZE_TTL_SEC) {
         // Public 200 approaching or crossing an expiry boundary (<5s, including real midnight no-cache/no-store +
-        // X-Accel-Expires: 0 from web.ts / free-tokens): keep existing Fail-Open snapshot untouched and schedule refresh.
+        // X-Accel-Expires: 0): keep existing Fail-Open snapshot untouched and schedule refresh.
         clearRolloverTimer(route.path);
         let deadlineMs = lifetime ? lifetime.expiresAtMs : 0;
         if (!deadlineMs && xAccel?.trim().startsWith("@")) {
@@ -583,7 +583,6 @@ export function attachL0Snapshots(app: FastifyInstance, opts: L0SnapshotsOptions
     if (canL0Skip(req)) return null;
     if (req.method !== "GET" && req.method !== "HEAD") return null;
     if (hasCredentials(req.headers)) return null;
-    if (/aihot-skill\//i.test(headerString(req.headers["user-agent"]) ?? "")) return null;
     const route = byPath.get(req.raw.url ?? "");
     if (!route || acceptConflicts(route.kind, req.headers.accept) || requestJsonNotice(req) !== null) return null;
     return route;

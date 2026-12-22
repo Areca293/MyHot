@@ -288,8 +288,8 @@ export function ogCacheRelPath(name: string): string {
 }
 
 /**
- * PNG bytes of a share image, from the disk cache (`<2-hex>/<name>.png`, falling back to legacy flat `<name>.png`)
- * when it was rendered before. Concurrent requests share one render; the file is written aside and moved into place.
+ * PNG bytes of a share image, from the disk cache (`<2-hex>/<name>.png`) when it was rendered before.
+ * Concurrent requests share one render; the file is written aside and moved into place.
  */
 export function renderPng(name: string, size: { width: number; height: number }, tree: () => Promise<Node>): Promise<Buffer> {
   let job = inflight.get(name);
@@ -300,14 +300,11 @@ export function renderPng(name: string, size: { width: number; height: number },
   return job;
 }
 
-/** Returns the cached PNG location (sharded or legacy flat) without reading bytes, or null if not yet on disk. */
+/** Returns the cached PNG location without reading bytes, or null if not yet on disk. */
 export async function findOgFile(name: string): Promise<{ file: string; relPath: string } | null> {
   const relPath = ogCacheRelPath(name);
   const sharded = path.join(CACHE_DIR, relPath);
   if (await stat(sharded, { throwIfNoEntry: false })) return { file: sharded, relPath };
-  const legacyRel = `${name}.png`;
-  const legacy = path.join(CACHE_DIR, legacyRel);
-  if (await stat(legacy, { throwIfNoEntry: false })) return { file: legacy, relPath: legacyRel };
   return null;
 }
 
@@ -330,14 +327,8 @@ async function render(name: string, size: { width: number; height: number }, tre
   const sharded = path.join(CACHE_DIR, ogCacheRelPath(name));
   try {
     return await readFile(sharded);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      try {
-        return await readFile(path.join(CACHE_DIR, `${name}.png`));
-      } catch {
-        // not in legacy flat cache either
-      }
-    }
+  } catch {
+    // not cached yet
   }
   const svg = await satori(await tree() as never, { ...size, fonts: await fonts() });
   const png = await sharp(Buffer.from(svg)).png(OG_PNG).toBuffer();

@@ -32,15 +32,8 @@ test("scope matching covers both languages, feeds, pages, JSON and Agent Markdow
     }
   }
   assert.ok(shouldEvictPath("/api/v1/agent/stories/abc", "article:unrelated-article"));
-  for (const path of ["/resets", "/resets.data", "/zh/resets", "/zh/resets.data"]) assert.ok(shouldEvictPath(path, "reset:codex"));
   assert.equal(shouldEvictPath("/daily/2026-10-01", "lists"), false);
   assert.equal(shouldEvictPath("/api/v1/agent/daily/2026-10-01", "lists"), false);
-  assert.equal(shouldEvictPath("/api/v1/agent/leaderboard", "lists"), false);
-  for (const path of ["/topics", "/topics.data", "/topics/openai", "/topics/openai.data", "/topics", "/topics.data", "/topics/openai", "/topics/openai.data", "/api/site/zh/topics", "/api/site/zh/topics/openai", "/api/site/topics", "/api/site/topics/openai", "/leaderboard", "/leaderboard", "/leaderboard.md", "/api/site/leaderboard/boards", "/sitemap.xml"]) {
-    assert.ok(shouldEvictPath(path, "leaderboard"), path);
-  }
-  assert.equal(shouldEvictPath("/daily/2026-10-01", "leaderboard"), false);
-  assert.equal(shouldEvictPath("/leaderboard", "reset:codex"), false);
   for (const path of ["/", "/all", "/items/abc", "/daily/2026-10-01", "/api/v1/hot-topics", "/api/site/zh/items/abc"]) {
     assert.equal(shouldEvictPath(path, "media-revocations"), false, `media-revocations must not evict ${path}`);
   }
@@ -50,7 +43,7 @@ test("scope matching covers both languages, feeds, pages, JSON and Agent Markdow
     assert.ok(shouldEvictPath(path, "hot"), `hot must evict ${path}`);
   }
   for (const path of ["/", "/_.data", "/en", "/all", "/all", "/api/site/zh/timeline", "/api/site/zh/pool",
-    "/api/v1/items", "/api/v1/agent/latest", "/zh/feed.xml", "/sitemap.xml", "/daily/2026-10-01", "/leaderboard", "/free-tokens"]) {
+    "/api/v1/items", "/api/v1/agent/latest", "/zh/feed.xml", "/sitemap.xml", "/daily/2026-10-01"]) {
     assert.equal(shouldEvictPath(path, "hot"), false, `hot must not evict ${path}`);
   }
   // Mechanical exhaustiveness guard: every declared PublicCacheScope (other than "all") must have an
@@ -78,13 +71,11 @@ test("scope matching covers both languages, feeds, pages, JSON and Agent Markdow
 });
 
 test("cache keys preserve data selectors and distinguish strict query errors", () => {
-  for (const path of ["/zh/feed.xml", "/feed/full.xml", "/aihot-skill/install.sh", "/.well-known/security.txt", "/sitemaps/a.xml", "/contact/qr",
-    "/leaderboard.md", "/leaderboard/prices.md", "/leaderboard/category/coding.md", "/leaderboard/category/coding/prices.md", "/leaderboard/claude-opus-5-5.md", "/leaderboard.md",
-    "/api/site/leaderboard/boards", "/api/site/leaderboard/boards", "/api/site/leaderboard/models/foo", "/api/site/leaderboard/models/foo", "/api/site/leaderboard/sources", "/api/site/leaderboard/rules",
+  for (const path of ["/zh/feed.xml", "/feed/full.xml", "/.well-known/security.txt", "/sitemaps/a.xml",
     "/api/site/zh/search/suggestions", "/api/site/reports/daily/latest-page", "/api/site/items/abc/original"]) {
     assert.equal(originCacheKey(path, "?ref=a&x=9&cb=rand"), path);
   }
-  assert.equal(originCacheKey("/api/site/leaderboard/boards", "?x=%00"), null);
+  assert.equal(originCacheKey("/api/site/topics", "?x=%00"), null);
   for (const [path, query, expected] of [
     ["/api/site/timeline", "?tag=x&foo=1&cursor=y", "?cursor=y&tag=x"],
     ["/api/site/zh/pool", "?tag=x&q=y&page=2&extra=a", "?page=2&q=y&tag=x"],
@@ -105,13 +96,12 @@ test("cache keys preserve data selectors and distinguish strict query errors", (
     assert.equal(shouldEvictPath(pathname, "chinese"), true, pathname);
     assert.equal(shouldEvictPath(pathname, "english"), false, pathname);
   }
-  for (const pathname of ["/", "/items/abc", "/api/site/items/abc", "/api/site/en/items/abc", "/og/site.png", "/api/v1/items?lang=en"]) {
+  for (const pathname of ["/", "/items/abc", "/api/site/items/abc", "/og/site.png", "/api/v1/items?lang=en"]) {
     assert.equal(shouldEvictPath(pathname, "english"), true, pathname);
     assert.equal(shouldEvictPath(pathname, "chinese"), false, pathname);
   }
   assert.equal(originCacheKey("/api/v1/selected/snapshot", "?page=cursor"), null);
-  for (const path of ["/hot", "/about.data", "/story/abc", "/daily/archive", "/topics/a/page/2.data",
-    "/leaderboard", "/leaderboard.data", "/leaderboard", "/leaderboard/prices.data", "/leaderboard/category/coding", "/leaderboard/claude-opus-5-5", "/leaderboard/rules.data"]) {
+  for (const path of ["/hot", "/about.data", "/story/abc", "/daily/archive", "/topics/a/page/2.data"]) {
     assert.equal(pageCacheKey(path, "?foo=y&ref=a&cb=rand&from=coding"), path);
   }
   assert.equal(pageCacheKey("/zh.data", "?utm_ref=y&q=hello&channel=x"), "/zh.data?channel=x&q=hello");
@@ -147,31 +137,31 @@ test("query permutations share a handler while duplicate, unknown and cursor par
   const cache = attachOriginCache(app, { listenDb: false });
   t.after(() => app.close());
   let reads = 0;
-  let lbReads = 0;
+  let querylessReads = 0;
   app.get("/api/v1/items", async (req, reply) => {
     reads++;
     try { strictQuery(req, ["mode", "window"]); } catch { return reply.code(400).send(); }
     return reply.header("cache-control", "public, max-age=60").send("ok");
   });
   app.get("/api/v1/selected/snapshot", async (_req, reply) => reply.header("cache-control", "public, max-age=60").send("ok"));
-  app.get("/leaderboard.md", async (_req, reply) => {
-    lbReads++;
-    return reply.header("cache-control", "public, max-age=120, s-maxage=3600").type("text/markdown; charset=utf-8").send("# board");
+  app.get("/llms.txt", async (_req, reply) => {
+    querylessReads++;
+    return reply.header("cache-control", "public, max-age=120, s-maxage=3600").type("text/plain; charset=utf-8").send("# llms");
   });
-  app.get("/api/site/leaderboard/boards", async (_req, reply) => {
-    lbReads++;
+  app.get("/api/site/topics", async (_req, reply) => {
+    querylessReads++;
     return reply.header("cache-control", "public, max-age=120, s-maxage=3600").send({ ok: true });
   });
   for (const query of ["mode=all&window=24h", "window=24h&mode=all"]) assert.equal((await app.inject("/api/v1/items?" + query)).statusCode, 200);
   assert.equal(reads, 1);
-  // Random cache-buster queries on leaderboard Markdown and site JSON must hit the cached object once.
-  for (const u of ["/leaderboard.md", "/leaderboard.md?cb=1", "/leaderboard.md?cb=2&v=rand"]) {
+  // Random cache-buster queries on queryless files and site JSON must hit the cached object once.
+  for (const u of ["/llms.txt", "/llms.txt?cb=1", "/llms.txt?cb=2&v=rand"]) {
     assert.equal((await app.inject(u)).statusCode, 200);
   }
-  for (const u of ["/api/site/leaderboard/boards", "/api/site/leaderboard/boards?cb=1", "/api/site/leaderboard/boards?foo=bar"]) {
+  for (const u of ["/api/site/topics", "/api/site/topics?cb=1", "/api/site/topics?foo=bar"]) {
     assert.equal((await app.inject(u)).statusCode, 200);
   }
-  assert.equal(lbReads, 2);
+  assert.equal(querylessReads, 2);
   for (const query of ["mode=all&window=24h&b=1", "mode=all&window=24h&mode=all"]) assert.equal((await app.inject("/api/v1/items?" + query)).statusCode, 400);
   await app.inject("/api/v1/selected/snapshot?page=cursor");
   assert.equal(cache.stats().entries, 3);
@@ -212,8 +202,8 @@ test("identity and 304 allocate no compressed bytes, each requested encoding is 
   const cache = attachOriginCache(app, { listenDb: false });
   t.after(() => app.close());
   const body = "printf 'hello world'\n".repeat(150);
-  const url = "/aihot-skill/install.sh";
-  app.get(url, async (_req, reply) => reply.header("etag", '"shell"').header("cache-control", "public, max-age=60").type("application/x-sh").send(body));
+  const url = "/llms.txt";
+  app.get(url, async (_req, reply) => reply.header("etag", '"shell"').header("cache-control", "public, max-age=60").type("text/plain; charset=utf-8").send(body));
   const get = (encoding: string, conditional = false) => app.inject({ url, headers: {
     "accept-encoding": encoding, ...(conditional ? { "if-none-match": '"shell"' } : {}),
   } });
@@ -386,7 +376,7 @@ test("MCP module answers survive unrelated lists and reports, and change immedia
   const tool = "get_example_board";
   const name = mcpToolName(tool);
   installModules([{ name: "example", agent: { abilities: [{
-    path: "/leaderboard", title: "Board", ask: "Current board", answer: async () => "board", etagPrefix: "board", cacheControl: "public, max-age=30",
+    path: "/example-board", title: "Board", ask: "Current board", answer: async () => "board", etagPrefix: "board", cacheControl: "public, max-age=30",
     mcp: { tool, use: "for boards", description: "Read the board", input: z.object({}),
       run: async () => ({ text: "Board " + ++reads, structured: { reads } }) },
   }] } }]);
@@ -405,11 +395,11 @@ test("MCP module answers survive unrelated lists and reports, and change immedia
   };
   const first = await call();
   assert.equal(first.structuredContent.reads, 1);
-  for (const scope of ["lists", "reports", "reset:codex"]) {
+  for (const scope of ["lists", "reports"]) {
     dispatchLocalCacheInvalidation(scope);
     assert.deepEqual(await call(), first);
   }
-  dispatchLocalCacheInvalidation("leaderboard");
+  dispatchLocalCacheInvalidation("example-board");
   assert.equal((await call()).structuredContent.reads, 2);
 });
 

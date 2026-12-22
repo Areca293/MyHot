@@ -17,8 +17,6 @@ import { quotedTweetId, quotedTweetIdSql } from '@aihot/backend/content/posts';
 import { publicSourceName, publicSourceNameSql } from '@aihot/backend/publication/rules';
 import { stopBoss } from '@aihot/backend/jobs/queue';
 import { buildApp } from '../apps/api/src/app.ts';
-import { appendLink } from '../apps/api/src/http/respond.ts';
-import type { FastifyReply } from 'fastify';
 import type { ReportKind } from '@aihot/contracts/reports';
 import type { SiteItemDetail } from '@aihot/contracts/site';
 
@@ -294,7 +292,7 @@ test('an article page names the first daily whose page lists it, not one that on
   assert.deepEqual(await dailyOf(developments[0]!.itemId), { key: later, lead: true }, 'that issue leads with its only entry');
 });
 
-test('publicSourceNameSql and quotedTweetIdSql match JS, report routes validate boundary years, ETag rejects quoted *, pool clamps non-integers, and appendLink handles empty Link', async () => {
+test('publicSourceNameSql and quotedTweetIdSql match JS, report routes validate boundary years, ETag rejects quoted *, and pool clamps non-integers', async () => {
   const samples = [
     'OpenAI：官网动态（RSS · 排除企业/客户案例）',
     '某媒体（外层（内层注释）补充）',
@@ -342,14 +340,4 @@ test('publicSourceNameSql and quotedTweetIdSql match JS, report routes validate 
   const pool = await app.inject({ method: 'GET', url: '/api/site/zh/pool?page=1.5' });
   assert.equal(pool.statusCode, 200, pool.body);
   assert.equal(pool.json().page, 1);
-
-  const headers = new Map<string, string | string[]>();
-  const fakeReply = {
-    getHeader: (k: string) => headers.get(k),
-    header: (k: string, v: string) => { headers.set(k, v); return fakeReply; },
-  } as unknown as FastifyReply;
-  appendLink(fakeReply, '<https://example.com/a>; rel="canonical"');
-  assert.equal(headers.get('Link'), '<https://example.com/a>; rel="canonical"');
-  appendLink(fakeReply, '<https://example.com/b>; rel="alternate"');
-  assert.equal(headers.get('Link'), '<https://example.com/a>; rel="canonical", <https://example.com/b>; rel="alternate"');
 });

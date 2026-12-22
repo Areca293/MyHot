@@ -755,16 +755,6 @@ async function produce(url: string, mode: string): Promise<PreparedImage> {
   return attachEtag(file, relPath, key, url, prepared, `${prepared.body.length}\t${prepared.type}\t${etag}`, info?.mtimeMs ?? null);
 }
 
-/** Only the serial media worker runs the encoder. A cold player can still use the original GIF. */
-export async function cachedGifVideo(url: string): Promise<Buffer | null> {
-  try {
-    return await readFile(cacheFile(url, GIF_VIDEO_MODE));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
-
 /** Locates a prepared GIF video on disk without buffering the MP4 into V8 heap. */
 export async function locateGifVideo(url: string): Promise<GifVideoLocation> {
   const key = `${GIF_VIDEO_MODE}|${url}`;

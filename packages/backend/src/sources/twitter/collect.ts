@@ -9,7 +9,7 @@ import { providerConfig, twitterConfig, twitterEnabled } from "../../providers/t
 import { chargeTwitter, saveTwitterState, settleTwitterFailure, settleTwitterPage, syncTwitterUsage, twitterBudget, twitterReceipt, twitterState } from "../../providers/twitter/quota.ts";
 import { TWITTER_PROVIDERS, TwitterError, TwitterRejected, type SnapshotProvider, type SearchProvider, type TwitterFailure, type TwitterPage, type TwitterProviderName } from "../../providers/twitter/types.ts";
 import { weirProvider } from "../../providers/twitter/weir.ts";
-import { xIdTimestampMs } from "../x.ts";
+import { xIdTimestampMs } from "../../content/posts.ts";
 import { nextStaggeredFetchAt, twitterCohortPhaseMs } from "../stagger.ts";
 import type { SourceRow } from "../types.ts";
 import { twitterAccount } from "./accounts.ts";

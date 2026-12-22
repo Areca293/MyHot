@@ -34,7 +34,6 @@ interface ReaderPage {
   path: string;
   file: string;
   id?: string;
-  chineseOnly?: true;
 }
 
 /** Both editions render the same route module. */
@@ -100,7 +99,7 @@ let english: readonly string[] | null = null;
 export function englishPages(): readonly string[] {
   if (!ENGLISH) return [];
   english ??= [
-    ...READER_PAGES.filter((p) => !p.chineseOnly).map((p) => `/${p.path}`),
+    ...READER_PAGES.map((p) => `/${p.path}`),
     ...MODULES.flatMap((m) => (m.pages ?? []).flatMap((p) => ("layout" in p ? p.pages : [p]))
       .filter((p) => (m.en || p.en) && !p.gray && !p.admin)
       .map((p) => `/${p.path}`)),

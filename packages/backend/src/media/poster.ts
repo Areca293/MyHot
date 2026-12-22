@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { renderSVG } from "uqr";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { SITE } from "@aihot/site";
-import { clamp, ENGLISH_LAYOUT_VERSION, ensurePngFile, FALLBACK_FONTS, fitLines, h, loadBrandMark, nameMark, plainEnglish, renderPng, SITE_HOST, wrapLines, type Node } from "./og.ts";
+import { clamp, ENGLISH_LAYOUT_VERSION, FALLBACK_FONTS, fitLines, h, loadBrandMark, nameMark, plainEnglish, renderPng, SITE_HOST, wrapLines, type Node } from "./og.ts";
 
 const POSTER_MARK = loadBrandMark("wordmark.svg", 50);
 export const POSTER_TEMPLATE_VERSION = `poster-2026-12-14.1-${POSTER_MARK.version}`;
@@ -147,11 +147,4 @@ export function posterEtag(p: Poster): string {
 export async function renderPoster(p: Poster): Promise<{ png: Buffer; etag: string }> {
   const etag = posterEtag(p);
   return { png: await renderPng(`poster-${etag}`, { width: WIDTH, height: HEIGHT }, () => tree(p)), etag };
-}
-
-/** Ensures the poster PNG exists on disk for zero-copy serving without loading bytes into RAM when already cached. */
-export async function ensurePosterFile(p: Poster): Promise<{ file: string; relPath: string; etag: string }> {
-  const etag = posterEtag(p);
-  const loc = await ensurePngFile(`poster-${etag}`, { width: WIDTH, height: HEIGHT }, () => tree(p));
-  return { ...loc, etag };
 }
