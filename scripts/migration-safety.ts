@@ -128,7 +128,7 @@ export function migrationPlan(text: string): MigrationPlan {
 
 /**
  * Column names that indicate stored web snapshots, raw HTML or large response blobs, which belong on
- * compressed local disk (`content/web-page.ts` `writePageSnapshot`) rather than PostgreSQL TOAST.
+ * compressed local disk rather than PostgreSQL TOAST.
  * Metadata identifiers such as `snapshot_id` or `source_snapshot_ids` are intentionally excluded.
  */
 export const LARGE_BLOB_COLUMN_PATTERN =
@@ -169,7 +169,7 @@ export function migrationDataPlacementViolations(text: string): string[] {
           const col = unquoteIdent(segment[0]!);
           const typeWord = columnTypeWord(segment, 1);
           if (!TABLE_CONSTRAINT_KEYWORDS.has(col) && typeWord && LARGE_BLOB_TYPES.has(typeWord) && LARGE_BLOB_COLUMN_PATTERN.test(col)) {
-            problems.push(`${table}.${col}: store web snapshots and raw HTML on local compressed disk (content/web-page.ts writePageSnapshot), not in PostgreSQL`);
+            problems.push(`${table}.${col}: store web snapshots and raw HTML on local compressed disk, not in PostgreSQL`);
           }
         }
         segment = [];
@@ -197,7 +197,7 @@ export function migrationDataPlacementViolations(text: string): string[] {
         if (!colTok || !typeWord) continue;
         const col = unquoteIdent(colTok);
         if (LARGE_BLOB_TYPES.has(typeWord) && LARGE_BLOB_COLUMN_PATTERN.test(col)) {
-          problems.push(`${table}.${col}: store web snapshots and raw HTML on local compressed disk (content/web-page.ts writePageSnapshot), not in PostgreSQL`);
+          problems.push(`${table}.${col}: store web snapshots and raw HTML on local compressed disk, not in PostgreSQL`);
         }
         continue;
       }

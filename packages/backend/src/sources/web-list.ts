@@ -3,7 +3,7 @@ import * as cheerio from "cheerio";
 import { marked } from "marked";
 import { guardedFetch, languageHeaders, requireOk } from "../lib/http-fetch.ts";
 import { contentDocument, UnavailablePageError } from "../lib/page-content.ts";
-import { fetchConditionalListing, fetchListing, type ListingRead, type ListingValidator } from "./listing-fetch.ts";
+import { fetchConditionalListing, type ListingRead, type ListingValidator } from "./listing-fetch.ts";
 import { identityKeyForUrl, normalizeUrl } from "../lib/url.ts";
 import { collapseWhitespace, stripTags } from "../lib/text.ts";
 import { isSignInRedirect, isSignInUrl, pagePublicationDate, pageRules, readableDocument, type ExtractedBody } from "../content/readable.ts";
@@ -93,10 +93,7 @@ async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {
       : "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
     ...languageHeaders(source.config.acceptLanguage),
   };
-  // The MiMo homepage's validators only cover the shell. Its blog list lives in a separate script.
-  const { res, validator, notModified } = source.config.adapter === "mimo_home"
-    ? { res: await fetchListing(url, { headers: plain, timeoutMs: 25_000 }), validator: null, notModified: false }
-    : await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "listing", timeoutMs: 25_000 });
+  const { res, validator, notModified } = await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "listing", timeoutMs: 25_000 });
   if (notModified) return { text: "", viaJina: false, base: source.config.baseUrl ?? res.url, validator, notModified: true, unchangedStatus: res.status };
   requireOk(res);
   const text = res.text();
@@ -298,81 +295,12 @@ function fromMarkdownChangelog(markdown: string, base: string, source: SourceRow
   return out;
 }
 
-async function fetchScript(url: string): Promise<string> {
-  return requireOk(await guardedFetch(url, { timeoutMs: 25_000 }), url).text();
-}
-
-/** A double-quoted string literal in minified script. */
-const SCRIPT_STRING = String.raw`"(?:[^"\\]|\\.)*"`;
-function scriptString(literal: string): string {
-  try {
-    return JSON.parse(literal.replace(/\\x([0-9a-f]{2})/gi, "\\u00$1").replace(/\\'/g, "'"));
-  } catch {
-    return literal.slice(1, -1);
-  }
-}
-
-/**
- * mimo.xiaomi.com (config.adapter "mimo_home"). The homepage's post rows navigate by script: its HTML has
- * their titles but no links, so the generic parse found only the menu (MiMo Desktop, 简体中文, #paper).
- * The rows are a prop of the homepage's own chunk, `sectionTitle:"Blog", … blogs:[{title:"…",
- * link:"/blog/…", desc:"…"}, …]`; the site's route table names the chunks of path "/" and the runtime's
- * chunk map their files, both in the scripts the homepage loads. A homepage that no longer looks like
- * this fails the fetch instead of falling back to the menu.
- */
-async function fromMimoHome(html: string, base: string, source: SourceRow): Promise<Candidate[]> {
-  let routeChunks: string[] = [];
-  let chunkFile: ((id: string) => string | null) | null = null;
-  // Entry scripts come last; the libraries loaded before them hold neither table.
-  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)].map((m) => absolute(m[1], base)).filter((u) => u !== null);
-  for (const src of scripts.reverse()) {
-    if (routeChunks.length && chunkFile) break;
-    const js = await fetchScript(src);
-    const route = /\{path:"\/",[^{}]*\}/.exec(js)?.[0];
-    if (route) routeChunks = [...route.matchAll(/\.e\("([^"]+)"\)/g)].map((m) => m[1]!);
-    const map = /"(static\/js\/async\/)"\+\w+\+"\."\+\(?\{([^}]*)\}\)?\[\w+\]\+"\.js"/.exec(js);
-    const publicPath = /\b\w+\.p="([^"]*)"/.exec(js)?.[1];
-    if (map && publicPath !== undefined) {
-      const names = new Map([...map[2]!.matchAll(/"?(\w+)"?:"(\w+)"/g)].map((m) => [m[1]!, m[2]!]));
-      const root = new URL(publicPath, src);
-      chunkFile = (id) => (names.has(id) ? new URL(`${map[1]}${id}.${names.get(id)}.js`, root).toString() : null);
-    }
-  }
-  if (!routeChunks.length || !chunkFile) throw new FetchError("mimo_home: no route table or chunk map in the homepage scripts");
-  const listing = String(source.config.url ?? base);
-  // The page's own chunk is the last one its route loads.
-  for (const id of routeChunks.reverse()) {
-    const file = chunkFile(id);
-    if (!file) continue;
-    const js = await fetchScript(file);
-    const at = js.indexOf('sectionTitle:"Blog"');
-    if (at < 0) continue;
-    const next = js.indexOf("sectionTitle:", at + 1);
-    const section = js.slice(at, next < 0 ? undefined : next);
-    const out: Candidate[] = [];
-    for (const [row] of section.matchAll(new RegExp(String.raw`\{(?:[^{}"]|${SCRIPT_STRING})*\}`, "g"))) {
-      const field = (name: string) => {
-        const m = new RegExp(String.raw`\b${name}:(${SCRIPT_STRING})`).exec(row);
-        return m ? collapseWhitespace(scriptString(m[1]!)) : "";
-      };
-      const url = absolute(field("link"), base);
-      const title = field("title");
-      if (!url || !title || out.some((c) => c.url === url) || !allowed(url, source) || listingItself(url, listing)) continue;
-      const desc = field("desc");
-      out.push({ url, title, excerpt: desc && desc !== title ? desc : null });
-    }
-    return out;
-  }
-  throw new FetchError("mimo_home: no Blog list in the homepage's chunks");
-}
-
 export async function readWebList(source: SourceRow, opts: { force?: boolean } = {}): Promise<ListingRead> {
   const { text, document, viaJina, base, validator, notModified, unchangedStatus } = await fetchListingText(source, opts);
   if (notModified) return { candidates: [], validator, notModified: true, unchangedStatus };
-  const mode = source.config.adapter === "mimo_home" ? "mimo_home" : source.config.parseMode ?? (viaJina ? "markdown" : "html");
+  const mode = source.config.parseMode ?? (viaJina ? "markdown" : "html");
   let out: Candidate[];
-  if (mode === "mimo_home") out = await fromMimoHome(text, base, source);
-  else if (mode === "markdown") out = fromMarkdown(text, base, source);
+  if (mode === "markdown") out = fromMarkdown(text, base, source);
   else if (mode === "docusaurus_changelog") out = fromDocusaurusChangelog(text, base, source);
   else if (mode === "markdown_changelog") out = fromMarkdownChangelog(text, base, source);
   else if (mode === "intercom_changelog") out = fromIntercomChangelog(text, base, source);

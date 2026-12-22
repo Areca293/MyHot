@@ -385,7 +385,7 @@ const WEB_PAGE_PRIMITIVES: ReadonlyArray<{ pattern: RegExp; isFlight?: true; all
   {
     pattern: FLIGHT_PUSH_PATTERN,
     isFlight: true,
-    fix: "不要重复实现 Next.js RSC 提取，请复用 packages/backend/src/content/web-page.ts 的 extractRscText / fetchWebPage",
+    fix: "不要重复实现 Next.js RSC 提取，请复用 packages/backend/src/content/web-page.ts 的 extractRscText / extractRscBody",
   },
   {
     pattern: /\b(?:cf_chl_opt|_cf_chl_|acw_sc__v2)\b|challenges\.cloudflare\.com\/turnstile|hcaptcha\.com\/1\/api\.js|turing\.captcha\.qcloud\.com/i,
@@ -393,12 +393,7 @@ const WEB_PAGE_PRIMITIVES: ReadonlyArray<{ pattern: RegExp; isFlight?: true; all
   },
   {
     pattern: /rel\s*=\s*["'`]?alternate["'`]?[^>]*text\/markdown|type\s*=\s*["'`]?text\/markdown["'`]?[^>]*alternate/i,
-    fix: "不要重复实现 Markdown 备选页协商，请复用 packages/backend/src/content/web-page.ts 的 fetchAlternateMarkdown / fetchWebPage",
-  },
-  {
-    pattern: /["'`]page-snapshots["'`]/,
-    allow: new Set(["packages/backend/src/operations/backup.ts"]),
-    fix: "不要直接拼装 page-snapshots 目录，请使用 packages/backend/src/content/web-page.ts 的快照读写原语",
+    fix: "不要重复实现 Markdown 备选页协商，请复用 packages/backend/src/content/web-page.ts 的 fetchAlternateMarkdown",
   },
 ];
 
@@ -478,7 +473,7 @@ export function rawGlobalFetchViolations(file: string, source: string): Violatio
       && obj?.type === "Identifier"
       && ["globalThis", "window", "self"].includes(String(obj.name));
     if (isDirect || isGlobalMember) {
-      hits.push({ line: lineOf(node), fix: "模块服务端代码禁止直接调用裸 fetch()；请统一走 @aihot/backend/lib/http-fetch (guardedFetch / conditionalFetch) 或 @aihot/backend/content/web-page (fetchWebPage)" });
+      hits.push({ line: lineOf(node), fix: "模块服务端代码禁止直接调用裸 fetch()；请统一走 @aihot/backend/lib/http-fetch (guardedFetch / conditionalFetch)" });
     }
   });
   return hits;

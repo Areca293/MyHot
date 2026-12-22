@@ -488,7 +488,7 @@ test("every active table declares a valid retention class backed by real pruning
     if (!LARGE_BLOB_COLUMN_PATTERN.test(column)) continue;
     const ref = `${table}.${column}`;
     if (CORE_ENGINE_HTML_COLUMNS.has(ref) || pendingRemovalCols.has(ref)) continue;
-    colIssues.push(`${ref} (${dataType}): store web page snapshots and raw HTML on local compressed disk (content/web-page.ts writePageSnapshot), not in PostgreSQL`);
+    colIssues.push(`${ref} (${dataType}): store web page snapshots and raw HTML on local compressed disk, not in PostgreSQL`);
   }
   assert.deepEqual(colIssues, [], colIssues.join("\n"));
 });
