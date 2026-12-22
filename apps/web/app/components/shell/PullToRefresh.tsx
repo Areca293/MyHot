@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRevalidator } from "react-router";
 import { MOTION } from "../../lib/motion";
+import { Spinner } from "../ui/Spinner";
 
 const TRIGGER = 60; // pull distance where refresh triggers and rests without jumping back up
 const GIVE = 0.65; // touch pull damping (~100px finger drag reaches TRIGGER)
@@ -202,9 +203,7 @@ export function PullToRefresh() {
       className="pointer-events-none fixed inset-x-0 top-[calc(var(--bar-h)+env(safe-area-inset-top))] z-30 flex -translate-y-11 justify-center opacity-0 transition-[opacity,translate] duration-(--dur-move) lg:left-[calc(4rem+env(safe-area-inset-left))] lg:right-[env(safe-area-inset-right)] wide:left-[calc(180px+env(safe-area-inset-left))]"
     >
       <span className="grid size-9 place-items-center rounded-full bg-surface text-accent shadow-[var(--shadow-soft)] ring-1 ring-line-soft">
-        <svg viewBox="0 0 24 24" className={`size-5 ${spinning ? "animate-spin" : ""}`} aria-hidden="true">
-          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeDasharray="42 15" />
-        </svg>
+        <Spinner className="size-5" spinning={spinning} />
       </span>
     </div>
   );

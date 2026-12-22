@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigation } from "react-router";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
+import { Spinner } from "../../components/ui/Spinner";
 import { isCrawlerUserAgent, isHydrated } from "../../lib/hydration";
 import { useT } from "../../lib/i18n";
 import { scrollBehavior } from "../../lib/motion";
@@ -200,7 +200,7 @@ export function FeedStart<T>({ url, initial, onPage, resetUrl }: {
     <div role="status" data-feed-has-newer="" style={{ overflowAnchor: "none" }} className="mb-2 flex min-h-[52px] items-center justify-center">
       {status === "loading" ? (
         <span className="anim-fade-in inline-flex items-center gap-2 text-ui-caption-lg text-ink-4">
-          <RingMark className="size-4 text-accent" spinning /> {t("加载更新内容…", "Loading newer…")}
+          <Spinner className="size-4 text-accent" /> {t("加载更新内容…", "Loading newer…")}
         </span>
       ) : status === "error" ? (
         <button type="button" onClick={() => load("click")} className="press h-11 rounded-full border border-hot/30 px-4 text-ui-label text-hot hover:bg-hot-soft lg:h-9 touch:h-11">
@@ -269,18 +269,14 @@ export function FeedEnd<T>({ url, initial, onPage, resetUrl, empty }: {
 
   return (
     <div ref={foot} role="status" className="flex min-h-[84px] items-center justify-center">
-      {status === "loading" ? (
-        <span className="anim-fade-in inline-flex items-center gap-2 text-ui-caption-lg text-ink-4">
-          <RingMark className="size-4 text-accent" spinning /> {t("加载中…", "Loading…")}
-        </span>
-      ) : status === "error" ? (
+      {status === "error" ? (
         <button type="button" onClick={load} className="press h-11 rounded-full border border-hot/30 px-4 text-ui-label text-hot hover:bg-hot-soft lg:h-9 touch:h-11">
           {t("加载失败，重试", "Couldn't load. Retry")}
         </button>
       ) : url ? (
-        <button type="button" onClick={load} className="press h-11 rounded-full border border-line-strong bg-surface px-5 text-ui-label font-medium text-ink-2 hover:border-ink-4 hover:text-ink lg:h-9 touch:h-11">
-          {t("加载更多", "Load more")}
-        </button>
+        <span className="inline-flex items-center gap-2 text-ui-caption-lg text-ink-4">
+          <Spinner className="size-4 text-accent" /> {t("加载中…", "Loading…")}
+        </span>
       ) : (
         !empty && <span className="text-ui-caption text-ink-4">{t("已经到底了", "That's everything")}</span>
       )}

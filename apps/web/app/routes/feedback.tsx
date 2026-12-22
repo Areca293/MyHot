@@ -10,7 +10,7 @@ import { pageMeta } from "../lib/seo";
 import { KEYS, lastPage } from "../lib/local-state";
 import { readJson, writeRaw } from "../lib/browser-storage";
 import { IconCheck, IconClose, IconImage } from "../components/icons";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
+import { Spinner } from "../components/ui/Spinner";
 import { AsideCard, ReadingLayout } from "../components/ui/Page";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
@@ -417,7 +417,7 @@ export default function FeedbackPage() {
             <span className="grid justify-items-center">
               <span aria-hidden={state.kind === "sending" || undefined} className={`[grid-area:1/1] transition-opacity ${state.kind === "sending" ? "opacity-0" : ""}`}>{t("发送反馈", "Send feedback")}</span>
               <span aria-hidden={state.kind !== "sending" || undefined} className={`[grid-area:1/1] inline-flex items-center gap-2 transition-opacity ${state.kind === "sending" ? "" : "opacity-0"}`}>
-                <RingMark className="size-4" spinning={state.kind === "sending"} />
+                <Spinner className="size-4" spinning={state.kind === "sending"} />
                 {t("发送中…", "Sending…")}
               </span>
             </span>

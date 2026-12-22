@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
-import { RingMark } from "@aihot/site/brand/Logo.tsx";
+import { Spinner } from "../components/ui/Spinner";
 import { PhoneBar } from "../components/shell/PhoneBar";
 import type { Screen } from "../components/shell/screens";
 import { titled } from "../lib/seo";
@@ -28,7 +28,7 @@ export default function SearchBusy() {
   const mark = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (wait > 0) return;
-    for (const turn of mark.current?.querySelector("g")?.getAnimations() ?? []) {
+    for (const turn of mark.current?.querySelector("svg")?.getAnimations() ?? []) {
       const at = turn.effect?.getComputedTiming().currentIteration ?? 0;
       turn.effect?.updateTiming({ iterations: at + 1 });
     }
@@ -50,7 +50,7 @@ export default function SearchBusy() {
     <div className="mx-auto max-w-sm py-24 text-center">
       {/* It turns while the wait runs and, once trying again is possible, finishes its turn and rests. */}
       <span ref={mark} className="block">
-        <RingMark className="mx-auto mb-5 size-10 text-accent" spinning />
+        <Spinner className="mx-auto mb-5 size-10 text-accent" />
       </span>
       <h1 className="text-ui-heading font-bold text-ink">{t("搜索有点忙", "Search is busy")}</h1>
       <p aria-live="polite" className="mt-2 text-ui-body-sm leading-relaxed text-ink-3">

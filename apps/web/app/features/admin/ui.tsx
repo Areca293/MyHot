@@ -4,6 +4,7 @@ import { useAdminT } from "./locale";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { Presence } from "../../components/ui/Presence";
+import { Spinner } from "../../components/ui/Spinner";
 import { useAdminTime, useAdminFormats } from "./format";
 import { Link } from "../../lib/link";
 import { scrollBehavior } from "../../lib/motion";
@@ -307,7 +308,7 @@ export function Button({
         size === "sm" ? "h-7 px-2.5 text-ui-caption-lg" : "h-9 px-3.5 text-ui-label-lg"
       } ${BTN[tone]} ${className}`}
     >
-      {busy && <span className="size-3 animate-spin rounded-full border-[1.5px] border-current border-r-transparent" />}
+      {busy && <Spinner className="size-3.5" />}
       {children}
     </button>
   );
