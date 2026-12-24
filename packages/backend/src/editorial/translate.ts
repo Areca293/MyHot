@@ -92,6 +92,7 @@ async function translateBatch(articleId: string, revision: number, index: number
   const res = await chatJson({
     ...route,
     purpose: "translate_body",
+    deferPaid: !attemptTag,
     subject: `article:${articleId}@${revision}#${index}`,
     promptVersion: TRANSLATE_PROMPT_VERSION,
     system,
@@ -484,7 +485,7 @@ export async function translateQuotes(opts: { days?: number; limit?: number; bud
           zh = res.translated[0] ?? null;
         } else {
           const res = await chatJson({
-            model: await modelFor("translate"), purpose: "translate_quoted", subject: `quote:${r.tweet_id}`, promptVersion: TRANSLATE_PROMPT_VERSION,
+            model: await modelFor("translate"), purpose: "translate_quoted", deferPaid: true, subject: `quote:${r.tweet_id}`, promptVersion: TRANSLATE_PROMPT_VERSION,
             system: SYSTEM_POST, user: JSON.stringify({ segments: [r.text] }), schema: Output, temperature: 0.2,
             maxTokens: Math.min(4000, Math.ceil(r.text.length * 1.5) + 200), timeoutMs: 120_000,
           });

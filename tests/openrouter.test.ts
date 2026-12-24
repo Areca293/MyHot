@@ -11,7 +11,8 @@ import { processArticle } from "@aihot/backend/jobs/content";
 import { stopBoss } from "@aihot/backend/jobs/queue";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 import { chatJson, MODELS } from "@aihot/backend/providers/llm";
-import { modelQuotaOverview } from "@aihot/backend/providers/model-quota";
+import { modelCooldown, modelQuotaOverview } from "@aihot/backend/providers/model-quota";
+import { MANAGED_MODELS } from "@aihot/backend/providers/model-config";
 import { groqHeaderQuotas, readProviderBalances, syncProviderBalance } from "@aihot/backend/providers/balance-sync";
 import { providersOverview } from "@aihot/backend/admin/providers";
 import { admitOpenRouter, openRouterStatus, recoverOpenRouterAvailability, resetOpenRouterBilling } from "@aihot/backend/providers/openrouter";
@@ -23,7 +24,7 @@ import {
   isZero, OPENROUTER_ENDPOINT, OPENROUTER_MODEL, OPENROUTER_ROLE, OPENROUTER_ROUTES, openRouterPrice, openRouterWire,
 } from "@aihot/backend/providers/openrouter-policy";
 import { openRouterRateLimit } from "@aihot/backend/providers/openrouter-throttle";
-import { BudgetExceededError, ModelUnavailableError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
+import { BudgetExceededError, ModelOutputError, ModelUnavailableError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 
 after(async () => { await stopBoss(); await closeDb(); });
 
@@ -931,9 +932,9 @@ test("short-window free-tier minute throttling defers instead of spilling into p
     if (input === OPENROUTER_ENDPOINT + "/chat/completions") {
       paidHits++;
       return Response.json({
-        id: "gen-paid-should-wait",
+        id: `gen-paid-should-wait-${paidHits}`,
         model: OPENROUTER_PAID_DEFAULT_MODEL,
-        choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ value: "paid" }) } }],
+        choices: [{ finish_reason: "stop", message: { content: JSON.stringify(paidHits === 1 ? { value: "paid" } : {}) } }],
         usage: { cost: 0.001, prompt_tokens: 100, completion_tokens: 50 },
       });
     }
@@ -953,12 +954,23 @@ test("short-window free-tier minute throttling defers instead of spilling into p
   );
   assert.equal(paidHits, 0, "Tier 4 paid route must not be called while a free route only needs a minute reset");
 
-  // Once both Gemini models' DAILY free quota is exhausted (long wait), spilling to Tier 4 paid IS allowed.
-  process.env.GEMINI_FLASH_LITE_LIMITS = JSON.stringify({ rpm: 15, softRpm: 12, rpd: 1, softRpd: 1 });
-  process.env.GEMINI_SMALL_LIMITS = JSON.stringify({ rpm: 15, softRpm: 12, rpd: 1, softRpd: 1 });
-  const spilled = await chatJson({ ...opts("gem-rpd-exhausted"), model: "gemini-flash-lite" });
+  await modelCooldown(MANAGED_MODELS["gemini-flash-lite"]!, "provider rate limit", 180_000, true);
+  await assert.rejects(chatJson({ ...opts("brief-pause"), model: "gemini-flash-lite" }), BudgetExceededError);
+  assert.equal(paidHits, 0, "a free route recovers within the next quota recheck");
+
+  // Keep the daily stop longer than the recheck window even just before Pacific midnight.
+  await modelCooldown(MANAGED_MODELS["gemini-flash-lite"]!, "daily quota", 600_000, true, true);
+  const optional = { ...opts("background"), purpose: "translate_body", model: "gemini-flash-lite" };
+  await assert.rejects(chatJson({ ...optional, deferPaid: true }), BudgetExceededError);
+  assert.equal(paidHits, 0);
+  const spilled = await chatJson(optional);
   assert.equal(spilled.model, OPENROUTER_PAID_ROLE);
+  assert.equal((await chatJson({ ...optional, deferPaid: true })).receiptId, spilled.receiptId);
   assert.equal(paidHits, 1);
+  // Paid output failed validation. A free route's cooldown must not turn it
+  // into a budget wait that the worker can retry indefinitely.
+  await assert.rejects(chatJson({ ...opts("bad-paid-output"), model: "gemini-flash-lite" }), ModelOutputError);
+  assert.equal(paidHits, 2);
 });
 
 test("calendar-day budgets for OpenRouter (UTC) and Gemini (Pacific) ignore prior-day rolling-24h attempts", async t => {

@@ -16,7 +16,7 @@ import {
 } from "./receipts.ts";
 import { CircuitOpenError, checkLocalCircuit, releaseProbe, enterModelCircuit, recordModelHealth, type CircuitPermit } from "./circuit.ts";
 import { aiInt, isFallbackOnlyRole, MANAGED_MODELS, managedCredentials, managedDefault, managedFallbacks, managedFreeOnly, managedPurposeAllowed, managedRouting, managedTierFallbacks, managedTranslationRoles, usesAdvancedGemini } from "./model-config.ts";
-import { estimateModelInput, ModelCapacityError, reserveModelQuota } from "./model-quota.ts";
+import { estimateModelInput, MODEL_RECHECK_SECONDS, ModelCapacityError, reserveModelQuota } from "./model-quota.ts";
 import { ManagedHttpError, managedRejection, managedUsage } from "./managed-transport.ts";
 import { isOpenRouterUrl, openRouterKey, openRouterRoute, openRouterWire, parseOpenRouterJson, record, requireOpenRouter } from "./openrouter-policy.ts";
 import { prepareOpenRouterPrice, admitOpenRouter, auditOpenRouter, checkOpenRouterDispatch, openRouterReservation, inOpenRouterDispatchOrder, recordOpenRouterTransportLoss } from "./openrouter.ts";
@@ -97,6 +97,8 @@ export interface ChatJsonOptions<S extends z.ZodType> {
   /** Prompt for this wire schema and enforce it locally when a managed Groq route is used. */
   groqPromptJson?: boolean;
   priority?: boolean;
+  /** Optional background work can wait for free quota without blocking publication. */
+  deferPaid?: boolean;
   batchSize?: number;
   /** Translation validates a usable subset by ID and reports its size per attempt. */
   countTranslations?: (data: z.infer<S>) => number;
@@ -345,12 +347,7 @@ function logUnavailableFallback(service: string | undefined, model: string, purp
   }));
 }
 
-const FREE_SHORT_WINDOW_SECONDS = 90;
 const MAX_FREE_UNUSABLE_FAILOVERS = 4;
-
-function isFreeShortWindowBudget(error: BudgetExceededError): boolean {
-  return error.service !== OPENROUTER_PAID_SERVICE && error.retryAfterSeconds <= FREE_SHORT_WINDOW_SECONDS;
-}
 
 function isFreeManagedRole(role: string, spec: ModelSpec | undefined): boolean {
   return Boolean(spec) && (Boolean(MANAGED_MODELS[role]) || spec === cloudflareSpec) && spec!.service !== OPENROUTER_PAID_SERVICE;
@@ -379,7 +376,6 @@ async function chatManagedRoutes<S extends z.ZodType>(
   const usable = await savedReceipts([...candidates.values()]);
   for (const [role, key] of candidates) (usable.has(key) ? saved : remaining).push(role);
   let deferred: BudgetExceededError | undefined;
-  let freeShortWindow: BudgetExceededError | undefined;
   let possiblyBilled: ReceiptUnknownError | ModelOutputError | undefined;
   let freeUnusable: ModelOutputError | undefined;
   let freeUnusableCount = 0;
@@ -390,8 +386,12 @@ async function chatManagedRoutes<S extends z.ZodType>(
   let openRouterAccountBlocked = false;
   for (const role of [...saved, opts.model, ...remaining]) {
     if (openRouterAccountBlocked && MANAGED_MODELS[role]?.service === "openrouter") continue;
-    // Never spill into paid Tier 4 while a free route only needs a short minute-window wait.
-    if (isFallbackOnlyRole(role) && !saved.includes(role) && freeShortWindow) throw freeShortWindow;
+    // Reuse an existing answer before considering a new billable attempt.
+    if (isFallbackOnlyRole(role) && !saved.includes(role)) {
+      if (opts.deferPaid || (deferred && deferred.retryAfterSeconds <= MODEL_RECHECK_SECONDS)) {
+        throw possiblyBilled ?? freeUnusable ?? deferred ?? new BudgetExceededError("ai", "waiting for free translation", MODEL_RECHECK_SECONDS);
+      }
+    }
     try {
       const linked = translation && "fallbackFor" in translation ? translation.fallbackFor : role === opts.model ? undefined : fallbackFor;
       return await managedChat({ ...optionsFor(role), fallbackReason, fallbackFrom, cloudflareFallback }, linked, Boolean(translation));
@@ -419,9 +419,6 @@ async function chatManagedRoutes<S extends z.ZodType>(
           && error.message !== budgetMessage("openrouter", "model cooldown")) {
           openRouterAccountBlocked = true;
         }
-        if (isFreeShortWindowBudget(error) && (!freeShortWindow || error.retryAfterSeconds < freeShortWindow.retryAfterSeconds)) {
-          freeShortWindow = error;
-        }
         if (!deferred || error.retryAfterSeconds < deferred.retryAfterSeconds) deferred = error;
       } else if (!(error instanceof ModelCapacityError) && !["off", "outage"].includes(kind)
         && !(error instanceof ProviderRejectedError && error.message.endsWith("context_limit"))) {
@@ -434,8 +431,9 @@ async function chatManagedRoutes<S extends z.ZodType>(
       last = error;
     }
   }
-  if (possiblyBilled instanceof ReceiptUnknownError) throw possiblyBilled;
-  if (deferred || possiblyBilled || freeUnusable) throw deferred ?? possiblyBilled ?? freeUnusable;
+  // A different route's quota wait must not hide a sent request. Waiting
+  // doesn't count against the worker's limit on unusable responses.
+  if (possiblyBilled || freeUnusable || deferred) throw possiblyBilled ?? freeUnusable ?? deferred;
   if (managedFreeOnly() && process.env.AI_FALLBACK_ENABLED !== "false") {
     throw new BudgetExceededError("ai", last instanceof Error ? `free routes unavailable (${last.message})` : "free routes unavailable", 300);
   }

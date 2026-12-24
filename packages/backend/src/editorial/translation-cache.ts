@@ -121,6 +121,7 @@ export async function translateSegments(opts: {
   const chars = segments.reduce((n, row) => n + row.text.length, 0);
   const res = await chatTranslation({
     model: opts.model, purpose: opts.purpose, subject: opts.subject, promptVersion: VERSION, system: SYSTEM,
+    deferPaid: !opts.attemptTag && opts.purpose !== "translate_copy_zh",
     user: JSON.stringify({ sourceLanguage, targetLanguage: opts.targetLanguage, segments }), schema: Output,
     maxTokens: Math.min(8000, Math.ceil(chars * 1.2) + 400), temperature: 0.2, attemptTag: opts.attemptTag,
     batchSize: segments.length, countTranslations: data => accepted(data).length,

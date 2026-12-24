@@ -187,6 +187,7 @@ export async function translateChineseCopy(period: "current" | "history" = "curr
   try {
     if (missing.length) response = await chatTranslation({
       ...await modelRoute("translateCopy"), purpose: "translate_copy_zh", subject: `chinese:${subject}`,
+      deferPaid: period === "history",
       promptVersion: VERSION, system: SYSTEM, user: JSON.stringify({ copies: input }), schema: Output,
       temperature: 0.2, maxTokens: Math.min(4096, chars * 2 + 400), timeoutMs: 90_000,
       ...(protectedRoute ? { batchSize: missing.length, countTranslations: (data: z.infer<typeof Output>) => answersOf(data).size } : {}),
