@@ -147,6 +147,11 @@ const languages: Array<{ path: string; language: string | undefined }> = [];
 const server = http.createServer((req, res) => {
   const path = req.url ?? "";
   languages.push({ path, language: req.headers["accept-language"] });
+  if (path === "/reader") {
+    return res.end(req.headers["x-respond-with"] === "html"
+      ? '<article><a href="/news/post"><h2>News title</h2><p>News summary</p><time datetime="2026-12-21"></time></a></article>'
+      : "[News title News summary](/news/post)");
+  }
   if (path === "/en/post" && /^zh/.test(req.headers["accept-language"] ?? "")) {
     res.writeHead(307, { location: "/zh/post" });
     return res.end();
@@ -522,6 +527,19 @@ test("an items path that is not an array names the layer it stopped at, that lay
     /found an object with keys a, b/);
   await assert.rejects(items("data.items", "null-envelope.json"),
     /items path data\.items did not resolve to an array: found nothing at data \(null\); upstream said: token 已过期/);
+});
+
+test("a rendered listing keeps the publisher link, excerpt and calendar date separate from its title", async () => {
+  const config = { url: `${site}/reader`, baseUrl: "https://publisher.example/news", headers: { "X-Respond-With": "html" },
+    itemSelector: "article", titleSelector: "h2", summarySelector: "p", publishedAtSelector: "time", publishedAtUtcOffset: "+00:00",
+    allowUrlPrefixes: ["https://publisher.example/news/"] };
+  assert.deepEqual(unsupportedConfig("web_list", config), []);
+  assert.deepEqual(unsupportedConfig("web_list", { headers: { authorization: "private" } }), ["headers"]);
+  const [item] = await fetchWebList(source(config));
+  assert.equal(item?.url, "https://publisher.example/news/post");
+  assert.equal(item?.title, "News title");
+  assert.equal(item?.excerpt, "News summary");
+  assert.equal(item?.publishedAt?.toISOString(), "2026-12-21T00:00:00.000Z");
 });
 
 test("a source's language reaches its listing, detail page and article body, which stay in that language", async () => {

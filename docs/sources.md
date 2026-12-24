@@ -23,7 +23,7 @@
 
 ## 话题覆盖
 
-示范配置启用 29 个网页列表和 29 个 RSS 或 Atom 订阅。下面按 [话题目录配置](../industry/topics.json) 列出主要信源。新增信源首次抓取最多回补两条网页或三条 RSS，后续按各自间隔增量采集。原文链接和摘要走现有授权策略，报道入选后由现有分类和标签规则进入话题页。
+核心示范配置启用 28 个网页列表、1 个 JSON 列表和 29 个 RSS 或 Atom 订阅。下面按 [话题目录配置](../industry/topics.json) 列出主要信源。新增信源首次抓取最多回补两条网页或三条 RSS，后续按各自间隔增量采集。原文链接和摘要走现有授权策略，报道入选后由现有分类和标签规则进入话题页。
 
 | 公司与模型 | 主要信源 |
 |---|---|
@@ -123,6 +123,8 @@ RSS、网页和普通 JSON 列表可设置 `minIntervalMinutes`（1 至 1440 的
 没有网页的播客单集（没有 `<link>`、`guid` 也不是网址），原文链接用它的音频或视频文件，浏览器可以直接播放；这类单集不抓网页，按订阅里的文字处理。
 
 ### web_list
+
+列表中有独立摘要时，可用 `summarySelector` 在每个条目内取摘要。网页列表的 `headers` 仅接受 `{"X-Respond-With":"html"}`。Perplexity Blog 通过 [Jina Reader](https://github.com/jina-ai/reader) 读取公开列表的 HTML，用 `baseUrl` 将相对链接指回原站。The Register、The Next Platform 和 Gizmodo 的列表使用 Feedly 的公开订阅索引，按原站网址及栏目过滤。这些中转服务只用于获取公开列表，文章保留原始链接和发布时间，全文权限不变。
 
 支持普通 CSS 选择器，`div` 列表也能采集。关键是 `itemSelector` 要选中**每条新闻**，而不是包住所有新闻的容器。例如：
 

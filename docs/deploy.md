@@ -61,6 +61,8 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 ### 更新
 
+已有站点升级不会覆盖后台维护的信源。使用示范配置的站点先更新 API 和 worker，再在信源管理中对照 `industry/sources.json` 的 `web-perplexity`、`web-register-ai` 和 `industry/additional-sources.json` 的 `rss-next-platform`、`rss-gizmodo-ai` 更新对应的类型和采集配置。保留站点已有的采集起始时间、频率、启停状态和全文权限，预览确认标题、日期与原文链接后再保存。
+
 精选同步接口按当前 `SITE_URL` 生成文章和署名链接，包括从其他域名导入的历史记录。本次升级及以后更换域名时，旧的分页和增量游标会返回 HTTP 409 `snapshot_required`。客户端需重新读取完整的 `/api/v1/selected/snapshot`，再用新游标同步。配置了 CDN 时同时清除精选快照和增量接口的缓存。
 
 Compose 现在挂载 `deploy/postgresql.conf`，以 4 GiB 以上 SSD 主机为基线。小主机先下调共享缓存、维护内存与并发数，容器内存上限合计可以超过物理内存。每个 API 进程默认最多 16 个公开连接、4 个后台连接，另计通知、队列及维护连接。扩容 `API_WORKERS` 和 `WEB_WORKERS` 前按进程数核算数据库连接和容器内存，调整 `API_MEMORY_LIMIT`、`WEB_MEMORY_LIMIT`。默认各 1 进程，`UV_THREADPOOL_SIZE` 默认 8。健康检查使用 `/healthz` 与 `/api/healthz`，数据库和通知就绪检查使用 `/api/readyz`。HTTPS 入口由 Caddy 直接分流至 API 和媒体服务。不要对外映射 3001、3002 端口。

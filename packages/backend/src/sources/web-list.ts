@@ -83,6 +83,7 @@ async function fetchListingText(source: SourceRow, opts: { force?: boolean } = {
       ? "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5"
       : "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
     ...languageHeaders(source.config.acceptLanguage),
+    ...(source.config.headers?.["X-Respond-With"] === "html" ? { "X-Respond-With": "html" } : {}),
   };
   const { res, validator, notModified } = await fetchConditionalListing(url, source, plain, { force: opts.force, cursorKey: "listing", timeoutMs: 25_000 });
   if (notModified) return { text: "", base: source.config.baseUrl ?? res.url, validator, notModified: true, unchangedStatus: res.status };
@@ -175,7 +176,8 @@ export function fromHtml(html: string, base: string, source: SourceRow, document
       date = readPublicationDate(datePattern.exec(el.outerHTML)?.[1], c.publishedAtUtcOffset);
     }
     seen.add(url);
-    out.push({ url, title, ...date });
+    const summary = c.summarySelector ? collapseWhitespace(el.querySelector(c.summarySelector)?.textContent ?? "").slice(0, 2000) : "";
+    out.push({ url, title, ...date, ...(summary && summary !== title ? { excerpt: summary } : {}) });
   }
   return out;
 }

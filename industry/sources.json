@@ -486,10 +486,19 @@
       "name": "Perplexity Blog",
       "kind": "web_list",
       "config": {
-        "url": "https://www.perplexity.ai/hub/blog",
+        "url": "https://r.jina.ai/https://www.perplexity.ai/hub/blog",
+        "baseUrl": "https://www.perplexity.ai/hub/blog",
+        "headers": {
+          "X-Respond-With": "html"
+        },
         "itemSelector": "li:has(> a[href^='/hub/blog/'] time)",
         "linkSelector": "a[href^='/hub/blog/']",
         "titleSelector": "span.font-serif.text-pretty",
+        "summarySelector": "span.font-serif.text-pretty + span",
+        "publisherUrlPrefixes": [
+          "https://www.perplexity.ai/hub/blog/"
+        ],
+        "publisherRequiresDiscovery": true,
         "allowUrlPrefixes": [
           "https://www.perplexity.ai/hub/blog/"
         ],
@@ -804,23 +813,28 @@
     {
       "id": "web-register-ai",
       "name": "The Register · AI and ML",
-      "kind": "web_list",
+      "kind": "json_list",
       "config": {
-        "url": "https://www.theregister.com/ai_ml/",
-        "itemSelector": "article:has(h2.headline)",
-        "linkSelector": "a[href*=\"/ai-and-ml/\"]:has(h2.headline)",
-        "titleSelector": "h2.headline",
+        "url": "https://cloud.feedly.com/v3/streams/contents?streamId=feed%2Fhttps%3A%2F%2Fwww.theregister.com%2Fheadlines.atom&count=60",
+        "mode": "json_api",
+        "itemsPath": "items",
+        "titlePaths": [
+          "title"
+        ],
+        "urlTemplate": "{raw:alternate.0.href}",
+        "publishedAtPath": "published",
+        "publishedAtUnit": "epoch_ms",
+        "originalLanguage": "en",
         "allowUrlPrefixes": [
           "https://www.theregister.com/ai-and-ml/"
         ],
-        "publishedAtUtcOffset": "+00:00",
-        "originalLanguage": "en",
+        "summaryPaths": [
+          "summary.content"
+        ],
+        "sortByPublishedAt": true,
         "_aihot": {
           "initialBackfillLimit": 2
-        },
-        "publishedAtSelector": "time",
-        "acceptLanguage": "en-US,en;q=0.9",
-        "sortByPublishedAt": true
+        }
       },
       "tier": "T2",
       "owner_entity_id": null,

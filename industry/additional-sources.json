@@ -1155,10 +1155,25 @@
     {
       "id": "rss-next-platform",
       "name": "The Next Platform",
-      "kind": "rss",
+      "kind": "json_list",
       "config": {
+        "url": "https://cloud.feedly.com/v3/streams/contents?streamId=feed%2Fhttps%3A%2F%2Fwww.nextplatform.com%2Ffeed%2F&count=60",
+        "mode": "json_api",
+        "itemsPath": "items",
+        "titlePaths": [
+          "title"
+        ],
+        "urlTemplate": "{raw:alternate.0.href}",
+        "publishedAtPath": "published",
+        "publishedAtUnit": "epoch_ms",
         "originalLanguage": "en",
-        "feedUrl": "https://www.nextplatform.com/feed/",
+        "allowUrlPrefixes": [
+          "https://www.nextplatform.com/"
+        ],
+        "summaryPaths": [
+          "summary.content"
+        ],
+        "sortByPublishedAt": true,
         "minIntervalMinutes": 90
       },
       "tier": "T2",
@@ -4156,10 +4171,29 @@
     {
       "id": "rss-gizmodo-ai",
       "name": "Gizmodo · AI",
-      "kind": "rss",
+      "kind": "json_list",
       "config": {
-        "feedUrl": "https://gizmodo.com/tag/ai/rss",
+        "url": "https://cloud.feedly.com/v3/streams/contents?streamId=feed%2Fhttps%3A%2F%2Fgizmodo.com%2Ffeed&count=60",
+        "mode": "json_api",
+        "itemsPath": "items",
+        "titlePaths": [
+          "title"
+        ],
+        "urlTemplate": "{raw:alternate.0.href}",
+        "publishedAtPath": "published",
+        "publishedAtUnit": "epoch_ms",
         "originalLanguage": "en",
+        "allowUrlPrefixes": [
+          "https://gizmodo.com/"
+        ],
+        "requireBoolean": {
+          "path": "keywords.0",
+          "equals": "Artificial Intelligence"
+        },
+        "summaryPaths": [
+          "summary.content"
+        ],
+        "sortByPublishedAt": true,
         "minIntervalMinutes": 60
       },
       "tier": "T2",
