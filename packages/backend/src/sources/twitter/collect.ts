@@ -6,7 +6,7 @@ import { tweetIdFromUrl } from "../../lib/url.ts";
 import { receiptState, completeReceipt, BudgetExceededError, ReceiptBusyError, ReceiptUnknownError, logicalKeyFor } from "../../providers/receipts.ts";
 import { brightDataProvider, isSnapshotId } from "../../providers/twitter/brightdata.ts";
 import { providerConfig, twitterConfig, twitterEnabled } from "../../providers/twitter/config.ts";
-import { chargeTwitter, saveTwitterState, settleTwitterFailure, settleTwitterPage, syncTwitterUsage, twitterBudget, twitterReceipt, twitterState } from "../../providers/twitter/quota.ts";
+import { chargeTwitter, saveTwitterState, scheduledAllowance, settleTwitterFailure, settleTwitterPage, syncTwitterUsage, twitterBudget, twitterReceipt, twitterState } from "../../providers/twitter/quota.ts";
 import { TWITTER_PROVIDERS, TwitterError, TwitterRejected, type SnapshotProvider, type SearchProvider, type TwitterFailure, type TwitterPage, type TwitterProviderName } from "../../providers/twitter/types.ts";
 import { weirProvider } from "../../providers/twitter/weir.ts";
 import { xIdTimestampMs } from "../../content/posts.ts";
@@ -89,6 +89,7 @@ async function routeResult(current: TwitterProviderName | null, result: string) 
 }
 
 async function eligibleSources(now: Date, sourceId?: string) {
+  const windowStart = +now - twitterConfig().windowHours * 3_600_000;
   const sources = await sql<(SourceRow & { last_fetch_at: Date | null })[]>`
     SELECT id, name, kind, config, tier, participation_mode, uses, interval_minutes, enabled, cursor, fail_count, last_fetch_at
     FROM sources WHERE enabled AND kind = 'x_search' AND config ? 'twitter'
@@ -97,8 +98,10 @@ async function eligibleSources(now: Date, sourceId?: string) {
     ORDER BY next_fetch_at NULLS FIRST, id`;
   return sources.flatMap(source => {
     const account = twitterAccount(source.config);
-    return account && (!account.startAfter || Date.parse(account.startAfter) < +now) ? [{ source, account }] : [];
+    const stale = source.last_fetch_at !== null && +source.last_fetch_at <= windowStart;
+    return account && (!account.startAfter || Date.parse(account.startAfter) < +now) ? [{ source, account, stale }] : [];
   }).sort((a, b) => Number(a.source.last_fetch_at !== null) - Number(b.source.last_fetch_at !== null)
+    || Number(b.stale) - Number(a.stale)
     || a.account.priority - b.account.priority);
 }
 
@@ -375,13 +378,28 @@ async function runCollection(sourceId?: string): Promise<CollectionResult> {
       }
       const compatible = name === "weir" ? rows : rows.filter(row => row.account.handle && !row.account.keywords);
       if (!compatible.length) { note(name, "source capability unavailable"); continue; }
+      // Pace new scheduled batches only. Resume already admitted pages and
+      // snapshots above, and retain the operator's explicit fetch-now action.
+      let allowance = Infinity;
+      if (!sourceId) {
+        const { daily, dailyCap, dailyLeft } = await twitterBudget(name, null, sql, now);
+        const batch = name === "weir" ? config.pageSize + 1 : config.brightPerAccount * config.batchSize;
+        const minimum = name === "weir" ? 2 : 1;
+        allowance = scheduledAllowance(dailyCap, daily.used + daily.held, batch, now);
+        if (allowance < minimum && dailyLeft >= minimum) {
+          const nextHour = new Date(now);
+          nextHour.setUTCMinutes(60, 0, 0);
+          retryAt = Math.min(retryAt ?? Infinity, +nextHour);
+          continue;
+        }
+      }
       const provider = name === "weir" ? weirProvider(cfg) : brightDataProvider(cfg);
       const usage = await syncTwitterUsage(provider);
       const budget = await twitterBudget(name, usage);
-      const limit = name === "weir" ? Math.min(config.pageSize, budget.remaining - 1) : Math.min(config.brightPerAccount, budget.remaining);
-      const maxAccounts = name === "weir" ? config.batchSize : Math.min(config.batchSize, Math.floor(budget.remaining / Math.max(1, limit)));
-      const candidates = budget.remaining < config.pageSize ? compatible.filter(row => row.account.priority < 3) : compatible;
-      const plan = planFor(candidates, now, limit, maxAccounts);
+      const available = Math.min(allowance, budget.remaining);
+      const limit = name === "weir" ? Math.min(config.pageSize, available - 1) : Math.min(config.brightPerAccount, available);
+      const maxAccounts = name === "weir" ? config.batchSize : Math.min(config.batchSize, Math.floor(available / Math.max(1, limit)));
+      const plan = planFor(compatible, now, limit, maxAccounts);
       if (!plan) {
         const needed = name === "weir" ? 2 : 1;
         const nextDay = new Date(now);
@@ -426,6 +444,7 @@ async function runCollection(sourceId?: string): Promise<CollectionResult> {
       }
     }
   }
+  if (!errors.length && retryAt) return { status: "pending", retryAt: new Date(retryAt).toISOString() };
   await routeResult(null, "unavailable");
   return { status: "unavailable", errors, ...(retryAt ? { retryAt: new Date(retryAt).toISOString() } : {}) };
 }

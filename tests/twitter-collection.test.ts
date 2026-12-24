@@ -13,7 +13,7 @@ import { nextUtcMonth } from "@aihot/backend/providers/twitter/http";
 import { providerConfig } from "@aihot/backend/providers/twitter/config";
 import { inspectBrightData, syncBrightDataUsage } from "@aihot/backend/providers/twitter/brightdata";
 import { weirProvider } from "@aihot/backend/providers/twitter/weir";
-import { chargeTwitter, saveTwitterState, settleTwitterPage, twitterBudget, twitterReceipt } from "@aihot/backend/providers/twitter/quota";
+import { chargeTwitter, saveTwitterState, scheduledAllowance, settleTwitterPage, twitterBudget, twitterReceipt } from "@aihot/backend/providers/twitter/quota";
 import { collectTwitter, recoverTwitterSnapshot, twitterStatus } from "@aihot/backend/sources/twitter/collect";
 import { xIdAt } from "@aihot/backend/content/posts";
 
@@ -248,6 +248,41 @@ test("uncertain Bright Data acknowledgement holds the full cap and blocks duplic
   assert.equal((await collectTwitter()).status, "unavailable");
   assert.equal(submissions, 1);
   assert.equal((await twitterBudget("brightdata")).daily.used, 3);
+});
+
+test("scheduled X batches retain capacity for later UTC hours without raising the daily cap", () => {
+  const at = (hour: number) => new Date(Date.UTC(2026, 11, 23, hour));
+  for (const batch of [11, 24]) {
+    assert.equal(scheduledAllowance(140, 0, batch, at(0)), batch);
+    assert.equal(scheduledAllowance(140, batch, batch, at(0)), 0);
+    const noon = scheduledAllowance(140, 0, batch, at(12));
+    assert.ok(noon > batch && noon < 140);
+    assert.equal(scheduledAllowance(140, noon, batch, at(12)), 0);
+    assert.equal(scheduledAllowance(140, noon, batch, at(23)), 140 - noon);
+    assert.equal(scheduledAllowance(5, 6, batch, at(0)), 0);
+  }
+});
+
+test("scheduled X waits for the next hour without contacting the provider, but fetch-now can use daily credit", async t => {
+  const midnight = new Date().setUTCHours(0, 0, 0, 0);
+  t.mock.timers.enable({ apis: ["Date"], now: midnight });
+  const paths: string[] = [];
+  const api = await stub((_n, req) => {
+    paths.push(req.url!);
+    return req.url === "/v1/usage" ? weirUsage() : { data: [] };
+  });
+  t.after(api.close);
+  process.env.TWITTER_PROVIDER_PRIORITY = "weir";
+  process.env.WEIR_API_BASE_URL = api.url + "/v1";
+  await source();
+  const provider = weirProvider(providerConfig("weir"));
+  const done = await chargeTwitter(provider, distinct("weir", "morning"), 11, async () => ({ page: { ...empty, units: 11 } }));
+  await settleTwitterPage(sql, "weir", done.receiptId, done.answer.page);
+  paths.length = 0;
+  assert.deepEqual(await collectTwitter(), { status: "pending", retryAt: new Date(midnight + 3_600_000).toISOString() });
+  assert.equal(paths.length, 0);
+  assert.equal((await collectTwitter("x-openai")).status, "ok");
+  assert.ok(paths.includes("/v1/x/search"));
 });
 
 test("database reservations arbitrate races and enforce the real allowance, daily/monthly caps and UTC rollover", async () => {

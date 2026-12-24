@@ -25,6 +25,15 @@ export async function syncTwitterUsage(provider: Pick<TwitterProvider, "name" | 
 }
 
 type Period = { used: number; held: number; requests: number; posts: number; successes: number; failures: number };
+
+// Allow one batch at midnight, then unlock the remaining daily credits by UTC
+// hour. Idle hours carry forward. The provider and monthly caps still apply.
+export function scheduledAllowance(dailyCap: number, spent: number, batch: number, now: Date) {
+  const first = Math.min(dailyCap, batch);
+  const released = first + Math.floor((dailyCap - first) * now.getUTCHours() / 23);
+  return Math.max(0, released - spent);
+}
+
 export async function twitterBudget(name: TwitterProviderName, usage?: TwitterUsage | null, db: Db = sql, now = new Date()) {
   const cfg = providerConfig(name);
   if (usage === undefined) usage = await twitterState<TwitterUsage>(usageKey(name), db);
