@@ -176,6 +176,7 @@ const GroqStructureSchema = z.strictObject({
 });
 
 const GroqStructureSummarizeSchema = GroqStructureSchema.extend({ titleZh: z.string(), summaryZh: z.string() });
+const GroqEnglishBriefSchema = GroqStructureSchema.extend({ title: z.string(), summary: z.string() });
 const StructureSummarizeSchema = StructureSchema.extend({
   titleZh: z.string().trim().min(1).max(300),
   summaryZh: z.string().trim().min(1).max(4000),
@@ -388,7 +389,7 @@ async function runStructureAndSummarize(
     system: english ? ENGLISH_STRUCTURE_SUMMARIZE_SYSTEM : STRUCTURE_SUMMARIZE_SYSTEM,
     user: english ? buildMaterial(article) : `${buildMaterial(a)}\n${buildWritingDirectives(t)}`,
     schema: english ? EnglishBriefSchema : StructureSummarizeSchema,
-    groqSchema: GroqStructureSummarizeSchema,
+    groqSchema: english ? GroqEnglishBriefSchema : GroqStructureSummarizeSchema,
     priority: !!opts.attemptTag,
     temperature: 0.2,
     maxTokens: 2048,
@@ -434,9 +435,10 @@ const EnglishCopySchema = z.object({
   authorRole: z.enum(["principal", "observer", "relayer"]).optional(),
 });
 
+// Keep storage column names out of the English model prompt and wire schema.
 const EnglishBriefSchema = StructureSchema.extend({
-  titleZh: EnglishCopySchema.shape.title, summaryZh: EnglishCopySchema.shape.summary,
-});
+  title: EnglishCopySchema.shape.title, summary: EnglishCopySchema.shape.summary,
+}).transform(({ title, summary, ...structure }) => ({ ...structure, titleZh: title, summaryZh: summary }));
 
 async function writeEnglish(a: AnalyzeInputArticle, full: boolean, opts: StepOpts): Promise<AnalysisRun["writing"]> {
   const route = await modelRoute(full ? "understand" : "summarize");
