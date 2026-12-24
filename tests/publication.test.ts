@@ -541,6 +541,34 @@ test("summary-only detail and sharing keep neutral metadata without a selected v
   assert.equal(share.summary, before.summary);
 });
 
+test("selected sync rebuilds site links after a domain move and invalidates stale client cursors", async () => {
+  const original = config.siteUrl;
+  const id = await article();
+  const initial = JSON.parse((await get("/api/v1/selected/snapshot?limit=1000")).body);
+  try {
+    config.siteUrl = "https://old.example.org";
+    await publishArticle(id, released());
+    const previous = JSON.parse((await get("/api/v1/selected/snapshot?limit=1000")).body);
+    const old = previous.items.find((i: { id: string }) => i.id === id);
+    assert.equal(old.links.aihot, `${config.siteUrl}/items/${id}`);
+    config.siteUrl = original;
+    assert.equal((await get(`/api/v1/selected/changes?cursor=${previous.cursor}`)).status, 409);
+    const delta = JSON.parse((await get(`/api/v1/selected/changes?cursor=${initial.cursor}`)).body);
+    const change = delta.changes.find((row: { item?: { id: string } }) => row.item?.id === id);
+    assert.equal(change.item.links.aihot, `${original}/items/${id}`);
+    assert.equal(change.item.attribution.url, change.item.links.aihot);
+    for (const fields of ["default", "minimal"]) {
+      const snap = JSON.parse((await get(`/api/v1/selected/snapshot?fields=${fields}&limit=1000`)).body);
+      const item = snap.items.find((i: { id: string }) => i.id === id);
+      assert.equal(item.links.aihot, `${original}/items/${id}`);
+      if (fields === "default") {
+        assert.equal(item.attribution.url, item.links.aihot);
+        assert.equal(item.links.original, old.links.original);
+      }
+    }
+  } finally { config.siteUrl = original; }
+});
+
 test("minimal sync projection preserves snapshot fields, pagination bindings and ordered changes", async () => {
   const id = await article();
   await publishArticle(id, released());

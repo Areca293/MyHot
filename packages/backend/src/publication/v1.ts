@@ -2,6 +2,7 @@
 import { ARTICLE_ID_PATTERN, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import type { Locale } from "@aihot/contracts/i18n";
 import { readerReady } from "./reader-copy.ts";
+import { itemUrl, siteUrl } from "./links.ts";
 import { sql, type Db } from "../db.ts";
 import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
 import { newShortId } from "../lib/ids.ts";
@@ -133,14 +134,24 @@ export async function ledgerWatermark(): Promise<number> {
   return Number(row?.w ?? 0);
 }
 
-function minimalOf(item: V1ItemPayload) {
+// The ledger can predate a domain change. Clients also need a fresh snapshot
+// because changing SITE_URL alone does not append any ledger entries.
+async function syncEpoch() {
+  return queryBinding([await ledgerEpoch(), siteUrl("/")]);
+}
+
+function syncItem(item: V1ItemPayload, fields: "default" | "minimal") {
+  const aihot = itemUrl(item.id);
+  if (fields === "default") return {
+    ...item, links: { ...item.links, aihot }, attribution: { ...item.attribution, url: aihot },
+  };
   return {
     id: item.id, title: item.title, source: item.source, publishedAt: item.publishedAt, discoveredAt: item.discoveredAt,
-    category: item.category, score: item.score, selected: item.selected, links: { aihot: item.links.aihot },
+    category: item.category, score: item.score, selected: item.selected, links: { aihot },
   };
 }
 
-// Drop unused wide fields before crossing the database connection; minimalOf remains the output
+// Drop unused wide fields before crossing the database connection; syncItem remains the output
 // whitelist, preserving its omission of absent keys and all existing null values.
 function ledgerPayload(minimal: boolean, payload = sql`payload`) {
   return minimal ? sql`(${payload} - ARRAY['originalTitle', 'summary', 'reason', 'attribution', 'tags']::text[]) #- '{links,original}'` : payload;
@@ -153,7 +164,7 @@ export interface SnapshotQuery {
 }
 
 export async function selectedSnapshot(q: SnapshotQuery, now = new Date()) {
-  const epoch = await ledgerEpoch();
+  const epoch = await syncEpoch();
   let fields = q.fields ?? "default";
   let w: number;
   let afterId = "";
@@ -223,12 +234,12 @@ export async function selectedSnapshot(q: SnapshotQuery, now = new Date()) {
     count: page.length,
     hasMore,
     nextPage: hasMore && last ? encodeCursor(SYNC_PREFIX, { k: "page", e: epoch, w, f: fields, a: last.article_id, t: asOf }) : null,
-    items: page.map((r) => (fields === "minimal" ? minimalOf(r.payload) : r.payload)),
+    items: page.map((r) => syncItem(r.payload, fields)),
   };
 }
 
 export async function selectedChanges(q: { cursor: string; limit: number }, now = new Date()) {
-  const epoch = await ledgerEpoch();
+  const epoch = await syncEpoch();
   let c: { k: string; e: string; w: number; f: "default" | "minimal" };
   try {
     c = decodeCursor(SYNC_PREFIX, q.cursor);
@@ -267,7 +278,7 @@ export async function selectedChanges(q: { cursor: string; limit: number }, now 
     changes: page.map((r) =>
       r.op === "remove"
         ? { op: "remove" as const, changedAt: r.changed_at.toISOString(), id: r.article_id }
-        : { op: "upsert" as const, changedAt: r.changed_at.toISOString(), item: c.f === "minimal" ? minimalOf(r.payload!) : r.payload! },
+        : { op: "upsert" as const, changedAt: r.changed_at.toISOString(), item: syncItem(r.payload!, c.f) },
     ),
   };
 }

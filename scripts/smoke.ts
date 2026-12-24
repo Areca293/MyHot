@@ -6,6 +6,7 @@ import { SITE } from "@aihot/site";
 
 const at = process.argv.indexOf("--base");
 const base = (at > 0 ? process.argv[at + 1] : process.env.SITE_URL) ?? "http://localhost:3000";
+const isLocal = (url: string) => ["127.0.0.1", "localhost", "[::1]", "0.0.0.0"].includes(new URL(url).hostname);
 
 const READER_PAGES = ["/", "/all", "/hot", "/daily", "/daily/archive", "/topics", "/starred", "/agent", "/about", "/feedback", "/terms", "/privacy", "/more"];
 const PAGES = [...READER_PAGES, ...READER_PAGES.map(page => inLanguage(page, "zh")), "/admin/login"];
@@ -56,7 +57,18 @@ for (const path of PAGES) await check(path, (_res, body) => {
   if (!body.includes(SITE.name) && !body.includes(htmlName)) return `The page does not name ${SITE.name}`;
   return null;
 });
-for (const [path, type] of MACHINE) await check(path, (res) => (type.test(res.headers.get("content-type") ?? "") ? null : `content-type ${res.headers.get("content-type")}`));
+for (const [path, type] of MACHINE) await check(path, (res, body) => {
+  if (!type.test(res.headers.get("content-type") ?? "")) return `content-type ${res.headers.get("content-type")}`;
+  if (path === "/api/v1/selected/snapshot") {
+    for (const item of JSON.parse(body).items) {
+      const link = item.links.aihot;
+      if (item.attribution.url !== link || new URL(link).pathname !== `/items/${item.id}` || (!isLocal(base) && isLocal(link))) {
+        return `Invalid site or attribution link for ${item.id}`;
+      }
+    }
+  }
+  return null;
+});
 for (const [from, to] of [["/en", "/"], ["/en/all?category=ai-models", "/all?category=ai-models"], ["/en/feed.xml", "/feed.xml"], ["/en/llms.txt", "/llms.txt"], ["/og/en/site.png", "/og/site.png"]]) {
   await check(from!, res => res.headers.get("location") === to ? null : `Expected redirect to ${to}`, 301);
 }
@@ -74,7 +86,7 @@ console.log(`${mcpOk ? "✓" : "✗"} /api/mcp initialize${mcpOk ? "" : `  ${mcp
 if (!mcpOk) failed += 1;
 
 // Proxies may re-encode documents. Check the origin directly on local runs or by explicit request.
-if (["127.0.0.1", "localhost", "[::1]"].includes(new URL(base).hostname) || process.argv.includes("--performance")) {
+if (isLocal(base) || process.argv.includes("--performance")) {
   const headers = { "accept-encoding": "br", cookie: "_ga=smoke" };
   const read = async (etag?: string) => {
     const start = performance.now();
