@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="672" height="336" viewBox="0 0 672 336" role="img" aria-labelledby="title">
+  <title id="title">示意数据 · Example values · 08:00 缺测 / gap · 10:00 样本 / sample 37 · 10:30 当前热度 / current heat 59</title>
+  <defs>
+    <linearGradient id="night" x2="1" y2="1">
+      <stop stop-color="#102635"/>
+      <stop offset=".55" stop-color="#0b1824"/>
+      <stop offset="1" stop-color="#0b1521"/>
+    </linearGradient>
+    <style>
+      text { font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 25px; fill: #edf6fc; font-weight: 600 }
+      .en { font-size: 24px; font-weight: 500; fill: #bed4e6 }
+      .teal { fill: #72e8e2 }
+      .gold { fill: #ffc780 }
+      .icon { stroke: #72e8e2; fill: none; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round }
+    </style>
+  </defs>
+  <rect x=".5" y=".5" width="671" height="335" rx="18" fill="url(#night)" stroke="#284351"/>
+  <defs>
+    <linearGradient id="area" x2="0" y2="1">
+      <stop stop-color="#57d4da" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#57d4da" stop-opacity=".015"/>
+    </linearGradient>
+    <pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse">
+      <path d="M-1 1 1-1M0 10 10 0M9 11 11 9" stroke="#647987" stroke-opacity=".45" stroke-width="1.5"/>
+    </pattern>
+  </defs>
+  <g text-anchor="middle">
+    <text class="teal" x="257" y="46">小时样本 · Hourly samples</text>
+    <text class="gold" x="583" y="37">当前热度</text>
+    <text class="en gold" x="583" y="66">Current heat</text>
+  </g>
+  <path d="M33 97h444M33 153h444M33 209h444" stroke="#324854" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <path d="M33 265h444M497 22v291" stroke="#3b5565" stroke-width="1.5"/>
+  <rect x="218" y="78" width="76" height="187" rx="8" fill="url(#hatch)"/>
+  <path d="M218 122h76v83h-76z" fill="#0c1a27"/>
+  <g text-anchor="middle">
+    <text x="256" y="156">缺测</text>
+    <text class="en" x="256" y="188">Gap</text>
+  </g>
+  <!-- Hourly indices 28.7, 27.9, missing, 38.1, 37.0. Scale: 2.8 units per point. -->
+  <path d="M64 265V184.64L160 186.88V265ZM352 265V158.32L448 161.4V265Z" fill="url(#area)"/>
+  <path d="M64 184.64L160 186.88M352 158.32L448 161.4" stroke="#72e8e2" stroke-width="4" fill="none"/>
+  <g fill="#72e8e2">
+    <circle cx="64" cy="184.64" r="6.5"/>
+    <circle cx="160" cy="186.88" r="6.5"/>
+    <circle cx="352" cy="158.32" r="6.5"/>
+    <circle cx="448" cy="161.4" r="6.5"/>
+  </g>
+  <circle cx="583" cy="166" r="66" fill="#ffc780" fill-opacity=".08" stroke="#966f44" stroke-width="1.5"/>
+  <circle cx="583" cy="166" r="56" fill="none" stroke="#b48b5e" stroke-dasharray="2 7" stroke-width="2"/>
+  <g text-anchor="middle">
+    <text class="en" x="64" y="164">28.7</text>
+    <text class="en" x="160" y="166">27.9</text>
+    <text class="en" x="352" y="137">38.1</text>
+    <text class="teal" x="448" y="139" style="font-size:38px">37</text>
+    <text class="gold" x="583" y="184" style="font-size:54px">59</text>
+    <text class="en" x="64" y="305">06:00</text>
+    <text class="en" x="160" y="305">07:00</text>
+    <text class="en" x="256" y="305">08:00</text>
+    <text class="en" x="352" y="305">09:00</text>
+    <text class="en" x="448" y="305">10:00</text>
+    <text class="en gold" x="583" y="305">10:30</text>
+  </g>
+</svg>
