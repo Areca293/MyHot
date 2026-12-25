@@ -3,7 +3,7 @@ import type { Locale } from "@aihot/contracts/i18n";
 import { needsEnglish } from "@aihot/contracts/english";
 // Stories (events) and the hot ranking through the public read layer. The website sees heat values;
 // v1 and MCP only see ranks and counts.
-import { STORY_INDEX_MIN_SOURCES, type HeatPoint, type HotResponse, type StoriesArchiveResponse, type StoryArchiveEntry, type StoryDetail, type StoryReportView, type TopicLink } from "@aihot/contracts/site";
+import { HOT_SPARK_MIN_POINTS, STORY_INDEX_MIN_SOURCES, type HeatPoint, type HotResponse, type StoriesArchiveResponse, type StoryArchiveEntry, type StoryDetail, type StoryReportView, type TopicLink } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
 import { sql } from "../db.ts";
 import { survivingStory } from "../events/identity.ts";
@@ -231,21 +231,26 @@ export async function loadStoryDetail(storyId: number, clock?: Date, knownRank?:
 const SPARK_HOURS = 24;
 
 /** Hourly heat of the ranked stories over the day before the ranking, one slot per hour. */
-async function sparklines(storyIds: number[], at: Date): Promise<Map<number, Array<number | null>>> {
+async function sparklines(storyIds: number[], at: Date) {
   const end = Math.floor(at.getTime() / 3600000) * 3600000;
   const start = end - SPARK_HOURS * 3600000;
   const rows = storyIds.length
-    ? await sql<{ story_id: number; hour: Date; heat: string }[]>`
-        SELECT story_id, hour, heat FROM story_heat_hourly
-        WHERE story_id = ANY(${storyIds}::bigint[]) AND complete AND hour >= ${new Date(start)} AND hour <= ${new Date(end)}`
+    ? await sql<{ story_id: number; hour: Date; heat: string; complete: boolean }[]>`
+        SELECT story_id, hour, heat, complete FROM story_heat_hourly
+        WHERE story_id = ANY(${storyIds}::bigint[]) AND hour >= ${new Date(start)} AND hour <= ${new Date(end)}`
     : [];
-  const out = new Map<number, Array<number | null>>(storyIds.map((id) => [id, Array.from({ length: SPARK_HOURS + 1 }, () => null)]));
+  const samples = new Map(storyIds.map((id) => [id, Array<{ heat: number; complete: boolean } | null>(SPARK_HOURS + 1).fill(null)]));
   for (const r of rows) {
     const slot = Math.round((r.hour.getTime() - start) / 3600000);
-    const line = out.get(Number(r.story_id));
-    if (line && slot >= 0 && slot <= SPARK_HOURS) line[slot] = Number(r.heat);
+    const line = samples.get(Number(r.story_id));
+    if (line && slot >= 0 && slot <= SPARK_HOURS) line[slot] = { heat: Number(r.heat), complete: r.complete };
   }
-  return out;
+  return new Map([...samples].map(([id, line]) => {
+    const complete = line.map((p) => p?.complete ? p.heat : null);
+    const partial = complete.filter((p) => p !== null).length < HOT_SPARK_MIN_POINTS
+      && line.filter((p) => p !== null).length >= HOT_SPARK_MIN_POINTS;
+    return [id, { values: partial ? line.map((p) => p?.heat ?? null) : complete, partial }];
+  }));
 }
 
 const hotOptions = { freshMs: 60_000, maxStaleMs: 120_000, maxKeys: 16, listenHealthy: isCacheNotifyConnected, requireListen: true };
@@ -462,6 +467,7 @@ export async function loadHot(clip: (text: string | null) => string | null = car
       const picture = covers.get(e.storyId);
       const coverUrl = picture ? proxiedImage(picture.url, "full") : null;
       const text = texts.get(e.storyId);
+      const spark = sparks.get(e.storyId);
       const fallbackSummary = e.representativeItemId ? repSummaries.get(e.representativeItemId) ?? null : null;
       return {
         rank: e.rank,
@@ -474,7 +480,8 @@ export async function loadHot(clip: (text: string | null) => string | null = car
         sourceCount: e.sourceCount,
         sourceNames: [...new Set(e.sourceNames.map(publicSourceName))],
         participants: participants(e),
-        spark: sparks.get(e.storyId) ?? [],
+        spark: spark?.values ?? [],
+        sparkPartial: spark?.partial ?? false,
         summary: clip((lang === "zh" ? e.editionSummary : null) ??
           (lang === "en" && e.editionSummary && needsEnglish(text?.digest) ? e.editionSummary : text?.digest) ??
           text?.summary ?? text?.singleReportSummary ?? e.editionSummary ?? fallbackSummary),

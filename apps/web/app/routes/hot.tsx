@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useLoaderData } from "react-router";
 import type { Route } from "./+types/hot";
 import { IntentLink } from "../components/ui/IntentLink";
-import type { HotEntryView, HotResponse } from "@aihot/contracts/site";
+import { HOT_SPARK_MIN_POINTS, type HotEntryView, type HotResponse } from "@aihot/contracts/site";
 import { beijingDate } from "@aihot/contracts/time";
 import { shortAddresses } from "@aihot/contracts/addresses";
 import { SEO_TITLES, SITE, subjectAfter, withSubject } from "@aihot/site";
@@ -128,7 +128,7 @@ function StoryLink({ e, className }: { e: HotEntryView; className: string }) {
 
 /**
  * The lead card's picture slot when the story has no picture of its own: its day of heat, drawn large
- * on a faint wash, with where it peaked. Without enough comparable hours the text takes the width.
+ * on a faint wash, with where it peaked. When data is sparse, the text takes the width.
  */
 function HeatPanel({ e }: { e: HotEntryView }) {
   const t = useT();
@@ -145,9 +145,10 @@ function HeatPanel({ e }: { e: HotEntryView }) {
           {peakAt >= 0 && <span> · {peakAt === e.spark.length - 1 ? t("当前", "now") : t(`${e.spark.length - 1 - peakAt} 小时前`, `${e.spark.length - 1 - peakAt}h ago`)}</span>}
         </span>
       </div>
-      <Sparkline values={e.spark} className="mt-3 min-h-0 w-full flex-1" />
-      <div className="mt-2 flex justify-between text-ui-caption-sm text-ink-4">
+      <Sparkline values={e.spark} partial={e.sparkPartial} className="mt-3 min-h-0 w-full flex-1" />
+      <div className="mt-2 flex justify-between gap-2 text-ui-caption-sm text-ink-4">
         <span>{t("24 小时前", "24h ago")}</span>
+        {e.sparkPartial && <span className="text-center">{t("含采集未齐的时段", "Includes partially observed hours")}</span>}
         <span>{t("现在", "Now")}</span>
       </div>
     </div>
@@ -160,7 +161,8 @@ function Lead({ e }: { e: HotEntryView }) {
   const locale = useLocale();
   const [brokenCover, setBrokenCover] = useState<string | null>(null);
   const cover = e.cover?.url === brokenCover ? null : e.cover;
-  const panel = !cover && e.spark.filter((v) => v !== null).length >= 3;
+  const hasTrend = e.spark.filter((v) => v !== null).length >= HOT_SPARK_MIN_POINTS;
+  const panel = !cover && hasTrend;
   return (
     <article className="card card-hover group relative flex flex-col overflow-hidden p-5 sm:p-6">
       <div className="flex items-center gap-2.5">
@@ -200,7 +202,9 @@ function Lead({ e }: { e: HotEntryView }) {
           </div>
         </div>
         <div className="flex w-full shrink-0 items-end justify-between gap-5 sm:ml-auto sm:w-auto sm:justify-end">
-          {!panel && <Sparkline values={e.spark} className="h-10 w-[140px]" />}
+          {!panel && (hasTrend
+            ? <Sparkline values={e.spark} partial={e.sparkPartial} className="h-10 w-[140px]" />
+            : <span className="text-ui-caption-md text-ink-4">{t("热度走势待积累", "Collecting trend data")}</span>)}
           <div className="text-right">
             <div className="mono text-ui-display-1 font-semibold leading-none tracking-[-0.03em] text-ink">{num(Math.round(e.heat), locale)}</div>
             <div className="mt-1 text-ui-caption-md text-ink-4">{t("热度指数", "Heat index")}</div>
@@ -235,7 +239,7 @@ function Runner({ e }: { e: HotEntryView }) {
           </span>
         </div>
         <div className="ml-auto flex items-end gap-3">
-          <Sparkline values={e.spark} className="h-7 w-[92px]" />
+          <Sparkline values={e.spark} partial={e.sparkPartial} className="h-7 w-[92px]" />
           <span className="mono text-ui-heading-lg font-semibold leading-none tracking-[-0.02em] text-ink">{num(Math.round(e.heat), locale)}</span>
         </div>
       </div>
@@ -276,7 +280,7 @@ function Row({ e }: { e: HotEntryView }) {
       <div className="hidden items-center gap-2.5 wide:flex">
         <Faces participants={e.participants} total={e.participantCount} size={20} />
       </div>
-      <Sparkline values={e.spark} className="hidden h-7 w-[104px] wide:block" />
+      <Sparkline values={e.spark} partial={e.sparkPartial} className="hidden h-7 w-[104px] wide:block" />
       <div className="hidden flex-col items-end gap-1 wide:flex">
         <span className="mono text-ui-heading font-semibold leading-none tracking-[-0.02em] text-ink">{num(Math.round(e.heat), locale)}</span>
         <Delta trend={e.trend} pct={e.trendPct} />
@@ -392,8 +396,8 @@ export default function HotPage() {
           </p>
           <p>
             {t(
-              "榜单只看过去 48 小时。走势只拿同一批一直在看的来源比较，反映的是我们看得到的范围，不代表全网人数；没有可比的历史时，不画走势线。",
-              "The list covers the last 48 hours. Trend lines only compare sources we've tracked continuously, so they reflect our coverage rather than everyone online. When there isn't enough comparable history, no trend line is shown.",
+              "榜单只看过去 48 小时。曲线优先使用采集齐全的小时样本。完整样本不足时，虚线展示已有记录，部分来源可能更新不全。至少有两个小时样本才会画出走势。",
+              "The list covers the last 48 hours. Trend lines use fully observed hours when available. A dashed line indicates that some hours had incomplete source coverage. A trend requires at least two hourly samples.",
             )}
           </p>
           <p>

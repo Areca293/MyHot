@@ -263,6 +263,7 @@ export interface GroupReportsResponse {
 
 /** Home and hot-ranking faces show the same maximum number of editorial participants. */
 export const HOT_FACE_LIMIT = 6;
+export const HOT_SPARK_MIN_POINTS = 2;
 
 export function sourceInitial(name: string): string {
   const s = name.replace(/^[^\p{L}\p{N}]+/u, "");
@@ -290,8 +291,10 @@ export interface HotEntryView {
   sourceCount: number;
   sourceNames: string[];
   participants: HotParticipant[];
-  /** Hourly heat over the 24 hours up to the ranking, oldest first; null where no comparable snapshot exists. */
+  /** Hourly heat over the 24 hours up to the ranking, oldest first; null where an hour isn't shown. */
   spark: Array<number | null>;
+  /** Whether the sparkline includes hours when collection was incomplete. */
+  sparkPartial: boolean;
   /** A card excerpt of the story's AI digest, else its fact statement; full text is on the event page. */
   summary: string | null;
   /** The latest development, one line. */

@@ -144,7 +144,7 @@ const api=fakeApi((url,res,req)=>{
   if(p===failing){res.statusCode=503;return {code:'unavailable'};}
   if(p==='/api/site/zh/search/suggestions')return {topics:[{slug:'openai',name:'OpenAI',group:'company'}],hot:[{rank:1,title:'建议版本 '+suggestionsVersion,to:'/zh/story/fixture'}]};
   if(p==='/api/site/zh/topics')return {groups:[],topics:[{slug:'openai',name:'OpenAI',group:'company',definition:'Fixture',brand:null,total:0,recent:0,indexable:false,latest:null}]};
-  if(p==='/api/site/zh/hot')return {computedAt:at,windowHours:48,entries:[{rank:1,story:{publicId:'fixture',title:'建议版本 '+suggestionsVersion},heat:10,trend:'flat',trendPct:0,badges:[],participantCount:0,sourceCount:0,sourceNames:[],participants:[],spark:[1, 2, 3],summary:null,latest:null,cover:failedMedia}]};
+  if(p==='/api/site/zh/hot')return {computedAt:at,windowHours:48,entries:[{rank:1,story:{publicId:'fixture',title:'建议版本 '+suggestionsVersion},heat:115,trend:'flat',trendPct:0,badges:[],participantCount:0,sourceCount:0,sourceNames:[],participants:[],spark:[null, 100, 105],sparkPartial:true,summary:null,latest:null,cover:failedMedia}]};
   if(p==='/api/site/zh/timeline'){
     res.setHeader('X-Accel-Expires','@'+(Math.floor(Date.now()/1000)+ttl));
     const category=url.searchParams.get('category');
@@ -584,6 +584,10 @@ test("failed trending and report covers retire their wrappers after hydration", 
     releaseScripts();
     await expect.poll(() => frame.evaluate((el) => el?.isConnected)).toBe(false);
     await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+    if (path === "/zh/hot") {
+      await expect(page.getByRole("img", { name: "近 24 小时热度走势，含采集未齐的时段" })).toBeVisible();
+      await expect(page.getByText("含采集未齐的时段", { exact: true })).toBeVisible();
+    }
     await expect(page.getByText("封面图注", { exact: false })).toHaveCount(0);
   }
 });

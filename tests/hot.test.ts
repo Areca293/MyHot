@@ -10,6 +10,7 @@ import { closeDb, sql } from "@aihot/backend/db";
 import { computeHotRanking, heatRows, snapshotHeat, type HotEntry } from "@aihot/backend/events/hot";
 import { loadHotStrip, rankingParticipants } from "@aihot/backend/publication/hot";
 import { loadHot, loadStoryDetail, v1HotTopics } from "@aihot/backend/publication/stories";
+import type { HotResponse } from "@aihot/contracts/site";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const T = `hot-${tag()}`;
@@ -30,10 +31,10 @@ async function source(key: string, opts: { mode?: string; owner?: string; create
 }
 
 let n = 0;
-async function signal(story: number, sourceId: string, hoursBefore: number, opts: { author?: string; kind?: string; withdrawn?: boolean; role?: string | null; composite?: boolean; standalone?: boolean } = {}) {
+async function signal(story: number, sourceId: string, hoursBefore: number, opts: { clock?: Date; author?: string; kind?: string; withdrawn?: boolean; role?: string | null; composite?: boolean; standalone?: boolean } = {}) {
   n += 1;
   const id = `${T}-a${n}`;
-  const at = new Date(AT.getTime() - hoursBefore * H);
+  const at = new Date((opts.clock ?? AT).getTime() - hoursBefore * H);
   await sql`INSERT INTO articles (id, source_id, identity_key, url, title, author, discovered_at, timeline_at)
             VALUES (${id}, ${sourceId}, ${id}, ${`https://example.org/${id}`}, ${id}, ${opts.author ?? null}, ${at}, ${at})`;
   const [analysis] = await sql`INSERT INTO analyses (article_id,input_revision,origin,output)
@@ -162,6 +163,40 @@ test("an hour taken again updates the cohort after a source changes role", async
   const rows = await sql`SELECT participants, cohort FROM story_heat_hourly WHERE story_id = ${s}`;
   assert.ok(rows.length > 0);
   assert.ok(rows.every(r => r.participants === 1 && r.cohort === 0));
+});
+
+test("the leader can show partial heat history when complete samples are sparse", async () => {
+  const hour = Math.floor(Date.now() / H) * H - H;
+  const clock = new Date(hour + H / 2);
+  const lead = await story();
+  const runner = await story();
+  const a = await source("trend-a", { createdAt: new Date("2020-01-01") });
+  const b = await source("trend-b", { createdAt: new Date("2020-01-01") });
+  const late = await source("trend-late", { createdAt: new Date(hour) });
+  await signal(lead, a, 3.5, { clock });
+  await signal(lead, b, 0.25, { clock });
+  await signal(lead, late, 0.25, { clock });
+  await signal(runner, a, 5, { clock });
+  await signal(runner, late, 0.25, { clock });
+  await sql`INSERT INTO story_heat_hourly (story_id, hour, heat, participants, complete) VALUES
+    (${lead}, ${new Date(hour - 2 * H)}, 18, 1, false),
+    (${lead}, ${new Date(hour)}, 24, 1, false),
+    (${runner}, ${new Date(hour - 2 * H)}, 22, 1, true),
+    (${runner}, ${new Date(hour - H)}, 23, 1, false),
+    (${runner}, ${new Date(hour)}, 21, 1, true)`;
+  await computeHotRanking(clock);
+
+  app ??= await buildApp();
+  const response = await app.inject("/api/site/zh/hot");
+  assert.equal(response.statusCode, 200);
+  const [first, second] = response.json<HotResponse>().entries;
+  assert.ok(first && second);
+  assert.equal(first.rank, 1);
+  assert.equal(first.sparkPartial, true);
+  assert.deepEqual(first.spark.slice(-3), [18, null, 24]);
+  assert.equal(second.rank, 2);
+  assert.equal(second.sparkPartial, false);
+  assert.deepEqual(second.spark.slice(-3), [22, null, 21]);
 });
 
 test("hot cards send a Unicode-safe excerpt while the event keeps its complete public text", async () => {
