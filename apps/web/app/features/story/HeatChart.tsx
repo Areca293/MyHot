@@ -72,7 +72,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function HeatChart({ points: all }: { points: HeatPoint[] }) {
+export function HeatChart({ points: all, currentHeat }: { points: HeatPoint[]; currentHeat: number | null }) {
   const clock = useLocalClock();
   const t = useT();
   const locale = useLocale();
@@ -129,9 +129,18 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
     const area = runs.map((r) => areaPath(r, 100)).join("");
     return { seen, last, peak, change, ticks, x, y, line, area, labels: timeTicks(t0, t1, locale, clock) };
   }, [series, locale, clock]);
-  if (!geometry) {
-    return <p className="rounded-tile bg-bg-sunk px-4 py-8 text-center text-ui-label text-ink-4">{t("数据还在积累中，暂时画不出趋势。", "Not enough data yet to draw a trend.")}</p>;
-  }
+  const reading = currentHeat ?? geometry?.last.p?.heat;
+  const readingStat = reading === undefined ? null : (
+    <Stat label={currentHeat === null ? t("最新样本", "Latest sample") : t("当前热度", "Current heat")}>
+      <span className="mono text-ui-heading-lg-sm font-semibold leading-none tracking-[-0.02em] text-ink">{num(Math.round(reading), locale)}</span>
+    </Stat>
+  );
+  if (!geometry) return (
+    <div>
+      {readingStat && <dl className="mb-4">{readingStat}</dl>}
+      <p className="rounded-tile bg-bg-sunk px-4 py-8 text-center text-ui-label text-ink-4">{t("数据还在积累中，暂时画不出趋势。", "Not enough data yet to draw a trend.")}</p>
+    </div>
+  );
   const { seen, last, peak, change, ticks, x, y, line, area, labels } = geometry;
   const cur = active !== null ? seen[active] : null;
   const pick = (clientX: number, rect: DOMRect) => {
@@ -148,9 +157,7 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
     <div>
       <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start sm:justify-between">
         <dl className="grid grid-cols-3 gap-x-5 sm:flex sm:gap-x-10">
-          <Stat label={t("当前热度", "Now")}>
-            <span className="mono text-ui-heading-lg-sm font-semibold leading-none tracking-[-0.02em] text-ink">{num(Math.round(last.p!.heat), locale)}</span>
-          </Stat>
+          {readingStat}
           <Stat label={t("最高热度", "Peak")}>
             <span className="mono text-ui-heading-lg-sm font-semibold leading-none tracking-[-0.02em] text-ink">{num(Math.round(peak.p!.heat), locale)}</span>
             <span className="num text-ui-caption text-ink-4">{clock.monthDayTime(new Date(peak.t).toISOString(), locale)}</span>
@@ -186,7 +193,7 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
         <div
           className="relative size-full touch-pan-y select-none rounded-mark outline-offset-4"
           role="img"
-          aria-label={t(`热度走势：当前热度 ${Math.round(last.p!.heat)}，最高热度 ${Math.round(peak.p!.heat)}`, `Heat over time: now ${num(Math.round(last.p!.heat), locale)}, peak ${num(Math.round(peak.p!.heat), locale)}`)}
+          aria-label={t(`热度走势：最新样本 ${Math.round(last.p!.heat)}，最高热度 ${Math.round(peak.p!.heat)}`, `Heat over time: latest sample ${num(Math.round(last.p!.heat), locale)}, peak ${num(Math.round(peak.p!.heat), locale)}`)}
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === "ArrowRight") setActive((a) => Math.min(seen.length - 1, a === null ? seen.length - 1 : a + 1));
@@ -259,10 +266,8 @@ export function HeatChart({ points: all }: { points: HeatPoint[] }) {
         })}
       </div>
       <p className="mt-4 text-ui-caption leading-relaxed text-ink-4">
-        {t(
-          "曲线仅统计同一批持续追踪的来源，数值可能与实时总热度不同。",
-          "This chart only tracks a consistent set of sources, so its numbers may differ from the live total heat.",
-        )}
+        {currentHeat !== null && t("当前热度来自热点榜。", "Current heat comes from the trending rankings. ")}
+        {t("曲线和变化率基于同一批持续追踪来源的小时样本。", "The chart and rate of change use hourly samples from a consistent set of sources.")}
       </p>
     </div>
   );

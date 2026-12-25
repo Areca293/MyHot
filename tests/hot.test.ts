@@ -10,7 +10,7 @@ import { closeDb, sql } from "@aihot/backend/db";
 import { computeHotRanking, heatRows, snapshotHeat, type HotEntry } from "@aihot/backend/events/hot";
 import { loadHotStrip, rankingParticipants } from "@aihot/backend/publication/hot";
 import { loadHot, loadStoryDetail, v1HotTopics } from "@aihot/backend/publication/stories";
-import type { HotResponse } from "@aihot/contracts/site";
+import type { HotResponse, StoryDetail } from "@aihot/contracts/site";
 import { buildApp } from "../apps/api/src/app.ts";
 
 const T = `hot-${tag()}`;
@@ -165,7 +165,7 @@ test("an hour taken again updates the cohort after a source changes role", async
   assert.ok(rows.every(r => r.participants === 1 && r.cohort === 0));
 });
 
-test("the leader can show partial heat history when complete samples are sparse", async () => {
+test("the leader can show partial heat history and story detail uses the ranking's current heat", async () => {
   const hour = Math.floor(Date.now() / H) * H - H;
   const clock = new Date(hour + H / 2);
   const lead = await story();
@@ -197,6 +197,12 @@ test("the leader can show partial heat history when complete samples are sparse"
   assert.equal(second.rank, 2);
   assert.equal(second.sparkPartial, false);
   assert.deepEqual(second.spark.slice(-3), [22, null, 21]);
+  const storyResponse = await app.inject(`/api/site/zh/stories/${second.story.publicId}`);
+  assert.equal(storyResponse.statusCode, 200);
+  const detail = storyResponse.json<StoryDetail>();
+  assert.equal(detail.whyHot.rankingHeat, second.heat);
+  assert.ok(detail.heat.at(-1), "the story also has a historical sample");
+  assert.notEqual(detail.heat.at(-1)?.heat, second.heat, "the archived reading omits the late source");
 });
 
 test("hot cards send a Unicode-safe excerpt while the event keeps its complete public text", async () => {

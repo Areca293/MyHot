@@ -17,7 +17,7 @@ import { before, after, test } from "node:test";
 import { chromium, webkit, expect, type Browser, type Page } from "@playwright/test";
 import { ENGLISH } from "@aihot/contracts/english";
 import type { ReportDetail } from "@aihot/contracts/reports";
-import type { MediaView } from "@aihot/contracts/site";
+import type { HotEntryView, MediaView, StoryDetail } from "@aihot/contracts/site";
 import { FIXTURE_AT as at, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const item = feedItem({id:'navigation-fixture',title:'性能检查文章'});
@@ -29,6 +29,21 @@ const videoCard = { ...item, id: "video-release", title: "Video release",
 const preview = (file: string, alt: string): MediaView =>
   ({ url: `/media-fixture/${file}.svg`, alt, kind: "image", width: 320, height: 180, poster: null });
 const failedMedia = preview("missing", "坏图");
+const runner: HotEntryView = {
+  rank: 2, story: { publicId: "heat-runner", title: "测试事件热度" }, heat: 110, trend: "flat", trendPct: 0,
+  badges: [], participantCount: 2, sourceCount: 1, sourceNames: ["Fixture"], participants: [], spark: [120, 115, 113],
+  sparkPartial: false, summary: null, latest: null, cover: null,
+};
+const runnerDetail: StoryDetail = {
+  ...runner.story, status: "active", reportCount: 1, sourceCount: 1, firstReportAt: at, latestAt: at,
+  digest: null, digestUpdatedAt: null, summary: null, excerpt: null, latest: null, latestReport: null,
+  whyHot: { participants48h: 2, newParticipants6h: 0, recentReports24h: 1, observationComplete: true, rank: 2, rankingHeat: 110 },
+  developments: [], officialReports: [], timeline: [], related: [], topics: [], mentions: [],
+  heat: [
+    { hour: "2026-10-03T03:00:00.000Z", heat: 130, participants: 2 },
+    ...runner.spark.map((heat, i) => ({ hour: new Date(Date.parse(at) - (2 - i) * 3600_000).toISOString(), heat: heat!, participants: 2 })),
+  ],
+};
 const validMedia = [preview("first", "第一张"), preview("second", "第二张")];
 const mixedMediaCard = feedItem({
   id: "mixed-media", title: "部分配图失效",
@@ -144,7 +159,8 @@ const api=fakeApi((url,res,req)=>{
   if(p===failing){res.statusCode=503;return {code:'unavailable'};}
   if(p==='/api/site/zh/search/suggestions')return {topics:[{slug:'openai',name:'OpenAI',group:'company'}],hot:[{rank:1,title:'建议版本 '+suggestionsVersion,to:'/zh/story/fixture'}]};
   if(p==='/api/site/zh/topics')return {groups:[],topics:[{slug:'openai',name:'OpenAI',group:'company',definition:'Fixture',brand:null,total:0,recent:0,indexable:false,latest:null}]};
-  if(p==='/api/site/zh/hot')return {computedAt:at,windowHours:48,entries:[{rank:1,story:{publicId:'fixture',title:'建议版本 '+suggestionsVersion},heat:115,trend:'flat',trendPct:0,badges:[],participantCount:0,sourceCount:0,sourceNames:[],participants:[],spark:[null, 100, 105],sparkPartial:true,summary:null,latest:null,cover:failedMedia}]};
+  if(p==='/api/site/zh/hot')return {computedAt:at,windowHours:48,entries:[{rank:1,story:{publicId:'fixture',title:'建议版本 '+suggestionsVersion},heat:115,trend:'flat',trendPct:0,badges:[],participantCount:0,sourceCount:0,sourceNames:[],participants:[],spark:[null, 100, 105],sparkPartial:true,summary:null,latest:null,cover:failedMedia}, runner]};
+  if (p === "/api/site/zh/stories/heat-runner") return runnerDetail;
   if(p==='/api/site/zh/timeline'){
     res.setHeader('X-Accel-Expires','@'+(Math.floor(Date.now()/1000)+ttl));
     const category=url.searchParams.get('category');
@@ -590,6 +606,21 @@ test("failed trending and report covers retire their wrappers after hydration", 
     }
     await expect(page.getByText("封面图注", { exact: false })).toHaveCount(0);
   }
+});
+
+test("the story page keeps the leaderboard heat when the latest hourly sample has a different value", async (t) => {
+  const page = await chrome.newPage({ reducedMotion: "reduce" });
+  t.after(() => page.close());
+  await visit(page, origin + "/zh/hot");
+  const card = page.getByRole("article").filter({ has: page.getByRole("link", { name: runner.story.title }) });
+  await expect(card.getByText("110", { exact: true })).toBeVisible();
+  await card.getByRole("link", { name: runner.story.title }).click();
+  const heat = page.locator("section").filter({ has: page.getByRole("heading", { name: "本事件热度走势" }) }).last();
+  const current = heat.locator("dl > div").filter({ hasText: "当前热度" });
+  await expect(current.getByText("110", { exact: true })).toBeVisible();
+  await expect(heat.getByRole("img", { name: /最新样本 113/ })).toBeVisible();
+  await heat.getByRole("tab", { name: "24 小时" }).click();
+  await expect(current.getByText("110", { exact: true })).toBeVisible();
 });
 
 test('reader enhancements wait for visible code and update only the picture that loaded',async()=>{

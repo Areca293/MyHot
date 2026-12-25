@@ -43,7 +43,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     signal: request.signal,
     merged: (id) => localizePath(`/story/${id}`, locale),
   });
-  const ttl = story.enIndexable === false ? WAITING_ENGLISH_SECONDS : 300;
+  const ttl = story.enIndexable === false ? WAITING_ENGLISH_SECONDS : story.whyHot?.rankingHeat != null ? 120 : 300;
   return cachedPage(titleCacheSeconds(ttl, locale, story.sourceCount >= STORY_INDEX_MIN_SOURCES ? story.title : null), { story }, upstream);
 }
 
@@ -417,7 +417,7 @@ export default function StoryPage() {
 
           {observed && (
             <Panel id={SECTIONS.heat} title={t("本事件热度走势", "Heat over time")} className="order-5">
-              <HeatChart points={story.heat} />
+              <HeatChart points={story.heat} currentHeat={story.whyHot.rankingHeat ?? null} />
             </Panel>
           )}
 

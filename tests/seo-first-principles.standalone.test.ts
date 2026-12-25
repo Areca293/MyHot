@@ -151,7 +151,7 @@ function makeStory(publicId: string, locale: "zh" | "en"): StoryDetail | null {
     excerpt: null,
     latest: null,
     latestReport: null,
-    whyHot: { participants48h: 2, newParticipants6h: 1, recentReports24h: 2, observationComplete: true, rank: 1 },
+    whyHot: { participants48h: 2, newParticipants6h: 1, recentReports24h: 2, observationComplete: true, rank: 1, rankingHeat: 50 },
     developments: [],
     officialReports: [],
     timeline: [{ id: "en-ready", title: locale === "en" ? "Report 1" : "报道一", summary: "Summary", source: { name: "Fixture Source", firstParty: true }, publishedAt: FIXTURE_AT, selected: true }],

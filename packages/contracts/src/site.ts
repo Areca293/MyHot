@@ -384,6 +384,8 @@ export interface StoryDetail {
     recentReports24h: number;
     observationComplete: boolean;
     rank: number | null;
+    /** Heat index from the same ranking as rank. */
+    rankingHeat: number | null;
   };
   developments: StoryFactView[];
   officialReports: StoryReportView[];

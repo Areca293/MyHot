@@ -290,7 +290,8 @@ function registerReading(app: FastifyInstance, lang: Locale, base: string) {
     if ((ENGLISH && data.sourceCount >= STORY_INDEX_MIN_SOURCES && !data.enIndexable)) {
       reply.header("X-Accel-Expires", waitingEnglishDeadline());
     }
-    return sendJsonWithEtag(req, reply, body, { etagPrefix: en ? "en-story" : "story", cacheControl: "public, max-age=60, s-maxage=60" });
+    const ttl = data.whyHot.rank === null ? 60 : 30;
+    return sendJsonWithEtag(req, reply, body, { etagPrefix: en ? "en-story" : "story", cacheControl: `public, max-age=${ttl}, s-maxage=${ttl}` });
   }));
 
   app.get(`${base}/reports/:kind`, siteHandler(async (req, reply) => {
