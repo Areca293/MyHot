@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="340" viewBox="0 0 1040 340" role="img" aria-labelledby="title">
+  <title id="title">MyHOT</title>
+  <defs>
+    <linearGradient id="background" x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#111a20"/>
+      <stop offset="1" stop-color="#15383e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="78%" cy="37%" r="62%">
+      <stop stop-color="#176b75" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#176b75" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="38" height="38" patternUnits="userSpaceOnUse">
+      <path d="M38 0H0V38" fill="none" stroke="#8bdde0" stroke-opacity=".14"/>
+    </pattern>
+    <linearGradient id="signal" x1="500" x2="1010" y1="0" y2="0" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2dc2ce" stop-opacity="0"/>
+      <stop offset=".64" stop-color="#2dc2ce" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#8ef0eb" stop-opacity=".92"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1040" height="340" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path d="M0 0H1040V340H0Z" fill="url(#background)"/>
+    <path d="M0 0H1040V340H0Z" fill="url(#glow)"/>
+    <path d="M592 0H1040V340H592Z" fill="url(#grid)" opacity=".73"/>
+    <g fill="none" stroke="url(#signal)" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M510 272H611L661 245H724L775 209H821L868 172H936L993 144H1050" stroke-width="1.5" opacity=".53"/>
+      <path d="M506 189H615L658 158H725L769 128H816L871 90H930L982 53H1050" stroke-width="1.5" opacity=".65"/>
+      <path d="M495 240H606L662 205H729L785 169H825L881 127H934L988 86H1050" stroke-width="3"/>
+      <path d="M542 314H693L736 279H827L875 246H932L969 219H1050" stroke-width="1.5" opacity=".31"/>
+    </g>
+    <g fill="#9cf4ee">
+      <circle cx="729" cy="205" r="3" opacity=".8"/>
+      <circle cx="881" cy="127" r="4"/>
+      <circle cx="988" cy="86" r="5"/>
+    </g>
+    <g transform="translate(66 99) scale(1.13)">
+      <defs>
+    <linearGradient id="myhot-left-fold" gradientUnits="userSpaceOnUse" x1="75" y1="25" x2="190" y2="115">
+      <stop offset="0" stop-color="#60eff5"/>
+      <stop offset=".45" stop-color="#28c7d4"/>
+      <stop offset=".78" stop-color="#178897"/>
+      <stop offset="1" stop-color="#105966"/>
+    </linearGradient>
+    <linearGradient id="myhot-front-fold" gradientUnits="userSpaceOnUse" x1="264" y1="22" x2="176" y2="178">
+      <stop offset="0" stop-color="#84f9fb"/>
+      <stop offset=".42" stop-color="#2ee0e8"/>
+      <stop offset="1" stop-color="#1598a8"/>
+    </linearGradient>
+    <linearGradient id="myhot-left-end" gradientUnits="userSpaceOnUse" x1="110" y1="104" x2="70" y2="207">
+      <stop offset="0" stop-color="#103844"/>
+      <stop offset=".44" stop-color="#1b6b7a"/>
+      <stop offset="1" stop-color="#3cd0dc"/>
+    </linearGradient>
+    <linearGradient id="myhot-right-end" gradientUnits="userSpaceOnUse" x1="291" y1="89" x2="320" y2="204">
+      <stop offset="0" stop-color="#144856"/>
+      <stop offset=".42" stop-color="#1f7f8f"/>
+      <stop offset="1" stop-color="#48dce6"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(3 11.5) scale(0.3081 0.3542) translate(-33 -14)">
+    <path fill="url(#myhot-left-end)" d="M37 154C47 125 64 92 91 89C110 87 125 100 135 118L113 178C106 197 92 206 71 206C49 206 33 193 33 175C33 168 35 161 37 154Z"/>
+    <path fill="url(#myhot-right-end)" d="M259 108C273 87 294 76 312 78C327 80 334 92 337 106L349 170C354 192 337 206 313 206C294 206 279 197 275 178Z"/>
+    <path fill="url(#myhot-left-fold)" d="M37 154L55 91C65 55 80 30 104 24C127 17 146 26 161 43L201 94L179 124C166 141 148 140 135 125L125 113C115 101 106 95 94 95C74 95 53 119 37 154Z"/>
+    <path fill="url(#myhot-front-fold)" d="M128 116C139 130 146 135 157 135C169 135 175 128 184 117L236 47C250 28 265 14 283 14C309 13 329 32 332 58L337 106C332 93 324 82 310 82C296 82 283 92 271 106L222 164C207 182 187 186 172 173C166 168 161 162 156 155Z"/>
+  </g>
+  <g fill="#e7eceb">
+    <path d="M120.28 14H129.4Q131 14 131.6 15.5C134.4 28.5 138.48 41.52 145.68 41.52C152.88 41.52 156.96 28.5 159.76 15.5Q160.36 14 161.96 14H171.08Q172.68 14 172.18 15.6C168.88 36 151.18 41.68 151.18 53.68V76.4Q151.18 78 149.58 78H141.78Q140.18 78 140.18 76.4V53.68C140.18 41.68 122.48 36 119.18 15.6Q118.68 14 120.28 14Z"/>
+    <path d="M192.28 14H200.08Q201.68 14 201.68 15.6V40.14H231.68V15.6Q231.68 14 233.28 14H241.08Q242.68 14 242.68 15.6V76.4Q242.68 78 241.08 78H233.28Q231.68 78 231.68 76.4V49.94H201.68V76.4Q201.68 78 200.08 78H192.28Q190.68 78 190.68 76.4V15.6Q190.68 14 192.28 14Z"/>
+    <path d="M294.68 12.5C315.08 12.5 324.68 23.22 324.68 46C324.68 68.78 315.08 79.5 294.68 79.5C274.28 79.5 264.68 68.78 264.68 46C264.68 23.22 274.28 12.5 294.68 12.5ZM294.68 22.18C282.66 22.18 275.9 30.76 275.9 46C275.9 61.24 282.66 69.82 294.68 69.82C306.69 69.82 313.46 61.24 313.46 46C313.46 30.76 306.69 22.18 294.68 22.18Z"/>
+    <path d="M345.28 14H394.08Q395.68 14 395.68 15.6V22.2Q395.68 23.8 394.08 23.8H375.18V76.4Q375.18 78 373.58 78H365.78Q364.18 78 364.18 76.4V23.8H345.28Q343.68 23.8 343.68 22.2V15.6Q343.68 14 345.28 14Z"/>
+  </g>
+    </g>
+    <text x="74" y="248" fill="#c6dddd" font-family="system-ui, sans-serif" font-size="26" letter-spacing="1.1">myhot.xyz</text>
+  </g>
+</svg>

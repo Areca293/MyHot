@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="600" viewBox="0 0 700 600" role="img" aria-labelledby="title">
+  <title id="title">MyHOT 信息处理流程 · MyHOT publishing pipeline</title>
+  <defs>
+    <style>
+      text { font-family: system-ui, -apple-system, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .zh { font-size: 24px; font-weight: 650; }
+      .en { font-size: 22px; font-weight: 550; }
+      .branch-zh { font-size: 23px; font-weight: 650; }
+      .branch-en { font-size: 21px; }
+    </style>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="m0 0 7 3.5L0 7Z" fill="#176b75"/>
+    </marker>
+  </defs>
+  <rect x=".5" y=".5" width="699" height="599" rx="17" fill="#f3f8f6" stroke="#d4e4de"/>
+  <g fill="none" stroke="#176b75" stroke-width="1.7" marker-end="url(#arrow)">
+    <path d="M350 69v14"/>
+    <path d="M350 133v14"/>
+    <path d="M350 197v14"/>
+    <path d="M350 261v14"/>
+    <path d="M350 325v14"/>
+    <path d="M350 389v147"/>
+    <path d="M350 407H176v17"/>
+    <path d="M350 407h174v17"/>
+  </g>
+  <path d="M176 504v16h348v-16" fill="none" stroke="#176b75" stroke-width="1.7"/>
+  <g fill="#172b30">
+    <g transform="translate(0 22)">
+      <rect x="22" width="656" height="47" rx="9" fill="#ffffff" stroke="#cdded9"/>
+      <path d="M350 10v27" stroke="#cdded9"/>
+      <text x="48" y="32" class="zh">采集与资料去重</text>
+      <text x="377" y="32" class="en">Collect &amp; deduplicate</text>
+    </g>
+    <g transform="translate(0 86)">
+      <rect x="22" width="656" height="47" rx="9" fill="#ffffff" stroke="#cdded9"/>
+      <path d="M350 10v27" stroke="#cdded9"/>
+      <text x="48" y="32" class="zh">相关性预筛</text>
+      <text x="377" y="32" class="en">Screen for relevance</text>
+    </g>
+    <g transform="translate(0 150)">
+      <rect x="22" width="656" height="47" rx="9" fill="#ffffff" stroke="#cdded9"/>
+      <path d="M350 10v27" stroke="#cdded9"/>
+      <text x="48" y="32" class="zh">评分与临界复评</text>
+      <text x="377" y="32" class="en">Score &amp; rescore</text>
+    </g>
+    <g transform="translate(0 214)">
+      <rect x="22" width="656" height="47" rx="9" fill="#ffffff" stroke="#cdded9"/>
+      <path d="M350 10v27" stroke="#cdded9"/>
+      <text x="48" y="32" class="zh">提取事实与写稿</text>
+      <text x="377" y="32" class="en">Extract facts &amp; write</text>
+    </g>
+    <g transform="translate(0 278)">
+      <rect x="22" width="656" height="47" rx="9" fill="#ffffff" stroke="#cdded9"/>
+      <path d="M350 10v27" stroke="#cdded9"/>
+      <text x="48" y="32" class="zh">事件归组与精选去重</text>
+      <text x="377" y="32" class="en">Group stories · Dedupe picks</text>
+    </g>
+    <g transform="translate(0 342)">
+      <rect x="22" width="656" height="47" rx="9" fill="#dcefeb" stroke="#85b3ac"/>
+      <path d="M350 10v27" stroke="#cdded9"/>
+      <text x="48" y="32" class="zh">发布稿件</text>
+      <text x="377" y="32" class="en">Publish items</text>
+    </g>
+    <g text-anchor="middle">
+      <rect x="22" y="425" width="308" height="79" rx="9" fill="#e8f4f1" stroke="#a9cbc3"/>
+      <text x="176" y="456" class="branch-zh">计算热点与小时样本</text>
+      <text x="176" y="484" class="branch-en">Rank &amp; sample heat</text>
+      <rect x="370" y="425" width="308" height="79" rx="9" fill="#e8f4f1" stroke="#a9cbc3"/>
+      <text x="524" y="456" class="branch-zh">编排日报、周报、月报</text>
+      <text x="524" y="484" class="branch-en">Compile briefings</text>
+    </g>
+  </g>
+  <rect x="22" y="537" width="656" height="47" rx="9" fill="#165e66"/>
+  <path d="M350 547v27" stroke="#569399"/>
+  <g fill="#ffffff">
+    <text x="48" y="569" class="zh">网页 · RSS · API · MCP</text>
+    <text x="377" y="569" class="en">Web · RSS · API · MCP</text>
+  </g>
+</svg>
