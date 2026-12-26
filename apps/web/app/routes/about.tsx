@@ -3,6 +3,7 @@ import { IntentLink } from "../components/ui/IntentLink";
 import { useLoaderData } from "react-router";
 import type { SiteStats } from "@aihot/contracts/site";
 import { ABOUT, POLICY, REPORTS, SEO_TITLES, SITE, subjectAfter } from "@aihot/site";
+import { maintainer } from "@aihot/site/pages/licenses.ts";
 import { ENGLISH } from "@aihot/contracts/english";
 import type { Route } from "./+types/about";
 import { apiGet, cachedPage, pagePathname } from "../lib/api.server";
@@ -243,17 +244,23 @@ export default function AboutPage() {
 
       <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-ui-caption-lg text-ink-4">
         <span>{t<string | null>(SITE.footerNote, ENGLISH ? ENGLISH.footerNote : SITE.footerNote)}</span>
-        <nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label={t("规则、隐私与许可", "Terms, privacy and licenses")}>
-          <Link viewTransition id={ABOUT.termsAnchor ?? undefined} to="/terms" className="transition-colors hover:text-accent">
-            {t(POLICY.terms.name, ENGLISH?.policyLinks.terms ?? "Terms of Use")}
-          </Link>
-          <Link viewTransition to="/privacy" className="transition-colors hover:text-accent">
-            {t("隐私说明", ENGLISH?.policyLinks.privacy ?? "Privacy")}
-          </Link>
-          <Link viewTransition to={licenses.to} className="transition-colors hover:text-accent">
-            {t(licenses.label)}
-          </Link>
-        </nav>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
+          <nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label={t("规则、隐私与许可", "Terms, privacy and licenses")}>
+            <Link viewTransition id={ABOUT.termsAnchor ?? undefined} to="/terms" className="transition-colors hover:text-accent">
+              {t(POLICY.terms.name, ENGLISH?.policyLinks.terms ?? "Terms of Use")}
+            </Link>
+            <Link viewTransition to="/privacy" className="transition-colors hover:text-accent">
+              {t("隐私说明", ENGLISH?.policyLinks.privacy ?? "Privacy")}
+            </Link>
+            <Link viewTransition to={licenses.to} className="transition-colors hover:text-accent">
+              {t(licenses.label)}
+            </Link>
+          </nav>
+          <span className="sm:border-l sm:border-line-strong sm:pl-5">
+            <span className="font-semibold text-ink-2">{maintainer.name}</span>
+            {t(" · 个人作品集筹备中", " · Portfolio coming soon")}
+          </span>
+        </div>
       </footer>
     </div>
   );
