@@ -88,15 +88,18 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
+        // The extensionless LICENSE would end in a dot, which pastedPage strips as punctuation.
+        assetFileNames: ({ names }) => names.includes("LICENSE") ? "assets/LICENSE-[hash].txt" : "assets/[name]-[hash][extname]",
         // Keep the framework stable across releases and reused shell code in one browser cache
-        // entry, including the site and industry packages and the search every page mounts. Feature
+        // entry, including the site and industry settings and the search every page mounts. Keep page
+        // copy (such as the full license texts) with the routes that display it. Feature
         // code shares only with its users: admin pages do not need to download the public feed and
         // article readers. Every file is one more request a new reader makes, so the feed pages'
         // components travel together instead of one file each.
         codeSplitting: {
           groups: [
             { name: "framework", test: /node_modules[\\/](?:react|react-dom|scheduler|react-router|@react-router|cookie|set-cookie-parser|turbo-stream)[\\/]/, priority: 30 },
-            { name: "shared", test: /apps[\\/]web[\\/]app[\\/](?:(?!features[\\/]|routes[\\/])|features[\\/]search[\\/])|[\\/](?:industry|site)[\\/]/, minShareCount: 2, priority: 10 },
+            { name: "shared", test: /apps[\\/]web[\\/]app[\\/](?:(?!features[\\/]|routes[\\/])|features[\\/]search[\\/])|[\\/](?:industry|site)[\\/](?!pages[\\/])/, minShareCount: 2, priority: 10 },
             { name: "feed", test: /apps[\\/]web[\\/]app[\\/]features[\\/](?:feed[\\/]|hot[\\/]|item[\\/]preview\.)|packages[\\/]contracts[\\/]src[\\/]mentions\.ts$/, minShareCount: 2, priority: 10 },
           ],
         },

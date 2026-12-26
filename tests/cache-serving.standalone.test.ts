@@ -101,7 +101,7 @@ test("cache keys preserve data selectors and distinguish strict query errors", (
     assert.equal(shouldEvictPath(pathname, "chinese"), false, pathname);
   }
   assert.equal(originCacheKey("/api/v1/selected/snapshot", "?page=cursor"), null);
-  for (const path of ["/hot", "/about.data", "/story/abc", "/daily/archive", "/topics/a/page/2.data"]) {
+  for (const path of ["/hot", "/about.data", "/licenses", "/zh/licenses.data", "/story/abc", "/daily/archive", "/topics/a/page/2.data"]) {
     assert.equal(pageCacheKey(path, "?foo=y&ref=a&cb=rand&from=coding"), path);
   }
   assert.equal(pageCacheKey("/zh.data", "?utm_ref=y&q=hello&channel=x"), "/zh.data?channel=x&q=hello");
@@ -329,11 +329,12 @@ test("internal bot-reads endpoint accepts only direct loopback, central web redi
   assert.equal(local.statusCode, 204);
   const remote = await app.inject({ method: "POST", url: "/api/internal/bot-reads", remoteAddress: "192.0.2.1", payload: { items: [] } });
   assert.equal(remote.statusCode, 404);
-  for (const path of ["/about/", "/terms/"]) {
+  for (const path of ["/about/", "/terms/", "/licenses/", "/zh/licenses/"]) {
     const res = await app.inject({ method: "GET", url: path, headers: { "user-agent": "Googlebot/2.1" } });
     assert.equal(res.statusCode, 301, path);
+    assert.equal(res.headers.location, path.slice(0, -1));
+    assert.ok(!recorded.some(([p]) => p === path), "central web redirects must not enter bot-read analytics");
   }
-  assert.equal(recorded.some(([p]) => p === "/about/" || p === "/terms/"), false, "central web redirects must not enter bot-read analytics");
   for (const { server } of [app, media]) assert.deepEqual([server.keepAliveTimeout, server.headersTimeout, server.requestTimeout], [65000, 66000, 65000]);
 });
 

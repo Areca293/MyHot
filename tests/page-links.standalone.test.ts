@@ -7,6 +7,7 @@
 // - an event page shows no date of its own: when it was first reported, in Beijing time, and of which year
 //   when not this one.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
 import type { SiteItemDetail, StoryDetail } from "@aihot/contracts/site";
@@ -136,6 +137,35 @@ test("an event page says when it was first reported, in UTC before hydration and
   assert.ok(!undated("h1").closest("header").text().includes("首报"));
 });
 
+test("each license page publishes the original notices as sections with matching contents links", async () => {
+  const notices = ["NOTICE", "site/brand/marks/LICENSE-LobeHub", "assets/og-fonts/LICENSE-NOTO-SANS"]
+    .map(file => readFileSync(new URL("../" + file, import.meta.url), "utf8"));
+  for (const prefix of ["", "/zh"]) {
+    const path = prefix + "/licenses";
+    const $ = await page(path);
+    assert.equal($("html").attr("lang"), prefix ? "zh-CN" : "en");
+    assert.equal($("article h1").text(), prefix ? "版权与许可" : "Copyright & licenses");
+    assert.equal(new URL($('link[rel="canonical"]').attr("href")!).pathname, path);
+    assert.equal($("article details").length, 0);
+    assert.deepEqual($("article pre").toArray().map(el => $(el).text()), notices);
+    const headings = $("article h2[id]").toArray();
+    assert.equal(headings.length, notices.length);
+    const toc = $('aside nav[aria-label="Contents"] a, aside nav[aria-label="目录"] a');
+    assert.deepEqual(toc.toArray().map(el => [$(el).attr("href"), $(el).text()]),
+      headings.map(el => ["#" + $(el).attr("id"), $(el).text()]));
+    for (const route of ["/terms", "/privacy", "/about", "/feedback"]) {
+      assert.equal($(`article a[href="${prefix}${route}"]`).length, 1, path + " → " + route);
+    }
+
+    const download = $('main a[download="LICENSE.txt"]').attr("href");
+    assert.ok(download);
+    const url = new URL(download, web.origin);
+    assert.equal(url.origin, web.origin);
+    const license = await fetch(url);
+    assert.equal(license.status, 200);
+    assert.equal(await license.text(), readFileSync(new URL("../LICENSE", import.meta.url), "utf8"));
+  }
+});
 
 test("English policy and feedback links stay in the edition", async () => {
   const cases = [
@@ -143,6 +173,7 @@ test("English policy and feedback links stay in the edition", async () => {
     ["/about", "About", ["/terms", "/privacy", "/feedback"]],
     ["/terms", "Terms of Use", ["/privacy", "/agent"]],
     ["/privacy", "Privacy Notice", ["/terms", "/feedback"]],
+    ["/licenses", "Copyright & licenses", ["/terms", "/privacy", "/about", "/feedback"]],
     ["/agent?tab=api", "REST API and OpenAPI Docs", ["/terms"]],
     ["/feedback", "Feedback", ["/privacy"]],
   ] as const;
@@ -153,9 +184,9 @@ test("English policy and feedback links stay in the edition", async () => {
     const copy = $("main").clone();
     copy.find('nav[aria-label="Language"]').remove();
     assert.doesNotMatch(copy.text(), /[㐀-䶿一-鿿]/, path);
-    const hrefs = $("main a[href]").toArray().map((a) => $(a).attr("href"));
+    const hrefs = copy.find("a[href]").toArray().map((a) => $(a).attr("href")!);
     for (const link of links) assert.ok(hrefs.includes(link), `${path}: ${link}`);
-    assert.ok(!hrefs.some((href) => href && ["/zh/about", "/zh/terms", "/zh/privacy", "/zh/feedback", "/zh/agent"].includes(href)), path);
+    assert.ok(!hrefs.some((href) => /^\/zh(?:[/?#]|$)/.test(href)), path);
   }
   assert.equal((await page("/zh/terms"))("html").attr("lang"), "zh-CN");
   assert.equal((await page("/zh/privacy"))("html").attr("lang"), "zh-CN");

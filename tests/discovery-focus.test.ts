@@ -244,7 +244,7 @@ test("on a site with an English edition English pages use the root address, an a
             ON CONFLICT (zh_hash) DO UPDATE SET en = EXCLUDED.en, failures = 0`;
   await sql`UPDATE articles SET language = 'en', body_text = 'This is licensed English source prose.' WHERE id = ${ids.long!}`;
   const inventory = new Set((await loadDiscoveryEntries(new Date())).map((e) => e.loc));
-  for (const path of ["/", "/all", "/hot", "/daily", "/daily/2099-01-02", "/weekly/2099-W01", "/topics", "/agent", "/about", "/terms", "/privacy", `/items/${ids.long}`]) {
+  for (const path of ["/", "/all", "/hot", "/daily", "/daily/2099-01-02", "/weekly/2099-W01", "/topics", "/agent", "/about", "/terms", "/privacy", "/licenses", `/items/${ids.long}`]) {
     assert.ok(inventory.has(path), `${path} is listed`);
   }
   for (const path of [`/items/${untranslated}`, `/items/${ids.withdrawn}`]) {
@@ -254,5 +254,7 @@ test("on a site with an English edition English pages use the root address, an a
   const index = (await app.inject("/sitemap.xml")).body;
   for (const section of ["pages", "reports", "topics"]) assert.match(index, new RegExp(`/sitemaps/${section}\\.xml`), section);
   assert.ok(urls(await file("pages")).includes("/all"));
+  assert.ok(urls(await file("pages")).includes("/licenses"));
+  assert.ok(urls(await file("zh-pages")).includes("/zh/licenses"));
   assert.ok(!urls(await file("zh-pages")).some((path) => path !== "/zh" && !path.startsWith("/zh/")), "the Chinese sections stay Chinese");
 });

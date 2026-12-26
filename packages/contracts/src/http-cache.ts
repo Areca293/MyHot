@@ -268,7 +268,7 @@ export function pageCacheKey(path: string, search: string): string {
   if (path.startsWith("/zh/items/") && ITEM_DETAIL.test(route)) {
     return new URLSearchParams(search).get("body") === "zh" ? path + "?body=zh" : path;
   }
-  if (/^\/(?:hot|about|privacy|terms|more|starred|feedback|(?:items|story)\/.+|(?:daily|weekly|monthly|topics|stories)(?:\/.*)?)$/.test(route)) return path;
+  if (/^\/(?:hot|about|privacy|terms|licenses|more|starred|feedback|(?:items|story)\/.+|(?:daily|weekly|monthly|topics|stories)(?:\/.*)?)$/.test(route)) return path;
   const allow = route === "/" || route === "/_" ? HOME_PARAMS : route === "/all" ? POOL_PARAMS : undefined;
   const params = new URLSearchParams(search);
   if (route === "/agent") return sortedKey(path, params, AGENT_PARAMS);

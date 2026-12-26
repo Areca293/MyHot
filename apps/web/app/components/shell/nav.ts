@@ -23,6 +23,8 @@ export interface NavItem {
 /** A sidebar section; one without a title sits apart by a line (the last one: "更多" there would name the 更多 menu below it). */
 interface Section { key: string; title?: Text; items: NavItem[] }
 
+export const licenses = { to: "/licenses", label: L("版权与许可", "Copyright & licenses") };
+
 const SECTIONS: Section[] = [
   {
     key: "content",

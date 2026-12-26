@@ -121,7 +121,7 @@ const ENGINE_REDIRECTS: RedirectRule[] = [
   {
     match: "regex",
     readerPage: true,
-    path: "^/(all|about|agent|feedback|starred|more|privacy|terms)/+$",
+    path: "^/(all|about|agent|feedback|starred|more|privacy|terms|licenses)/+$",
     status: 301,
     location: "/$1",
     keepQuery: true,

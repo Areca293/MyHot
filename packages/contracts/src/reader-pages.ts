@@ -61,6 +61,7 @@ export const READER_PAGES: readonly ReaderPage[] = [
   { path: "about", file: "routes/about.tsx" },
   { path: "terms", file: "routes/terms.tsx" },
   { path: "privacy", file: "routes/privacy.tsx" },
+  { path: "licenses", file: "routes/licenses.tsx" },
   { path: "feedback", file: "routes/feedback.tsx" },
   { path: "more", file: "routes/more.tsx" },
   { path: "starred", file: "routes/starred.tsx" },

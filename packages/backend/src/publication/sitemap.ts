@@ -217,7 +217,7 @@ async function loadCoreEntries(at: Date, forSitemap: boolean, live = false): Pro
   const indexableTopics = topics.filter((t) => t.indexable);
   const hotLastmod = forSitemap && hotRanking?.computedAt ? new Date(hotRanking.computedAt) : undefined;
 
-  // The terms and the privacy notice are in Chinese only; omit file-mtime <lastmod> because deploy packaging resets mtimes.
+  // Static pages omit file-mtime <lastmod> because deploy packaging resets mtimes.
   entries.push(
     { loc: "/", lastmod: forSitemap ? activity?.selected_at ?? null : undefined, revision: activity?.selected ?? "" },
     { loc: "/all", lastmod: forSitemap ? activity?.listed_at ?? null : undefined, revision: activity?.listed ?? "" },
@@ -231,6 +231,13 @@ async function loadCoreEntries(at: Date, forSitemap: boolean, live = false): Pro
     { loc: "/about", revision: forSitemap ? undefined : sha256(stableJson(ABOUT)) },
     { loc: "/terms", revision: forSitemap ? undefined : sha256(stableJson([POLICY.terms, await readFile(path.join(REPO_ROOT, "site/pages/terms.md"), "utf8")])) },
     { loc: "/privacy", revision: forSitemap ? undefined : sha256(stableJson([POLICY.privacy, await readFile(path.join(REPO_ROOT, "site/pages/privacy.md"), "utf8")])) },
+    {
+      loc: "/licenses",
+      revision: forSitemap ? undefined : sha256(stableJson(await Promise.all(
+        ["site/pages/licenses.ts", "site/pages/license-notices.ts", "LICENSE", "NOTICE", "site/brand/marks/LICENSE-LobeHub", "assets/og-fonts/LICENSE-NOTO-SANS"]
+          .map((file) => readFile(path.join(REPO_ROOT, file), "utf8")),
+      ))),
+    },
   );
 
   // Resolve visible report front texts for news.xml (recent reports) and atomic English readiness (all reports when EN enabled).
