@@ -1,4 +1,4 @@
-// The hub owns event dedupe, serial execution and retry; AIHOT retries the same persisted ID until
+// The hub owns event dedupe, serial execution and retry; MyHOT retries the same persisted ID until
 // acceptance, and never buys a Grok claim/retry workflow again. What the owner hears goes to the same hub's
 // /tell (the hub passes it on), apart from the events that wake the agent.
 import { gate, tag } from "./setup.ts";

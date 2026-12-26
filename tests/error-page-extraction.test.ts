@@ -207,7 +207,7 @@ test("a listing's sign-in links are not articles", async () => {
 });
 
 // Devise answers /users/sign_in and WordPress /wp-login.php: real sign-in forms that were not on the path
-// list, so a redirect to one passed the length test and became the body (KKKKhazix/AIHOT#275).
+// list, so a redirect to one passed the length test and became the body.
 test("the sign-in paths common sites use are sign-in paths; pages that only carry an auth word are not", () => {
   for (const path of ["/users/sign_in", "/users/sign_up", "/wp-login.php", "/member/login.php", "/en/register.html", "/login"]) {
     assert.equal(isSignInUrl(`https://x.com${path}`), true, path);

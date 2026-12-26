@@ -40,7 +40,7 @@ test("a hidden placeholder still lets its noscript image through", () => {
   assert.deepEqual(body?.images.map((image) => image.url), ["https://example.com/real.jpg"]);
 });
 
-// Inline SVG drawings in figures (KKKKhazix/AIHOT#208): the page marks them aria-hidden for screen
+// Inline SVG drawings in figures: the page marks them aria-hidden for screen
 // readers, so they never reached the body and a figure was left with only its caption. The drawing's
 // own text alternative stands in for it; the drawing itself is not kept.
 const description = "Six layers stacked from top to bottom: verification, required CI, AI review and human approval.";

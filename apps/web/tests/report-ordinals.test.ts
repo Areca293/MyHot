@@ -89,7 +89,7 @@ test("the daily archive counts every issue, as the masthead numbers them", async
 });
 
 // On 2 January 2027 the chip for the 31 December issue read "12月31日" and the 1 January issue's "前一日"
-// link "前一日 · 12月31日": both read as 2027's (KKKKhazix/AIHOT#274).
+// link "前一日 · 12月31日": both read as 2027's.
 test("a day of another Beijing year carries its year in the phone chip and the prev/next links", () => {
   const days = ["2027-01-02", "2027-01-01", "2026-12-31"].map((key, i) => ({ key, issueNumber: 402 - i }));
   const chips = recentIssues("daily", archiveGroups("daily", days, "zh"), "2027-01-02", "zh");
