@@ -80,8 +80,6 @@ export interface EnglishEdition {
     lead: string;
     sourcesFallback: string;
     steps: { collect: string; store: string; select: string; publish: string };
-    /** Copyright and takedown copy, with the feedback link in the middle. */
-    copyright: [string, string, string];
   };
   agent: { search: { scope: string; ask: string } };
   /** Share image text of each page (CARDS). */

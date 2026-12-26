@@ -167,15 +167,11 @@ test("each license page publishes the original notices as sections with matching
   }
 });
 
-test("About keeps a summary and all policy and sidebar links open the local license page", async () => {
+test("About, policy pages and the sidebar link to the local license page", async () => {
   for (const prefix of ["", "/zh"]) {
     const link = `a[href="${prefix}/licenses"]`;
     const about = await page(prefix + "/about");
-    const section = about("main #licenses").closest("section");
-    assert.equal(section.find("details, pre").length, 0);
-    const download = section.find('a[download="LICENSE.txt"]').attr("href");
-    assert.ok(download);
-    assert.equal(download, (await page(prefix + "/licenses"))('main a[download="LICENSE.txt"]').attr("href"));
+    assert.equal(about('main a[download="LICENSE.txt"], main pre').length, 0);
     assert.equal(about("main footer nav").find(link).length, 1);
     assert.equal(about("aside").find(link).length, 1);
     for (const route of ["/more", "/terms", "/privacy"]) {
@@ -189,7 +185,7 @@ test("About keeps a summary and all policy and sidebar links open the local lice
 test("English policy and feedback links stay in the edition", async () => {
   const cases = [
     ["/more", "More", ["/terms", "/privacy"]],
-    ["/about", "About", ["/terms", "/privacy", "/feedback"]],
+    ["/about", "About", ["/terms", "/privacy", "/licenses"]],
     ["/terms", "Terms of Use", ["/privacy", "/agent"]],
     ["/privacy", "Privacy Notice", ["/terms", "/feedback"]],
     ["/licenses", "Copyright & licenses", ["/terms", "/privacy", "/about", "/feedback"]],

@@ -11,7 +11,3 @@ export const intro = L(
   `${SITE.name} 的代码采用 MIT 许可证。下文列出项目的版权声明，以及图标和字体各自的许可条款。`,
   `${SITE.name} publishes its code under the MIT License. Below are the project notices and the licenses for the icons and fonts.`,
 );
-export const credits = L(
-  "感谢 LobeHub 提供部分图标。分享图使用 Noto Sans SC 和 Noto Sans 字体，遵循 SIL 开放字体许可证 1.1。",
-  "Thanks to LobeHub for some of our icons. Link previews use Noto Sans SC and Noto Sans under the SIL Open Font License 1.1.",
-);

@@ -3,7 +3,6 @@ import { IntentLink } from "../components/ui/IntentLink";
 import { useLoaderData } from "react-router";
 import type { SiteStats } from "@aihot/contracts/site";
 import { ABOUT, POLICY, REPORTS, SEO_TITLES, SITE, subjectAfter } from "@aihot/site";
-import { credits, downloadLabel, licenseUrl, maintainer } from "@aihot/site/pages/licenses.ts";
 import { ENGLISH } from "@aihot/contracts/english";
 import type { Route } from "./+types/about";
 import { apiGet, cachedPage, pagePathname } from "../lib/api.server";
@@ -52,7 +51,6 @@ const EN = ENGLISH?.about ?? null;
 
 const NO_SOURCES: RiverSource[] = [];
 const BACK = { to: "/more", label: L("我的", "More") };
-const LEAD = "mt-5 max-w-[36em] text-ui-body-plus leading-[1.85] text-ink-3 xl:text-ui-subheading-sm";
 
 /** 3.6 万 from ten thousand up, digits with separators below; English writes 36K and 1.2M. */
 function figure(n: number, t: Translate): { value: string; unit: string } {
@@ -157,39 +155,6 @@ function Latest({ item, className = "" }: { item: SiteStats["latest"][number] | 
   );
 }
 
-function CopyrightSection() {
-  const t = useT();
-  const author = <a href={maintainer.url} className="text-accent hover:underline">{maintainer.name}</a>;
-  return (
-    <section aria-labelledby="licenses" className="mt-10 xl:mt-14">
-      <Kicker><h2 id="licenses" className="scroll-mt-20">{t(licenses.label)}</h2></Kicker>
-      <div className={`${LEAD} space-y-3`}>
-        <p className="text-ink-2">
-          {t(
-            <>
-              {ABOUT.copyright[0]}
-              <Link viewTransition to="/feedback" className="text-accent hover:underline">反馈页</Link>
-              {ABOUT.copyright[1]}
-            </>,
-            EN && <>{EN.copyright[0]}<Link viewTransition to="/feedback" className="text-accent hover:underline">{EN.copyright[1]}</Link>{EN.copyright[2]}</>,
-          )}
-        </p>
-        <p>
-          {t(
-            <>{SITE.name} 由 {author} 开发和维护。MIT 许可证仅适用于项目代码。</>,
-            <>{author} develops and maintains {SITE.name}. The MIT License covers only the project code.</>,
-          )}{" "}
-          <a href={licenseUrl} download="LICENSE.txt" className="inline-block text-balance text-accent hover:underline">{t(downloadLabel)}</a>
-        </p>
-        <p>
-          {t(credits)}{" "}
-          <Link viewTransition to={licenses.to} className="inline-block text-accent hover:underline">{t("查看完整声明", "Read the full notices")}</Link>
-        </p>
-      </div>
-    </section>
-  );
-}
-
 export default function AboutPage() {
   const t = useT();
   const { stats } = useLoaderData<typeof loader>();
@@ -219,7 +184,7 @@ export default function AboutPage() {
             <br />
             <span className="text-accent">{headline[1]}</span>
           </h1>
-          <p className={LEAD}>
+          <p className="mt-5 max-w-[36em] text-ui-body-plus leading-[1.85] text-ink-3 xl:text-ui-subheading-sm">
             {/* The Chinese lead writes {sources} without spaces and the page adds them; the English one has its own. */}
             {t(ABOUT.lead, EN?.lead ?? ABOUT.lead).split("{sources}").map((part, i) => (
               <Fragment key={i}>
@@ -275,8 +240,6 @@ export default function AboutPage() {
           ))}
         </ol>
       </section>
-
-      <CopyrightSection />
 
       <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-ui-caption-lg text-ink-4">
         <span>{t<string | null>(SITE.footerNote, ENGLISH ? ENGLISH.footerNote : SITE.footerNote)}</span>
