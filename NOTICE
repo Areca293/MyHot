@@ -1,17 +1,20 @@
-AIHOT
-Copyright (c) 2026 数字生命卡兹克. The code is licensed under the MIT License (LICENSE).
+MyHOT
+Copyright (c) 2026 Areca293 (MyHOT modifications)
 
-The name "AIHOT" and the AIHOT logo are not licensed under the MIT License. Please use your own name
-and logo for your site.
+MyHOT includes software under the MIT License. See LICENSE for the complete
+copyright and permission notices. The software license does not cover the
+upstream project's name or logo.
 
 This repository also contains third-party material under its own terms:
 
-- assets/og-fonts/: Noto Sans SC, SIL Open Font License 1.1 (assets/og-fonts/LICENSE).
-- assets/og-fonts/noto-sans-latin-*.ttf: Noto Sans, SIL Open Font License 1.1 (assets/og-fonts/LICENSE-NOTO-SANS).
+- Noto Sans SC: Copyright 2014-2021 Adobe, with Reserved Font Name 'Source'.
+  SIL Open Font License 1.1 (assets/og-fonts/LICENSE).
+- Noto Sans: Copyright 2018 The Noto Project Authors.
+  SIL Open Font License 1.1 (assets/og-fonts/LICENSE-NOTO-SANS).
 - site/brand/marks/: company and model marks for identification. SVGs from @lobehub/icons-static-svg
   1.107.0 (https://github.com/lobehub/lobe-icons, MIT, see LICENSE-LobeHub in that directory),
   except amd.svg (https://cdn.simpleicons.org/amd, Simple Icons). Thinking Machines Lab supplied
   its site icon at https://thinkingmachines.ai/images/apple-touch-icon.png. Marks belong to their owners.
 
-The demo sources in industry/sources.json are public feeds of their publishers. Their content belongs
-to them; by default the site shows only a summary and a link to the original.
+Original reporting belongs to the respective publishers. The software license does not grant
+rights to their articles or images. By default, MyHOT shows a summary and a link to the original.
