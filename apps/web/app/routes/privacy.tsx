@@ -7,6 +7,7 @@ import { edgeTtl } from "../lib/api.server";
 import { pageMeta } from "../lib/seo";
 import { prepareCopy } from "../lib/site-copy";
 import { CopyPage, LegalFooterLinks } from "../features/copy/CopyPage";
+import { licenses } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
 import { localeOf, translator, useLocale, useT } from "../lib/i18n";
 
@@ -37,6 +38,7 @@ export default function PrivacyPage() {
       footer={<LegalFooterLinks
         links={[
           { to: "/terms", label: t(POLICY.terms.name, ENGLISH?.policyLinks.terms ?? "Terms of Use") },
+          { to: licenses.to, label: t(licenses.label) },
           { to: "/feedback", label: t("反馈页", "Feedback") },
         ]}
         note={t(`隐私说明 ${copy.doc.meta["版本"] ?? ""} · ${copy.doc.meta["生效日期"] ?? ""}`, "") || undefined}

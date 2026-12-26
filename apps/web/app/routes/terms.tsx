@@ -7,6 +7,7 @@ import { edgeTtl } from "../lib/api.server";
 import { pageMeta } from "../lib/seo";
 import { prepareCopy } from "../lib/site-copy";
 import { CopyPage, LegalFooterLinks } from "../features/copy/CopyPage";
+import { licenses } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
 import { localeOf, translator, useLocale, useT } from "../lib/i18n";
 import { webModules } from "../site-modules";
@@ -39,6 +40,7 @@ export default function TermsPage() {
         <LegalFooterLinks
           links={[
             { to: "/privacy", label: t("隐私说明", ENGLISH?.policyLinks.privacy ?? "Privacy") },
+            { to: licenses.to, label: t(licenses.label) },
             { to: "/agent", label: t("Agent 接入页", "For Agents") },
             ...(locale === "zh" ? webModules().flatMap((m) => m.termsLinks ?? []) : []),
           ]}

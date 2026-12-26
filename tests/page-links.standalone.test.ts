@@ -167,6 +167,25 @@ test("each license page publishes the original notices as sections with matching
   }
 });
 
+test("About keeps a summary and all policy and sidebar links open the local license page", async () => {
+  for (const prefix of ["", "/zh"]) {
+    const link = `a[href="${prefix}/licenses"]`;
+    const about = await page(prefix + "/about");
+    const section = about("main #licenses").closest("section");
+    assert.equal(section.find("details, pre").length, 0);
+    const download = section.find('a[download="LICENSE.txt"]').attr("href");
+    assert.ok(download);
+    assert.equal(download, (await page(prefix + "/licenses"))('main a[download="LICENSE.txt"]').attr("href"));
+    assert.equal(about("main footer nav").find(link).length, 1);
+    assert.equal(about("aside").find(link).length, 1);
+    for (const route of ["/more", "/terms", "/privacy"]) {
+      const $ = await page(prefix + route);
+      assert.ok($("main").find(link).length, prefix + route);
+      assert.ok($("aside").find(link).length, "desktop sidebar");
+    }
+  }
+});
+
 test("English policy and feedback links stay in the edition", async () => {
   const cases = [
     ["/more", "More", ["/terms", "/privacy"]],
