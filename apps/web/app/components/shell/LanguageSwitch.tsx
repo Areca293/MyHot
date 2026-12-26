@@ -26,7 +26,9 @@ export function LanguageSwitch({ className = "", compact = false, page }: { clas
     const fallback = to === "zh" ? "/zh" : "/";
     if (page) return counterpart(page, to) ?? fallback;
     const path = counterpart(pathname, to);
-    return path ? `${path}${search}${hash}` : fallback;
+    // jumpTo replaces the address without navigating, so the router can still hold the previous anchor.
+    const anchor = typeof window === "undefined" ? hash : window.location.hash;
+    return path ? `${path}${search}${anchor}` : fallback;
   };
   return (
     <nav aria-label={t("语言", "Language")} className={`relative grid ${compact ? "h-7" : "h-[34px]"} grid-cols-2 rounded-full border border-line bg-bg-sunk p-[3px] ${className}`}>

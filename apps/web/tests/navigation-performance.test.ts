@@ -754,6 +754,21 @@ test("desktop switches the home and article in both directions and keeps shared 
   } finally { await context.close(); }
 });
 
+test("switching languages follows the section selected in the license contents", async () => {
+  const page = await chrome.newPage({ viewport: { width: 1200, height: 900 }, reducedMotion: "reduce" });
+  try {
+    await visit(page, origin + "/licenses");
+    const fonts = page.getByRole("navigation", { name: "Contents" }).getByRole("link", { name: /Fonts/ });
+    const anchor = await fonts.getAttribute("href");
+    await fonts.click();
+    await expect(page.getByRole("heading", { name: /Fonts/ })).toBeInViewport();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("navigation", { name: "Language" }).getByRole("link", { name: "中文" }).click();
+    await expect(page).toHaveURL(origin + "/zh/licenses" + anchor);
+    await expect(page.getByRole("heading", { name: /字体/ })).toBeInViewport();
+  } finally { await page.close(); }
+});
+
 test("the mobile edition switches between canonical settings pages", async () => {
   const context = await safari.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
