@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="672" height="666" viewBox="0 0 672 666" lang="en" role="img" aria-labelledby="title">
+  <title id="title">From collection to publication, rankings and briefings</title>
+  <defs>
+    <linearGradient id="night" x2="1" y2="1">
+      <stop stop-color="#102635"/>
+      <stop offset=".55" stop-color="#0b1824"/>
+      <stop offset="1" stop-color="#0b1521"/>
+    </linearGradient>
+    <style>
+      text { font-family: system-ui, -apple-system, sans-serif; font-size: 25px; fill: #edf6fc; font-weight: 600 }
+      .secondary { font-size: 24px; font-weight: 500; fill: #bed4e6 }
+      .teal { fill: #72e8e2 }
+      .gold { fill: #ffc780 }
+      .icon { stroke: #72e8e2; fill: none; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round }
+    </style>
+  </defs>
+  <rect x=".5" y=".5" width="671" height="665" rx="18" fill="url(#night)" stroke="#284351"/>
+  <path d="M53 53v360" stroke="#52b7c1" stroke-width="2.5"/>
+  <path d="M100 89h538M100 161h538M100 233h538M100 305h538M100 377h538" stroke="#203946" stroke-width="1.4"/>
+  <g transform="translate(0 53)">
+    <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
+    <path d="M-14 3h7l3 5h8l3-5h7v11h-28ZM-14 3l5-12h5m8 0h5l5 12M0-15V1m-5-5 5 5 5-5" transform="translate(53) scale(.93)" class="icon"/>
+    <text x="100" y="9">Collect and deduplicate items</text>
+  </g>
+  <g transform="translate(0 125)">
+    <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
+    <path d="M-14-12h28L4 1v10l-8 4V1Z" transform="translate(53) scale(.93)" class="icon"/>
+    <text x="100" y="9">Check relevance</text>
+  </g>
+  <g transform="translate(0 197)">
+    <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
+    <path d="M-13 12h26M-10 5V-2M-2 5V-7M6 5v-17m5 5 4-5-4-5" transform="translate(53) scale(.93)" class="icon"/>
+    <text x="100" y="9">Score and rescore borderline items</text>
+  </g>
+  <g transform="translate(0 269)">
+    <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
+    <path d="M-13 13l3-10L7-14l7 7-17 17ZM4-11l7 7M-10 3l7 7M4 13h10" transform="translate(53) scale(.93)" class="icon"/>
+    <text x="100" y="9">Extract facts and write summaries</text>
+  </g>
+  <g transform="translate(0 341)">
+    <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
+    <path d="M-13-10h3C2-10-6 0 5 0h9M-13 10h3C2 10-6 0 5 0M9-5l5 5-5 5" transform="translate(53) scale(.93)" class="icon"/>
+    <text x="100" y="9">Group reports and merge duplicates</text>
+  </g>
+  <g transform="translate(0 413)">
+    <circle cx="53" r="24" fill="#16525c" stroke="#73dedc" stroke-width="1.5"/>
+    <path d="M-13 3v10h26V3M0 6v-20m-7 7 7-7 7 7" transform="translate(53) scale(.93)" class="icon"/>
+    <text x="100" y="9" class="teal">Publish each edition when ready</text>
+  </g>
+  <g fill="none" stroke="#559ca8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M333 434v21h-163v24m-7-8 7 8 7-8M333 455h167v24m-7-8 7 8 7-8"/>
+    <path d="M170 566v22h330v-22M333 588v16m-7-8 7 8 7-8"/>
+    <path d="M333 455v133" stroke="#78e4de" stroke-dasharray="4 7"/>
+  </g>
+  <g text-anchor="middle">
+    <text class="gold" x="170" y="515">Rank stories</text>
+    <text class="secondary" x="170" y="549">Sample heat hourly</text>
+    <text class="teal" x="500" y="515">Compile briefings</text>
+    <text class="secondary" x="500" y="549">Daily, weekly, monthly</text>
+    <text x="336" y="641">Web · RSS · API · Markdown · MCP</text>
+  </g>
+</svg>

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../assets/readme/cover.svg" width="100%" alt="MyHOT">
+  <img src="../../assets/readme/zh/cover.svg" width="100%" alt="精选、热点与简报">
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@ MyHOT 每天追踪 AI 和计算机领域的新进展，把发布说明、实际�
 假设「杉叶数据库」发布了 2.0，新增增量备份。官方博客在 10:30 给出操作步骤，媒体在 11:00 报道了这次发布。次日，另一支团队公布了恢复测试，指出某种配置下的限制。
 
 <p align="center">
-  <img src="../../assets/readme/story.svg" width="672" alt="虚构案例。官方公告和媒体报道指向同一次 2.0 发布，次日的恢复实测成为同一事件的新进展。">
+  <img src="../../assets/readme/zh/story.svg" width="672" alt="虚构案例。官方公告和媒体报道指向同一次 2.0 发布，次日的恢复实测成为同一事件的新进展。">
 </p>
 
 **在精选里**，同一次发布的合格报道可以折叠在一起。**在事件页**，发布和实测分成两条进展，报道时间线保留各自的来源、时间和原文链接。**在热点榜上**，同一家媒体反复发稿只算一个参与方。
@@ -66,7 +66,7 @@ MyHOT 基于 [KKKKhazix/AIHOT](https://github.com/KKKKhazix/AIHOT) 发展。感�
 ## 一条新闻如何发布
 
 <p align="center">
-  <img src="../../assets/readme/pipeline.svg" width="672" alt="从采集去重、预筛、评分与按需复评，到提取事实、写稿、归组和发布。已发布稿件、热点榜和刊物经同一读取层对外提供。">
+  <img src="../../assets/readme/zh/pipeline.svg" width="672" alt="从采集去重、预筛、评分与按需复评，到提取事实、写稿、归组和发布。已发布稿件、热点榜和刊物经同一读取层对外提供。">
 </p>
 
 1. **收集材料。** Worker 按各信源设定的频率读取 RSS 或 Atom、网页列表和 JSON 接口。外部脚本也能通过 API 推送材料。规范化网址或平台条目 ID 用来识别同一资料，内容指纹用来判断这个版本是否已处理过。普通文章只有标题时等待补充材料，缺少可信原始发布时间时暂缓公开。
@@ -150,7 +150,7 @@ MyHOT 基于 [KKKKhazix/AIHOT](https://github.com/KKKKhazix/AIHOT) 发展。感�
 ### 为什么当前热度和曲线末端不同
 
 <p align="center">
-  <img src="../../assets/readme/heat.svg" width="672" alt="虚构热度示意。08:00 缺测时曲线断开，10:00 最新整点样本为 37，10:30 已发布的榜单和详情当前热度均为 59。">
+  <img src="../../assets/readme/zh/heat.svg" width="672" alt="虚构热度示意。08:00 缺测时曲线断开，10:00 最新整点样本为 37，10:30 已发布的榜单和详情当前热度均为 59。">
   <br>
   <em>虚构示例。08:00 缺测，10:00 的样本为 37，10:30 的榜单读数为 59。</em>
 </p>

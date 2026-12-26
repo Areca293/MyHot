@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="672" height="666" viewBox="0 0 672 666" role="img" aria-labelledby="title">
-  <title id="title">从资料到发布 · From source to publication</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="672" height="666" viewBox="0 0 672 666" lang="zh-CN" role="img" aria-labelledby="title">
+  <title id="title">从新闻采集到发布，再到热度计算与简报编排</title>
   <defs>
     <linearGradient id="night" x2="1" y2="1">
       <stop stop-color="#102635"/>
@@ -7,8 +7,8 @@
       <stop offset="1" stop-color="#0b1521"/>
     </linearGradient>
     <style>
-      text { font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 25px; fill: #edf6fc; font-weight: 600 }
-      .en { font-size: 24px; font-weight: 500; fill: #bed4e6 }
+      text { font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; font-size: 28px; fill: #edf6fc; font-weight: 600 }
+      .secondary { font-size: 24px; font-weight: 500; fill: #bed4e6 }
       .teal { fill: #72e8e2 }
       .gold { fill: #ffc780 }
       .icon { stroke: #72e8e2; fill: none; stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round }
@@ -20,38 +20,32 @@
   <g transform="translate(0 53)">
     <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
     <path d="M-14 3h7l3 5h8l3-5h7v11h-28ZM-14 3l5-12h5m8 0h5l5 12M0-15V1m-5-5 5 5 5-5" transform="translate(53) scale(.93)" class="icon"/>
-    <text x="100" y="9">采集与去重</text>
-    <text x="340" y="9" class="en">Collect &amp; deduplicate</text>
+    <text x="100" y="9">采集原始材料，去除重复内容</text>
   </g>
   <g transform="translate(0 125)">
     <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
     <path d="M-14-12h28L4 1v10l-8 4V1Z" transform="translate(53) scale(.93)" class="icon"/>
-    <text x="100" y="9">相关性预筛</text>
-    <text x="340" y="9" class="en">Check relevance</text>
+    <text x="100" y="9">按主题相关性预筛</text>
   </g>
   <g transform="translate(0 197)">
     <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
     <path d="M-13 12h26M-10 5V-2M-2 5V-7M6 5v-17m5 5 4-5-4-5" transform="translate(53) scale(.93)" class="icon"/>
-    <text x="100" y="9">评分与按需复评</text>
-    <text x="340" y="9" class="en">Score &amp; review</text>
+    <text x="100" y="9">评分，接近门槛时独立复评</text>
   </g>
   <g transform="translate(0 269)">
     <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
     <path d="M-13 13l3-10L7-14l7 7-17 17ZM4-11l7 7M-10 3l7 7M4 13h10" transform="translate(53) scale(.93)" class="icon"/>
-    <text x="100" y="9">提取事实与写作</text>
-    <text x="340" y="9" class="en">Extract facts &amp; write</text>
+    <text x="100" y="9">提取事实，撰写标题与摘要</text>
   </g>
   <g transform="translate(0 341)">
     <circle cx="53" r="24" fill="#112f3c" stroke="#347684" stroke-width="1.5"/>
     <path d="M-13-10h3C2-10-6 0 5 0h9M-13 10h3C2 10-6 0 5 0M9-5l5 5-5 5" transform="translate(53) scale(.93)" class="icon"/>
-    <text x="100" y="9">事件归组与去重</text>
-    <text x="340" y="9" class="en">Group &amp; deduplicate</text>
+    <text x="100" y="9">按事件归组，合并重复报道</text>
   </g>
   <g transform="translate(0 413)">
     <circle cx="53" r="24" fill="#16525c" stroke="#73dedc" stroke-width="1.5"/>
     <path d="M-13 3v10h26V3M0 6v-20m-7 7 7-7 7 7" transform="translate(53) scale(.93)" class="icon"/>
-    <text x="100" y="9" class="teal">发布稿件</text>
-    <text x="340" y="9" class="en teal">Publish articles</text>
+    <text x="100" y="9" class="teal">按语言发布符合条件的稿件</text>
   </g>
   <g fill="none" stroke="#559ca8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
     <path d="M333 434v21h-163v24m-7-8 7 8 7-8M333 455h167v24m-7-8 7 8 7-8"/>
@@ -59,10 +53,10 @@
     <path d="M333 455v133" stroke="#78e4de" stroke-dasharray="4 7"/>
   </g>
   <g text-anchor="middle">
-    <text class="gold" x="170" y="515">热点榜与小时样本</text>
-    <text class="en" x="170" y="549">Rank &amp; sample heat</text>
-    <text class="teal" x="500" y="515">日报、周报、月报</text>
-    <text class="en" x="500" y="549">Compile briefings</text>
-    <text x="336" y="641">Web · RSS · API · Markdown · MCP</text>
+    <text class="gold" x="170" y="515">更新热点榜</text>
+    <text class="secondary" x="170" y="549">每小时记录热度</text>
+    <text class="teal" x="500" y="515">编排简报</text>
+    <text class="secondary" x="500" y="549">日报、周报、月报</text>
+    <text x="336" y="641">网页 · 订阅 · 公开接口 · 智能体</text>
   </g>
 </svg>

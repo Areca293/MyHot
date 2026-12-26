@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="306" viewBox="0 0 1120 306" lang="zh-CN" role="img" aria-labelledby="title">
+  <title id="title">精选、热点与简报</title>
+  <defs>
+    <linearGradient id="night" x2="1" y2="1">
+      <stop stop-color="#0b1c28"/>
+      <stop offset=".54" stop-color="#09141e"/>
+      <stop offset="1" stop-color="#0b1a26"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#1eb9be" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#167a8a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wash" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#2edacf" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#24aabc" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="9" r="1.25" fill="#abe9f4" opacity=".14"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1120" height="306" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path d="M0 0h1120v306H0z" fill="url(#night)"/>
+    <ellipse cx="187" cy="152" rx="440" ry="260" fill="url(#light)"/>
+    <ellipse cx="1052" cy="118" rx="350" ry="260" fill="url(#light)"/>
+    <path d="M0 0h295v306H0ZM825 0h295v306H825Z" fill="url(#dots)"/>
+    <g fill="none" stroke-width="1.8">
+      <path d="M-5 45H39C86 45 92 99 135.8 99H155C206 99 208 153 261 153H281" stroke="#4ccad1" stroke-opacity=".5"/>
+      <path d="M-5 81H39C86 81 92 117 129.8 117H155C206 117 208 153 261 153H281" stroke="#4ccad1" stroke-opacity=".5"/>
+      <path d="M-5 117H39C86 117 92 135 126.2 135H155C206 135 208 153 261 153H281" stroke="#4ccad1" stroke-opacity=".5"/>
+      <path d="M-5 153H39C86 153 92 153 125 153H155C206 153 208 153 261 153H281" stroke="#7cebe7" stroke-opacity=".86"/>
+      <path d="M-5 189H39C86 189 92 171 126.2 171H155C206 171 208 153 261 153H281" stroke="#4ccad1" stroke-opacity=".5"/>
+      <path d="M-5 225H39C86 225 92 189 129.8 189H155C206 189 208 153 261 153H281" stroke="#4ccad1" stroke-opacity=".5"/>
+      <path d="M-5 261H39C86 261 92 207 135.8 207H155C206 207 208 153 261 153H281" stroke="#4ccad1" stroke-opacity=".5"/>
+    </g>
+    <g fill="#a2fbf1">
+      <circle cx="23" cy="45" r="3.6"/>
+      <circle cx="69" cy="81" r="3.6"/>
+      <circle cx="123" cy="135" r="3.6"/>
+      <circle cx="155" cy="117" r="3.6"/>
+      <circle cx="97" cy="153" r="3.6"/>
+      <circle cx="216" cy="153" r="3.6"/>
+      <circle cx="42" cy="189" r="3.6"/>
+      <circle cx="155" cy="207" r="3.6"/>
+      <circle cx="19" cy="261" r="3.6"/>
+      <circle cx="135" cy="189" r="3.6"/>
+    </g>
+    <path d="M839 153h35c17 0 25-35 42-35s20 57 42 57c25 0 33-109 60-109s31 65 54 65 35-43 57-43v164H839z" fill="url(#wash)"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M839 153h35c17 0 25-35 42-35s20 57 42 57c25 0 33-109 60-109s31 65 54 65 35-43 57-43" stroke="#66e5e2" stroke-width="3.5"/>
+      <path d="M839 153c28 0 43 48 78 48s51-71 84-71 59 81 90 81q16 0 37-29" stroke="#6dacde" stroke-width="1.6" opacity=".65"/>
+      <path d="M1018 66v167" stroke="#f4ba73" stroke-width="1.4" stroke-dasharray="4 7" opacity=".65"/>
+    </g>
+    <g fill="#f3b86e">
+      <circle cx="1018" cy="66" r="18" opacity=".13"/>
+      <circle cx="1018" cy="66" r="7"/>
+      <circle cx="34" cy="81" r="5"/>
+      <circle cx="155" cy="207" r="5"/>
+    </g>
+    <g fill="#84eee5" stroke="#102b37" stroke-width="3">
+      <circle cx="281" cy="153" r="7"/>
+      <circle cx="839" cy="153" r="7"/>
+      <circle cx="916" cy="118" r="6"/>
+      <circle cx="958" cy="175" r="6"/>
+      <circle cx="1072" cy="131" r="6"/>
+    </g>
+    <!-- site/brand/wordmark-dark.svg -->
+    <g transform="translate(480 31) scale(1.54)">
+        <defs>
+          <linearGradient id="myhot-left-fold" gradientUnits="userSpaceOnUse" x1="75" y1="25" x2="190" y2="115">
+            <stop offset="0" stop-color="#60eff5"/>
+            <stop offset=".45" stop-color="#28c7d4"/>
+            <stop offset=".78" stop-color="#178897"/>
+            <stop offset="1" stop-color="#105966"/>
+          </linearGradient>
+          <linearGradient id="myhot-front-fold" gradientUnits="userSpaceOnUse" x1="264" y1="22" x2="176" y2="178">
+            <stop offset="0" stop-color="#84f9fb"/>
+            <stop offset=".42" stop-color="#2ee0e8"/>
+            <stop offset="1" stop-color="#1598a8"/>
+          </linearGradient>
+          <linearGradient id="myhot-left-end" gradientUnits="userSpaceOnUse" x1="110" y1="104" x2="70" y2="207">
+            <stop offset="0" stop-color="#103844"/>
+            <stop offset=".44" stop-color="#1b6b7a"/>
+            <stop offset="1" stop-color="#3cd0dc"/>
+          </linearGradient>
+          <linearGradient id="myhot-right-end" gradientUnits="userSpaceOnUse" x1="291" y1="89" x2="320" y2="204">
+            <stop offset="0" stop-color="#144856"/>
+            <stop offset=".42" stop-color="#1f7f8f"/>
+            <stop offset="1" stop-color="#48dce6"/>
+          </linearGradient>
+        </defs>
+        <g transform="translate(3 11.5) scale(0.3081 0.3542) translate(-33 -14)">
+          <path fill="url(#myhot-left-end)" d="M37 154C47 125 64 92 91 89C110 87 125 100 135 118L113 178C106 197 92 206 71 206C49 206 33 193 33 175C33 168 35 161 37 154Z"/>
+          <path fill="url(#myhot-right-end)" d="M259 108C273 87 294 76 312 78C327 80 334 92 337 106L349 170C354 192 337 206 313 206C294 206 279 197 275 178Z"/>
+          <path fill="url(#myhot-left-fold)" d="M37 154L55 91C65 55 80 30 104 24C127 17 146 26 161 43L201 94L179 124C166 141 148 140 135 125L125 113C115 101 106 95 94 95C74 95 53 119 37 154Z"/>
+          <path fill="url(#myhot-front-fold)" d="M128 116C139 130 146 135 157 135C169 135 175 128 184 117L236 47C250 28 265 14 283 14C309 13 329 32 332 58L337 106C332 93 324 82 310 82C296 82 283 92 271 106L222 164C207 182 187 186 172 173C166 168 161 162 156 155Z"/>
+        </g>
+    </g>
+    <g text-anchor="middle" fill="#e7f2f6" font-family="system-ui, PingFang SC, Noto Sans SC, Microsoft YaHei, sans-serif" font-size="46" font-weight="600">
+      <text x="400" y="238">精选</text>
+      <text x="560" y="238">热点</text>
+      <text x="720" y="238">简报</text>
+    </g>
+    <circle cx="480" cy="221" r="5" fill="#72e8e2"/>
+    <circle cx="640" cy="221" r="5" fill="#72e8e2"/>
+  </g>
+</svg>

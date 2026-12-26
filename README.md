@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/cover.svg" width="100%" alt="MyHOT">
+  <img src="assets/readme/en/cover.svg" width="100%" alt="MyHOT">
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@ MyHOT follows AI and computing news every day, bringing release notes, independe
 Imagine a database called FirleafDB. Version 2.0 adds incremental backups. The project publishes instructions at 10:30, and a news outlet covers the release at 11:00. The next day, an independent team runs restore tests and finds a limitation that affects one configuration.
 
 <p align="center">
-  <img src="assets/readme/story.svg" width="672" alt="Fictional example. The announcement and press coverage describe the same 2.0 release. Restore tests on day two add a new development to that story.">
+  <img src="assets/readme/en/story.svg" width="672" alt="Fictional example. The announcement and press coverage describe the same 2.0 release. Restore tests on day two add a new development to that story.">
 </p>
 
 **Top Picks** can group the qualifying reports on the release together. **The story page** treats the release and the tests as separate developments and keeps each report’s source, date and original link in the timeline. **Trending** counts the same publisher once, even if it runs several articles. A new independent source adds another participant.
@@ -66,7 +66,7 @@ MyHOT builds on [KKKKhazix/AIHOT](https://github.com/KKKKhazix/AIHOT). Thanks to
 ## From source to publication
 
 <p align="center">
-  <img src="assets/readme/pipeline.svg" width="672" alt="Collect and deduplicate, screen, score and rescore when needed, extract facts, write, group and publish. Articles, rankings and briefings share one public read layer.">
+  <img src="assets/readme/en/pipeline.svg" width="672" alt="Collect and deduplicate, screen, score and rescore when needed, extract facts, write, group and publish. Articles, rankings and briefings share one public read layer.">
 </p>
 
 1. **Collect the material.** The worker reads RSS or Atom feeds, web listings and JSON endpoints on each source’s schedule. External scripts can also submit material. A normalized URL or platform item ID identifies an item. A content fingerprint tells the worker whether it has seen that version. A regular article with only a title waits for more material. Publication also requires a reliable original date.
@@ -150,7 +150,7 @@ In the example, assume all sources are comparable across both windows. The index
 ### Why the current reading can differ from the last point
 
 <p align="center">
-  <img src="assets/readme/heat.svg" width="672" alt="Fictional heat data. A gap at 08:00 breaks the line. The latest hourly sample is 37 at 10:00. The board and current story reading both show 59 at 10:30.">
+  <img src="assets/readme/en/heat.svg" width="672" alt="Fictional heat data. A gap at 08:00 breaks the line. The latest hourly sample is 37 at 10:00. The board and current story reading both show 59 at 10:30.">
   <br>
   <em>Illustration with a missing 08:00 sample, an hourly reading of 37 at 10:00 and a board reading of 59 at 10:30.</em>
 </p>
