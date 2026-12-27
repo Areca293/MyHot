@@ -83,7 +83,7 @@ jobs:
           if [[ $3 == true ]]; then args+=(--dry-run); fi
           if [[ $4 == true ]]; then args+=(--https); fi
           # Never stream application logs, build output or environment values to Actions.
-          if deploy/release.sh "${args[@]}" 2>&1 | grep -E '^(release [a-f0-9]{40} |已验证 release=|启用 --profile https:|dry-run:|[AD][[:space:]]+(database|modules)/[a-zA-Z0-9_./-]+\.sql$|无迁移差异|.*回滚时需同步恢复数据库$)'; then
+          if deploy/release.sh "${args[@]}" </dev/null 2>&1 | grep -E '^(release [a-f0-9]{40} |已验证 release=|启用 --profile https:|dry-run:|[AD][[:space:]]+(database|modules)/[a-zA-Z0-9_./-]+\.sql$|无迁移差异|(database|modules)/[a-zA-Z0-9_./-]+\.sql 可能改变数据或结构，回滚时需同步恢复数据库$)'; then
             exit 0
           fi
           echo "Release failed. Inspect the host, then run deploy/rollback.sh --dry-run before deploy/rollback.sh" >&2
