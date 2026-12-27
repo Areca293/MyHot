@@ -1,0 +1,8 @@
+[
+  {"path":"/","method":"GET","status":200,"keyword":"MyHOT","minutes":3,"tlsDays":14},
+  {"path":"/zh","method":"GET","status":200,"minutes":3},
+  {"path":"/healthz","method":"GET","status":200,"minutes":3},
+  {"path":"/api/readyz","method":"GET","status":200,"keyword":"\"ok\":true","minutes":3},
+  {"path":"/api/health","method":"GET","status":200,"keyword":"\"db\":\"ok\"","minutes":3},
+  {"path":"/api/v1/items?mode=all&limit=1","method":"GET","status":200,"keyword":"\"items\"","minutes":10}
+]
