@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${DATABASE_URL:?Set DATABASE_URL to a disposable database ending in _test or _ci}"
-: "${MIGRATION_BASE:=origin/codex/myhot}"
+: "${MIGRATION_BASE:=origin/main}"
 node -e 'const u = new URL(process.env.DATABASE_URL); if (!(["postgres:", "postgresql:"].includes(u.protocol) && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && /_(test|ci)$/.test(u.pathname) && !u.searchParams.has("host") && !u.searchParams.has("port"))) { console.error("Use a local disposable DATABASE_URL ending in _test or _ci"); process.exit(1); }'
 
 ci_temp=$(mktemp -d "${TMPDIR:-/tmp}/myhot-local-ci.XXXXXX")
