@@ -73,6 +73,50 @@ export function translationNumbers(text: string) {
   return quantities.sort().join(" ");
 }
 
+const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December".split("|");
+const MONTH_NUMBER = new Map(MONTHS.flatMap((month, i) => [[month, i + 1], [month.slice(0, 3), i + 1]] as const));
+const NAMED_MONTH = [...MONTH_NUMBER.keys(), "Sept"].join("|");
+const ABBREV_MONTH = [...MONTHS.filter(month => month !== "May").map(month => month.slice(0, 3)), "Sept"].join("|");
+const NAMED_DATE = new RegExp(`\\b(${NAMED_MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4})\\b)?`, "g");
+const DAY_FIRST_DATE = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${NAMED_MONTH})\\b\\.?(?:\\s+(\\d{4})\\b)?`, "g");
+const MONTH_RANGE = new RegExp(`\\b(${NAMED_MONTH})\\.?\\s*[-–—]\\s*(${NAMED_MONTH})\\b\\.?`, "g");
+const MONTH_ONLY = new RegExp(`\\b(${MONTHS.filter(month => month !== "May").join("|")})\\b|\\b(?:in|since|by|from|until|after|before) (May)\\b|\\b(May)(?=\\s+\\d)|\\b(${ABBREV_MONTH})\\.?(?=\\s+\\d{1,4}\\b)`, "g");
+const ZH_MONTH_NUMBER: Record<string, number> = {
+  一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12,
+};
+const ZH_QUARTER: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4 };
+
+/** Keep dates and month ranges in order when comparing the quantities in bilingual editorial copy. */
+export function editorialNumbers(text: string) {
+  const dates: string[] = [];
+  const monthNumber = (name: string) => MONTH_NUMBER.get(name === "Sept" ? "Sep" : name)!;
+  const date = (year: string | undefined, month: string | number, day: string) => {
+    dates.push(`${year ?? ""}-${Number(month)}-${Number(day)}`);
+    return " ";
+  };
+  const rest = text
+    .replace(/[\u00a0\u202f]/g, " ")
+    .replace(NAMED_DATE, (_match, month: string, day: string, year: string | undefined) => date(year, monthNumber(month), day))
+    .replace(DAY_FIRST_DATE, (_match, day: string, month: string, year: string | undefined) => date(year, monthNumber(month), day))
+    .replace(/(?<![\d.])(\d{4})-(\d{2})-(\d{2})(?!\d)/g, (_match, year: string, month: string, day: string) => date(year, month, day))
+    .replace(/(?<![\d.])(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/g, (_match, year: string | undefined, month: string, day: string) => date(year, month, day))
+    .replace(MONTH_RANGE, (_match, from: string, to: string) => ` ${monthNumber(from)}–${monthNumber(to)}月 `)
+    .replace(/(?<![\d.])(\d{1,2})\s*月?\s*[-–—至到]\s*(\d{1,2})\s*月/g, (_match, from: string, to: string) => {
+      dates.push(`months:${Number(from)}-${Number(to)}`);
+      return " ";
+    })
+    .replace(MONTH_ONLY, (_match, name: string | undefined, afterPreposition: string | undefined, beforeDay: string | undefined, abbrev: string | undefined) =>
+      ` ${monthNumber((name ?? afterPreposition ?? beforeDay ?? abbrev)!)} `)
+    .replace(/(?<![\d一二三四五六七八九十百千万亿])(十二|十一|十|[一二三四五六七八九])月/g, (_match, month: string) => ` ${ZH_MONTH_NUMBER[month]!} `)
+    .replace(/第([一二三四])季度/g, (_match, q: string) => ` Q${ZH_QUARTER[q]!} `)
+    .replace(/一百万/g, " 1000000 ")
+    .replace(/前十/g, " 前 10 ")
+    .replace(/十周年/g, " 10 周年 ")
+    .replace(/三维/g, " 3 维 ")
+    .replace(/每千/g, " 每 1000 ");
+  return `${dates.sort().join(" ")}|${translationNumbers(rest)}`;
+}
+
 /** Duplicate and unknown IDs cannot overwrite a valid result. The caller retries only missing IDs. */
 export function translationAnswers<K, V>(ids: ReadonlySet<K>, rows: V[], key: (value: V) => K) {
   const answers = new Map<K, V>();
@@ -103,8 +147,9 @@ export async function translateSegments(opts: {
   const uniques = new Map(keys.map((key, index) => [key, index]));
   const saved = await sql<{ cache_key: string; translated_text: string }[]>`
     SELECT cache_key, translated_text FROM translation_segment_cache WHERE cache_key = ANY(${[...uniques.keys()]}::text[])`;
+  const numbers = opts.purpose === "translate_copy_zh" ? editorialNumbers : translationNumbers;
   const valid = (text: string, index: number) => translationText(text, opts.parts[index])
-    && translationNumbers(text) === translationNumbers(opts.parts[index]!) && opts.valid(text, index);
+    && numbers(text) === numbers(opts.parts[index]!) && opts.valid(text, index);
   const results = new Map(saved.filter(r => valid(r.translated_text, uniques.get(r.cache_key)!)).map(r => [r.cache_key, r.translated_text]));
   const missing = [...uniques].filter(([key]) => !results.has(key));
   await countTranslationCacheHits(keys.length - missing.length);

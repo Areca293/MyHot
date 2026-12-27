@@ -10,7 +10,7 @@ import { completeReceipt, failedReceiptId, failureKind, stopsBatchRun } from "..
 import { saveChineseCopy, type EditorialCopy, type ReaderCopy } from "../publication/reader-copy.ts";
 import { modelRoute } from "./models.ts";
 import { promptText, promptVersion } from "./prompts.ts";
-import { shieldModelSizes, translateSegments, translationAnswers, translationNumbers, translationText } from "./translation-cache.ts";
+import { editorialNumbers, shieldModelSizes, translateSegments, translationAnswers, translationText } from "./translation-cache.ts";
 import { notifyPublicCache } from "../lib/cache-notify.ts";
 import { saveLocalizedFactTitle, saveLocalizedStory } from "../events/copy.ts";
 import { saveLocalizedPeriod } from "../reports/correct.ts";
@@ -25,17 +25,6 @@ const Output = z.object({ copies: z.array(Copy.extend({ id: z.string() }).catch(
 
 type Pending = EditorialCopy & { id: string; revision: number; state: ReaderCopy };
 const FIELDS = ["title", "summary", "reason"] as const;
-const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December".split("|");
-const MONTH_NUMBER = new Map(MONTHS.flatMap((month, i) => [[month, i + 1], [month.slice(0, 3), i + 1]] as const));
-const NAMED_MONTH = [...MONTH_NUMBER.keys(), "Sept"].join("|");
-const ABBREV_MONTH = [...MONTHS.filter(month => month !== "May").map(month => month.slice(0, 3)), "Sept"].join("|");
-const NAMED_DATE = new RegExp(`\\b(${NAMED_MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "g");
-const DAY_FIRST_DATE = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${NAMED_MONTH})\\.?\\s+(\\d{4})\\b`, "g");
-const MONTH_ONLY = new RegExp(`\\b(${MONTHS.filter(month => month !== "May").join("|")})\\b|\\b(?:in|since|by|from|until|after|before) (May)\\b|\\b(May)(?=\\s+\\d)|\\b(${ABBREV_MONTH})\\.?(?=\\s+\\d{1,2}\\b)`, "g");
-const ZH_MONTH_NUMBER: Record<string, number> = {
-  一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12,
-};
-const ZH_QUARTER: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4 };
 
 /** Leave ordinary model slots for recent original analysis, including minute-quota retries. */
 export async function freshAnalysisPending(): Promise<boolean> {
@@ -228,35 +217,11 @@ function validCopy(source: EditorialCopy, copy: EditorialCopy, protectedRoute: b
 
 function localizedField(english: string | null, chinese: string | null, protectedRoute: boolean): boolean {
   if (english === null || chinese === null) return english === chinese;
-  const numbers = protectedRoute ? copyNumbers : (text: string) => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).sort().join(" ");
+  // Article copy sometimes translates "15 points" as "15 个百分点". Keep "%" distinct.
+  const numbers = protectedRoute
+    ? (text: string) => editorialNumbers(text).replace(/(?<=e-?\d+)pp\b/g, "")
+    : (text: string) => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).sort().join(" ");
   return numbers(english) === numbers(chinese) && (needsEnglish(chinese) || (/^[\p{Lu}\d ._+/-]+$/u.test(english) && chinese === english));
-}
-
-/** Treat complete calendar dates as a unit and allow Chinese numeric/character month names. */
-function copyNumbers(text: string) {
-  const dates: string[] = [];
-  const monthNumber = (name: string) => MONTH_NUMBER.get(name === "Sept" ? "Sep" : name)!;
-  const date = (year: string, month: string | number, day: string) => {
-    dates.push(`${year}-${Number(month)}-${Number(day)}`);
-    return " ";
-  };
-  const rest = text
-    .replace(/[\u00a0\u202f]/g, " ")
-    .replace(NAMED_DATE, (_match, month: string, day: string, year: string) => date(year, monthNumber(month), day))
-    .replace(DAY_FIRST_DATE, (_match, day: string, month: string, year: string) => date(year, monthNumber(month), day))
-    .replace(/(?<![\d.])(\d{4})-(\d{2})-(\d{2})(?!\d)/g, (_match, year: string, month: string, day: string) => date(year, month, day))
-    .replace(/(?<![\d.])(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/g, (_match, year: string, month: string, day: string) => date(year, month, day))
-    .replace(MONTH_ONLY, (_match, name: string | undefined, afterPreposition: string | undefined, beforeDay: string | undefined, abbrev: string | undefined) =>
-      ` ${monthNumber((name ?? afterPreposition ?? beforeDay ?? abbrev)!)} `)
-    .replace(/(?<![\d一二三四五六七八九十百千万亿])(十二|十一|十|[一二三四五六七八九])月/g, (_match, month: string) => ` ${ZH_MONTH_NUMBER[month]!} `)
-    .replace(/第([一二三四])季度/g, (_match, q: string) => ` Q${ZH_QUARTER[q]!} `)
-    .replace(/一百万/g, " 1000000 ")
-    .replace(/前十/g, " 前 10 ")
-    .replace(/十周年/g, " 10 周年 ")
-    .replace(/三维/g, " 3 维 ")
-    .replace(/每千/g, " 每 1000 ");
-  // Short editorial copy often writes "15 points" in English and "15 个百分点" in Chinese; keep "%" distinct.
-  return `${dates.sort().join(" ")}|${translationNumbers(rest).replace(/(?<=e-?\d+)pp\b/g, "")}`;
 }
 
 function attemptCount(row: Pending, protectedRoute: boolean) {

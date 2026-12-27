@@ -5,7 +5,7 @@ import { modelsOverview } from "@aihot/backend/admin/models";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { ENGLISH } from "@aihot/contracts/english";
 import { closeDb, sql } from "@aihot/backend/db";
-import { translateChineseCopy } from "@aihot/backend/editorial/chinese";
+import { translateChineseCopy, translateChineseEditorial } from "@aihot/backend/editorial/chinese";
 import { translateArticle, translatePending } from "@aihot/backend/editorial/translate";
 import { translateSegments, translationNumbers, translationText } from "@aihot/backend/editorial/translation-cache";
 import { stopBoss } from "@aihot/backend/jobs/queue";
@@ -427,6 +427,47 @@ test("invalid JSON, incomplete usage and output truncation can use an eligible f
   assert.deepEqual(sent.map(r => r.url), [CHAT, GEMINI, CHAT, GEMINI]);
   assert.equal((await sql`SELECT * FROM receipt_attempts WHERE service = 'cloudflare' AND usage ? 'translation_unusable'`).length, 2);
   assert.ok((await cloudflareOverview())!.held > 0);
+});
+
+test("editorial localization accepts Chinese calendar dates and retries only incorrect segments", async t => {
+  const { sent, mock } = setup(t);
+  const title = "Sign in by Dec. 31";
+  const digest = "On December 22, 2026, the project reported 8,861 sign-ins for Jan–Nov 2026.";
+  const [story] = await sql<{ id: number }[]>`
+    INSERT INTO stories (public_id, title, digest, first_report_at, latest_at)
+    VALUES (gen_random_uuid(), ${title}, ${digest}, now(), now()) RETURNING id`;
+  const facts = [
+    ["New director effective January 2027", "新主任将于 2027 年 1 月上任"],
+    ["Accounts created before April 2015", "2015 年 4 月之前创建的账户"],
+    ["Trial ends January 2", "试用期于 2 月 1 日结束"],
+    ["Price rises to $12 on March 3", "3 月 3 日价格涨至 13 美元"],
+    ["Usage for Feb–May", "5 月至 2 月的用量"],
+  ] as const;
+  for (const [source] of facts) {
+    await sql`INSERT INTO facts (public_id, story_id, title) VALUES (gen_random_uuid(), ${story!.id}, ${source})`;
+  }
+  const translations = new Map<string, string>([
+    [title, "请在 12 月 31 日前登录"],
+    [digest, "2026 年 12 月 22 日，项目公布了 2026 年 1 月至 11 月的 8,861 次登录。"],
+    ...facts,
+  ]);
+  const batches: string[][] = [];
+  mock.post = body => {
+    const segments: { id: number; text: string }[] = input(body).segments;
+    batches.push(segments.map(s => s.text));
+    return Response.json(answer({ translations: segments.map(({ id, text }) => ({ id, text: translations.get(text) })) }));
+  };
+  assert.deepEqual(await translateChineseEditorial(), { stored: 3 });
+  const [saved] = await sql`SELECT zh_copy FROM stories WHERE id = ${story!.id}`;
+  assert.equal(saved!.zh_copy.digest, translations.get(digest));
+  const titles = await sql`SELECT title_zh FROM facts WHERE story_id = ${story!.id} ORDER BY id`;
+  assert.deepEqual(titles.map(row => row.title_zh), [facts[0][1], facts[1][1], null, null, null]);
+  translations.set(facts[2][0], "试用期于 1 月 2 日结束");
+  translations.set(facts[3][0], "3 月 3 日价格涨至 12 美元");
+  translations.set(facts[4][0], "2–5 月的用量");
+  assert.deepEqual(await translateChineseEditorial(), { stored: 3 });
+  assert.deepEqual(batches[1]!.sort(), facts.slice(2).map(([source]) => source).sort());
+  assert.equal(sent.length, 2);
 });
 
 test("identified translation batches retain only correct entries, deduplicate and cache by source and target", async t => {
