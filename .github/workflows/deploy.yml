@@ -33,12 +33,12 @@ jobs:
           REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
-          [[ $REF == main || $REF =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]]
+          [[ $REF == main || $REF =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]] || exit 1
           repo="repos/$GITHUB_REPOSITORY"
           sha=$(gh api "$repo/commits/$REF" --jq .sha)
-          [[ $sha =~ ^[0-9a-f]{40}$ ]]
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
           # The comparison must have the candidate as its merge base.
-          [[ $(gh api "$repo/compare/$sha...main" --jq .merge_base_commit.sha) == "$sha" ]]
+          [[ $(gh api "$repo/compare/$sha...main" --jq .merge_base_commit.sha) == "$sha" ]] || exit 1
           result=$(gh api "$repo/actions/workflows/check.yml/runs?head_sha=$sha&branch=main&per_page=100" \
             --jq '[.workflow_runs[] | select(.name=="Check" and (.event=="push" or .event=="workflow_dispatch"))] | max_by(.id) | .conclusion')
           [[ $result == success ]] || { echo "Check has not passed on main for $sha"; exit 1; }
@@ -64,10 +64,10 @@ jobs:
           APP_DIR: ${{ secrets.PROD_APP_DIR }}
         run: |
           set -euo pipefail
-          [[ $SHA =~ ^[0-9a-f]{40}$ && $APP_DIR =~ ^/[a-zA-Z0-9_./-]+$ && $APP_DIR != *..* ]]
-          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $LOGIN =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && $PORT =~ ^[0-9]{1,5}$ ]]
-          [[ $DRY == true || $DRY == false ]]
-          [[ -z $HTTPS || $HTTPS == false || $HTTPS == true ]]
+          [[ $SHA =~ ^[0-9a-f]{40}$ && $APP_DIR =~ ^/[a-zA-Z0-9_./-]+$ && $APP_DIR != *..* ]] || exit 1
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $LOGIN =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && $PORT =~ ^[0-9]{1,5}$ ]] || exit 1
+          [[ $DRY == true || $DRY == false ]] || exit 1
+          [[ -z $HTTPS || $HTTPS == false || $HTTPS == true ]] || exit 1
           umask 077
           dir=$(mktemp -d)
           trap 'rm -f -- "$dir/key" "$dir/hosts"; rmdir "$dir"' EXIT
