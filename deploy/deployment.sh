@@ -7,15 +7,18 @@ space() {
   [[ $kb =~ ^[0-9]+$ && $kb -ge 2097152 ]] || die "$1 可用空间不足 2 GiB 或无法读取"
 }
 compose() { docker compose "$@"; }
-backup_db() {
-  local dump="$dir/pre-deploy-$stamp-${current:0:12}.dump"
-  compose exec -T db pg_dump -U aihot --format=custom --compress=6 aihot > "$dump.partial"
-  compose exec -T db pg_restore --list < "$dump.partial" >/dev/null
-  mv "$dump.partial" "$dump"
+backup_db() (
+  local partial dump
+  partial=$(mktemp "$dir/pre-deploy-$stamp-XXXXXX")
+  trap 'rm -f -- "$partial"' EXIT
+  dump="$partial-${current:0:12}.dump"
+  compose exec -T db pg_dump -U aihot --format=custom --compress=6 aihot > "$partial"
+  compose exec -T db pg_restore --list < "$partial" >/dev/null
+  mv "$partial" "$dump"
   echo "已验证 $dump"
   local copies=("$dir"/pre-deploy-*.dump) i
   for ((i=0;i<${#copies[@]}-5;i++)); do rm -- "${copies[i]}"; done
-}
+)
 check_schema() {
   local file sql_text changes blocked=false destructive=false
   changes=$(git diff --no-renames --name-status "$current" "$target" -- 'database/migrations/*.sql' 'modules/*/migrations/*.sql')
