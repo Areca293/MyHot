@@ -208,7 +208,7 @@ docker compose run --rm setup && docker compose up -d
 
 #### 页脚的可选链接
 
-`site/site.ts` 中的 `SITE.poweredBy` 默认为 `null`。填写名称和网址后，桌面侧栏和手机“我的”页会显示对应的链接。版权与许可入口独立显示。
+`site/site.ts` 中的 `SITE.poweredBy` 默认为 `null`。填写名称和网址后，桌面侧栏和手机“我的”页会显示对应的链接。“版权与许可”入口位于“关于”页页脚、“我的”、“使用规则”和“隐私说明”页。
 
 #### 搜索结果里的标题（2026 年 11 月 8 日）
 

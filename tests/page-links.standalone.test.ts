@@ -167,17 +167,18 @@ test("each license page publishes the original notices as sections with matching
   }
 });
 
-test("About, policy pages and the sidebar link to the local license page", async () => {
+test("license links stay in page content and out of the sidebar in both languages", async () => {
   for (const prefix of ["", "/zh"]) {
     const link = `a[href="${prefix}/licenses"]`;
-    const about = await page(prefix + "/about");
-    assert.equal(about('main a[download="LICENSE.txt"], main pre').length, 0);
-    assert.equal(about("main footer nav").find(link).length, 1);
-    assert.equal(about("aside").find(link).length, 1);
-    for (const route of ["/more", "/terms", "/privacy"]) {
+    for (const route of ["/about", "/more", "/terms", "/privacy"]) {
       const $ = await page(prefix + route);
-      assert.ok($("main").find(link).length, prefix + route);
-      assert.ok($("aside").find(link).length, "desktop sidebar");
+      assert.equal($('aside a[href$="/licenses"]').length, 0, prefix + route);
+      if (route === "/about") {
+        assert.equal($('main a[download="LICENSE.txt"], main pre').length, 0);
+        assert.equal($("main footer nav").find(link).length, 1);
+      } else {
+        assert.ok($("main").find(link).length, prefix + route);
+      }
     }
   }
 });

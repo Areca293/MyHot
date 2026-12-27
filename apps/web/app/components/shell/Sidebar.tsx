@@ -4,7 +4,7 @@ import { IntentLink } from "../ui/IntentLink";
 import { useContainedScroll } from "../ui/Page";
 import { SITE } from "@aihot/site";
 import { LogoMark, Wordmark } from "@aihot/site/brand/Logo.tsx";
-import { activeSidebarItem, licenses, rail, railIsActive, sidebar, type NavItem } from "./nav";
+import { activeSidebarItem, rail, railIsActive, sidebar, type NavItem } from "./nav";
 import { useScreen } from "./screens";
 import { MoreMenu } from "./MoreMenu";
 import { IconGithub } from "../icons";
@@ -125,9 +125,6 @@ export function Sidebar() {
             )}
             <MoreMenu anchor={() => footRef.current} />
           </div>
-          <Link to={licenses.to} className="block text-center text-ui-caption text-ink-3 hover:text-accent">
-            {t(licenses.label)}
-          </Link>
           {SITE.poweredBy && (
             <div className="-mx-1 flex flex-col items-center gap-1.5">
               <a href={SITE.poweredBy.url} target="_blank" rel="noopener" className="whitespace-nowrap text-ui-micro-6 leading-[1.3] text-ink-4 hover:text-ink-3">
