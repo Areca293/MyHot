@@ -105,8 +105,9 @@ deploy_version() {
   local count
   count=$(awk 'NF {n++} END {print n+0}' <<< "$applied")
   if ! $dry; then git fetch origin; fi
-  if [[ $mode == release ]] && git show-ref --verify --quiet "refs/remotes/origin/$ref"; then ref="origin/$ref"; fi
+  if [[ $mode == release && ! $ref =~ ^[0-9a-f]{40}$ ]] && git show-ref --verify --quiet "refs/remotes/origin/$ref"; then ref="origin/$ref"; fi
   target=$(git rev-parse --verify "$ref^{commit}") || die "找不到目标，演练前请先 git fetch origin"
+  if [[ $ref =~ ^[0-9a-f]{40}$ && $ref != "$target" ]]; then die 'SHA 不匹配'; fi
   echo "$mode $current → ${target}，已应用 $count 条迁移"
   check_schema
   if $dry; then

@@ -1,6 +1,6 @@
 # 部署
 
-参见 [版本管理](release-process.md)。
+参见 [版本管理](release-process.md) 与 [受控生产发布](cicd.md)。
 
 ## 用 Docker（推荐）
 
