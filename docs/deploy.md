@@ -430,3 +430,19 @@ cd apps/web && NODE_ENV=production node --env-file=../../.env server.ts   # 网�
 三个进程要一直运行，生产环境用 systemd 或 pm2 守护（守护配置里同样设 `NODE_ENV=production`）。停止 worker 时给它 515 秒（systemd 的 `TimeoutStopSec=515`、pm2 的 `kill_timeout: 515000` 和 `treekill: false`），覆盖队列的 470 秒排空和数据库清理；systemd 还需设 `KillMode=mixed`，只先通知主进程停止接任务，让正在备份的 `pg_dump`、`tar` 自然完成。被提前杀掉的调用结果不明，要等至少半小时自动放行后才会重试。
 
 开发时用带热更新的方式：`npm run dev:api`、`npm run dev:worker`、`npm run dev:web`。开发时想免登录进后台，在 `.env` 里设 `DEV_AUTH_ROLE=admin`（生产环境会拒绝启动）。
+
+### 使用标准化脚本发布与回滚
+
+在生产仓库根目录先做只读预演。首次切换前确认 origin/main 已包含业务历史。预演只读本地引用和运行中的数据库，不更新引用。正式操作用独占维护窗口，暂停其他发布，预留足够容纳镜像和整库备份的空间。不要在 .env 固定 AIHOT_RELEASE，以免覆盖镜像中的 SHA。没有宿主机 Node 24 时先在 API 的 MCP_ALLOWED_HOSTS 中加入 web，供容器内冒烟使用。
+
+```bash
+git fetch origin
+deploy/release.sh --dry-run --ref origin/main
+deploy/release.sh --ref origin/main
+deploy/rollback.sh --dry-run
+# 核对后执行 deploy/rollback.sh，首次无历史时用 --to 指定已知良好 SHA 或标签
+```
+
+两者都自动识别运行中的 Caddy，可显式加 `--https`。脚本检查工作树、.env、根目录、仓库与 PGDATA 余量（各至少 2 GiB），记录旧 SHA、迁移数与成功版本到 `.data/releases/history.log`。默认校验自定义格式备份并留最近五份，只有另有可恢复副本时才用发布参数 `--skip-backup`。发布检出目标的分离 HEAD，按构建、优雅停止四个应用、setup、启动、检查三个健康端点和 smoke 的顺序执行。setup 失败保持停服，先核查迁移和日志。构建失败时工作树也可能已切换，实际版本以健康接口和成功记录为准。
+
+默认回到最近一条不同于当前 HEAD 的成功版本。数据库领先时先核对列出的 SQL 和已应用记录。确认全部向后兼容才加 `--allow-schema-ahead`。检测到删表、删列等危险变更时脚本仍会拒绝，需停写、另存当前数据、评估备份后的写入损失，在空库恢复对应的 `.dump` 并核对迁移记录后再切换。关键字提示无法替代 SQL 评审。不要删除生产卷。
