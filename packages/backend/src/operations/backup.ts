@@ -29,18 +29,18 @@ export interface Store {
 
 /** Backups run where the object store is configured (production); development never uploads. */
 export function backupConfigured(): boolean {
-  return store() !== null;
+  return backupStore() !== null;
 }
 
 /** The object store, from the environment (backend.env); named one by one so the template check sees them. */
-function store(): Store | null {
+export function backupStore(): Store | null {
   const secretId = process.env.DB_BACKUP_STORE_SECRET_ID;
   const secretKey = process.env.DB_BACKUP_STORE_SECRET_KEY;
   const bucket = process.env.DB_BACKUP_STORE_BUCKET;
   const region = process.env.DB_BACKUP_STORE_REGION;
   if (!secretId || !secretKey || !bucket || !region) return null;
   const domain = process.env.DB_BACKUP_STORE_DOMAIN;
-  return { secretId, secretKey, bucket, region, endpoint: domain ? `https://${domain.replace(/^https?:\/\//, "")}` : `https://${bucket}.cos.${region}.myqcloud.com` };
+  return { secretId, secretKey, bucket, region, endpoint: domain ? `https://${domain.replace(/^https?:\/\//, "").replace(/\/+$/, "")}` : `https://${bucket}.cos.${region}.myqcloud.com` };
 }
 
 const hex = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
@@ -73,6 +73,23 @@ async function fileSha256(file: string): Promise<string> {
 }
 
 const EMPTY_SHA = hex("");
+
+/** Round-trip a unique object without touching an existing backup. */
+export async function probeStore(s: Store) {
+  const url = new URL(`${s.endpoint}/daily/probe-${crypto.randomUUID()}`);
+  const payload = crypto.randomUUID();
+  const request = async (method: string, body?: string) => {
+    const headers = signV4({ method, url, region: s.region, accessKey: s.secretId, secretKey: s.secretKey, payloadHash: hex(body ?? "") });
+    const res = await fetch(url, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`${method} failed: HTTP ${res.status}`);
+    return res.text();
+  };
+  await request("PUT", payload);
+  try {
+    if (await request("GET") !== payload) throw new Error("backup probe mismatch");
+  } finally { await request("DELETE"); }
+}
+
 /** One part per request: 16 MiB keeps a slow link from holding one open long enough to be cut. */
 const PART_SIZE = 16 * 1024 * 1024;
 /** Below this a single PUT is cheaper than three requests and just as reliable. */
@@ -189,7 +206,7 @@ export async function upload(
 }
 
 export async function runBackup(now = new Date()) {
-  const s = store();
+  const s = backupStore();
   const dir = path.join(config.dataDir, "backups");
   await mkdir(dir, { recursive: true });
   const stamp = now.toISOString().slice(0, 16).replace(/[-:T]/g, "");

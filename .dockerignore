@@ -9,3 +9,8 @@ apps/web/.react-router
 .git
 .github
 *.log
+
+# Nested ops secrets and local exports must stay outside the application image.
+**/.env
+**/.env.*
+**/*.dump

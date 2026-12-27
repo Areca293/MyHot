@@ -1,0 +1,96 @@
+name: myhot-staging
+x-app: &app
+  image: myhot-staging-app
+  build:
+    args:
+      AIHOT_RELEASE: staging
+  restart: "no"
+  mem_limit: 640m
+
+x-backend: &backend
+  <<: *app
+  env_file: !reset []
+  volumes: !override
+    - staging_data:/data
+
+x-safe: &safe
+  DATABASE_URL: postgres://myhot_stage:${POSTGRES_PASSWORD:?}@db:5432/myhot_staging
+  AIHOT_ENVIRONMENT: staging
+  AIHOT_CREDENTIALS_DIR: /nonexistent-staging-credentials
+  SITE_URL: http://127.0.0.1:${STAGING_PORT:-3100}
+  NODE_OPTIONS: --max-old-space-size=384
+  ADMIN_PASSWORD: ${STAGING_ADMIN_PASSWORD:?}
+  SESSION_SECRET: ${STAGING_SESSION_SECRET:?}
+  IMG_PROXY_SIGN_SECRET: ${STAGING_IMG_SECRET:?}
+  INTERNAL_API_SECRET: ${STAGING_INTERNAL_SECRET:?}
+  COLLECT_ENABLED: "false"
+  MODEL_CALLS_ENABLED: "false"
+  INDEXNOW_SUBMIT_ENABLED: "false"
+  TWITTER_SOURCE_ENABLED: "false"
+  DB_BACKUP_STORE_SECRET_ID: ""
+  DB_BACKUP_STORE_SECRET_KEY: ""
+  DB_BACKUP_STORE_REGION: ""
+  DB_BACKUP_STORE_BUCKET: ""
+  DB_BACKUP_STORE_DOMAIN: ""
+  WEBHOOK_HUB_URL: ""
+  WEBHOOK_HUB_KEY: ""
+  SENTRY_DSN: ""
+
+services:
+  db:
+    mem_limit: 1g
+    restart: "no"
+    environment:
+      POSTGRES_USER: myhot_stage
+      POSTGRES_DB: myhot_staging
+    volumes: !override
+      - staging_db:/var/lib/postgresql/data
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "shared_preload_libraries=pg_stat_statements"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U myhot_stage -d myhot_staging"]
+  setup:
+    <<: *backend
+    environment: *safe
+  api:
+    <<: *backend
+    environment:
+      <<: *safe
+      API_WORKERS: "1"
+  media:
+    <<: *backend
+    environment: *safe
+  worker:
+    <<: *backend
+    profiles: [manual-worker]
+    environment: *safe
+  web:
+    <<: *app
+    environment:
+      SITE_URL: http://127.0.0.1:${STAGING_PORT:-3100}
+      AIHOT_ENVIRONMENT: staging
+      INTERNAL_API_SECRET: ${STAGING_INTERNAL_SECRET:?}
+      NODE_OPTIONS: --max-old-space-size=384
+      WEB_WORKERS: "1"
+    ports: !override
+      - "127.0.0.1:${STAGING_PORT:-3100}:3000"
+    networks: [default, entry]
+  caddy:
+    profiles: !override [staging-https]
+    restart: "no"
+    networks: [entry]
+    environment: !override
+      SITE_DOMAIN: ${STAGING_DOMAIN:-localhost}
+      BASIC_USER: ${STAGING_BASIC_USER:-}
+      BASIC_HASH: ${STAGING_BASIC_HASH:-}
+    volumes: !override
+      - ./deploy/staging/Caddyfile.staging:/etc/caddy/Caddyfile:ro
+      - staging_caddy:/data
+
+networks:
+  default:
+    internal: true
+  entry: {}
+volumes: !override
+  staging_db: {}
+  staging_data: {}
+  staging_caddy: {}

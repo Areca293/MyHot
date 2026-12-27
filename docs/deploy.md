@@ -1,11 +1,13 @@
 # 部署
 
+参见 [运维手册](runbook.md)、[版本管理](release-process.md) 与 [受控生产发布](cicd.md)。
+
 ## 用 Docker（推荐）
 
 需要一台装了 Docker（带 Compose）的机器。云服务器建议至少 2 核、4 GB 内存，构建镜像时要用到。
 
 ```bash
-git clone --branch codex/myhot https://github.com/Areca293/MyHot.git myhot
+git clone https://github.com/Areca293/MyHot.git myhot
 cd myhot
 node scripts/init-env.ts --llm-key <你的模型 API Key>
 ```
@@ -342,6 +344,8 @@ MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 
 
 ### 备份
 
+参见 [R2 配置与恢复演练](backup-drill.md)。
+
 在 `.env` 里配置 `DB_BACKUP_STORE_*`（任何 S3 兼容的对象存储），每天 04:10 自动备份到那里。`DB_BACKUP_STORE_SECRET_ID`、`DB_BACKUP_STORE_SECRET_KEY`、`DB_BACKUP_STORE_BUCKET`、`DB_BACKUP_STORE_REGION` 四项都要填；不填 `DB_BACKUP_STORE_DOMAIN` 时按腾讯云 COS 拼地址（`<桶名>.cos.<地域>.myqcloud.com`），用其他 S3 兼容存储时，把这个存储桶的访问域名（含桶名，例如 AWS S3 的 `<桶名>.s3.<地域>.amazonaws.com`）填进 `DB_BACKUP_STORE_DOMAIN`。
 
 一次完整备份包含同一时间戳的数据库 `.dump` 和文件包 `.tar.gz`，文件名取自数据库名：Docker 里数据库叫 `aihot`，所以是 `aihot-<时间>.dump` 和 `aihot-files-<时间>.tar.gz`。文件包保留 `uploads/` 以及仍存本地的 `feedback-screenshots/`，不包含图片缓存或本地备份目录；这些目录里没有文件时只有 `.dump`。已经转发到飞书的图片只保留数据库中的外部引用，文件包不保存飞书上的图片。
@@ -430,3 +434,31 @@ cd apps/web && NODE_ENV=production node --env-file=../../.env server.ts   # 网�
 三个进程要一直运行，生产环境用 systemd 或 pm2 守护（守护配置里同样设 `NODE_ENV=production`）。停止 worker 时给它 515 秒（systemd 的 `TimeoutStopSec=515`、pm2 的 `kill_timeout: 515000` 和 `treekill: false`），覆盖队列的 470 秒排空和数据库清理；systemd 还需设 `KillMode=mixed`，只先通知主进程停止接任务，让正在备份的 `pg_dump`、`tar` 自然完成。被提前杀掉的调用结果不明，要等至少半小时自动放行后才会重试。
 
 开发时用带热更新的方式：`npm run dev:api`、`npm run dev:worker`、`npm run dev:web`。开发时想免登录进后台，在 `.env` 里设 `DEV_AUTH_ROLE=admin`（生产环境会拒绝启动）。
+
+### 使用标准化脚本发布与回滚
+
+在生产仓库根目录先做只读预演。首次切换前确认 origin/main 已包含业务历史。预演只读本地引用和运行中的数据库，不更新引用。正式操作用独占维护窗口，暂停其他发布，预留足够容纳镜像和整库备份的空间。不要在 .env 固定 AIHOT_RELEASE，以免覆盖镜像中的 SHA。没有宿主机 Node 24 时先在 API 的 MCP_ALLOWED_HOSTS 中加入 web，供容器内冒烟使用。
+
+```bash
+git fetch origin
+deploy/release.sh --dry-run --ref origin/main
+deploy/release.sh --ref origin/main
+deploy/rollback.sh --dry-run
+# 核对后执行 deploy/rollback.sh，首次无历史时用 --to 指定已知良好 SHA 或标签
+```
+
+两者都自动识别运行中的 Caddy，可显式加 `--https`。脚本检查工作树、.env、根目录、仓库与 PGDATA 余量（各至少 2 GiB），记录旧 SHA、迁移数与成功版本到 `.data/releases/history.log`。默认校验自定义格式备份并留最近五份，只有另有可恢复副本时才用发布参数 `--skip-backup`。发布检出目标的分离 HEAD，按构建、优雅停止四个应用、setup、启动、检查三个健康端点和 smoke 的顺序执行。setup 失败保持停服，先核查迁移和日志。构建失败时工作树也可能已切换，实际版本以健康接口和成功记录为准。
+
+默认回到最近一条不同于当前 HEAD 的成功版本。数据库领先时先核对列出的 SQL 和已应用记录。确认全部向后兼容才加 `--allow-schema-ahead`。检测到删表、删列等危险变更时脚本仍会拒绝，需停写、另存当前数据、评估备份后的写入损失，在空库恢复对应的 `.dump` 并核对迁移记录后再切换。关键字提示无法替代 SQL 评审。不要删除生产卷。
+
+### 后端错误追踪
+
+在 [Sentry](https://sentry.io/pricing/) 创建 Node 项目，选 Developer 档并确认当月额度。在项目 Client Keys 复制公开 DSN，仅填生产 .env 的 SENTRY_DSN。SENTRY_SAMPLE_RATE 默认 1，流量大时降至 0.1。设置新问题和高频错误的邮件规则。生产构建的 AIHOT_RELEASE 对应 Git SHA，环境取 AIHOT_ENVIRONMENT 或 NODE_ENV。
+
+```bash
+docker compose up -d --no-deps api media worker
+docker compose exec -T api node scripts/test-error-tracking.ts
+docker compose exec -T api node scripts/test-error-tracking.ts --send-test
+```
+
+核对项目中的 [TEST]、版本、环境与邮件。仅订阅 API、Media 和 Worker 已捕获的 serverError 事件，不覆盖进程被强制终止。签名在本地计算，发送固定文案、路由模板、任务名、请求 ID 和代码位置，省略请求、SQL、原始异常和查询串。单进程最多 8 个在途请求，1.5 秒超时，同签名 15 分钟合并，下一次带上抑制次数，重启清空。这不是全站月度硬上限，请另监控项目用量。前端保留 ErrorBoundary、本地结构化控制台日志和版本变更后自动恢复，不传 DSN、不新增浏览器上报或修改 CSP。

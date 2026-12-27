@@ -1,0 +1,27 @@
+name: myhot-netdata
+services:
+  netdata:
+    image: netdata/netdata:v2.13.1
+    restart: unless-stopped
+    mem_limit: 512m
+    ports: ["127.0.0.1:19999:19999"]
+    cgroup: host
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    environment:
+      NETDATA_CLAIM_TOKEN: ${NETDATA_CLAIM_TOKEN:-}
+      NETDATA_CLAIM_ROOMS: ${NETDATA_CLAIM_ROOMS:-}
+      NETDATA_CLAIM_URL: ${NETDATA_CLAIM_URL:-https://app.netdata.cloud}
+      DO_NOT_TRACK: "1"
+    volumes:
+      - state:/var/lib/netdata
+      - config:/etc/netdata
+      - ./netdata.conf:/etc/netdata/netdata.conf:ro
+      - ./health.d/myhot-host.conf:/etc/netdata/health.d/myhot-host.conf:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+volumes:
+  state: {}
+  config: {}

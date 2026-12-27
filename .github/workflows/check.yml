@@ -49,8 +49,13 @@ jobs:
       - name: Online migration safety
         # New migrations against the PR base: deployed ones unchanged, no whole-table rewrite or blocking index in a release.
         env:
-          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
-        run: node scripts/check-migrations.ts --base "$MIGRATION_BASE"
+          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          # A new branch has no previous deployment. Check its tip against its parent if available.
+          if [[ "$MIGRATION_BASE" =~ ^0+$ ]]; then
+            MIGRATION_BASE=$(git rev-parse --verify -q HEAD^ || git rev-parse HEAD)
+          fi
+          node scripts/check-migrations.ts --base "$MIGRATION_BASE"
       - name: PostgreSQL backup tools
         # 恢复测试需要与 PostgreSQL 17 服务匹配的客户端，不能依赖 runner 的默认版本。
         # 下载断线时重试：一次网络中断（curl 35、55）不该让整个检查失败、后面的测试都不跑。

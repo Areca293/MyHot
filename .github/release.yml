@@ -1,0 +1,12 @@
+changelog:
+  categories:
+    - title: Breaking & Migrations
+      labels: [breaking, migration]
+    - title: Bug Fixes
+      labels: [bug, security, incident]
+    - title: Features
+      labels: [enhancement, source]
+    - title: Operations & Infra
+      labels: [operations, performance]
+    - title: Other Changes
+      labels: ["*"]

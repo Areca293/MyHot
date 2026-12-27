@@ -89,6 +89,13 @@ test("a real paired restore opens a local feedback screenshot when uploads are a
   assert.ok(dump, "backup must supply the real database dump");
   const dumpPath = path.join(destination, "database.dump");
   await writeFile(dumpPath, dump);
+  const connection = new URL(config.databaseUrl);
+  const drill = await run("bash", ["deploy/verify-backup-restore.sh", "--source", "local", "--dump", dumpPath, "--files", path.join(destination, "files.tar.gz")],
+    { env: { ...process.env, PGHOST: connection.hostname, PGPORT: connection.port || "5432", PGUSER: decodeURIComponent(connection.username) || process.env.USER,
+      PGPASSWORD: decodeURIComponent(connection.password) } });
+  const drillName = /PASS (myhot_drill_[a-f0-9]+_restore_test) 已清理/.exec(drill.stdout)?.[1];
+  assert.ok(drillName, drill.stdout);
+  assert.equal((await sql`SELECT 1 FROM pg_database WHERE datname=${drillName}`).length, 0);
   // Next to this file's own database, and dropped with it.
   const name = `${new URL(config.databaseUrl).pathname.slice(1)}_restore_test`;
   assert.match(name, /^[a-z0-9_]+_test$/);

@@ -304,7 +304,7 @@ The web app reads the API over HTTP, and the worker runs background jobs. Every 
 | `database/` | `migrations/` holds the PostgreSQL schema and migrations applied in filename order. |
 | `industry/` | Sources, taxonomy, topics, scoring prompts and cutoffs. |
 | `site/` | Brand, site copy, publication schedule, per-step models and module registration. |
-| `modules/` | Site-specific extensions. No additional modules are registered in this checkout. |
+| `modules/` | Site-specific extensions for worker alerts and optional backend error reporting. |
 | `scripts/` | Setup, imports, migrations, evaluation and validation. |
 | `docs/` | Deployment, source configuration, algorithms and evaluation methods. |
 
@@ -312,7 +312,7 @@ The web app reads the API over HTTP, and the worker runs background jobs. Every 
 
 To tune selection, review the [scoring weights](industry/prompts/selection-score.md) and [cutoffs](industry/selection.ts), then [calibrate with labeled samples](docs/selection.md). To trace a story, see the [grouping rules](docs/grouping.md) and [heat calculation](packages/backend/src/events/hot.ts).
 
-The [deployment guide](docs/deploy.md) covers HTTPS, upgrades and backups. The [source guide](docs/sources.md) lists collection fields and publishing permissions. The [OpenAPI specification](https://myhot.xyz/openapi-v1.json) describes the full request and response schemas.
+The [deployment guide](docs/deploy.md) covers HTTPS, upgrades and backups. The [operations runbook](docs/runbook.md) covers monitoring, incident response and recovery. The [source guide](docs/sources.md) lists collection fields and publishing permissions. The [OpenAPI specification](https://myhot.xyz/openapi-v1.json) describes the full request and response schemas.
 
 ## Copyright and licensing
 

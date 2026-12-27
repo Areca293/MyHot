@@ -1,0 +1,18 @@
+[
+  {"name":"P0-critical","color":"b60205","description":"立即处理"},
+  {"name":"P1-high","color":"d93f0b","description":"尽快处理"},
+  {"name":"P2-medium","color":"fbca04","description":"近期版本"},
+  {"name":"P3-low","color":"c5def5","description":"集中优化"},
+  {"name":"bug","color":"d73a4a","description":"行为异常"},
+  {"name":"enhancement","color":"a2eeef","description":"功能改进"},
+  {"name":"operations","color":"006b75","description":"部署与运维"},
+  {"name":"incident","color":"b60205","description":"线上事故"},
+  {"name":"performance","color":"5319e7","description":"性能优化"},
+  {"name":"security","color":"ee0701","description":"已可公开的安全修复"},
+  {"name":"source","color":"0075ca","description":"信源问题"},
+  {"name":"triage","color":"ededed","description":"待定级"},
+  {"name":"blocked","color":"e99695","description":"有前置阻塞"},
+  {"name":"wontfix","color":"ffffff","description":"不计划处理"},
+  {"name":"migration","color":"5319e7","description":"数据库迁移"},
+  {"name":"breaking","color":"b60205","description":"不兼容变更"}
+]

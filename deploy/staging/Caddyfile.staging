@@ -1,0 +1,20 @@
+{$SITE_DOMAIN} {
+    header X-Robots-Tag "noindex, nofollow"
+    request_header -X-Internal-Api-Secret
+    request_header -X-Aihot-Accel
+    request_header -X-Aihot-L0-Accel
+    request_header -X-Aihot-L0-Skip
+    request_header -X-Aihot-Internal-Prefresh
+    request_header -X-Aihot-Internal-L0
+    @private path /internal/* /api/internal/*
+    handle @private {
+        respond 404
+    }
+    handle {
+        basic_auth {
+            {$BASIC_USER} {$BASIC_HASH}
+        }
+        request_header -Authorization
+        reverse_proxy web:3000
+    }
+}
