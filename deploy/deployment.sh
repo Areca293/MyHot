@@ -94,7 +94,7 @@ deploy_version() {
       ref=origin/main
     fi
   fi
-  [[ $ref =~ ^[a-zA-Z0-9_][a-zA-Z0-9._/-]*$ && $ref != *..* ]] || die '无效 ref'
+  [[ $ref =~ ^[a-zA-Z0-9_][a-zA-Z0-9._+/-]*$ && $ref != *..* ]] || die '无效 ref'
   df -Pk / | space /
   df -Pk . | space .
   compose exec -T db df -Pk /var/lib/postgresql/data | space PGDATA
