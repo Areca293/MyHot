@@ -566,12 +566,15 @@ test("single-source server primitives are not duplicated across backend and API"
 });
 
 test("every environment variable the code reads is listed in a template, and every listed one is read", () => {
-  const listed = new Set(tracked("*.env.example").flatMap((file) => assigned(file, /^#?\s*([A-Z][A-Z0-9_]+)=/gm)));
+  const listed = new Set([...tracked("*.env.example"), ...tracked("deploy/*/.env.*.example")].flatMap((file) => assigned(file, /^#?\s*([A-Z][A-Z0-9_]+)=/gm)));
   const preset = new Set([
     ...(DEPLOYMENT.includes(COMPOSE) ? assigned(COMPOSE, /^\s+([A-Z][A-Z0-9_]+):\s/gm) : []),
     ...tracked("*.service").flatMap((unit) => assigned(unit, /^Environment="?([A-Z][A-Z0-9_]+)=/gm)),
   ]);
-  const read = envReads([...production(), { file: "apps/web/server.ts", text: readFileSync(path.join(ROOT, "apps/web/server.ts"), "utf8") }]);
+  // The standalone bridge and Compose overlays have their own templates and never inherit the app secrets.
+  const overlays = tracked("deploy/*/docker-compose*.yml").flatMap(file => matches(readFileSync(path.join(ROOT, file), "utf8"), SUBSTITUTED));
+  const read = envReads([...production(), ...sources("deploy"), { file: "apps/web/server.ts", text: readFileSync(path.join(ROOT, "apps/web/server.ts"), "utf8") }]);
+  for (const name of overlays) read.add(name);
   const readAnywhere = new Set([...read, ...envReads(sources("scripts")),
     ...[...production(), ...sources("scripts")].flatMap(({ text }) => matches(text, NAMED)),
     ...DEPLOYMENT.flatMap((file) => matches(readFileSync(path.join(ROOT, file), "utf8"), SUBSTITUTED))]);
