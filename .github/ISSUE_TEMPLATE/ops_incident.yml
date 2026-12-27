@@ -1,0 +1,33 @@
+name: 运维故障 / Incident
+description: 报告影响线上服务的 P0 或 P1 故障。
+labels: [operations, incident, triage]
+body:
+  - type: markdown
+    attributes:
+      value: 漏洞按 SECURITY.md 私下报告。请去除密钥、Cookie、主机地址、个人信息和用户数据，不要粘贴 .env 或完整日志。
+  - type: input
+    id: detected
+    attributes:
+      label: 发现时间（含时区）
+    validations: {required: true}
+  - type: textarea
+    id: symptoms
+    attributes:
+      label: 现象、持续时间与受影响的用户和服务
+    validations: {required: true}
+  - type: input
+    id: release
+    attributes:
+      label: /api/health 返回的 release（不可用时填写状态码或超时）
+    validations: {required: true}
+  - type: textarea
+    id: checks
+    attributes:
+      label: 已执行的排查命令与脱敏结果摘要
+    validations: {required: true}
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 紧急度
+      options: [P0, P1]
+    validations: {required: true}

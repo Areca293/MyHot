@@ -1,6 +1,6 @@
 name: 问题反馈 / Bug report
 description: 报告可以复现的故障，帮助我们定位和修复。
-labels: [bug]
+labels: [bug, triage]
 body:
   - type: markdown
     attributes:
@@ -46,3 +46,16 @@ body:
     attributes:
       label: 相关日志或截图（可选）
       description: 只贴相关片段，提交前移除密钥、密码、Cookie 和个人信息；没有日志也可以提交。
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 建议优先级
+      options: [P0, P1, P2, P3]
+    validations: {required: true}
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响范围
+      multiple: true
+      options: [Web, API, Worker, Media, 信源采集, 翻译与模型, 部署运维]
+    validations: {required: true}
