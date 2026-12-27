@@ -448,3 +448,15 @@ deploy/rollback.sh --dry-run
 两者都自动识别运行中的 Caddy，可显式加 `--https`。脚本检查工作树、.env、根目录、仓库与 PGDATA 余量（各至少 2 GiB），记录旧 SHA、迁移数与成功版本到 `.data/releases/history.log`。默认校验自定义格式备份并留最近五份，只有另有可恢复副本时才用发布参数 `--skip-backup`。发布检出目标的分离 HEAD，按构建、优雅停止四个应用、setup、启动、检查三个健康端点和 smoke 的顺序执行。setup 失败保持停服，先核查迁移和日志。构建失败时工作树也可能已切换，实际版本以健康接口和成功记录为准。
 
 默认回到最近一条不同于当前 HEAD 的成功版本。数据库领先时先核对列出的 SQL 和已应用记录。确认全部向后兼容才加 `--allow-schema-ahead`。检测到删表、删列等危险变更时脚本仍会拒绝，需停写、另存当前数据、评估备份后的写入损失，在空库恢复对应的 `.dump` 并核对迁移记录后再切换。关键字提示无法替代 SQL 评审。不要删除生产卷。
+
+### 后端错误追踪
+
+在 [Sentry](https://sentry.io/pricing/) 创建 Node 项目，选 Developer 档并确认当月额度。在项目 Client Keys 复制公开 DSN，仅填生产 .env 的 SENTRY_DSN。SENTRY_SAMPLE_RATE 默认 1，流量大时降至 0.1。设置新问题和高频错误的邮件规则。生产构建的 AIHOT_RELEASE 对应 Git SHA，环境取 AIHOT_ENVIRONMENT 或 NODE_ENV。
+
+```bash
+docker compose up -d --no-deps api media worker
+docker compose exec -T api node scripts/test-error-tracking.ts
+docker compose exec -T api node scripts/test-error-tracking.ts --send-test
+```
+
+核对项目中的 [TEST]、版本、环境与邮件。仅订阅 API、Media 和 Worker 已捕获的 serverError 事件，不覆盖进程被强制终止。签名在本地计算，发送固定文案、路由模板、任务名、请求 ID 和代码位置，省略请求、SQL、原始异常和查询串。单进程最多 8 个在途请求，1.5 秒超时，同签名 15 分钟合并，下一次带上抑制次数，重启清空。这不是全站月度硬上限，请另监控项目用量。前端保留 ErrorBoundary、本地结构化控制台日志和版本变更后自动恢复，不传 DSN、不新增浏览器上报或修改 CSP。

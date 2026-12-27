@@ -171,6 +171,7 @@ export function ErrorBoundary() {
   const gone = status === 410;
   useEffect(() => {
     if (!isRouteErrorResponse(error)) {
+      console.error(JSON.stringify({ level: "error", source: "web", phase: "boundary" }));
       (window as Window & { __aihotReportError?: (err: unknown, phase: string) => void }).__aihotReportError?.(error, "boundary");
     }
   }, [error]);
