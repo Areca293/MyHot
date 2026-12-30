@@ -275,16 +275,30 @@ test("WebKit can open a topic directly and turn to its archive without reloading
 // One engine per behaviour: WebKit for what phone readers do (iPhone Safari), Chromium for desktop-only
 // pointer behaviour such as hover and mouse presses. The router and caches are the same code in both.
 test('SSR list and visited query variants return offline without another read',async()=>{
-  const context=await safari.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const context=await safari.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
   const page=await context.newPage();
   const releaseDetail=Promise.withResolvers<void>();
+  const home=origin+'/zh';
+  const models=home+'?category=ai-models';
+  const offlineReads: string[]=[];
+  let offline=false;
+  page.on('request',request=>{
+    if(offline && new URL(request.url()).pathname.endsWith('.data'))offlineReads.push(request.url());
+  });
+  const backOffline=async(url:string)=>{
+    offline=true;
+    await context.setOffline(true);
+    // Exercise the page's same-document history, including its popstate handler in WebKit.
+    await page.evaluate(()=>window.history.back());
+    await expect(page).toHaveURL(url);
+  };
   try{
     // Let the phone render the card preview before releasing its article response.
     await page.route('**/zh/items/navigation-fixture.data*',async route=>{
       await releaseDetail.promise;
       await route.continue();
     });
-    await visit(page,origin+"/zh");
+    await visit(page,home);
     await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible();
     await page.getByRole('link',{name:'性能检查文章',exact:true}).tap();
     await expect(page.locator('article[aria-busy="true"]').getByRole('heading',{name:'性能检查文章'})).toBeVisible();
@@ -292,20 +306,22 @@ test('SSR list and visited query variants return offline without another read',a
     releaseDetail.resolve();
     assert.equal((await detailResponse).status(),200);
     await expect(page.getByText('固定正文',{exact:true})).toBeVisible();
-    await context.setOffline(true);
-    await page.goBack();
-    await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible({timeout:1500});
+    await backOffline(home);
+    await expect(page.getByRole('link',{name:'性能检查文章',exact:true})).toBeVisible();
     await context.setOffline(false);
+    offline=false;
     await page.getByRole('button',{name:/^筛选/}).tap();
     await page.getByRole('link',{name:'模型',exact:true}).tap();
+    await expect(page).toHaveURL(models);
     await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible();
     await page.getByRole('button',{name:/^筛选/}).tap();
     await page.getByRole('link',{name:'产品',exact:true}).tap();
+    await expect(page).toHaveURL(home+'?category=ai-products');
     await expect(page.getByRole('link',{name:'分类 ai-products',exact:true})).toBeVisible();
-    await context.setOffline(true);
-    await page.goBack();
-    await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible({timeout:1500});
-    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',origin+"/zh"+'?category=ai-models');
+    await backOffline(models);
+    await expect(page.getByRole('link',{name:'分类 ai-models',exact:true})).toBeVisible();
+    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href',models);
+    assert.deepEqual(offlineReads,[]);
   }finally{releaseDetail.resolve();await context.close();}
 });
 
