@@ -2,14 +2,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLoaderData } from "react-router";
 import { SITE } from "@aihot/site";
-import { IconBookmark, IconChevronRight, IconDownload } from "@aihot/web/components/icons";
+import { IconBookmark, IconCheck, IconChevronRight, IconDownload } from "@aihot/web/components/icons";
 import { BackLink } from "@aihot/web/components/shell/BackLink";
 import { PhoneBar } from "@aihot/web/components/shell/PhoneBar";
 import type { Screen } from "@aihot/web/components/shell/screens";
 import { Badge } from "@aihot/web/components/ui/Badge";
 import { buttonClass } from "@aihot/web/components/ui/Controls";
 import { IntentLink } from "@aihot/web/components/ui/IntentLink";
-import { AsideCard, ReadingLayout } from "@aihot/web/components/ui/Page";
+import { AsideCard } from "@aihot/web/components/ui/Page";
 import { cachedPage } from "@aihot/web/lib/api.server";
 import { useHydrated } from "@aihot/web/lib/hydration";
 import { L, localeOf, localizePath, translator, useLocale, useT } from "@aihot/web/lib/i18n";
@@ -23,7 +23,7 @@ import {
   type PromptTemplate,
 } from "../../catalog.ts";
 import { buildDownloadMarkdown, exampleValuesFor, renderPromptTemplate } from "../../render.ts";
-import { PromptAudienceBadge, PromptCopyButton, PromptKindBadge } from "../components.tsx";
+import { PromptAudienceBadge, PromptCopyButton, PromptCopyIconButton, PromptKindBadge } from "../components.tsx";
 import { toggleSavedPrompt, useIsPromptSaved } from "../storage.ts";
 
 export const handle: Screen = { tab: "me", name: L("提示词与模板", "Prompts") };
@@ -111,6 +111,7 @@ export default function PromptDetailPage() {
   const rendered = useMemo(() => renderPromptTemplate(template, values, locale), [template, values, locale]);
   const related = useMemo(() => pickRelatedTemplates(template), [template]);
   const hasAnyInput = useMemo(() => Object.values(values).some((v) => v.trim().length > 0), [values]);
+  const canCopy = rendered.missingCount === 0;
 
   function setVariable(key: string, nextValue: string) {
     setValues((prev) => ({ ...prev, [key]: nextValue }));
@@ -160,20 +161,31 @@ export default function PromptDetailPage() {
 
         <dl className="mt-4 space-y-2.5 border-t border-line-soft pt-3.5 text-ui-caption-lg">
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="text-ink-4">{t("形态", "Kind")}</dt>
+            <dt className="shrink-0 text-ink-4">{t("形态", "Kind")}</dt>
             <dd className="font-medium text-ink-2">{t(PROMPT_KIND_META[template.kind].label)}</dd>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="text-ink-4">{t("适用人群", "Audience")}</dt>
+            <dt className="shrink-0 text-ink-4">{t("适用人群", "Audience")}</dt>
             <dd className="font-medium text-ink-2">{t(PROMPT_AUDIENCE_META[template.audience].label)}</dd>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="text-ink-4">{t("变量槽位", "Variables")}</dt>
+            <dt className="shrink-0 text-ink-4">{t("变量槽位", "Variables")}</dt>
             <dd className="num font-medium text-ink-2">{template.variables.length}</dd>
           </div>
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="space-y-1.5 pt-0.5">
             <dt className="text-ink-4">{t("推荐文件名", "Filename")}</dt>
-            <dd className="mono text-ui-caption text-ink-2">{template.filename}</dd>
+            <dd className="flex items-center gap-1 rounded-control border border-line-soft bg-bg-sunk/60 py-1 pl-2.5 pr-1">
+              <code
+                title={template.filename}
+                className="mono min-w-0 flex-1 truncate text-ui-caption text-ink-2"
+              >
+                {template.filename}
+              </code>
+              <PromptCopyIconButton
+                text={template.filename}
+                label={t("复制文件名", "Copy filename")}
+              />
+            </dd>
           </div>
         </dl>
       </AsideCard>
@@ -246,8 +258,9 @@ export default function PromptDetailPage() {
   return (
     <>
       <PhoneBar back={{ to: "/prompts", label: L("提示词与模板", "Prompts") }} title={t(template.title)} />
-      <ReadingLayout aside={aside}>
-        <BackLink to="/prompts" label={L("返回提示词与模板", "Back to Prompts")} />
+      <div className="mx-auto grid max-w-[var(--page-max-reading)] items-start gap-8 pb-14 pt-5 lg:pt-0 side:grid-cols-[minmax(0,1fr)_300px] side:gap-10 2xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0">
+          <BackLink to="/prompts" label={L("返回提示词与模板", "Back to Prompts")} />
 
         <header className="mt-2 lg:mt-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -300,26 +313,30 @@ export default function PromptDetailPage() {
             {template.variables.map((variable) => {
               const inputId = `var-${template.slug}-${variable.key}`;
               const current = values[variable.key] ?? "";
+              const filled = current.trim().length > 0;
+              const statusMark = filled ? (
+                <span className="inline-flex items-center text-ok" title={t("已填", "Filled")}>
+                  <IconCheck size={14} strokeWidth={2.4} className="anim-swap-in" />
+                  <span className="sr-only">{t("已填", "Filled")}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center font-semibold text-hot" title={t("待填", "Required")}>
+                  <span aria-hidden="true">*</span>
+                  <span className="sr-only">{t("待填", "Required")}</span>
+                </span>
+              );
               return (
                 <div key={variable.key}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     {variable.options?.length ? (
-                      <span id={inputId} className="text-ui-label-lg font-medium text-ink">
-                        {t(variable.label)}
-                        {variable.required && (
-                          <span className="ml-1.5 text-ui-caption font-medium text-accent">
-                            {t("建议填写", "Recommended")}
-                          </span>
-                        )}
+                      <span id={inputId} className="inline-flex items-center gap-1.5 text-ui-label-lg font-medium text-ink">
+                        <span>{t(variable.label)}</span>
+                        {statusMark}
                       </span>
                     ) : (
-                      <label htmlFor={inputId} className="text-ui-label-lg font-medium text-ink">
-                        {t(variable.label)}
-                        {variable.required && (
-                          <span className="ml-1.5 text-ui-caption font-medium text-accent">
-                            {t("建议填写", "Recommended")}
-                          </span>
-                        )}
+                      <label htmlFor={inputId} className="inline-flex items-center gap-1.5 text-ui-label-lg font-medium text-ink">
+                        <span>{t(variable.label)}</span>
+                        {statusMark}
                       </label>
                     )}
                     <code className="mono rounded-mark bg-bg-sunk px-1.5 py-0.5 text-ui-caption-sm text-ink-4">
@@ -395,7 +412,16 @@ export default function PromptDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <PromptCopyButton
                 text={rendered.text}
-                label={t("一键复制", "Copy prompt")}
+                disabled={!canCopy}
+                title={
+                  canCopy
+                    ? t("复制渲染后的完整内容", "Copy rendered prompt")
+                    : t(
+                        `请先填完剩余 ${rendered.missingCount} 个变量后再复制`,
+                        `Fill the remaining ${rendered.missingCount} ${rendered.missingCount === 1 ? "slot" : "slots"} before copying`,
+                      )
+                }
+                label={canCopy ? t("一键复制", "Copy prompt") : t("填完变量后复制", "Fill slots to copy")}
                 variant="primary"
                 size="sm"
               />
@@ -432,7 +458,9 @@ export default function PromptDetailPage() {
             })}
           </pre>
         </section>
-      </ReadingLayout>
+        </div>
+        <aside className="min-w-0 space-y-4">{aside}</aside>
+      </div>
     </>
   );
 }

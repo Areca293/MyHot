@@ -349,8 +349,15 @@ test("web SSR renders bilingual /prompts and /prompts/:slug, 404s unknown slugs,
   const enIndexCopy = $enIndex("main").clone();
   enIndexCopy.find('nav[aria-label="Language"]').remove();
   assert.equal(CJK_RE.test(enIndexCopy.text()), false, "English /prompts main content must have no CJK");
+  assert.equal($enIndex("h1").text().trim(), "Prompt & Agent Library");
+  assert.equal($zhIndex("h1").text().trim(), "提示词与模板库");
   assert.ok(enIndexCopy.text().includes("AGENTS.md"));
-  assert.ok($zhIndex("main").text().includes("提示词与 Agent 模板"));
+  assert.equal($zhIndex("main article button[aria-label='复制']").length, 0, "list cards omit copy button");
+  assert.equal($enIndex("main article button[aria-label='Copy']").length, 0, "English list cards omit copy button");
+  assert.equal($zhIndex("main header a[href='/zh/agent']").length, 0, "header omits status/MCP pill chips");
+  assert.equal($zhIndex("main").text().includes("当前显示"), false, "filter bar omits showing count row");
+  assert.equal($enIndex("main").text().includes("Showing "), false, "English filter bar omits showing count row");
+  assert.equal($enIndex("#prompts-search").attr("type"), "text", "search input avoids native duplicate clear icon");
 
   // Filtered URL query renders matching subset and marks noindex
   const $filtered = await fetchHtml("/prompts?audience=builder&kind=agent-config", 200);

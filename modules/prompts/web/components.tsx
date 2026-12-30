@@ -28,12 +28,16 @@ export function PromptAudienceBadge({ audience }: { audience: PromptAudience }) 
 export function PromptCopyButton({
   text,
   label,
+  disabled = false,
+  title,
   variant = "secondary",
   size = "sm",
   className = "",
 }: {
   text: string;
   label?: string;
+  disabled?: boolean;
+  title?: string;
   variant?: "primary" | "secondary";
   size?: "sm" | "md";
   className?: string;
@@ -47,6 +51,58 @@ export function PromptCopyButton({
   const idle = label ?? t("复制", "Copy");
   const copied = t("已复制", "Copied");
   const failed = t("请手动复制", "Copy manually");
+
+  async function onCopy() {
+    if (disabled) return;
+    let ok = true;
+    try {
+      await copyText(text);
+    } catch {
+      ok = false;
+    }
+    setPressed(true);
+    setState(ok ? "copied" : "failed");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), ok ? 1600 : 2400);
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      onClick={onCopy}
+      aria-label={state === "copied" ? copied : state === "failed" ? failed : idle}
+      className={`${buttonClass(variant, size)} ${state === "copied" && variant === "secondary" ? "border-ok/40 text-ok" : state === "failed" && variant === "secondary" ? "border-hot/40 text-hot" : ""} ${className}`}
+    >
+      <span key={state} className={`inline-flex ${pressed ? "anim-swap-in" : ""}`}>
+        {state === "copied" ? <IconCheck size={14} /> : <IconCopy size={14} />}
+      </span>
+      <span>{state === "copied" ? copied : state === "failed" ? failed : idle}</span>
+    </button>
+  );
+}
+
+/** Compact icon-only copy button (e.g. beside a recommended filename) backed by lib/clipboard.ts. */
+export function PromptCopyIconButton({
+  text,
+  label,
+  className = "",
+}: {
+  text: string;
+  label?: string;
+  className?: string;
+}) {
+  const t = useT();
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const [pressed, setPressed] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const idle = label ?? t("复制", "Copy");
+  const copied = t("已复制", "Copied");
+  const failed = t("复制失败", "Copy failed");
+  const currentLabel = state === "copied" ? copied : state === "failed" ? failed : idle;
 
   async function onCopy() {
     let ok = true;
@@ -65,13 +121,19 @@ export function PromptCopyButton({
     <button
       type="button"
       onClick={onCopy}
-      aria-label={state === "copied" ? copied : state === "failed" ? failed : idle}
-      className={`${buttonClass(variant, size)} ${state === "copied" && variant === "secondary" ? "border-ok/40 text-ok" : state === "failed" && variant === "secondary" ? "border-hot/40 text-hot" : ""} ${className}`}
+      aria-label={currentLabel}
+      title={currentLabel}
+      className={`grid size-7 shrink-0 place-items-center rounded-mark press touch:size-11 ${
+        state === "copied"
+          ? "text-ok"
+          : state === "failed"
+            ? "text-hot"
+            : "text-ink-4 hover:bg-surface hover:text-ink"
+      } ${className}`}
     >
       <span key={state} className={`inline-flex ${pressed ? "anim-swap-in" : ""}`}>
         {state === "copied" ? <IconCheck size={14} /> : <IconCopy size={14} />}
       </span>
-      <span>{state === "copied" ? copied : state === "failed" ? failed : idle}</span>
     </button>
   );
 }
