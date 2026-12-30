@@ -10,7 +10,8 @@ import type { Poster } from '../media/poster.ts';
 import { sql } from '../db.ts';
 import { chineseVersions, readerReady } from './reader-copy.ts';
 import { inEnglish } from './english.ts';
-import { itemUrl } from './links.ts';
+import { itemUrl, storyUrl } from './links.ts';
+import type { loadStoryShare } from './stories.ts';
 import { hasItemPage, publicSourceName } from './rules.ts';
 
 export async function loadItemShare(id: string, lang: Locale = 'en') {
@@ -82,4 +83,26 @@ export function itemPoster(d: ItemShare, lang: Locale = 'en'): Poster {
 export async function loadItemPoster(id: string, lang: Locale = 'en'): Promise<Poster | null> {
   const d = await loadItemShare(id, lang);
   return d ? itemPoster(d, lang) : null;
+}
+
+/** The same overview and public reporting counts as the story page. No article score or live heat on a saved image. */
+export function storyPoster(s: NonNullable<Awaited<ReturnType<typeof loadStoryShare>>>, lang: Locale = 'en'): Poster {
+  const en = lang === 'en';
+  const section = s.digest ? (en ? 'AI summary' : 'AI 综述')
+    : s.summary ? (en ? 'Summary' : '事件摘要')
+    : s.excerpt ? (en ? 'Report excerpt' : '报道摘录') : null;
+  const date = beijingDate(s.digestUpdatedAt && s.digestUpdatedAt > s.latestAt ? s.digestUpdatedAt : s.latestAt);
+  return {
+    kind: 'story',
+    url: storyUrl(s.publicId, lang),
+    kicker: section ?? (en ? 'Story' : '事件'),
+    title: s.title,
+    summary: s.digest ?? s.summary ?? s.excerpt?.text ?? null,
+    timeline: s.timeline.map(({ title, summary, source, publishedAt }) => ({ title, summary, source: source.name, publishedAt })),
+    coverage: en
+      ? `${s.reportCount} ${s.reportCount === 1 ? 'report' : 'reports'} · ${s.sourceCount} ${s.sourceCount === 1 ? 'source' : 'sources'}`
+      : `${s.reportCount} 篇报道 · ${s.sourceCount} 个来源`,
+    date: en ? longDateEn(date) : date,
+    lang,
+  };
 }

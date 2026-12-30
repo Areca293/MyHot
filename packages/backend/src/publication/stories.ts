@@ -3,20 +3,20 @@ import type { Locale } from "@aihot/contracts/i18n";
 import { needsEnglish } from "@aihot/contracts/english";
 // Stories (events) and the hot ranking through the public read layer. The website sees heat values;
 // v1 and MCP only see ranks and counts.
-import { HOT_SPARK_MIN_POINTS, STORY_INDEX_MIN_SOURCES, type HeatPoint, type HotResponse, type StoriesArchiveResponse, type StoryArchiveEntry, type StoryDetail, type StoryReportView, type TopicLink } from "@aihot/contracts/site";
+import { STORY_INDEX_MIN_SOURCES, type HotResponse, type StoriesArchiveResponse, type StoryArchiveEntry, type StoryDetail, type StoryReportView, type TopicLink } from "@aihot/contracts/site";
 import { SITE } from "@aihot/site";
 import { sql } from "../db.ts";
 import { survivingStory } from "../events/identity.ts";
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
 import { cached, cachedByKey } from "../lib/cache.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
-import { behindSources, currentSignals, HEAT_WINDOW_HOURS, heatSeries, sourceClocks, type HotEntry, type HotRanking } from "../events/hot.ts";
+import { behindSources, currentSignals, HEAT_WINDOW_HOURS, heatWindow, sourceClocks, type HotRanking } from "../events/hot.ts";
 export { HEAT_WINDOW_HOURS };
 import { relatedEvidence, RELATED_MIN_REPORTS } from "../events/related.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity } from "./representative.ts";
 import { compositeCondition, evidenceCondition, listedCondition, storyReportCondition } from "./scope.ts";
 import { publicSourceName } from "./rules.ts";
-import { hotEntries, latestHotRanking, rankingParticipants } from "./hot.ts";
+import { hotEntries, latestHotRanking, rankingParticipants, sparklines, storyHeat } from "./hot.ts";
 import { storyOriginSummaries, storyTexts, type StoryText } from "./story-text.ts";
 import { topicsOfStoryFromReports } from "./topics.ts";
 import { COVER_IMAGE_JOIN } from "./items.ts";
@@ -147,6 +147,7 @@ async function storyContent(storyId: number, now: Date, textClock?: Date, lang?:
     firstReportAt: firstReportAt.toISOString(),
     latestAt: latestAt.toISOString(),
     digest: text.digest,
+    digestPublishedAt: text.digestPublishedAt?.toISOString() ?? null,
     digestUpdatedAt: text.digestUpdatedAt?.toISOString() ?? null,
     summary: lang === "zh" && latestReport.localized ? latestReport.summary : text.summary,
     excerpt,
@@ -175,15 +176,30 @@ async function relatedStories(storyId: number, now: Date, lang?: Locale) {
     ) ORDER BY st.latest_at DESC NULLS LAST, st.id DESC LIMIT 8`;
 }
 
-async function rankedStory(storyId: number): Promise<HotEntry | undefined> {
-  const ranking = await latestHotRanking();
-  return ranking?.entries.find((entry) => entry.storyId === storyId);
+function storyRanking(storyId: number, ranking: HotRanking | null) {
+  const entry = ranking?.entries.find((entry) => entry.storyId === storyId);
+  return ranking && entry
+    ? { rank: entry.rank, rankingHeat: { heat: entry.heat, computedAt: ranking.computedAt } }
+    : { rank: null };
+}
+
+/** Keep the first and latest direct reports. Between them, prefer the best covered
+ * other development. A representative's time and source always travel together. */
+function keyReports({ primaryReports, developments }: NonNullable<Awaited<ReturnType<typeof storyContent>>>): StoryReportView[] {
+  if (primaryReports.length < 2) return [];
+  const first = primaryReports.at(-1)!;
+  const last = primaryReports.find(r => r.title !== first.title || r.summary !== first.summary);
+  if (!last) return [];
+  const middle = developments
+    .filter(({ representative: r }) => r.at > first.at && r.at < last.at && r.fact_id !== first.fact_id && r.fact_id !== last.fact_id)
+    .sort((a, b) => b.reportCount - a.reportCount)[0]?.representative;
+  return (middle ? [first, middle, last] : [first, last]).map(reportView);
 }
 
 /** The public fields the share image draws, from the same reports and ranking as the story page. */
 export async function loadStoryShare(storyId: number, now?: Date, lang?: Locale) {
   const content = await storyContent(storyId, now ?? new Date(), now, lang);
-  return content && { ...content.head, signalLatestAt: content.signalLatestAt, rank: (await rankedStory(storyId))?.rank ?? null };
+  return content && { ...content.head, timeline: keyReports(content), signalLatestAt: content.signalLatestAt, rank: storyRanking(storyId, await latestHotRanking()).rank };
 }
 
 const clocks = cached(sourceClocks, { freshMs: 30_000, maxStaleMs: 30_000, listenHealthy: isCacheNotifyConnected, requireListen: true });
@@ -200,13 +216,13 @@ async function whyAndPartial(storyId: number, now: Date) {
     FROM cs`;
 }
 
-export async function loadStoryDetail(storyId: number, clock?: Date, knownEntry?: Pick<HotEntry, "rank" | "heat">, lang?: Locale): Promise<StoryDetail | null> {
+export async function loadStoryDetail(storyId: number, clock?: Date, knownRanking?: HotRanking, lang?: Locale): Promise<StoryDetail | null> {
   const now = clock ?? new Date();
   const content = await storyContent(storyId, now, clock, lang);
   if (!content) return null;
   const { head, reports, primaryReports, developments } = content;
-  const [[why], ranked, heat, related, mentions] = await Promise.all([
-    whyAndPartial(storyId, now), knownEntry ?? rankedStory(storyId), heatSeries(storyId, now),
+  const [[why], { ranking, heat, history }, related, mentions] = await Promise.all([
+    whyAndPartial(storyId, now), storyHeat(storyId, now, knownRanking),
     relatedStories(storyId, now, lang), mentionsIn([head.digest ?? head.summary ?? head.excerpt?.text]),
   ]);
   return {
@@ -216,42 +232,17 @@ export async function loadStoryDetail(storyId: number, clock?: Date, knownEntry?
       newParticipants6h: Number(why?.p6 ?? 0),
       recentReports24h: Number(why?.r24 ?? 0),
       observationComplete: !why?.partial,
-      rank: ranked?.rank ?? null,
-      rankingHeat: ranked?.heat ?? null,
+      ...storyRanking(storyId, ranking),
     },
     developments: developments.map((d) => ({ ...d, representative: reportView(d.representative) })),
     officialReports: reports.filter((r) => r.role !== "mention" && r.first_party).slice(0, 12).map(reportView),
     timeline: reports.slice(0, 100).map(reportView),
-    heat: heat.map((h): HeatPoint => ({ hour: h.hour.toISOString(), heat: Number(h.heat), participants: h.participants })),
+    heat,
+    heatHistory: history,
     related: related.map((r) => ({ publicId: r.public_id, title: r.title, relation: r.relation })),
     topics: topicsOfStoryFromReports(primaryReports),
     mentions,
   };
-}
-
-const SPARK_HOURS = 24;
-
-/** Hourly heat of the ranked stories over the day before the ranking, one slot per hour. */
-async function sparklines(storyIds: number[], at: Date) {
-  const end = Math.floor(at.getTime() / 3600000) * 3600000;
-  const start = end - SPARK_HOURS * 3600000;
-  const rows = storyIds.length
-    ? await sql<{ story_id: number; hour: Date; heat: string; complete: boolean }[]>`
-        SELECT story_id, hour, heat, complete FROM story_heat_hourly
-        WHERE story_id = ANY(${storyIds}::bigint[]) AND hour >= ${new Date(start)} AND hour <= ${new Date(end)}`
-    : [];
-  const samples = new Map(storyIds.map((id) => [id, Array<{ heat: number; complete: boolean } | null>(SPARK_HOURS + 1).fill(null)]));
-  for (const r of rows) {
-    const slot = Math.round((r.hour.getTime() - start) / 3600000);
-    const line = samples.get(Number(r.story_id));
-    if (line && slot >= 0 && slot <= SPARK_HOURS) line[slot] = { heat: Number(r.heat), complete: r.complete };
-  }
-  return new Map([...samples].map(([id, line]) => {
-    const complete = line.map((p) => p?.complete ? p.heat : null);
-    const partial = complete.filter((p) => p !== null).length < HOT_SPARK_MIN_POINTS
-      && line.filter((p) => p !== null).length >= HOT_SPARK_MIN_POINTS;
-    return [id, { values: partial ? line.map((p) => p?.heat ?? null) : complete, partial }];
-  }));
 }
 
 const hotOptions = { freshMs: 60_000, maxStaleMs: 120_000, maxKeys: 16, listenHealthy: isCacheNotifyConnected, requireListen: true };
@@ -431,14 +422,10 @@ export async function storiesArchiveLastPage(now?: Date): Promise<number> {
 
 /** `clip`: English pages clip after translating (publication/english.ts hot). */
 export async function loadHot(clip: (text: string | null) => string | null = cardText, knownRanking?: HotRanking, lang?: Locale): Promise<HotResponse> {
-  const ranking = knownRanking ?? await latestHotRanking();
+  const { first, ranking } = await heatWindow(knownRanking ?? await latestHotRanking());
   if (!ranking) return { computedAt: null, windowHours: 48, entries: [] };
-  const at = new Date(ranking.computedAt);
   const [sparks, covers, participants, texts, entries] = await Promise.all([
-    sparklines(
-      ranking.entries.map((e) => e.storyId),
-      at,
-    ),
+    sparklines(ranking, first),
     hotCovers(ranking),
     rankingParticipants(ranking),
     hotTexts({ ranking, lang }),
@@ -468,7 +455,6 @@ export async function loadHot(clip: (text: string | null) => string | null = car
       const picture = covers.get(e.storyId);
       const coverUrl = picture ? proxiedImage(picture.url, "full") : null;
       const text = texts.get(e.storyId);
-      const spark = sparks.get(e.storyId);
       const fallbackSummary = e.representativeItemId ? repSummaries.get(e.representativeItemId) ?? null : null;
       return {
         rank: e.rank,
@@ -481,8 +467,7 @@ export async function loadHot(clip: (text: string | null) => string | null = car
         sourceCount: e.sourceCount,
         sourceNames: [...new Set(e.sourceNames.map(publicSourceName))],
         participants: participants(e),
-        spark: spark?.values ?? [],
-        sparkPartial: spark?.partial ?? false,
+        ...sparks.get(e.storyId)!,
         summary: clip((lang === "zh" ? e.editionSummary : null) ??
           (lang === "en" && e.editionSummary && needsEnglish(text?.digest) ? e.editionSummary : text?.digest) ??
           text?.summary ?? text?.singleReportSummary ?? e.editionSummary ?? fallbackSummary),

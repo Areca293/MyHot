@@ -298,5 +298,7 @@ test("bilingual llms.txt and /llms.txt cover evergreen routes cleanly", () => {
     assert.ok(ossEn.includes("/feed.xml"));
     assert.ok(ossEn.includes("/api/v1/agent/latest"));
     assert.ok(ossEn.includes("/sitemaps/news.xml"));
+    // The topics line describes the site's own topics, not the AI subject (open-source #673).
+    assert.ok(ossEn.includes(`/topics): ${ENGLISH.topicsTitle} (1 indexed hubs listed below).`));
   }
 });

@@ -80,6 +80,21 @@ function displayClock(local: boolean) {
 const utcClock = displayClock(false);
 const localClock = displayClock(true);
 
+/** Local calendar date YYYY-MM-DD in the reader's browser timezone (for client-side posters). */
+export const localDate = localClock.date;
+
+/** Local date + time with UTC offset in the reader's browser timezone (for client-side posters). */
+export function localDateTimeStamp(at: Instant): string {
+  const date = new Date(at);
+  const offsetMin = -date.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMin);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  const tz = m ? `UTC${sign}${h}:${String(m).padStart(2, "0")}` : `UTC${sign}${h}`;
+  return `${localClock.date(date)}  ${localClock.time(date)} ${tz}`;
+}
+
 /** Render a stable UTC value during SSR, then use the browser's system clock, including daylight saving. */
 export function useLocalClock() {
   return useHydrated() ? localClock : utcClock;

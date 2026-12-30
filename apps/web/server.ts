@@ -50,12 +50,14 @@ const routes = Object.fromEntries(Object.entries(build.routes).map(([id, route])
   route?.module.default && !route.module.loader ? { ...route, module: { ...route.module, loader: () => null } } : route,
 ]));
 const render = createRequestHandler({ ...build, routes }, "production");
-const { reportDocumentRead, prefreshRequest, flushDocumentReads, proxyToApi } = build.entry.module as typeof build.entry.module & {
+const { reportDocumentRead, reportsDocumentReads, prefreshRequest, flushDocumentReads, proxyToApi } = build.entry.module as typeof build.entry.module & {
   proxyToApi: typeof import("./app/lib/api-proxy.server.ts").proxyToApi;
   reportDocumentRead(pathname: string, userAgent: string | undefined, status: number): void;
+  reportsDocumentReads(): boolean;
   prefreshRequest(url: string, signal: AbortSignal): Request;
   flushDocumentReads(): Promise<void>;
 };
+export { reportsDocumentReads };
 async function refreshPage(old: SsrCacheEntry, signal: AbortSignal) {
   const request = prefreshRequest("http://web.local" + old.refreshUrl, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
   const result = await renderPage(request, old.pathname, old.refreshUrl, true);
@@ -278,6 +280,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
   const url = new URL(target.startsWith("/") ? `http://web.local${target}` : target, "http://web.local");
   const normalizedPath = decodeURIComponent(url.pathname).replace(/\.data$/, "");
   const privatePage = isPrivatePage(normalizedPath);
+  if (!reading && !privatePage) {
+    res.writeHead(405, {
+      Allow: "GET, HEAD",
+      "Cache-Control": "private, no-store",
+      "X-Accel-Expires": "0",
+      ...(url.pathname.endsWith(".data") ? { "X-Robots-Tag": "noindex" } : {}),
+    });
+    return res.end("Method Not Allowed");
+  }
   const publicRead = reading && !privatePage;
   if (publicRead && url.pathname.endsWith(".data")) {
     url.searchParams.delete("_routes");

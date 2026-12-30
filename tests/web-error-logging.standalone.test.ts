@@ -4,8 +4,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { data } from "react-router";
+import { fakeApi, startWebServer } from "../apps/web/tests/web-server.ts";
 import { handleError } from "../apps/web/app/lib/errors.server.ts";
 import { apiGet, loadOr404 } from "../apps/web/app/lib/api.server.ts";
+
+test("form submissions to read-only documents and data routes are refused without a server error", async (t) => {
+  const web = await startWebServer(fakeApi(() => undefined));
+  t.after(() => web.stop());
+  for (const url of ["/", "/zh", "/hot.data", "/unknown-page"]) {
+    for (const origin of ["https://foreign.example", "https://site.example", "null", undefined]) {
+      const response = await fetch(`${web.origin}${url}`, {
+        method: "POST", headers: origin === undefined ? {} : { origin },
+      });
+      assert.equal(response.status, 405, `${url} origin=${origin}`);
+      assert.equal(response.headers.get("allow"), "GET, HEAD");
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.equal(response.headers.get("x-accel-expires"), "0");
+      if (url.endsWith(".data")) assert.equal(response.headers.get("x-robots-tag"), "noindex");
+    }
+  }
+  assert.deepEqual(web.logs().trim().split("\n").filter((line) => line && !line.includes("SSR cache invalidation stream")), []);
+});
 
 test("expected route refusals and cancelled requests stay quiet; real errors keep request and stack", (t) => {
   const lines: string[] = [];

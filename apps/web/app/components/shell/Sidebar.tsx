@@ -63,7 +63,7 @@ function Rail() {
               <span className={on ? "text-accent" : ""}>
                 <Icon size={20} />
               </span>
-              <span className="max-w-full truncate">{t(tab.label)}</span>
+              <span className="line-clamp-2 max-w-full text-center leading-[1.15] [overflow-wrap:anywhere]">{t(tab.label)}</span>
             </IntentLink>
           );
         })}
@@ -126,8 +126,8 @@ export function Sidebar() {
             <MoreMenu anchor={() => footRef.current} />
           </div>
           {SITE.poweredBy && (
-            <div className="-mx-1 flex flex-col items-center gap-1.5">
-              <a href={SITE.poweredBy.url} target="_blank" rel="noopener" className="whitespace-nowrap text-ui-micro-6 leading-[1.3] text-ink-4 hover:text-ink-3">
+            <div className="-mx-1 flex flex-col items-center gap-1.5 text-center [overflow-wrap:anywhere] [text-wrap:balance]">
+              <a href={SITE.poweredBy.url} target="_blank" rel="noopener" className="text-ui-micro-6 leading-[1.3] text-ink-4 hover:text-ink-3">
                 {t(<>由 {SITE.poweredBy.name} 驱动</>, <>Powered by {SITE.poweredBy.name}</>)}
               </a>
             </div>

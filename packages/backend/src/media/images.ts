@@ -9,13 +9,14 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp, { type Metadata, type Sharp } from "sharp";
 import { config } from "../config.ts";
-import { guardedFetch, HttpStatusError, type GuardedResponse } from "../lib/http-fetch.ts";
+import { guardedFetch, HttpStatusError, ResponseTooLargeError, type GuardedResponse } from "../lib/http-fetch.ts";
 import { sha256 } from "../lib/ids.ts";
 import { imageReferers, originalImageSource } from "../lib/image-url.ts";
 import { AVIF_MODE_SUFFIX } from "@aihot/contracts/site";
 import { IMAGE_WIDTHS, AVIF_MODES } from "./renditions.ts";
 import { GIF_VIDEO_MODE, isGifUrl, X_VIDEO_MODE } from "./imgproxy.ts";
 import { isXVideoUrl } from "../lib/video-url.ts";
+import { relocatedImage } from "./relocated.ts";
 import { recordUpstream, upstreamAllowed } from "./upstream.ts";
 
 // Bound libvips native thread pool and operation cache so media transcoding stays within predictable CPU and memory.
@@ -357,26 +358,41 @@ async function fetchOriginal(url: string, maxBytes: number, preferGif = false): 
     : preferGif ? "image/gif,image/*;q=0.8"
     : "image/avif,image/webp,image/*,*/*;q=0.8";
   const source = originalImageSource(url);
-  const fetchAttempt = async (target: string, referer?: string) => {
+  const deadline = Date.now() + 20_000;
+  const fetchAttempt = async (target: string, opts: { referer?: string; page?: boolean } = {}) => {
     const allowed = upstreamAllowed();
     if (!allowed.ok) throw new ImageBudgetExceeded(allowed.reason);
+    const headers: Record<string, string> = { accept: opts.page ? "text/html" : accept };
+    if (opts.referer) headers.referer = opts.referer;
     const res = await guardedFetch(target, {
-      timeoutMs: 20_000, maxBytes,
-      headers: referer ? { accept, referer } : { accept },
-      ...(referer || video || source !== url ? { redirectPolicy: "same-origin" as const } : {}),
+      timeoutMs: Math.max(1, deadline - Date.now()),
+      maxBytes: opts.page ? 4 * 1024 * 1024 : maxBytes,
+      headers,
+      ...(opts.referer || video || target !== url ? { redirectPolicy: "same-origin" as const } : {}),
     });
     recordUpstream(res.body.length);
-    if (res.status === 200 && res.body.length > PROXY_MAX_BYTES && res.body.toString("ascii", 0, 3) !== "GIF") throw new Error("large preview source is not GIF");
     return res;
   };
-  const first = await fetchAttempt(source);
-  if (first.status === 200) return first;
+  const checkBody = (res: GuardedResponse) => {
+    if (res.body.length > PROXY_MAX_BYTES && res.body.toString("ascii", 0, 3) !== "GIF") throw new Error("large preview source is not GIF");
+    return res;
+  };
+  let first = await fetchAttempt(source);
+  if (first.status === 404 && !video && source === url) {
+    const moved = await relocatedImage(url, async page => {
+      const article = await fetchAttempt(page, { page: true });
+      if (article.status === 200 && /^text\/html\b/i.test(article.headers.get("content-type") ?? "")) return article.text();
+    });
+    if (moved) first = await fetchAttempt(moved);
+  }
+  if (first.status === 200) return checkBody(first);
   if (!video && (first.status === 401 || first.status === 403)) {
     // Retry the already-guarded final URL and keep the inferred Referer on that origin.
     for (const referer of imageReferers(first.url)) {
       try {
-        const retry = await fetchAttempt(first.url, referer);
+        const retry = await fetchAttempt(first.url, { referer });
         if (retry.status !== 200) continue;
+        checkBody(retry);
         // A hotlink error page can return 200. Verify the bytes before sharing the original.
         await stillRendition(retry.body, retry.headers.get("content-type") ?? "", "full", true);
         return retry;
@@ -798,6 +814,9 @@ export async function prepareGifVideo(url: string): Promise<void> {
   } catch (error) {
     if (
       (error instanceof HttpStatusError && [401, 403, 404, 410].includes(error.status))
+      // A successful source beyond the conversion budget can never become a playable cached video.
+      // Do not classify large temporary error responses as permanently unavailable.
+      || (error instanceof ResponseTooLargeError && error.status === 200)
       || (error instanceof Error && error.message === "large preview source is not GIF")
     ) {
       await markUnavailable();

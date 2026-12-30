@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { sourceInitial } from "@aihot/contracts/site";
+import { failedBeforeHydration } from "../../lib/hydration";
 
 /** Round avatar for X accounts (or a source icon); a tinted initial when there is no image. */
 export function SourceAvatar({ id, name, initial, iconUrl, avatarUrl, iconSrcSet, avatarSrcSet, size = 18 }: { id?: string | null; name: string; initial?: string; iconUrl?: string | null; avatarUrl?: string | null; iconSrcSet?: string; avatarSrcSet?: string; size?: number }) {
@@ -16,6 +17,7 @@ export function SourceAvatar({ id, name, initial, iconUrl, avatarUrl, iconSrcSet
         width={size}
         height={size}
         loading="lazy"
+        ref={failedBeforeHydration(() => setFailed(true))}
         onError={() => setFailed(true)}
         className="shrink-0 rounded-full bg-bg-sunk object-cover"
         style={{ width: size, height: size }}

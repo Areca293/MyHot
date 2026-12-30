@@ -1,5 +1,4 @@
-import { setTimeout as sleep } from "node:timers/promises";
-// Paid requests (models, SocialData, Jina; historical Dajiala records retained) go through here.
+// Paid requests go through here.
 //
 // 1. A logical request has a stable key bound to task, input revision, provider, model, prompt and config.
 // 2. Before calling, a placeholder row and an attempt row are persisted; budgets count attempts.
@@ -8,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 //    caller. ops.recover releases it once after 30 minutes (operations/recover.ts), so a lost answer
 //    costs at most one repeat; after that it waits for the admin. A primary handed to a backup stays
 //    unknown for billing and is not automatically released or sent again.
+import { setTimeout as sleep } from "node:timers/promises";
 import { inBatches, sql, type Db } from "../db.ts";
 import { sha256, stableJson } from "../lib/ids.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
@@ -90,6 +90,11 @@ export function failureKind(error: unknown): FailureKind {
   return "other";
 }
 
+/** Further work using this provider cannot proceed. An in-flight or refused item alone is not an outage. */
+export function isProviderUnavailable(kind: FailureKind): boolean {
+  return kind === "off" || kind === "budget" || kind === "outage";
+}
+
 /** The receipt a failed call leaves to look at: its unusable answer, or the request whose outcome is unknown. */
 export function failedReceiptId(error: unknown): number | null {
   return error instanceof ModelOutputError || error instanceof ReceiptUnknownError ? error.receiptId : null;
@@ -100,7 +105,8 @@ export function failedReceiptId(error: unknown): number | null {
  * budget, an account refusal, the same request in flight, or the provider down for now.
  */
 export function stopsBatchRun(error: unknown): boolean {
-  return ["off", "budget", "busy", "outage"].includes(failureKind(error))
+  const kind = failureKind(error);
+  return isProviderUnavailable(kind) || kind === "busy"
     || (error instanceof ProviderRejectedError && error.accessRefused);
 }
 

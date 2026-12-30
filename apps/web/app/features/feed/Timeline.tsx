@@ -27,9 +27,9 @@ const STAGGER_MAX = 8;
 const readNow = () => new Set(getReadIds());
 
 /** Sticky below the phone bar. Only the two feeds offer date navigation and folding. */
-export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true, calendar = false }: {
+export function DayHeader({ day, today, count, collapsed, onToggle, aside, asideOnPhone = true, calendar = false, phoneShare }: {
   day: string; today: string | null; count: number | null; collapsed?: boolean; onToggle?: () => void;
-  aside?: React.ReactNode; asideOnPhone?: boolean; calendar?: boolean;
+  aside?: React.ReactNode; asideOnPhone?: boolean; calendar?: boolean; phoneShare?: React.ReactNode;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -47,7 +47,7 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
     onToggle?.();
   }
   return (
-    <div ref={bar} className={`bleed sticky top-[var(--bar-h)] z-20 has-[[role=dialog]]:z-[35] flex items-center gap-2 max-[375px]:gap-1 bg-daybar text-ui-caption-lg text-ink-4 lg:mx-0 lg:h-11 lg:gap-3 lg:bg-bg lg:px-0 lg:text-ui-label ${calendar ? "h-11" : "h-9"}`}>
+    <div ref={bar} className={`bleed sticky top-[var(--bar-h)] z-20 has-[[role=dialog]]:z-[35] flex items-center gap-2 max-[375px]:gap-1 bg-daybar text-ui-caption-lg text-ink-4 lg:mx-0 lg:h-11 lg:gap-3 lg:bg-bg lg:px-0 lg:text-ui-label ${calendar || phoneShare ? "h-11" : "h-9"}`}>
       {calendar ? <FeedDate day={day} today={today} label={date} /> : (
         <h2 className="whitespace-nowrap text-ui-body-sm font-bold text-ink lg:text-ui-heading-sm lg:font-semibold"><time dateTime={day}>{date}</time></h2>
       )}
@@ -55,6 +55,7 @@ export function DayHeader({ day, today, count, collapsed, onToggle, aside, aside
       <span className="ml-auto flex items-center gap-1 lg:hidden">
         {asideOnPhone && aside}
         {items !== null && <span>{items}</span>}
+        {phoneShare}
       </span>
       {onToggle && (
         <button type="button" onClick={toggle} aria-expanded={!collapsed}
@@ -123,7 +124,7 @@ export function TimelineRows({ rows }: { rows: TimelineRow[] }) {
   );
 }
 
-export function Timeline({ initial, filters }: { initial: TimelineResponse; filters: TimelineFilters }) {
+export function Timeline({ initial, filters, phoneShare }: { initial: TimelineResponse; filters: TimelineFilters; phoneShare?: React.ReactNode }) {
   const t = useT();
   const api = apiIn("/timeline", useLocale());
   const location = useLocation();
@@ -227,7 +228,7 @@ export function Timeline({ initial, filters }: { initial: TimelineResponse; filt
   return (
     <div ref={containerRef} className={`relative transition-opacity ${switching ? "opacity-55 delay-150" : ""}`}>
       {/* Desktop puts it on the first date row; phones, and a list the filter left empty, keep its own row. */}
-      <div className={`mb-2 flex justify-end ${days.length ? "lg:hidden" : ""}`}>{unreadToggle}</div>
+      <div className={`mb-2 flex items-center justify-end ${days.length ? "lg:hidden" : ""}`}>{phoneShare}{unreadToggle}</div>
 
       <FeedStart<TimelineResponse>
         url={list.prevCursor ? listPath(api, { ...baseParams, before: list.prevCursor }) : null}

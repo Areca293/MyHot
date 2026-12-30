@@ -91,7 +91,7 @@ export function loadBrandMark(file: string, height: number) {
 }
 
 const OG_MARK = loadBrandMark("wordmark-dark.svg", 40);
-export const OG_TEMPLATE_VERSION = `og-2026-12-14.1-${OG_MARK.version}`;
+export const OG_TEMPLATE_VERSION = `og-2026-12-28.1-${OG_MARK.version}`;
 
 /** The site name as a wordmark: bold, with the accent dot the cards use. */
 export function nameMark(size: number, color: string, dot: string): Node {
@@ -269,12 +269,10 @@ async function tree(card: OgCard): Promise<Node> {
   );
 }
 
-/**
- * Palette PNG at full quality with dithering: the flat card and its soft glow look the same as a
- * truecolour PNG at about half the bytes (117 → 62 KB for a typical article card). Share crawlers
- * keep getting PNG.
- */
-const OG_PNG = { compressionLevel: 6, palette: true, quality: 100, dither: 1, effort: 4 } as const;
+// A near-lossless palette keeps text edges sharp without dithering noise in the gradients.
+// Leave the separate, taller phone poster (including its QR code) at its original settings.
+const OG_PNG = { compressionLevel: 6, palette: true, quality: 98, dither: 0, effort: 4 } as const;
+const POSTER_PNG = { ...OG_PNG, quality: 100, dither: 1 } as const;
 
 const inflight = new Map<string, Promise<Buffer>>();
 
@@ -331,7 +329,7 @@ async function render(name: string, size: { width: number; height: number }, tre
     // not cached yet
   }
   const svg = await satori(await tree() as never, { ...size, fonts: await fonts() });
-  const png = await sharp(Buffer.from(svg)).png(OG_PNG).toBuffer();
+  const png = await sharp(Buffer.from(svg)).png(name.startsWith("poster-") ? POSTER_PNG : OG_PNG).toBuffer();
   await mkdir(path.dirname(sharded), { recursive: true });
   const tmp = `${sharded}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(tmp, png);

@@ -20,7 +20,7 @@ import { textToHtml } from "./sanitize.ts";
 import { xVideoFigure } from "./video.ts";
 import {
   isSignInRedirect, isSignInUrl, MIN_BODY_CHARS, pagePublicationDate, pageRules, readable, readableDocument,
-  type ExtractedBody, type PageRules, type PreserveRule,
+  type ExtractedBody, type PageFindings, type PageRules, type PreserveRule,
 } from "./readable.ts";
 import {
   detectBlockedBody, extractMarkdownBody, extractRscBody, fetchAlternateMarkdown, htmlPageMeta,
@@ -76,7 +76,8 @@ export async function extractFromUrl(url: string, _subject: string, rules: PageR
           if (got) read = { body: got, pageUrl: landed };
         }
         if (!read && alt?.status !== "blocked") {
-          const got = readable(html, landed, rules) ?? extractRscBody(html, landed, rules);
+          const found: PageFindings = {};
+          const got = readable(html, landed, rules, found) ?? extractRscBody(html, landed, rules);
           if (got) read = { body: got, pageUrl: landed };
         }
       }

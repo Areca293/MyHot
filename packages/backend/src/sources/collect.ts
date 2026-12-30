@@ -394,7 +394,8 @@ function unchangedHeartbeatMs(source: Pick<SourceRow, "interval_minutes" | "part
  * The end of a fetch run, on the run and on its source. Success marks the source healthy and due again
  * one interval later (phase-staggered when nextFetchAt is supplied). A failure counts toward "failing"
  * (5 in a row); the source's own failure waits longer after each one, up to six hours or the normal
- * interval when longer; the provider's waits one interval. A full budget waits 15 minutes and counts nothing.
+ * interval when longer. A full budget waits 15 minutes and counts nothing. When `runId` is null (a deferred
+ * HTTP run), the settled row is inserted once directly.
  */
 async function recordFetch(
   db: Db,
@@ -654,7 +655,7 @@ export async function scheduleDueSources(): Promise<{ enqueued: number }> {
   return { enqueued };
 }
 
-/** Sources older than 30 days with strictly zero non-backfill output converge to once-daily polling. */
+/** Daily polling for sources eligible for inactivity backoff. */
 export const DORMANT_30D_MINUTES = 1440;
 
 export function listingIntervalFloor(config: Record<string, unknown>): number {
@@ -662,10 +663,16 @@ export function listingIntervalFloor(config: Record<string, unknown>): number {
   return typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : 1;
 }
 
+/** Official publishers keep their channel's normal pace even between launches. */
+function keepsReleasePace(s: Pick<SourceRow, "tier" | "config">): boolean {
+  if (s.tier === "T1") return true;
+  return s.tier === "T1_5" && s.config.publisherRole === "organization";
+}
+
 /**
  * Daily: adapt each source's interval to its recent output (active 15 min … quiet 120 min, 14-day
- * backoff for quiet non-T1 sources, and once-daily 1440 min convergence for sources older than 30
- * days with strictly zero non-backfill articles and discoveries in the last 30 days).
+ * backoff for quiet eligible sources, and once-daily 1440 min convergence for eligible sources older
+ * than 30 days with strictly zero non-backfill articles in the last 30 days).
  * hot_signal sources are allowed to be slower; the source's other uses may ask for it sooner while active.
  */
 export async function adaptIntervals(): Promise<{ updated: number }> {
@@ -685,11 +692,12 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
     // First-party (T1) editorial HTTP feeds/listings are polled every 10 minutes so official announcements
     // surface promptly (conditional HTTP 304 keeps unchanged checks lightweight). Other editorial sites check
     // at least hourly (backing off to 3h after 14 silent days); hot signals wait up to 3h (6h after 14 silent
-    // days). Sources older than 30 days with strictly zero non-backfill output over the last 30 days stay at
-    // or converge to 1440m.
+    // days). Eligible sources older than 30 days with strictly zero non-backfill output over the last 30 days
+    // converge to 1440m; official publishers (T1 and T1.5 organizations) keep their release pace.
     const firstPartyFast = r.tier === "T1" && r.participation_mode === "editorial";
     const editorialHttp = r.participation_mode === "editorial";
-    const dormant = Boolean(r.dormant_14d) && !(r.tier === "T1" && r.participation_mode === "editorial");
+    const canBackOff = !keepsReleasePace(r);
+    const dormant = canBackOff && Boolean(r.dormant_14d);
     const max = firstPartyFast
       ? 10
       : r.participation_mode === "hot_signal"
@@ -703,7 +711,7 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
     // remain untouched.
     const divisor = editorialHttp && !firstPartyFast && !dormant && perDay >= 2 ? 6 : 3;
     const own = perDay <= 0.15 ? max : Math.round(Math.min(max, Math.max(min, (24 * 60) / (perDay * divisor))));
-    if (r.dormant_30d) return DORMANT_30D_MINUTES;
+    if (canBackOff && r.dormant_30d) return DORMANT_30D_MINUTES;
     return Math.max(listingIntervalFloor(r.config), Math.min(own, usePace(r.uses)));
   });
   const result = await sql`UPDATE sources s SET interval_minutes = v.minutes

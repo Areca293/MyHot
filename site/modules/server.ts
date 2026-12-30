@@ -2,5 +2,6 @@
 import type { ServerModule } from "@aihot/backend/modules";
 import { workerAlerts } from "../../modules/worker-alerts/server.ts";
 import { errorTracking } from "../../modules/error-tracking/server.ts";
+import { promptsServer } from "../../modules/prompts/server.ts";
 
-export const SERVER_MODULES: readonly ServerModule[] = [workerAlerts, errorTracking];
+export const SERVER_MODULES: readonly ServerModule[] = [workerAlerts, errorTracking, promptsServer];

@@ -19,6 +19,11 @@ export function prefreshRequest(url: string, signal: AbortSignal) {
   return new Request(url, { signal, headers: { "accept-encoding": "identity", "x-aihot-internal-prefresh": PREFRESH_TOKEN } });
 }
 
+/** True when any installed web module marks public document reads for reporting. */
+export function reportsDocumentReads(): boolean {
+  return webModules().some((m) => Boolean(m.root?.documentHeaders));
+}
+
 /** Reports a bot document read on SSR cache hits using the same module hooks as root.tsx. */
 export function reportDocumentRead(pathname: string, userAgent: string | undefined, statusCode: number): void {
   if (!userAgent) return;

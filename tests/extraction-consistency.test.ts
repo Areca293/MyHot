@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { extractArticleBody, extractFromUrl, pageRules } from "@aihot/backend/content/extract";
-import { upsertMaterial } from "@aihot/backend/content/materials";
+import { NOTHING_TO_JUDGE, upsertMaterial } from "@aihot/backend/content/materials";
 import { getBoss, QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { queueProcessing, registerExtractionJobs } from "@aihot/backend/jobs/content";
 import { rerun } from "@aihot/backend/admin/content";
@@ -196,7 +196,6 @@ test("an obsolete extraction failure cannot penalize a newer complete report", a
   assert.deepEqual({ ...row }, { body_status: "ok", processing_attempts: 0, processing_error: null, processing_retry_at: null });
 });
 
-
 test("licensed originals show inline and attached images and warm the lead", async () => {
   const licensed = `${sourceId}-licensed`;
   await sql`INSERT INTO sources (id, name, kind, site_fulltext) VALUES (${licensed}, 'Licensed publisher', 'rss', true)`;
@@ -254,7 +253,7 @@ test("licensed originals show inline and attached images and warm the lead", asy
       assert.equal(pending.availableLanguage, "zh");
       assert.ok(pending.original.html.includes(original));
       assert.ok(!JSON.stringify(pending).includes("编辑摘要"));
-      assert.ok(!(await app.inject(`/en/feed/full.xml`)).body.includes(original), "site display and RSS rights are independent");
+      assert.ok(!(await app.inject(`/feed/full.xml`)).body.includes(original), "site display and RSS rights are independent");
     } finally { await app.close(); }
   }
   await sql`UPDATE sources SET site_fulltext = false WHERE id = ${licensed}`;
@@ -279,4 +278,37 @@ test("an authorised stored plain-text original opens without a translation or HT
   assert.equal(detail.kind, "found");
   assert.match(detail.item.body?.original ?? "", /&lt;data&gt;.*<\/p><p>Here is a second paragraph\./s);
   assert.equal(detail.item.hasTranslation, false);
+});
+
+test("a give-up with nothing to judge on fails the article; an excerpt keeps the graceful degradation", async () => {
+  reset();
+  // Nothing answers this address, and the material has no excerpt: there is nothing to degrade onto.
+  const { articleId } = await upsertMaterial({ sourceId, url: `http://127.0.0.1:1/unreachable-${tag()}`, title: "Unreachable page", via: "fetch" });
+  await sql`UPDATE articles SET processing_attempts = 3, processing_retry_at = NULL WHERE id = ${articleId}`;
+  await queueProcessing(articleId);
+  await registerExtractionJobs(await getBoss());
+  await pollFor(async () => (await sql`SELECT processing_state FROM articles WHERE id=${articleId}`)[0]?.processing_state === "failed", "extraction give-up failure", 12_000);
+  const [failed] = await sql`SELECT processing_state, processing_error, body_status FROM articles WHERE id = ${articleId}`;
+  assert.equal(failed.processing_state, "failed", "nothing to judge on: a failure a requeue can retry");
+  assert.equal(failed.processing_error, NOTHING_TO_JUDGE);
+  assert.equal(failed.body_status, "unconfirmed", "the failed fetch is recorded, and a requeue waits for the page again");
+  // The same give-up with an excerpt to judge on keeps today's behaviour.
+  const { articleId: withSummary } = await upsertMaterial({ sourceId, url: `http://127.0.0.1:1/unreachable-summary-${tag()}`, title: "Unreachable page with summary", excerpt: "A feed summary the article can be judged on.", via: "fetch" });
+  await sql`UPDATE articles SET processing_attempts = 3, processing_retry_at = NULL WHERE id = ${withSummary}`;
+  await queueProcessing(withSummary);
+  await pollFor(async () => (await sql`SELECT body_status FROM articles WHERE id=${withSummary}`)[0]?.body_status === "unconfirmed", "extraction give-up with summary", 12_000);
+  const [degraded] = await sql`SELECT processing_state, body_status FROM articles WHERE id = ${withSummary}`;
+  assert.deepEqual({ ...degraded }, { processing_state: "new", body_status: "unconfirmed" });
+});
+
+test("a post no one judges is recorded without a page, not failed", async () => {
+  const signals = `${sourceId}-signals`;
+  await sql`INSERT INTO sources(id,name,kind,participation_mode) VALUES (${signals},'Discussion','rss','hot_signal')`;
+  const { articleId } = await upsertMaterial({ sourceId: signals, url: `http://127.0.0.1:1/unreachable-${tag()}`, title: "Only a title", via: "fetch" });
+  await registerExtractionJobs(await getBoss());
+  await queueProcessing(articleId, { step: "extract" });
+  const next = () => sql`SELECT 1 FROM pgboss.job WHERE name=${QUEUES.groupSignal} AND singleton_key=${articleId}`;
+  await pollFor(async () => (await next()).length > 0, "the post goes on to grouping", 12_000);
+  const [row] = await sql`SELECT processing_state, processing_error, body_status FROM articles WHERE id = ${articleId}`;
+  assert.deepEqual({ ...row }, { processing_state: "new", processing_error: null, body_status: "unconfirmed" });
 });

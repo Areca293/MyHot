@@ -13,16 +13,18 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
+import { poolFieldTags } from "@aihot/contracts/pool-filters";
 import { CATEGORY_KEYS, PUBLIC_API_CATEGORY_KEYS, toPublicApiCategory, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
-import type { TimelineFilters } from "@aihot/contracts/site";
+import type { PoolFilters } from "@aihot/contracts/site";
 import { type FeedDay, localDayEnd } from "@aihot/contracts/time";
 import { config } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { sha256 } from "../lib/ids.ts";
 import { cacheNotifyEpoch, isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
+import { indexTags } from "./topics.ts";
 
-const SCHEMA_VERSION = 3;
-const DOC_ROWS2 = 1024, DOC_ROWS3 = 4096, DOC_TOTAL_ROWS = 256 + DOC_ROWS2 + DOC_ROWS3;
+const SCHEMA_VERSION = 6;
+const DOC_ROWS2 = 1024, DOC_ROWS3 = 4096, WORD_START_ROWS = 2048, DOC_TOTAL_ROWS = 256 + DOC_ROWS2 + DOC_ROWS3 + WORD_START_ROWS;
 const SAFETY_SYNC_MS = 60_000, MAX_DELTA_ROWS = 500;
 const WORKER_DEBOUNCE_MS = 60_000, WORKER_REFRESH_INTERVAL_MS = 15 * 60_000;
 const WORKER_MIN_INTERVAL_MS = 14 * 60_000, WORKER_PENDING_REBUILD_THRESHOLD = 200;
@@ -63,12 +65,29 @@ const hash2 = (b0: number, b1: number, r2: number) => 256 + ((Math.imul(((b0 << 
 const hash3 = (b0: number, b1: number, b2: number, r2: number, r3: number) =>
   256 + r2 + ((Math.imul(((b0 << 16) | (b1 << 8) | b2) ^ 0x85ebca, 0x85ebca6b) >>> 16) & (r3 - 1));
 
+const isDigitCode = (c: number) => c >= 0x30 && c <= 0x39;
+const isLowerLetterCode = (c: number) => c >= 0x61 && c <= 0x7a;
+const isLowerAlnumCode = (c: number) => isDigitCode(c) || isLowerLetterCode(c);
+/** Whether a lower-cased Latin letter or digit starts a word. A number also starts one after a letter ("4" in "qwen4"). */
+const startsWord = (before: number, c: number) => isLowerAlnumCode(c) && !(isDigitCode(c) ? isDigitCode(before) : isLowerAlnumCode(before));
+/** Short ASCII terms (<= 3 chars) also require a right word boundary ("ai" does not match "air", while "gpt" still matches "gpt4o"). */
+const endsWord = (last: number, after: number) => !(isDigitCode(last) ? isDigitCode(after) : isLowerLetterCode(after));
+
+const WORD_START_BYTES = 3;
+/** The row, after all others, for words that start with these one to three bytes. */
+const wordStartRow = (buf: Buffer, i: number, n: number, r2: number, r3: number) =>
+  hash3(buf[i]!, n > 1 ? buf[i + 1]! : 0, n > 2 ? buf[i + 2]! : 0, r2 + r3, WORD_START_ROWS);
+
 function addBufferToMatrix(mat: Uint32Array, stride: number, r2: number, r3: number, slot: number, buf: Buffer) {
   const len = buf.length;
   if (!len) return;
   const w = slot >>> 5, bit = 1 << (slot & 31);
   let b0 = buf[0]!;
   mat[b0 * stride + w]! |= bit;
+  for (let i = 0; i < len; i++) {
+    if (!startsWord(buf[i - 1] ?? 0, buf[i]!)) continue;
+    for (let n = 1; n <= WORD_START_BYTES && i + n <= len; n++) mat[wordStartRow(buf, i, n, r2, r3) * stride + w]! |= bit;
+  }
   if (len === 1) return;
   let b1 = buf[1]!;
   mat[b1 * stride + w]! |= bit;
@@ -102,6 +121,8 @@ function asUint32View(u8: Uint8Array): Uint32Array {
   const copy = u8.slice();
   return new Uint32Array(copy.buffer, 0, copy.byteLength >>> 2);
 }
+
+const asBuffer = (u8: Uint8Array) => Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength);
 
 function matchDiskBits(getBit: StatementSync, rows: readonly number[], nextSlot: number, words: number, out: Uint32Array): boolean {
   if (words === 0) return false;
@@ -139,28 +160,51 @@ function forEachBit(mask: Uint32Array, words: number, fn: (slot: number) => void
   }
 }
 
-const isAsciiAlnumCode = (c: number) => (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a);
-
-function hasWordBoundedSubstring(haystack: Buffer, { bytes, asciiAlnum }: TermCheck): boolean {
-  if (!asciiAlnum) return haystack.includes(bytes);
-  for (let from = 0; from <= haystack.length - bytes.length;) {
-    const pos = haystack.indexOf(bytes, from);
+/** A plain Latin or digit term must start a word ("hr" is not in "anthropic"); short ASCII terms (<= 3 chars) also require a right boundary ("ai" is not in "air"). Any other (Han, "gpt-5.5") matches anywhere. */
+function hasTerm(text: string | Buffer, { text: word, bytes, asciiAlnum }: TermCheck): boolean {
+  const isString = typeof text === "string";
+  if (!asciiAlnum) return isString ? text.includes(word) : text.includes(bytes);
+  const termLen = isString ? word.length : bytes.length;
+  const totalLen = text.length;
+  const lastCode = bytes[bytes.length - 1]!;
+  for (let from = 0; from <= totalLen - termLen;) {
+    const pos = isString ? text.indexOf(word, from) : text.indexOf(bytes, from);
     if (pos < 0) return false;
-    // A preceding non-ASCII character ends in a non-ASCII UTF-8 byte.
-    const end = pos + bytes.length;
-    const left = pos === 0 || !isAsciiAlnumCode(haystack[pos - 1]!);
-    const right = bytes.length > 3 || end === haystack.length || !isAsciiAlnumCode(haystack[end]!);
+    const end = pos + termLen;
+    // In UTF-8 a preceding or following non-ASCII character has high-bit bytes (>= 0x80).
+    const left = pos === 0 || startsWord(isString ? text.charCodeAt(pos - 1) : text[pos - 1]!, bytes[0]!);
+    const right = bytes.length > 3 || end === totalLen || endsWord(lastCode, isString ? text.charCodeAt(end) : text[end]!);
     if (left && right) return true;
     from = pos + 1;
   }
   return false;
 }
 
+/**
+ * Lower-casing hides where "ChatGPT" and "OpenClaw" change words, so such names are listed again in parts
+ * ("chat gpt") behind a zero byte: "gpt" still finds an article that only says ChatGPT.
+ */
+const nameParts = (text: string) => [...new Set(text.match(/(?<![A-Za-z0-9])[A-Za-z0-9]*[a-z][A-Z][A-Za-z0-9]*/g))]
+  .map((name) => `\0${name.replace(/(?<=[a-z])(?=[A-Z])/g, " ").toLowerCase()}`).join("");
+const withNameParts = (text: string) => text.toLowerCase() + nameParts(text);
+/** Recover word breaks from the published titles and summary before case folding. */
+const searchTextOf = (r: PubRow) => r.search_text.toLowerCase() + nameParts(`${r.title} ${r.original_title ?? ""} ${r.summary ?? ""}`);
+
+/** Pool text can have different keywords. Restore breaks only for names that are still present. */
+function poolTextOverride(directLower: string, searchText: string): string | null {
+  const [published, ...parts] = searchText.split("\0");
+  if (directLower === published) return null;
+  if (!parts.length) return directLower;
+  const words = new Set(directLower.match(/[a-z0-9]+/g));
+  return [directLower, ...parts.filter(part => words.has(part.replaceAll(" ", "")))].join("\0");
+}
+
 const encodeTags = (tags: readonly string[] | null | undefined) => (tags?.length ? `\0${tags.join("\0")}\0` : "");
 const hasTag = (encoded: string, tag: string) => encoded.length > 0 && encoded.includes(`\0${tag}\0`);
 const compileTerms = (rawTerms: readonly string[]) => rawTerms.map((text) => {
-  const bytes = Buffer.from(text);
-  return { text, bytes, asciiAlnum: /^[a-z0-9]+$/.test(text), docRows: rowsForTerm(bytes, DOC_ROWS2, DOC_ROWS3) };
+  const bytes = Buffer.from(text), asciiAlnum = /^[a-z0-9]+$/.test(text), docRows = rowsForTerm(bytes, DOC_ROWS2, DOC_ROWS3);
+  if (asciiAlnum) docRows.unshift(wordStartRow(bytes, 0, Math.min(bytes.length, WORD_START_BYTES), DOC_ROWS2, DOC_ROWS3));
+  return { text, bytes, asciiAlnum, docRows };
 });
 type TermCheck = ReturnType<typeof compileTerms>[number];
 const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -169,7 +213,7 @@ export interface PubRow {
   article_id: string; source_id: string; visibility: string; eligible: boolean; selected: boolean; seat: boolean;
   channel: "news" | "x"; category: string | null; tags: string[]; score: number | null;
   timeline_at: Date; sort_at: Date; pub_or_disc: Date; visible_after: Date | null;
-  title: string; summary: string | null; reason?: string | null; reader_copy?: ReaderCopy | null; search_text: string; updated_at: Date; row_sig: string;
+  title: string; original_title?: string | null; summary: string | null; reason?: string | null; reader_copy?: ReaderCopy | null; search_text: string; updated_at: Date; row_sig: string;
 }
 export interface PoolRow { article_id: string; direct: string; body: string; row_sig: string; }
 export interface EngRow { zh_hash: string; en: string | null; original_of: string | null; updated_at: Date; row_sig: string; }
@@ -184,6 +228,7 @@ interface DocRow {
   en_title?: string | null; en_title_orig?: string | null; en_title_allowed?: number | null;
   en_summary?: string | null; en_summary_orig?: string | null; en_summary_allowed?: number | null;
 }
+type SearchRow = Omit<DocRow, "source_id" | "visibility" | "eligible" | "channel" | "category" | "sort_ms" | "pub_disc_ms" | "visible_after_ms" | "pub_sig">;
 interface DeltaEnEntry { zhHash: string; enLower: string; originalOf: string | null; rowSig: bigint; }
 
 interface SnapshotMeta {
@@ -197,7 +242,7 @@ interface SnapshotMeta {
 
 function editionColumns(r: PubRow) {
   const copy = r.reader_copy;
-  const chinese = copy?.zh ? [copy.zh.title, copy.zh.summary].filter(Boolean).join(" ").toLowerCase() : "";
+  const chinese = copy?.zh ? withNameParts([copy.zh.title, copy.zh.summary].filter(Boolean).join(" ")) : "";
   return {
     chinese_text: chinese,
     zh_ready: !copy || copy.legacy || copy.zh ? 1 : 0,
@@ -213,8 +258,9 @@ function poolSelectSql(whereClause: string): string {
   const enJoins = ENGLISH
     ? " LEFT JOIN english et ON et.zh_hash = d.title_zh_hash LEFT JOIN english es ON es.zh_hash = d.summary_zh_hash"
     : "";
-  return `SELECT d.slot, d.id, d.source_id, d.visibility, d.eligible, d.selected, d.seat, d.channel, d.category, d.tags, d.score,
-    d.timeline_ms, d.sort_ms, d.pub_disc_ms, d.visible_after_ms, d.title_lower, d.title_zh_hash, d.summary_zh_hash, d.search_text, d.chinese_text, d.zh_ready, d.en_pending, d.missing_en_hashes,
+  // The slot arrays have already applied the visibility, source, category and time-window filters.
+  return `SELECT d.slot, d.id, d.selected, d.seat, d.tags, d.score, d.timeline_ms,
+    d.title_lower, d.title_zh_hash, d.summary_zh_hash, d.search_text, d.chinese_text, d.zh_ready, d.en_pending, d.missing_en_hashes,
     (p.slot IS NOT NULL) AS has_pool, p.direct AS pool_direct, coalesce(p.has_body, 0) AS has_body${enCols}
     FROM docs d LEFT JOIN doc_pool p ON p.slot = d.slot${enJoins} ${whereClause}`;
 }
@@ -227,9 +273,8 @@ function prepareQueries(db: DatabaseSync) {
     getListedBatch: db.prepare(`SELECT slot, id, search_text FROM docs WHERE slot IN (${BATCH_IN}) ORDER BY slot`),
     getPoolSingle: db.prepare(poolSelectSql("WHERE d.slot = ?")),
     getPoolBatch: db.prepare(poolSelectSql(`WHERE d.slot IN (${BATCH_IN}) ORDER BY d.slot`)),
-    // Match relevance terms in SQLite without materializing article bodies as JavaScript strings.
-    getBodyMatches: db.prepare(`SELECT b.slot, t.key AS term FROM doc_bodies b CROSS JOIN json_each(?) t
-      WHERE b.slot IN (${BATCH_IN}) AND instr(b.body, t.value) > 0`),
+    // Bodies are read as bytes, never as JavaScript strings: a broad search passes most of them through memory.
+    getBodyBatch: db.prepare(`SELECT slot, CAST(body AS BLOB) AS body FROM doc_bodies WHERE slot IN (${BATCH_IN})`),
     getBodyBytes: db.prepare("SELECT CAST(body AS BLOB) AS body FROM doc_bodies WHERE slot = ?"),
     getDocMetaById: db.prepare("SELECT slot, pub_sig FROM docs WHERE id = ?"),
     getPoolBySlot: db.prepare("SELECT pool_sig FROM doc_pool WHERE slot = ?"),
@@ -295,8 +340,10 @@ export function resetSearchIndexForTest(): void {
 export const isSearchIndexDirtyForTest = (): boolean => corpusDirty;
 const isEphemeralDb = (db: Db) => db !== sql || /\/standalone_test(?:$|\?)/.test(config.databaseUrl);
 const searchIndexDir = () => path.join(config.dataDir, "search-index", sha256(config.databaseUrl).slice(0, 16));
-const currentIndexPath = () => path.join(searchIndexDir(), "current.sqlite");
-const buildLockKey = () => `search-index:disk-build:${currentIndexPath()}`;
+// During a cutover, different index formats can be live. They use separate files and share the
+// legacy build lock so only one process at a time scans the source database.
+const currentIndexPath = () => path.join(searchIndexDir(), `current-v${SCHEMA_VERSION}${ENGLISH ? "-en" : ""}.sqlite`);
+const buildLockKey = () => `search-index:disk-build:${path.join(searchIndexDir(), "current.sqlite")}`;
 
 function toSigMap(pairs: ReadonlyArray<[string, string]>): { map: Map<string, bigint>; xor: bigint } {
   const map = new Map<string, bigint>();
@@ -346,31 +393,34 @@ function loadCorpus(snapshot: IndexSnapshot): DiskCorpus {
     const docTimelineMs = new Float64Array(n), docSortMs = new Float64Array(n);
     const docPubDiscMs = new Float64Array(n), docVisibleAfterMs = new Float64Array(n);
     const categoryToCode = new Map<string, number>(), sourceToCode = new Map<string, number>();
-    for (const r of db.prepare(`
-      SELECT d.slot, d.source_id, d.visibility, d.eligible, d.selected, d.seat, d.channel, d.category,
-             d.timeline_ms, d.sort_ms, d.pub_disc_ms, d.visible_after_ms,
-             (p.slot IS NOT NULL) AS has_pool, coalesce(p.has_body, 0) AS has_body
+    // This scan touches every slot. Positional rows are smaller than keyed objects.
+    const metadata = db.prepare(`
+      SELECT d.slot, d.source_id, d.category, (d.channel = 'x'),
+             ((d.visibility = 'public') * ${FLAG_PUBLIC}) | (d.eligible * ${FLAG_ELIGIBLE})
+             | (d.selected * ${FLAG_SELECTED}) | (d.seat * ${FLAG_SEAT})
+             | ((p.slot IS NOT NULL) * ${FLAG_HAS_POOL}) | (coalesce(p.has_body, 0) * ${FLAG_HAS_BODY}),
+             d.timeline_ms, d.sort_ms, d.pub_disc_ms, d.visible_after_ms
       FROM docs d LEFT JOIN doc_pool p ON p.slot = d.slot ORDER BY d.slot
-    `).iterate() as Iterable<{
-      slot: number; source_id: string; visibility: string; eligible: number; selected: number; seat: number;
-      channel: string; category: string | null; timeline_ms: number; sort_ms: number; pub_disc_ms: number;
-      visible_after_ms: number | null; has_pool: number; has_body: number;
-    }>) {
-      const s = r.slot;
-      docFlags[s] = (r.visibility === "public" ? FLAG_PUBLIC : 0) | (r.eligible ? FLAG_ELIGIBLE : 0)
-        | (r.selected ? FLAG_SELECTED : 0) | (r.seat ? FLAG_SEAT : 0)
-        | (r.has_pool ? FLAG_HAS_POOL : 0) | (r.has_body ? FLAG_HAS_BODY : 0);
-      docChannel[s] = r.channel === "x" ? 1 : 0;
-      if (r.category !== null) {
-        let code = categoryToCode.get(r.category);
-        if (code === undefined) { code = categoryToCode.size + 1; categoryToCode.set(r.category, code); }
-        docCategory[s] = code;
+    `);
+    metadata.setReturnArrays(true);
+    type SlotMetadata = [slot: number, sourceId: string, category: string | null, channel: number, flags: number,
+      timelineMs: number, sortMs: number, pubDiscMs: number, visibleAfterMs: number | null];
+    for (const [slot, sourceId, category, channel, flags, timelineMs, sortMs, pubDiscMs, visibleAfterMs] of
+      metadata.iterate() as unknown as Iterable<SlotMetadata>) {
+      docFlags[slot] = flags;
+      docChannel[slot] = channel;
+      if (category !== null) {
+        let code = categoryToCode.get(category);
+        if (code === undefined) { code = categoryToCode.size + 1; categoryToCode.set(category, code); }
+        docCategory[slot] = code;
       }
-      let srcCode = sourceToCode.get(r.source_id);
-      if (srcCode === undefined) { srcCode = sourceToCode.size; sourceToCode.set(r.source_id, srcCode); }
-      docSource[s] = srcCode;
-      docTimelineMs[s] = r.timeline_ms; docSortMs[s] = r.sort_ms; docPubDiscMs[s] = r.pub_disc_ms;
-      docVisibleAfterMs[s] = r.visible_after_ms === null ? (r.selected ? Infinity : -Infinity) : r.visible_after_ms;
+      let srcCode = sourceToCode.get(sourceId);
+      if (srcCode === undefined) { srcCode = sourceToCode.size; sourceToCode.set(sourceId, srcCode); }
+      docSource[slot] = srcCode;
+      docTimelineMs[slot] = timelineMs;
+      docSortMs[slot] = sortMs;
+      docPubDiscMs[slot] = pubDiscMs;
+      docVisibleAfterMs[slot] = visibleAfterMs ?? ((flags & FLAG_SELECTED) ? Infinity : -Infinity);
     }
 
     const corpus: DiskCorpus = {
@@ -473,9 +523,9 @@ class SqliteIndexWriter {
     const edition = editionColumns(r);
     this.insRaw.run(
       r.article_id, r.source_id, r.visibility, r.eligible ? 1 : 0, r.selected ? 1 : 0, r.seat ? 1 : 0,
-      r.channel, r.category, encodeTags(r.tags), r.score === null ? null : Number(r.score),
+      r.channel, r.category, encodeTags(indexTags({ tags: r.tags, title: r.title, originalTitle: r.original_title ?? null })), r.score === null ? null : Number(r.score),
       r.timeline_at.getTime(), r.sort_at.getTime(), r.pub_or_disc.getTime(), r.visible_after ? r.visible_after.getTime() : null,
-      r.title.toLowerCase(), sha256(r.title), r.summary ? sha256(r.summary) : null, r.search_text.toLowerCase(), r.row_sig,
+      withNameParts(r.title), sha256(r.title), r.summary ? sha256(r.summary) : null, searchTextOf(r), r.row_sig,
       edition.chinese_text, edition.zh_ready, edition.en_pending, edition.missing_en_hashes,
     );
   }
@@ -521,15 +571,14 @@ class SqliteIndexWriter {
     this.poolXor ^= BigInt(r.row_sig);
     const info = this.idToSlot.get(r.article_id);
     if (!info) { this.insOrphan.run(r.article_id, r.row_sig); return; }
-    const directLower = r.direct.toLowerCase();
-    const sameDirect = directLower === info.searchText;
-    if (!sameDirect) addBufferToMatrix(this.directMat, this.docStride, DOC_ROWS2, DOC_ROWS3, info.slot, Buffer.from(directLower));
+    const override = poolTextOverride(r.direct.toLowerCase(), info.searchText);
+    if (override !== null) addBufferToMatrix(this.directMat, this.docStride, DOC_ROWS2, DOC_ROWS3, info.slot, Buffer.from(override));
     const bodyLower = r.body ? r.body.toLowerCase() : "";
     if (bodyLower.length) {
       addBufferToMatrix(this.bodyMat, this.docStride, DOC_ROWS2, DOC_ROWS3, info.slot, Buffer.from(bodyLower));
       this.insBody.run(info.slot, bodyLower);
     }
-    this.insPool.run(info.slot, sameDirect ? null : directLower, bodyLower.length ? 1 : 0, r.row_sig);
+    this.insPool.run(info.slot, override, bodyLower.length ? 1 : 0, r.row_sig);
   }
 
   flushBodyBits() {
@@ -540,7 +589,7 @@ class SqliteIndexWriter {
 
   addEnglish(r: EngRow & { en: string }, allowedOriginals?: ReadonlySet<string>) {
     this.enCount++;
-    const enLower = r.en.toLowerCase();
+    const enLower = withNameParts(r.en);
     this.enXor ^= BigInt(r.row_sig);
     if (r.updated_at > this.enMaxAt) this.enMaxAt = r.updated_at;
     if (r.original_of) this.enOrigIds.add(r.original_of);
@@ -621,7 +670,7 @@ async function buildSqliteFromTx(tx: Db, snap: string, dbNow: Date, persistToDis
       const rows = await tx<PubRow[]>`
         SELECT article_id, source_id, visibility, eligible, selected, seat, channel, category, tags, score,
                timeline_at, sort_at, coalesce(published_at, discovered_at) AS pub_or_disc, visible_after,
-               title, summary, search_text, updated_at, reason, reader_copy,
+               title, original_title, summary, search_text, updated_at, reason, reader_copy,
                hashtextextended(article_id || ':' || xmin::text || ':' || ctid::text, 0)::text AS row_sig
         FROM publications WHERE (eligible OR selected) AND article_id > ${after} ORDER BY article_id LIMIT 2000`;
       for (const r of rows) writer.addPub(r);
@@ -777,16 +826,16 @@ async function refreshAllowedOriginals(db: Db, c: DiskCorpus) {
 }
 
 function toDocRow(r: PubRow, pool: { direct: string; body: string } | null): DocRow {
-  const searchLower = r.search_text.toLowerCase(), hasBody = Boolean(pool?.body.length);
+  const searchText = searchTextOf(r), hasBody = Boolean(pool?.body.length);
   return {
     id: r.article_id, source_id: r.source_id, visibility: r.visibility,
     eligible: r.eligible ? 1 : 0, selected: r.selected ? 1 : 0, seat: r.seat ? 1 : 0,
-    channel: r.channel, category: r.category, tags: encodeTags(r.tags), score: r.score === null ? null : Number(r.score),
+    channel: r.channel, category: r.category, tags: encodeTags(indexTags({ tags: r.tags, title: r.title, originalTitle: r.original_title ?? null })), score: r.score === null ? null : Number(r.score),
     timeline_ms: r.timeline_at.getTime(), sort_ms: r.sort_at.getTime(), pub_disc_ms: r.pub_or_disc.getTime(),
     visible_after_ms: r.visible_after ? r.visible_after.getTime() : null,
-    title_lower: r.title.toLowerCase(), title_zh_hash: sha256(r.title),
-    summary_zh_hash: r.summary ? sha256(r.summary) : null, search_text: searchLower, pub_sig: r.row_sig, ...editionColumns(r),
-    has_pool: pool ? 1 : 0, pool_direct: pool && pool.direct !== searchLower ? pool.direct : null,
+    title_lower: withNameParts(r.title), title_zh_hash: sha256(r.title),
+    summary_zh_hash: r.summary ? sha256(r.summary) : null, search_text: searchText, pub_sig: r.row_sig, ...editionColumns(r),
+    has_pool: pool ? 1 : 0, pool_direct: pool ? poolTextOverride(pool.direct, searchText) : null,
     has_body: hasBody ? 1 : 0, body: hasBody ? pool!.body : "",
   };
 }
@@ -797,7 +846,7 @@ async function applyPubAndPoolIds(tx: Db, c: DiskCorpus, ids: string[]) {
     tx<PubRow[]>`
       SELECT article_id, source_id, visibility, eligible, selected, seat, channel, category, tags, score,
              timeline_at, sort_at, coalesce(published_at, discovered_at) AS pub_or_disc, visible_after,
-             title, summary, search_text, updated_at, reason, reader_copy,
+             title, original_title, summary, search_text, updated_at, reason, reader_copy,
              hashtextextended(article_id || ':' || xmin::text || ':' || ctid::text, 0)::text AS row_sig
       FROM publications WHERE article_id = ANY(${ids}::text[])`,
     tx<PoolRow[]>`
@@ -843,7 +892,7 @@ async function rebuildInMemoryAndSwap(tx: Db, snap: string, dbNow: Date): Promis
   return rebuilt;
 }
 
-/** Serialize full disk builds across API and Worker processes via PG advisory xact lock so at most one process builds and swaps current.sqlite. */
+/** Serialize full disk builds across API and Worker processes, including across index formats. */
 export async function rebuildDiskSerialized(beforeIno: number | null): Promise<{ corpus: DiskCorpus; builtBySelf: boolean }> {
   if (isMainThread && process.argv[1]?.replaceAll("\\", "/").endsWith("/apps/api/src/main.ts")) {
     await new Promise<void>((resolve, reject) => {
@@ -977,7 +1026,7 @@ async function syncInSnapshot(tx: Db, persistToDisk: boolean): Promise<DiskCorpu
             for (const r of deltaEn) {
               const sig = BigInt(r.row_sig);
               removePrevEn(r.zh_hash);
-              c.deltaEn.set(r.zh_hash, { zhHash: r.zh_hash, enLower: r.en.toLowerCase(), originalOf: r.original_of, rowSig: sig });
+              c.deltaEn.set(r.zh_hash, { zhHash: r.zh_hash, enLower: withNameParts(r.en), originalOf: r.original_of, rowSig: sig });
               c.enXor ^= sig; c.enCount++;
               if (r.original_of) needAllowedRefresh = true;
               if (r.updated_at > c.enMaxAt) { c.enMaxAt = r.updated_at; c.enMaxIso = c.enMaxAt.toISOString(); }
@@ -1115,7 +1164,7 @@ function resolveEn(
   return base && isOriginalAllowedWith(allowedOverride, base.original_of, base.allowed) ? base.en_lower : null;
 }
 
-function readerCanSearch(c: DiskCorpus, ov: ReturnType<typeof snapshotOverlay>, pub: DocRow, lang?: Locale): boolean {
+function readerCanSearch(c: DiskCorpus, ov: ReturnType<typeof snapshotOverlay>, pub: SearchRow, lang?: Locale): boolean {
   if (!lang || !ENGLISH) return true;
   if (lang === "zh") return pub.zh_ready === 1;
   if (pub.en_pending) return false;
@@ -1125,8 +1174,8 @@ function readerCanSearch(c: DiskCorpus, ov: ReturnType<typeof snapshotOverlay>, 
   });
 }
 
-function chineseMatch(pub: DocRow, term: string, lang?: Locale): boolean {
-  return lang === "zh" && pub.chinese_text.includes(term);
+function chineseMatch(pub: SearchRow, term: TermCheck, lang?: Locale): boolean {
+  return lang === "zh" && pub.chinese_text.length > 0 && hasTerm(pub.chinese_text, term);
 }
 
 function candidateBaseSlots(
@@ -1150,7 +1199,7 @@ function candidateBaseSlots(
     }
     if (ENGLISH && enOverrides && enOverrides.size > 0) {
       for (const entry of enOverrides.values()) {
-        if (entry && isOriginalAllowedWith(allowedOverride, entry.originalOf, null) && entry.enLower.includes(term.text)) {
+        if (entry && isOriginalAllowedWith(allowedOverride, entry.originalOf, null) && hasTerm(entry.enLower, term)) {
           for (const row of c.stmts.getSlotsByZhHash.all(entry.zhHash) as Array<{ slot: number }>) {
             termMask[row.slot >>> 5]! |= 1 << (row.slot & 31);
           }
@@ -1183,7 +1232,7 @@ const isSeatedAt = (p: DocRow, nowMs: number) => p.visibility === "public" && p.
 const compareTimeDesc = (a: { timeline_ms: number; id: string }, b: { timeline_ms: number; id: string }) =>
   (b.timeline_ms !== a.timeline_ms ? b.timeline_ms - a.timeline_ms : (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
-type SearchFilters = Omit<TimelineFilters, "day"> & { day?: { start: number; end: number } };
+type SearchFilters = Omit<PoolFilters, "day"> & { day?: { start: number; end: number } };
 
 function matchesTimelineFilters(t1: ReadonlySet<string>, pub: DocRow, f: SearchFilters): boolean {
   if (f.day && (pub.timeline_ms < f.day.start || pub.timeline_ms >= f.day.end)) return false;
@@ -1315,6 +1364,14 @@ export async function searchPoolIds(
 
 async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoolIds>[1]): Promise<SearchPoolResult> {
   const compiled = compileTerms(opts.terms), nowMs = opts.now.getTime(), ov = snapshotOverlay(c), isTime = opts.tab === "time" || Boolean(opts.jump);
+  // Slots carry channel and category. Tags and the displayed score require the full row, before
+  // counting and pagination in either search order (both index rows and recent updates).
+  const { tag, fields, minScore } = opts.filters;
+  const fieldTags = poolFieldTags(fields);
+  const matchesRow = (pub: SearchRow) => readerCanSearch(c, ov, pub, opts.lang)
+    && (minScore === undefined || (pub.score !== null && Math.round(pub.score) >= minScore))
+    && (!tag || hasTag(pub.tags, tag))
+    && (!fieldTags.length || fieldTags.some(t => hasTag(pub.tags, t)));
   const slotPred = makeSlotFilter(c, opts.filters, nowMs, !isTime && opts.entityTag === null);
   const { slots: baseSlots, anyBodyMask } = candidateBaseSlots(
     c, compiled, opts.entityTag, ov.enOverrides, ov.allowedOverride, ov.overriddenSlots, isTime, slotPred,
@@ -1328,22 +1385,22 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
     const page: Array<{ id: string; at: number }> = [];
     let sawAbove = false, sawBelowBefore = false;
     let total = 0, pageHits = 0, di = 0;
-    const nextBase = createChunkedReader<DocRow>(
+    const nextBase = createChunkedReader<SearchRow>(
       baseSlots, (start, n) => fetchSlotChunk(c.stmts.getPoolBatch, c.stmts.getPoolSingle, baseSlots, start, n),
     );
     let curBase = await nextBase();
     while (curBase !== null || di < deltas.length) {
-      let pub: DocRow;
+      let pub: SearchRow;
       if (di >= deltas.length) { pub = curBase!; curBase = await nextBase(); }
       else if (curBase === null || compareTimeDesc(deltas[di]!, curBase) < 0) { pub = deltas[di++]!; }
       else { pub = curBase; curBase = await nextBase(); }
-      if (!readerCanSearch(c, ov, pub, opts.lang) || opts.filters.tag && !hasTag(pub.tags, opts.filters.tag)) continue;
+      if (!matchesRow(pub)) continue;
       const hasSubject = opts.entityTag !== null && hasTag(pub.tags, opts.entityTag);
       let pageHit = hasSubject, countHit = hasSubject;
       if (!hasSubject) {
         const enTitle = resolveEn(c, ov.enOverrides, ov.allowedOverride, pub.title_zh_hash, pub.en_title, pub.en_title_orig, pub.en_title_allowed);
         const enSummary = resolveEn(c, ov.enOverrides, ov.allowedOverride, pub.summary_zh_hash, pub.en_summary, pub.en_summary_orig, pub.en_summary_allowed);
-        const matchesDirect = (field: string) => compiled.every((t) => field.includes(t.text) || chineseMatch(pub, t.text, opts.lang) || enTitle?.includes(t.text) || enSummary?.includes(t.text));
+        const matchesDirect = (field: string) => compiled.every((t) => hasTerm(field, t) || chineseMatch(pub, t, opts.lang) || (enTitle && hasTerm(enTitle, t)) || (enSummary && hasTerm(enSummary, t)));
         pageHit = matchesDirect(pub.search_text);
         countHit = pub.has_pool === 1 ? (pub.pool_direct == null ? pageHit : matchesDirect(pub.pool_direct)) : false;
       }
@@ -1418,8 +1475,8 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
   }
 
   const scored: Array<{ id: string; rel: number; tie: number; timelineAtMs: number }> = [];
-  const evaluate = (pub: DocRow, bodyMatches?: readonly number[]) => {
-    if (!readerCanSearch(c, ov, pub, opts.lang) || opts.filters.tag && !hasTag(pub.tags, opts.filters.tag)) return;
+  const evaluate = (pub: SearchRow, bodyMatches?: readonly number[]) => {
+    if (!matchesRow(pub)) return;
     const hasSubject = opts.entityTag !== null && hasTag(pub.tags, opts.entityTag);
     if (pub.has_pool !== 1 && !hasSubject) return;
     const enTitle = resolveEn(c, ov.enOverrides, ov.allowedOverride, pub.title_zh_hash, pub.en_title, pub.en_title_orig, pub.en_title_allowed);
@@ -1427,9 +1484,9 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
     let allMatched = pub.has_pool === 1, partScore = 0;
     if (pub.has_pool === 1) {
       const directText = pub.pool_direct ?? pub.search_text;
-      for (const [i, { text }] of compiled.entries()) {
-        const inDirect = directText.includes(text) || chineseMatch(pub, text, opts.lang) || Boolean(enTitle?.includes(text)) || Boolean(enSummary?.includes(text));
-        const inBody = bodyMatches?.includes(i) || pub.body?.includes(text);
+      for (const [i, term] of compiled.entries()) {
+        const inDirect = hasTerm(directText, term) || chineseMatch(pub, term, opts.lang) || (enTitle && hasTerm(enTitle, term)) || (enSummary && hasTerm(enSummary, term));
+        const inBody = bodyMatches?.includes(i) || (pub.body && hasTerm(pub.body, term));
         if (!inDirect && !inBody) { allMatched = false; break; }
         if (inDirect) partScore += 3;
         if (inBody) partScore += 1;
@@ -1437,7 +1494,7 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
     }
     if (!allMatched && !hasSubject) return;
     if (opts.onMatch) return opts.onMatch(pub.timeline_ms);
-    const titleScore = compiled.reduce((sum, { text }) => sum + (pub.title_lower.includes(text) || enTitle?.includes(text) ? 6 : 0), 0);
+    const titleScore = compiled.reduce((sum, term) => sum + (hasTerm(pub.title_lower, term) || (enTitle && hasTerm(enTitle, term)) ? 6 : 0), 0);
     scored.push({
       id: pub.id, rel: (allMatched ? partScore : 0) + titleScore + (hasSubject ? 10 : 0),
       tie: (pub.selected && pub.seat ? 1000 : 0) + (pub.score ?? 0), timelineAtMs: pub.timeline_ms,
@@ -1451,20 +1508,20 @@ async function searchPoolCorpus(c: DiskCorpus, opts: Parameters<typeof searchPoo
     else noBodySlots.push(s);
   }
   let scanned = 0;
-  const termsJson = JSON.stringify(opts.terms);
   for (const [list, withBody] of [[noBodySlots, false], [withBodySlots, true]] as const) {
     for (let i = 0; i < list.length; i += BATCH_SIZE) {
       if (scanned >= YIELD_EVERY_ROWS) { scanned = 0; await yieldToEventLoop(); }
       const n = Math.min(BATCH_SIZE, list.length - i);
       const matches = new Map<number, number[]>();
       if (withBody) {
-        for (const { slot, term } of c.stmts.getBodyMatches.iterate(termsJson, ...slotBatchArgs(list, i, n)) as Iterable<{ slot: number; term: number }>) {
-          const existing = matches.get(slot);
-          if (existing) existing.push(term);
-          else matches.set(slot, [term]);
+        for (const row of c.stmts.getBodyBatch.iterate(...slotBatchArgs(list, i, n)) as Iterable<{ slot: number; body: Uint8Array }>) {
+          const body = asBuffer(row.body);
+          const hits: number[] = [];
+          for (let k = 0; k < compiled.length; k++) if (hasTerm(body, compiled[k]!)) hits.push(k);
+          if (hits.length) matches.set(row.slot, hits);
         }
       }
-      for (const row of fetchSlotChunk<DocRow>(c.stmts.getPoolBatch, c.stmts.getPoolSingle, list, i, n)) {
+      for (const row of fetchSlotChunk<SearchRow>(c.stmts.getPoolBatch, c.stmts.getPoolSingle, list, i, n)) {
         evaluate(row, matches.get(row.slot!));
       }
       scanned += n;
@@ -1521,40 +1578,40 @@ async function searchV1Corpus(c: DiskCorpus, opts: Parameters<typeof searchV1Ids
   }
   deltaEntries.sort((a, b) => b.sortMs - a.sortMs || (a.pub.id < b.pub.id ? 1 : a.pub.id > b.pub.id ? -1 : 0));
 
-  const matchesDoc = (pub: DocRow, sortMs: number): boolean => {
+  const matchesDoc = (pub: SearchRow, sortMs: number): boolean => {
     if (!readerCanSearch(c, ov, pub, opts.lang)) return false;
     if (opts.after && (sortMs > opts.after.a || (sortMs === opts.after.a && pub.id >= opts.after.i))) return false;
     const enTitle = resolveEn(c, ov.enOverrides, ov.allowedOverride, pub.title_zh_hash, pub.en_title, pub.en_title_orig, pub.en_title_allowed);
     const enSummary = resolveEn(c, ov.enOverrides, ov.allowedOverride, pub.summary_zh_hash, pub.en_summary, pub.en_summary_orig, pub.en_summary_allowed);
-    let body: Buffer | undefined;
+    let body: string | Buffer | undefined;
     for (const term of compiled) {
-      if (pub.search_text.includes(term.text) || chineseMatch(pub, term.text, opts.lang) || enTitle?.includes(term.text) || enSummary?.includes(term.text)) continue;
+      if (hasTerm(pub.search_text, term) || chineseMatch(pub, term, opts.lang) || (enTitle && hasTerm(enTitle, term)) || (enSummary && hasTerm(enSummary, term))) continue;
       if (!body) {
         if (pub.body) {
-          body = Buffer.from(pub.body);
+          body = pub.body;
         } else {
           const slot = pub.slot;
           if (slot === undefined || pub.has_body !== 1 || !anyBodyMask || !(anyBodyMask[slot >>> 5]! & (1 << (slot & 31)))) return false;
           const row = c.stmts.getBodyBytes.get(slot) as { body: Uint8Array } | undefined;
           if (!row) return false;
-          body = Buffer.from(row.body.buffer, row.body.byteOffset, row.body.byteLength);
+          body = asBuffer(row.body);
         }
       }
-      if (!hasWordBoundedSubstring(body, term)) return false;
+      if (!hasTerm(body, term)) return false;
     }
     return true;
   };
 
   const hits: Array<{ id: string; sortMs: number }> = [];
   let cutoffSortMs = -Infinity, di = 0;
-  const nextBase = createChunkedReader<{ pub: DocRow; sortMs: number }>(
+  const nextBase = createChunkedReader<{ pub: SearchRow; sortMs: number }>(
     baseSlots,
     (start, n) => {
-      const rows = fetchSlotChunk<DocRow>(c.stmts.getPoolBatch, c.stmts.getPoolSingle, baseSlots, start, n);
+      const rows = fetchSlotChunk<SearchRow>(c.stmts.getPoolBatch, c.stmts.getPoolSingle, baseSlots, start, n);
       if (naturalOrder) return rows.map((pub) => ({ pub, sortMs: pub.timeline_ms }));
-      const bySlot = new Map<number, DocRow>();
+      const bySlot = new Map<number, SearchRow>();
       for (const r of rows) bySlot.set(r.slot!, r);
-      const ordered: Array<{ pub: DocRow; sortMs: number }> = [];
+      const ordered: Array<{ pub: SearchRow; sortMs: number }> = [];
       for (let k = 0; k < n; k++) { const sl = baseSlots[start + k]!; const row = bySlot.get(sl); if (row) ordered.push({ pub: row, sortMs: sortArr[sl]! }); }
       return ordered;
     },
@@ -1566,7 +1623,7 @@ async function searchV1Corpus(c: DiskCorpus, opts: Parameters<typeof searchV1Ids
     const nextDelta = di < deltaEntries.length ? deltaEntries[di]! : null;
     const nextSortMs = curBase !== null && nextDelta !== null ? Math.max(curBase.sortMs, nextDelta.sortMs) : (curBase?.sortMs ?? nextDelta!.sortMs);
     if (hits.length >= opts.limit && nextSortMs < cutoffSortMs) break;
-    let item: { pub: DocRow; sortMs: number };
+    let item: { pub: SearchRow; sortMs: number };
     if (nextDelta === null || (curBase !== null && curBase.sortMs >= nextDelta.sortMs)) {
       item = curBase!; curBase = await nextBase();
     } else {
