@@ -111,6 +111,7 @@ export default function PromptDetailPage() {
   const rendered = useMemo(() => renderPromptTemplate(template, values, locale), [template, values, locale]);
   const related = useMemo(() => pickRelatedTemplates(template), [template]);
   const hasAnyInput = useMemo(() => Object.values(values).some((v) => v.trim().length > 0), [values]);
+  const canCopy = rendered.missingCount === 0;
 
   function setVariable(key: string, nextValue: string) {
     setValues((prev) => ({ ...prev, [key]: nextValue }));
@@ -300,26 +301,23 @@ export default function PromptDetailPage() {
             {template.variables.map((variable) => {
               const inputId = `var-${template.slug}-${variable.key}`;
               const current = values[variable.key] ?? "";
+              const filled = current.trim().length > 0;
               return (
                 <div key={variable.key}>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     {variable.options?.length ? (
                       <span id={inputId} className="text-ui-label-lg font-medium text-ink">
                         {t(variable.label)}
-                        {variable.required && (
-                          <span className="ml-1.5 text-ui-caption font-medium text-accent">
-                            {t("建议填写", "Recommended")}
-                          </span>
-                        )}
+                        <span className={`ml-1.5 text-ui-caption font-medium ${filled ? "text-ok" : "text-ink-4"}`}>
+                          {filled ? t("已填", "Filled") : t("待填", "Required")}
+                        </span>
                       </span>
                     ) : (
                       <label htmlFor={inputId} className="text-ui-label-lg font-medium text-ink">
                         {t(variable.label)}
-                        {variable.required && (
-                          <span className="ml-1.5 text-ui-caption font-medium text-accent">
-                            {t("建议填写", "Recommended")}
-                          </span>
-                        )}
+                        <span className={`ml-1.5 text-ui-caption font-medium ${filled ? "text-ok" : "text-ink-4"}`}>
+                          {filled ? t("已填", "Filled") : t("待填", "Required")}
+                        </span>
                       </label>
                     )}
                     <code className="mono rounded-mark bg-bg-sunk px-1.5 py-0.5 text-ui-caption-sm text-ink-4">
@@ -395,7 +393,16 @@ export default function PromptDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <PromptCopyButton
                 text={rendered.text}
-                label={t("一键复制", "Copy prompt")}
+                disabled={!canCopy}
+                title={
+                  canCopy
+                    ? t("复制渲染后的完整内容", "Copy rendered prompt")
+                    : t(
+                        `请先填完剩余 ${rendered.missingCount} 个变量后再复制`,
+                        `Fill the remaining ${rendered.missingCount} ${rendered.missingCount === 1 ? "slot" : "slots"} before copying`,
+                      )
+                }
+                label={canCopy ? t("一键复制", "Copy prompt") : t("填完变量后复制", "Fill slots to copy")}
                 variant="primary"
                 size="sm"
               />

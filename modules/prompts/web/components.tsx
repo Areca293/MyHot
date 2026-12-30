@@ -28,12 +28,16 @@ export function PromptAudienceBadge({ audience }: { audience: PromptAudience }) 
 export function PromptCopyButton({
   text,
   label,
+  disabled = false,
+  title,
   variant = "secondary",
   size = "sm",
   className = "",
 }: {
   text: string;
   label?: string;
+  disabled?: boolean;
+  title?: string;
   variant?: "primary" | "secondary";
   size?: "sm" | "md";
   className?: string;
@@ -49,6 +53,7 @@ export function PromptCopyButton({
   const failed = t("请手动复制", "Copy manually");
 
   async function onCopy() {
+    if (disabled) return;
     let ok = true;
     try {
       await copyText(text);
@@ -64,6 +69,8 @@ export function PromptCopyButton({
   return (
     <button
       type="button"
+      disabled={disabled}
+      title={title}
       onClick={onCopy}
       aria-label={state === "copied" ? copied : state === "failed" ? failed : idle}
       className={`${buttonClass(variant, size)} ${state === "copied" && variant === "secondary" ? "border-ok/40 text-ok" : state === "failed" && variant === "secondary" ? "border-hot/40 text-hot" : ""} ${className}`}

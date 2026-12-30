@@ -1183,8 +1183,8 @@ Act as "{{role_name}}". Complete this slice independently within the boundaries 
       },
       {
         key: "recent_changes",
-        label: L("最近相关改动（选填）", "Recent Changes (Optional)"),
-        placeholder: L("最近刚合入的相关提交或配置变更", "Recent commits, config flips, or dependency bumps"),
+        label: L("最近相关改动", "Recent Changes"),
+        placeholder: L("最近刚合入的相关提交或配置变更，无则填“无”", "Recent commits, config flips, or dependency bumps (write \"None\" if unchanged)"),
         example: L("刚把页面缓存键改成忽略部分查询参数", "Recently changed page cache-key normalization"),
       },
     ],

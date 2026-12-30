@@ -34,8 +34,9 @@ test("interactive filtering, URL sync, local saving, and variable slot rendering
     await expect(page).toHaveURL(/kind=agent-config/);
     await expect(page.locator("main article")).toHaveCount(3);
 
-    // Save one template locally, reset filters, and filter by Saved only across reload
+    // Save one template locally (cards must not expose a raw Copy button), reset filters, and filter by Saved only across reload
     const firstCard = page.locator("main article").first();
+    await expect(firstCard.getByRole("button", { name: /^Copy$/ })).toHaveCount(0);
     await firstCard.getByRole("button", { name: "Save template" }).click();
     await expect(firstCard.getByRole("button", { name: "Remove template from saved" })).toHaveAttribute("aria-pressed", "true");
 
@@ -46,14 +47,16 @@ test("interactive filtering, URL sync, local saving, and variable slot rendering
     await page.getByRole("button", { name: /Saved only/ }).click();
     await expect(page.locator("main article")).toHaveCount(1);
 
-    // 2. Detail page interactive slots (input, option pills, Fill examples, Clear)
+    // 2. Detail page interactive slots (input, option pills, Fill examples, Clear) and copy gating
     await visit(page, `${web.origin}/zh/prompts/workplace-writing-polish`);
     await expect(page.getByRole("heading", { level: 1 })).toContainText("职场写作与逻辑润色");
     const preview = page.locator("pre").first();
     await expect(preview).toContainText("{{doc_type}}");
     await expect(preview).toContainText("{{draft}}");
+    const copyDisabledBtn = page.getByRole("button", { name: "填完变量后复制" });
+    await expect(copyDisabledBtn).toBeDisabled();
 
-    // Pick option buttons and type custom draft
+    // Pick option buttons and type custom draft (still 1 variable unfilled -> copy remains disabled)
     await page.getByRole("button", { name: "工作邮件", exact: true }).click();
     await page.getByRole("button", { name: "高管 / 决策层", exact: true }).click();
     await page.getByLabel(/原始草稿或要点/).fill("本周上线进度正常，风险已闭环。");
@@ -61,16 +64,19 @@ test("interactive filtering, URL sync, local saving, and variable slot rendering
     await expect(preview).toContainText("高管 / 决策层");
     await expect(preview).toContainText("本周上线进度正常，风险已闭环。");
     await expect(preview).not.toContainText("{{draft}}");
+    await expect(copyDisabledBtn).toBeDisabled();
 
-    // Fill examples clears all remaining unfilled placeholders
+    // Fill examples clears all remaining unfilled placeholders and unlocks Copy
     await page.getByRole("button", { name: "填入示例" }).click();
     await expect(page.getByText("已填 4 / 4")).toBeVisible();
     await expect(preview).not.toContainText("{{tone}}");
+    await expect(page.getByRole("button", { name: "一键复制" })).toBeEnabled();
 
-    // Clear resets back to 0 filled
+    // Clear resets back to 0 filled and disables Copy again
     await page.getByRole("button", { name: "清空重置" }).click();
     await expect(page.getByText("已填 0 / 4")).toBeVisible();
     await expect(preview).toContainText("{{draft}}");
+    await expect(copyDisabledBtn).toBeDisabled();
 
     // 3. Language counterpart switch between /zh/prompts/:slug and /prompts/:slug
     await page.getByRole("button", { name: "更多", exact: true }).click();

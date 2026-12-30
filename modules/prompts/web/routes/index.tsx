@@ -2,17 +2,16 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { SITE } from "@aihot/site";
-import { IconArrowRight, IconBookmark, IconClose, IconPlug, IconSearch } from "@aihot/web/components/icons";
+import { IconArrowRight, IconBookmark, IconClose, IconSearch } from "@aihot/web/components/icons";
 import { PhoneBar } from "@aihot/web/components/shell/PhoneBar";
 import type { Screen } from "@aihot/web/components/shell/screens";
 import { buttonClass, ToggleChip } from "@aihot/web/components/ui/Controls";
 import { IntentLink } from "@aihot/web/components/ui/IntentLink";
-import { Kicker } from "@aihot/web/components/ui/Kicker";
 import { EmptyState } from "@aihot/web/components/ui/Page";
 import { PillTabs } from "@aihot/web/components/ui/Tabs";
 import { edgeTtl } from "@aihot/web/lib/api.server";
 import { useHydrated } from "@aihot/web/lib/hydration";
-import { L, localeOf, localizePath, translator, useLocale, useT } from "@aihot/web/lib/i18n";
+import { L, localeOf, localizePath, translator, useT } from "@aihot/web/lib/i18n";
 import { breadcrumbLd, listPath, pageMeta, siteUrl } from "@aihot/web/lib/seo";
 import {
   PROMPT_KIND_META,
@@ -29,7 +28,7 @@ import {
   type PromptAudienceFilter,
   type PromptKindFilter,
 } from "../../render.ts";
-import { PromptAudienceBadge, PromptCopyButton, PromptKindBadge } from "../components.tsx";
+import { PromptAudienceBadge, PromptKindBadge } from "../components.tsx";
 import { toggleSavedPrompt, useSavedPromptSlugs } from "../storage.ts";
 
 export const handle: Screen = { tab: "me", name: L("提示词与模板", "Prompts") };
@@ -128,7 +127,6 @@ function PromptCard({
   onToggleSave: (slug: string) => void;
 }) {
   const t = useT();
-  const locale = useLocale();
   const isSaved = hydrated && saved;
   const varCount = template.variables.length;
 
@@ -193,22 +191,14 @@ function PromptCard({
             </>,
           )}
         </span>
-        <div className="flex items-center gap-2">
-          <PromptCopyButton
-            text={template.body[locale]}
-            label={t("复制", "Copy")}
-            variant="secondary"
-            size="sm"
-          />
-          <IntentLink
-            viewTransition
-            to={`/prompts/${template.slug}`}
-            className="inline-flex h-11 items-center gap-1 rounded-full px-2.5 text-ui-caption-lg font-semibold text-accent transition-colors hover:text-accent-ink lg:h-8 touch:h-11"
-          >
-            {t("在线填槽", "Customize")}
-            <IconArrowRight size={13} />
-          </IntentLink>
-        </div>
+        <IntentLink
+          viewTransition
+          to={`/prompts/${template.slug}`}
+          className="inline-flex h-11 items-center gap-1 rounded-full px-2.5 text-ui-caption-lg font-semibold text-accent transition-colors hover:text-accent-ink lg:h-8 touch:h-11"
+        >
+          {t("在线填槽", "Customize")}
+          <IconArrowRight size={13} />
+        </IntentLink>
       </div>
     </article>
   );
@@ -290,52 +280,29 @@ export default function PromptsIndexPage() {
   );
 
   const hasFilters = audience !== "all" || kind !== "all" || !!scenario || q.trim().length > 0 || savedOnly;
-  const chip = "inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-ui-caption text-ink-3";
 
   return (
-    <div className="pb-14 lg:pt-2">
+    <div className="pb-14 lg:pt-1">
       <PhoneBar back={BACK} title={t("提示词与模板", "Prompts")} />
 
-      <header className="pt-4 lg:pt-0">
-        <Kicker>{t("提示词与模板库", "Prompt & Agent Library")}</Kicker>
+      <header className="pb-1 pt-3 lg:pt-0">
         <h1
           data-page-title=""
-          className="mt-4 text-ui-title-4 font-semibold leading-[1.28] tracking-[-0.02em] text-ink sm:text-ui-title-6"
+          className="text-ui-heading-lg font-semibold leading-[1.3] tracking-[-0.015em] text-ink sm:text-ui-title-4"
         >
-          {t("拿来就能用的提示词与 Agent 模板", "Ready-to-use prompts & agent templates")}
+          {t("提示词与模板库", "Prompt & Agent Library")}
         </h1>
-        <p className="mt-3 max-w-[44em] text-ui-body leading-[1.8] text-ink-3">
+        <p className="mt-1.5 max-w-[42em] text-ui-label leading-relaxed text-ink-3 sm:text-ui-body-sm">
           {t(
-            "覆盖日常提效、深度调研、代码评审与 Coding Agent 工程规范（AGENTS.md / SKILL.md）。纯本地填槽预览，不登录、不调模型，改完直接复制或下载 Markdown。",
-            "Curated for everyday knowledge work, deep research, code review, and coding-agent specs (AGENTS.md / SKILL.md). Fill variables locally with zero sign-in or model calls, then copy or download Markdown.",
+            "覆盖日常效率与研发 / Agent 场景，在线填槽后直接复制或下载 Markdown。",
+            "Everyday productivity and developer/agent templates—fill slots locally, then copy or download Markdown.",
           )}
         </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className={chip}>
-            {t(
-              <>
-                <span className="num font-semibold text-ink-2">{PROMPT_TEMPLATES.length}</span> 套双语精选
-              </>,
-              <>
-                <span className="num font-semibold text-ink-2">{PROMPT_TEMPLATES.length}</span> bilingual templates
-              </>,
-            )}
-          </span>
-          <span className={chip}>{t("本地填槽 · 一键复制 / 下载", "Local variable slots · Copy or download")}</span>
-          <IntentLink
-            viewTransition
-            to="/agent"
-            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-ui-caption text-accent transition-colors hover:border-accent/40 hover:bg-accent-softer"
-          >
-            <IconPlug size={13} />
-            {t("也支持 MCP 工具读取", "Also available via MCP")}
-          </IntentLink>
-        </div>
       </header>
 
       <section
         aria-label={t("筛选与搜索", "Filter and search")}
-        className="card mt-7 space-y-3.5 p-4 sm:p-5"
+        className="card mt-5 space-y-3.5 p-4 sm:p-5"
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <PillTabs
