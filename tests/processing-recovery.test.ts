@@ -10,7 +10,7 @@ import { upsertMaterial } from "@aihot/backend/content/materials";
 import { rerun } from "@aihot/backend/admin/content";
 import { processArticle, queueProcessing, registerContentJobs, sweepUnprocessed } from "@aihot/backend/jobs/content";
 import { enqueue, getBoss, QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
-import { recoverStaleWork, releaseReceipt } from "@aihot/backend/operations/recover";
+import { autoReleaseUnknownReceipts, recoverStaleWork, releaseReceipt } from "@aihot/backend/operations/recover";
 import { budgetMessage, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 
 const T = tag();
@@ -79,6 +79,34 @@ test("recent articles move ahead of live work left behind by a multi-day outage"
   const [next] = await boss.fetch<{ articleId: string }>(QUEUES.prefilter);
   assert.equal(next?.data.articleId, recent);
   await boss.complete(QUEUES.prefilter, next!.id);
+});
+
+test("automatic release resumes only the receipt and revision that blocked analysis", async () => {
+  const held = await article("held");
+  const rejected = await article("rejected");
+  const revised = await article("revised");
+  const unknown = async (id: string, key: string) => {
+    const [row] = await sql<{ id: number }[]>`INSERT INTO receipts (logical_key, service, purpose, subject, status, updated_at)
+      VALUES (${`release-${T}-${key}`}, 'deepseek', 'score_article', ${`article:${id}@1`}, 'unknown', now() - interval '1 hour') RETURNING id`;
+    return row!.id;
+  };
+  await unknown(held, "older");
+  await unknown(rejected, "other");
+  const stale = await unknown(revised, "prior");
+  const current = await unknown(held, "current");
+  await sql`UPDATE receipts SET updated_at = now() WHERE id = ${current}`;
+  await sql`UPDATE articles SET processing_state = 'failed', processing_attempts = 3,
+    revision = CASE WHEN id = ${revised} THEN 2 ELSE 1 END,
+    processing_error = CASE WHEN id = ${held} THEN ${`receipt ${current} outcome unknown`}
+      WHEN id = ${revised} THEN ${`receipt ${stale} outcome unknown`} ELSE 'unusable output' END
+    WHERE id IN (${held}, ${rejected}, ${revised})`;
+  assert.deepEqual(await autoReleaseUnknownReceipts(), { released: 3, requeued: 0 });
+  const unchanged = await sql`SELECT id FROM articles WHERE id IN (${held}, ${rejected}, ${revised})
+    AND processing_state = 'failed' AND processing_attempts = 3`;
+  assert.equal(unchanged.length, 3);
+  await sql`UPDATE receipts SET updated_at = now() - interval '1 hour' WHERE id = ${current}`;
+  assert.deepEqual(await autoReleaseUnknownReceipts(), { released: 1, requeued: 1 });
+  assert.equal((await sql`SELECT processing_state FROM articles WHERE id = ${held}`)[0]!.processing_state, "new");
 });
 
 test("a failed audit rolls back the receipt release and the processing job", async () => {
