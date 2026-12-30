@@ -86,7 +86,21 @@ jobs:
         run: |
           node apps/api/src/main.ts > "$RUNNER_TEMP/api.log" 2>&1 &
           (cd apps/web && NODE_ENV=production exec node server.ts) > "$RUNNER_TEMP/web.log" 2>&1 &
-          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3000/api/health 2>/dev/null && break; sleep 1; done
+          # The API can be healthy before the web cache connects to its invalidation stream.
+          # Until then the origin intentionally serves uncompressed pages without cache hits.
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 2 -o /dev/null http://127.0.0.1:3000/api/health 2>/dev/null &&
+               curl -fsS --max-time 2 http://127.0.0.1:3000/internal/metrics 2>/dev/null | grep -q '"ssr_cache_connected":true'; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Timed out waiting for API and web SSR cache" >&2
+            exit 1
+          fi
           node scripts/smoke.ts --base http://127.0.0.1:3000
           node scripts/mcp-check.ts http://127.0.0.1:3000/api/mcp
       - name: Server logs
