@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 import sharp from "sharp";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
-import { runBackup } from "@aihot/backend/operations/backup";
+import { backupStore, checkBackupCapacity, runBackup } from "@aihot/backend/operations/backup";
 import { submitFeedback } from "@aihot/backend/operations/feedback";
 
 const run = promisify(execFile);
@@ -60,6 +60,51 @@ after(async () => {
   for (const name of databases) await sql.unsafe(`DROP DATABASE "${name}" WITH (FORCE)`);
   await closeDb();
   for (const root of roots) await rm(root, { recursive: true, force: true });
+});
+
+test("the optional bucket cap checks the entire archive pair before the first upload", async t => {
+  const previous = process.env.DB_BACKUP_STORE_MAX_BYTES;
+  const stub = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = stub;
+    if (previous === undefined) delete process.env.DB_BACKUP_STORE_MAX_BYTES;
+    else process.env.DB_BACKUP_STORE_MAX_BYTES = previous;
+  });
+  const list = (content: string) => `<ListBucketResult><Name>test-bucket</Name><IsTruncated>false</IsTruncated>${content}</ListBucketResult>`;
+  let inventory = list("<KeyCount>2</KeyCount><Contents><Size>5</Size></Contents><Contents><Size>10</Size></Contents>");
+  let pending = "";
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    assert.equal(url.origin, "https://backup.invalid");
+    if (init?.method !== "GET") return stub(input, init);
+    if (url.searchParams.has("uploads")) return new Response(`<ListMultipartUploadsResult><Bucket>test-bucket</Bucket><IsTruncated>false</IsTruncated>${pending}</ListMultipartUploadsResult>`);
+    assert.equal(url.searchParams.get("list-type"), "2");
+    return new Response(inventory);
+  };
+  const store = backupStore()!;
+  assert.equal((await checkBackupCapacity(store, 5, 20)).used, 15);
+  await assert.rejects(checkBackupCapacity(store, 6, 20), /limit exceeded/);
+  await assert.rejects(checkBackupCapacity(store, 5, NaN), /invalid backup/);
+  pending = "<Upload><Key>daily/partial</Key></Upload>";
+  await assert.rejects(checkBackupCapacity(store, 5, 20), /multipart/);
+  pending = "";
+  inventory = list("<KeyCount>1</KeyCount><Contents><Size>-1</Size></Contents>");
+  await assert.rejects(checkBackupCapacity(store, 5, 20), /object size/);
+  inventory = list("<KeyCount>2</KeyCount><Contents><Size>5</Size></Contents>");
+  await assert.rejects(checkBackupCapacity(store, 5, 20), /incomplete/);
+  inventory = list("<KeyCount>0</KeyCount>").replace("false", "true");
+  await assert.rejects(checkBackupCapacity(store, 5, 20), /incomplete/);
+  inventory = list("<KeyCount>0</KeyCount>");
+  const uploads = path.join(config.dataDir, "uploads");
+  await mkdir(uploads);
+  await writeFile(path.join(uploads, "fixture"), randomBytes(2_000_000));
+  process.env.DB_BACKUP_STORE_MAX_BYTES = "1900000";
+  await assert.rejects(runBackup(NOW), /limit exceeded/);
+  assert.equal(objects.size, 0);
+  assert.equal((await readdir(path.join(config.dataDir, "backups"))).length, 2);
+  process.env.DB_BACKUP_STORE_MAX_BYTES = "8000000000";
+  assert.equal((await runBackup(NOW)).uploaded, true);
+  assert.equal(objects.size, 2);
 });
 
 async function extractSavedFiles() {

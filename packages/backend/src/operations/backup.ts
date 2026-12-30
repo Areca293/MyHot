@@ -10,6 +10,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, open, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { beijingDate, beijingWeekday } from "@aihot/contracts/time";
 import { config } from "../config.ts";
 import { sql } from "../db.ts";
@@ -205,6 +206,39 @@ export async function upload(
   }
 }
 
+// A dedicated backup bucket is small. Refuse an incomplete listing or pending parts rather
+// than underestimate usage. List both kinds before sending even the first byte of a pair.
+export async function checkBackupCapacity(s: Store, incoming: number, limit: number) {
+  if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(incoming) || incoming < 0) {
+    throw new Error("invalid backup capacity or archive size");
+  }
+  const parser = new XMLParser({ parseTagValue: false, processEntities: false, isArray: name => name === "Contents" });
+  async function list(query: string, root: string) {
+    const url = new URL(s.endpoint);
+    url.search = query;
+    const headers = signV4({ method: "GET", url, region: s.region, accessKey: s.secretId, secretKey: s.secretKey, payloadHash: EMPTY_SHA });
+    const res = await fetch(url, { method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`backup capacity check: HTTP ${res.status}`);
+    const body = await res.text();
+    const listing = XMLValidator.validate(body) === true && parser.parse(body)[root];
+    const bucket = root === "ListBucketResult" ? listing?.Name : listing?.Bucket;
+    if (bucket !== s.bucket || listing.IsTruncated !== "false") throw new Error("incomplete backup inventory");
+    return listing;
+  }
+  const pending = await list("uploads=", "ListMultipartUploadsResult");
+  if (pending.Upload !== undefined) throw new Error("incomplete backup multipart upload");
+  const inventory = await list("list-type=2", "ListBucketResult");
+  const objects = inventory.Contents ?? [];
+  if (String(objects.length) !== inventory.KeyCount) throw new Error("incomplete backup inventory");
+  let used = 0;
+  for (const object of objects) {
+    if (typeof object.Size !== "string" || !/^\d+$/.test(object.Size)) throw new Error("missing backup object size");
+    used += Number(object.Size);
+  }
+  if (!Number.isSafeInteger(used) || incoming > limit - used) throw new Error("backup bucket byte limit exceeded");
+  return { used, incoming, limit };
+}
+
 export async function runBackup(now = new Date()) {
   const s = backupStore();
   const dir = path.join(config.dataDir, "backups");
@@ -262,7 +296,13 @@ export async function runBackup(now = new Date()) {
   const out: Array<{ key: string; bytes: number; sha256: string }> = [];
   const today = beijingDate(now);
   const prefix = today.endsWith("-01") ? "monthly" : beijingWeekday(today) === "星期日" ? "weekly" : "daily";
-  for (const file of kept.length && !filesError ? [dump, files] : [dump]) {
+  const archives = kept.length && !filesError ? [dump, files] : [dump];
+  if (s && process.env.DB_BACKUP_STORE_MAX_BYTES) {
+    let bytes = 0;
+    for (const file of archives) bytes += (await stat(file)).size;
+    await checkBackupCapacity(s, bytes, Number(process.env.DB_BACKUP_STORE_MAX_BYTES));
+  }
+  for (const file of archives) {
     const size = (await stat(file)).size;
     const sha = await fileSha256(file);
     // The chosen prefix carries the file's retention class.
