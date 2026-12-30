@@ -1,7 +1,8 @@
 // Public pool (/all) with numeric pages, and search in its two orderings.
 import { isCacheNotifyConnected, matchesCacheScope, registerLocalCacheInvalidator } from "../lib/cache-notify.ts";
+import { poolFieldTags } from "@aihot/contracts/pool-filters";
+import type { PoolFilters, PoolResponse } from "@aihot/contracts/site";
 import { type FeedDay, localDayEnd } from "@aihot/contracts/time";
-import type { PoolResponse, TimelineFilters } from "@aihot/contracts/site";
 import { one, sql, type Db } from "../db.ts";
 import { cached, cachedByKey, sharedSearch } from "../lib/cache.ts";
 import { decodeCursor, encodeCursor, InvalidCursorError, queryBinding } from "../lib/cursor.ts";
@@ -9,9 +10,10 @@ import {
   categoryCondition, channelCondition, FEED_ITEM_COLUMNS, ITEM_FROM, seatHolders, tagCondition, toFeedItemSummary,
   type ItemRow,
 } from "./items.ts";
-import { browsedCondition, listedCondition } from "./scope.ts";
+import { distinctBrowseCondition, listedCondition } from "./scope.ts";
+import { ENTITIES } from "../editorial/vocabulary.ts";
 import { searchPoolIds } from "./search-index.ts";
-import { tagTopics, TOPICS } from "./topics.ts";
+import { familySearchTag, historyTopic, tagTopics, TOPICS } from "./topics.ts";
 
 import type { Locale } from "@aihot/contracts/i18n";
 import { readerReady } from "./reader-copy.ts";
@@ -74,40 +76,48 @@ export function searchTerms(q: string): string[] {
 
 const normalizeAlias = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
 
-/**
- * The company a whole query names: a company topic's slug, full name,
- * each part of "OpenAI / ChatGPT" and its other names. Then the search also takes the articles about
- * that company (their subject tag), so "claude" finds Anthropic's news that never writes the word.
- * Only the whole query counts: "deepseek v4" stays a text search, not all of DeepSeek.
- */
+// An exact product search stays on that product. Only the organisation, its slug or the
+// complete legacy directory name expands to every company subject.
 function queryEntityTag(q: string): string | null {
   const want = normalizeAlias(q);
   if (!want) return null;
-  const topic = TOPICS.find((t) => t.entityId && t.aliases.some((a) => normalizeAlias(a) === want));
+  const family = familySearchTag(want);
+  if (family) return family;
+  const topic = TOPICS.find((t) => t.entityId && [
+    t.slug, t.name, ...t.aliases.filter(a => a.includes("/")), ...(ENTITIES[t.entityId]?.orgNames ?? t.aliases),
+  ].some(a => normalizeAlias(a) === want));
   return topic ? `entity:${topic.entityId}` : null;
 }
 
 const POOL_CURSOR = "pl1";
+const filterKey = (f: PoolQuery) => [f.channel, f.category, f.tag, f.fields, f.minScore, f.lang];
 
 function poolBinding(f: PoolQuery): string {
   return queryBinding({
     c: f.channel, k: f.category, t: f.tag, q: f.q?.trim() || null,
+    ...(f.fields?.length ? { f: f.fields } : {}),
+    ...(f.minScore !== undefined ? { s: f.minScore } : {}),
     ...(f.lang === "en" ? { l: f.lang } : {}),
   });
 }
 
-function poolFilters(f: PoolQuery) {
-  return sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)} AND ${readerReady(f.lang)}`;
+/** Match any chosen field, the rounded score printed on the card, and language readiness. */
+function poolCondition(f: PoolQuery) {
+  const tags = poolFieldTags(f.fields);
+  return sql`${channelCondition(f.channel)} ${categoryCondition(f.category)} ${tagCondition(f.tag)}
+    ${tags.length ? sql`AND p.tags && ${tags}::text[]` : sql``}
+    ${f.minScore !== undefined ? sql`AND p.score >= ${f.minScore - 0.5}` : sql``}
+    AND ${readerReady(f.lang)}`;
 }
 
 /** All listed items under the filters. */
 async function listedCount(f: PoolQuery, now: Date): Promise<number> {
   return Number(one(await sql<{ n: number }[]>`
-    SELECT count(*) AS n FROM publications p WHERE ${browsedCondition(now)} ${poolFilters(f)}`).n);
+    SELECT count(*) AS n FROM publications p WHERE ${distinctBrowseCondition(now, poolCondition(f))}`).n);
 }
 
 /** Without a search the total only sets the page count: it is reused for 30 seconds per filter. */
-const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify([f.channel, f.category, f.tag, f.lang]), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
+const poolTotal = cachedByKey((f: PoolQuery) => JSON.stringify(filterKey(f)), (f) => listedCount(f, new Date()), { freshMs: 30_000, maxStaleMs: 60_000, maxKeys: 200, listenHealthy: isCacheNotifyConnected });
 
 async function readFreshness() {
   return one(await sql<{ updated_at: Date | null }[]>`SELECT max(p.updated_at) AS updated_at FROM publications p WHERE p.eligible`).updated_at;
@@ -123,7 +133,7 @@ registerLocalCacheInvalidator((scope) => {
   }
 });
 
-export interface PoolQuery extends TimelineFilters {
+export interface PoolQuery extends PoolFilters {
   lang?: Locale;
   q?: string | null;
   tab?: "time" | "relevance";
@@ -135,7 +145,7 @@ export interface PoolQuery extends TimelineFilters {
 
 // Identical searches share their read before taking search capacity.
 const searchPool = sharedSearch(
-  (q: PoolQuery) => JSON.stringify([q.channel, q.category, q.tag, q.q, q.tab, q.page, q.lang, q.day, q.cursor, q.before]),
+  (q: PoolQuery) => JSON.stringify([...filterKey(q), q.q, q.tab, q.page, q.day, q.cursor, q.before]),
   queryPool, (q) => !!q.q?.trim(),
 );
 
@@ -151,8 +161,10 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const tab = q && !jump && query.tab === "relevance" ? "relevance" : "time";
   const terms = q ? searchTerms(q) : [];
   const entityTag = q ? queryEntityTag(q) : null;
-  const filters = poolFilters(query);
-  const scope = { channel: query.channel, category: query.category, tag: query.tag, ...(query.day && { day: query.day }) };
+  const { channel, category, tag, fields, minScore, day } = query;
+  const searchScope = { channel, category, tag, ...(fields?.length ? { fields } : {}), ...(minScore !== undefined ? { minScore } : {}) };
+  const filters: PoolFilters = { ...searchScope, ...(day ? { day } : {}) };
+  const where = poolCondition(query);
   const bind = poolBinding(query);
   if (query.cursor && query.before) throw new InvalidCursorError("cursor and before cannot be combined");
   const decodeBound = (raw: string) => {
@@ -173,7 +185,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
         // Page ids from the timeline index first, then the joins for those rows only.
         const readRows = () => db<ItemRow[]>`
           WITH page AS (
-            SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+            SELECT p.article_id FROM publications p WHERE ${distinctBrowseCondition(now, where)}
             ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE} OFFSET ${offset})
           SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
           ORDER BY p.timeline_at DESC, p.article_id DESC`;
@@ -192,7 +204,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
         const [rawRows, total] = await Promise.all([
           db<ItemRow[]>`
             WITH page AS (
-              SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+              SELECT p.article_id FROM publications p WHERE ${distinctBrowseCondition(now, where)}
                 AND (p.timeline_at > ${boundAt} OR (p.timeline_at = ${boundAt} AND p.article_id > ${before.g}))
               ORDER BY p.timeline_at ASC, p.article_id ASC LIMIT ${POOL_PAGE_SIZE + 1})
             SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
@@ -215,7 +227,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
         const [rawRows, total] = await Promise.all([
           db<ItemRow[]>`
             WITH page AS (
-              SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+              SELECT p.article_id FROM publications p WHERE ${distinctBrowseCondition(now, where)}
                 AND (p.timeline_at < ${boundAt} OR (p.timeline_at = ${boundAt} AND p.article_id < ${after.g}))
               ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE + 1})
             SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
@@ -236,7 +248,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       // Jump to the selected local day in the continuous chronological pool; dates before every item land on the oldest day.
       const fetchBelow = (boundMs: number) => db<ItemRow[]>`
         WITH page AS (
-          SELECT p.article_id FROM publications p WHERE ${browsedCondition(now)} ${filters}
+          SELECT p.article_id FROM publications p WHERE ${distinctBrowseCondition(now, where)}
             AND p.timeline_at < ${new Date(boundMs)}
           ORDER BY p.timeline_at DESC, p.article_id DESC LIMIT ${POOL_PAGE_SIZE + 1})
         SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id IN (SELECT article_id FROM page)
@@ -244,7 +256,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       let [rawRows, total] = await Promise.all([fetchBelow(query.day!.end), readTotal()]);
       if (rawRows.length === 0) {
         const oldest = await db<{ timeline_at: Date }[]>`
-          SELECT p.timeline_at FROM publications p WHERE ${browsedCondition(now)} ${filters}
+          SELECT p.timeline_at FROM publications p WHERE ${distinctBrowseCondition(now, where)}
           ORDER BY p.timeline_at ASC, p.article_id ASC LIMIT 1`;
         if (oldest[0]) rawRows = await fetchBelow(localDayEnd(oldest[0].timeline_at.getTime(), query.day!.offset));
       }
@@ -256,7 +268,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       if (first) {
         hasPrev = one(await db<{ has_prev: boolean }[]>`
           SELECT EXISTS(
-            SELECT 1 FROM publications p WHERE ${browsedCondition(now)} ${filters}
+            SELECT 1 FROM publications p WHERE ${distinctBrowseCondition(now, where)}
               AND (p.timeline_at > ${first.timeline_at} OR (p.timeline_at = ${first.timeline_at} AND p.article_id > ${first.id}))
           ) AS has_prev`).has_prev;
       }
@@ -267,7 +279,6 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
       };
     }
 
-    const searchScope = { channel: query.channel, category: query.category, tag: query.tag };
     const result = await searchPoolIds(db, {
       terms,
       lang: query.lang,
@@ -285,7 +296,7 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
     const prevCursor = jump ? (result.hasPrev && result.firstAnchor ? encodeCursor(POOL_CURSOR, { a: result.firstAnchor.at, g: result.firstAnchor.id, b: bind }) : null) : undefined;
     if (ids.length === 0) return { rows: [] as ItemRow[], total, ...(jump && { nextCursor, prevCursor }) };
     const hydrated = await db<ItemRow[]>`
-      SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${listedCondition(now)} ${filters}`;
+      SELECT ${FEED_ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ANY(${ids}::text[]) AND ${listedCondition(now)} ${where}`;
     const byId = new Map(hydrated.map((r) => [r.id, r]));
     const rows = ids.flatMap((id) => {
       const row = byId.get(id);
@@ -300,7 +311,8 @@ async function queryPool(query: PoolQuery, now: Date): Promise<PoolResponse> {
   const holders = await seatHolders(rows, now);
   const items = rows.map((r) => (holders.has(r.id) ? { ...toFeedItemSummary(r), reason: null, sameEvent: holders.get(r.id)! } : toFeedItemSummary(r)));
   return {
-    filters: { ...scope, q, tab },
+    filters: { ...filters, q, tab },
+    ...(q && page === 1 ? { historyTopic: historyTopic(q) } : {}),
     items,
     tagTopics: tagTopics([...new Set(items.flatMap((i) => i.tags))]),
     page: jump ? 1 : page,
@@ -333,7 +345,7 @@ export async function poolDayCounts(query: PoolQuery, days: FeedDay[]): Promise<
   const ranges = days.map(d => ({ date: d.date, lo: new Date(d.start).toISOString(), hi: new Date(d.end).toISOString() }));
   const rows = await sql<{ date: string; n: number }[]>`
     SELECT d.date, (SELECT count(*)::int FROM publications p
-      WHERE p.timeline_at >= d.lo AND p.timeline_at < d.hi AND ${browsedCondition(now)} ${poolFilters(query)}) AS n
+      WHERE p.timeline_at >= d.lo AND p.timeline_at < d.hi AND ${distinctBrowseCondition(now, poolCondition(query))}) AS n
     FROM jsonb_to_recordset(${sql.json(ranges)}) AS d(date text, lo timestamptz, hi timestamptz)`;
   return Object.fromEntries(rows.map(row => [row.date, row.n]));
 }

@@ -1,10 +1,12 @@
 // Reader state kept in this browser. Existing readers' keys and saved formats must stay readable as-is.
 import type { StarredItem } from "@aihot/contracts/sync";
+import { parsePoolTab, poolTabValue, type PoolChoices } from "@aihot/contracts/pool-filters";
 import { ARTICLE_ID_PATTERN } from "@aihot/contracts/taxonomy";
 import { useEffect, useSyncExternalStore } from "react";
 import { beijingDate } from "@aihot/contracts/time";
 import { isLocalStorageEvent, readJson, readRaw, writeRaw } from "./browser-storage.ts";
 import { L, pagePath, type Phrase } from "./i18n.ts";
+import { watchMediaQuery } from "./media-query.ts";
 
 export const KEYS = {
   starred: "aihot-starred-items",
@@ -14,6 +16,7 @@ export const KEYS = {
   font: "aihot-font",
   feedbackDraft: "aihot-feedback-draft-v1",
   recentSearches: "aihot-recent-searches",
+  poolFilters: "aihot-pool-filters",
   chineseHint: "aihot-chinese-hint-dismissed",
 } as const;
 
@@ -106,6 +109,17 @@ export function createLocalStore<T>(key: string, parse: (raw: unknown) => T, non
       return saved;
     },
   };
+}
+
+/** Only an explicitly applied field/score choice, never the search or a visited URL. */
+export function saveLastPoolFilters({ fields, minScore }: PoolChoices) {
+  const value = poolTabValue({ fields, minScore });
+  if (value) writeRaw(KEYS.poolFilters, value);
+}
+
+export function readLastPoolFilters(): PoolChoices | null {
+  const { tab: _tab, ...choices } = parsePoolTab(readRaw(KEYS.poolFilters));
+  return choices.fields || choices.minScore !== undefined ? choices : null;
 }
 
 // starred
@@ -293,7 +307,7 @@ export function applyTheme(theme: "light" | "dark", followsSystem: boolean) {
   document.documentElement.setAttribute("data-theme", theme);
   // The two theme-color tags answer the system scheme; a chosen theme sets both to its own colour.
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
-    const scheme = meta.media.includes("dark") ? "dark" : "light";
+    const scheme = meta.getAttribute("media")?.includes("dark") ? "dark" : "light";
     meta.content = followsSystem ? THEME_COLOR[scheme] : THEME_COLOR[theme];
   }
 }
@@ -320,8 +334,7 @@ export function useAppearanceSync() {
       return;
     }
     const onChange = () => applyTheme(query.matches ? "dark" : "light", true);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
+    return watchMediaQuery(query, onChange);
   }, [pref]);
 }
 

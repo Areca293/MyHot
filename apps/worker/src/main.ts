@@ -57,7 +57,7 @@ await registerSchedules(boss);
 void detectReaderReadyIndex().catch(error => {
   console.warn(JSON.stringify({ level: "warn", msg: "reader index check failed", err: logError(error) }));
 });
-const heartbeat = startHeartbeat("worker");
+const stopHeartbeat = startHeartbeat("worker");
 await startModules();
 const release = process.env.AIHOT_RELEASE ?? "dev";
 const stopSearchIndex = startSearchIndexMaintainer((err) => {
@@ -76,7 +76,6 @@ const shutdown = async (code = 0) => {
   stopping = true;
   const started = performance.now();
   console.log(JSON.stringify({ level: "info", svc: "worker", release, msg: "worker stopping" }));
-  clearInterval(heartbeat);
   const deadline = setTimeout(() => process.exit(1), STOP_TIMEOUT_MS + 35_000).unref();
   const failed = (error: unknown) => {
     code = 1;
@@ -89,6 +88,7 @@ const shutdown = async (code = 0) => {
     await stopCacheListener().catch(failed);
     await searchIndexStopped;
     await stopModules().catch(failed);
+    await stopHeartbeat().catch(failed);
   } catch (error) {
     failed(error);
   } finally {

@@ -1,7 +1,19 @@
 // Pure HTTP origin-cache helpers shared by apps/api and apps/web: Accept-Encoding selection,
 // remaining-TTL rewriting (so origin caching never restarts an edge or browser lifetime), and
 // scope-based invalidation matching.
+import type { StoryDetail } from "./site.ts";
 import { PUBLIC_API_CATEGORY_KEYS } from "./taxonomy.ts";
+
+/** A story page and its share poster carry the same evolving overview and coverage counts. */
+export function storyCacheSeconds(status: StoryDetail["status"]): number {
+  return status === "settled" ? 21_600 : status === "watching" ? 1_800 : 300;
+}
+
+/** Web, site API and share images switch to historical lifetimes together. Stories use the longer heat window. */
+export function isHistoricalDetail(timestamp: string | null | undefined, now = Date.now(), minAgeMs = 86_400_000): boolean {
+  const age = now - Date.parse(timestamp ?? "");
+  return Number.isFinite(age) && age >= minAgeMs;
+}
 
 export type PrecompressedEncoding = "br" | "gzip";
 
@@ -212,7 +224,7 @@ export function shouldEvictPath(pathname: string, scope: string): boolean {
 }
 
 const QUERYLESS_FILES = /^\/(?:robots\.txt|manifest\.webmanifest|openapi-v1\.json|openapi\.yaml|(?:zh\/)?llms\.txt|sitemap\.xml|favicon\.ico|icon\.png|icon-192\.png|apple-icon\.png|logo\.svg|\.well-known\/(?:security\.txt|ai-plugin\.json|skills\/index\.json)|(?:zh\/)?feed\.xml|(?:zh\/)?feed\/.*|sitemaps\/.*)$/;
-const SITE_QUERYLESS = /^\/(?:stats|topics|hot|search\/suggestions|items\/(?!availability$)[^/]+(?:\/original)?|stories\/[^/]+|reports\/.+)$/;
+const SITE_QUERYLESS = /^\/(?:stats|topics(?:\/[^/]+\/activity)?|hot|search\/suggestions|items\/(?!availability$)[^/]+(?:\/original)?|stories\/[^/]+|reports\/.+)$/;
 const FOLLOWUP_PARAMS = new Set(["exclude"]);
 const GROUP_PARAMS = new Set(["also", "channel", "category", "tag"]);
 const ITEM_DETAIL = /^\/items\/(?!availability$)[^/]+$/;

@@ -25,7 +25,7 @@ import { submitIndexNow } from "@aihot/backend/operations/indexnow";
 import { checkAlerts, sendDigest } from "@aihot/backend/operations/alerts";
 import { recoverStaleWork } from "@aihot/backend/operations/recover";
 import { backupConfigured, runBackup } from "@aihot/backend/operations/backup";
-import { sourceHealthWeekly } from "@aihot/backend/operations/reports";
+import { sendWeekly } from "@aihot/backend/operations/reports";
 
 async function runChineseBatches(period: "current" | "history") {
   const result = await translateChineseCopy(period);
@@ -68,7 +68,7 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
     const history = await runChineseBatches("history");
     return { current, legacy, history };
   } },
-  { name: "hot.rank", cron: "*/5 * * * *", run: () => computeHotRanking(), quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => Boolean(asRecord(r).changed) },
+  { name: "hot.rank", cron: "*/5 * * * *", run: () => computeHotRanking(new Date(), "sample"), quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => Boolean(asRecord(r).changed) },
   { name: "hot.snapshot", cron: "2 * * * *", run: () => snapshotHeat() },
   { name: "stories.links", cron: "12 * * * *", run: linkRelatedStories },
   // Every issue that is due and not written yet, each from its edition time (site/site.ts EDITION_TIMES)
@@ -95,8 +95,9 @@ export const ENGINE_SCHEDULES: Scheduled[] = [
   { name: "ops.alerts", cron: "3-59/10 * * * *", run: () => checkAlerts(), quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: (r) => (asRecord(r).sent?.length ?? 0) > 0 },
   // One message with other follow-ups and their actual impact (nothing when there are none).
   { name: "ops.digest", cron: "0 9 * * *", missed: "once", run: () => sendDigest() },
+  // What changed in the week and what the agents did, in one message (nothing when there is neither).
+  { name: "ops.weekly", cron: "0 9 * * 1", missed: "once", run: () => sendWeekly() },
   { name: "ops.backup", cron: "10 4 * * *", missed: "once", run: () => runBackup(), when: backupConfigured },
-  { name: "reports.source-health", cron: "0 9 * * 1", missed: "once", run: () => sourceHealthWeekly() },
   { name: "sources.schedule", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !!asRecord(r).enqueued, cron: "* * * * *", run: () => scheduleDueSources(), when: collectionEnabled },
   { name: "sources.twitter", quietHeartbeatMs: QUIET_HEARTBEAT_MS, hasWork: r => !asRecord(r).skipped || !!asRecord(r).errors?.length, cron: "* * * * *", when: twitterEnabled, run: async () => {
     const result = await collectTwitter();

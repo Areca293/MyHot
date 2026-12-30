@@ -11,6 +11,9 @@ import { config, credential } from "../config.ts";
 import { sql, type Db } from "../db.ts";
 import { audit } from "../audit.ts";
 import { serverModules, type FeedbackGuardVerdict } from "../modules.ts";
+import { sitePath } from "../publication/links.ts";
+
+export { sitePath };
 
 export const FEEDBACK_SCREENSHOTS_DIR = "feedback-screenshots";
 
@@ -218,19 +221,6 @@ export async function submitFeedback(input: FeedbackInput): Promise<{ id: number
     if (file) await unlink(file).catch(() => {});
     throw error;
   }
-}
-
-/** The canonical path on this site a report was sent from, stripping www/case/preview/trailing-slash; null elsewhere. */
-export function sitePath(pageUrl: string | null): string | null {
-  const raw = pageUrl?.trim();
-  if (!raw) return null;
-  if (raw.startsWith("/") ? /^\/[/\\]/.test(raw) : !/^https?:\/\//i.test(raw)) return null;
-  const site = URL.parse(config.siteUrl);
-  const page = URL.parse(raw, config.siteUrl);
-  if (!site || !page || !["http:", "https:"].includes(page.protocol)) return null;
-  const host = (u: URL) => u.hostname.toLowerCase().replace(/^www\./, "");
-  if (host(page) !== host(site) || page.port !== site.port) return null;
-  return page.pathname.toLowerCase().replace(/^\/preview(?=\/|$)/, "").replace(/\/+$/, "") || "/";
 }
 
 export function moduleHandlesFeedback(pageUrl: string | null, surfaceId?: string | null): boolean {

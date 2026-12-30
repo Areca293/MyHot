@@ -11,6 +11,8 @@ import { useModal } from "../../components/ui/modal";
 import { Presence } from "../../components/ui/Presence";
 import { apiIn, localizePath, pagePath, useLocale, useT, type Locale } from "../../lib/i18n";
 import { filterKeep, readFilters } from "../../lib/seo";
+import { parsePoolTab, poolTabValue } from "@aihot/contracts/pool-filters";
+import { watchMediaQuery } from "../../lib/media-query";
 
 // One overlay for the whole site, opened from any bar.
 let overlay: HTMLDivElement | null = null;
@@ -63,15 +65,16 @@ export function SearchOverlay() {
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   // The field is uncontrolled: openSearch() fills and focuses it inside the tap, before React renders.
-  const [hasText, setHasText] = useState(false);
+  const [searchText, setSearchText] = useState("");
   const navigation = useNavigation();
   const { key, pathname, search } = useLocation();
   // Searching from 精选 or 全部动态 keeps that list's filter, and from a search its chosen order, as the desktop
   // field does (filterKeep).
   const here = new URLSearchParams(search);
   const list = pagePath(pathname);
+  const view = parsePoolTab(list === "/all" ? here.get("tab") : null);
   const keep: Record<string, string | null> = list === "/" || list === "/all"
-    ? { ...filterKeep(readFilters(here)), tab: list === "/all" && here.get("q") && here.get("tab") === "relevance" ? "relevance" : null }
+    ? { ...filterKeep(readFilters(here)), tab: poolTabValue({ ...view, tab: here.get("q") ? view.tab : "time" }) }
     : {};
   const [more, setMore] = useState<Awaited<ReturnType<typeof loadSuggestions>> | null>(null);
   // Once opened, the lists stay in the overlay, so closing fades them out with it rather than clearing them first.
@@ -92,7 +95,7 @@ export function SearchOverlay() {
   useEffect(() => {
     if (!shown) return;
     let active = true;
-    setHasText(!!input.current?.value);
+    setSearchText(input.current?.value ?? "");
     setOpened(true);
     // The last suggestions stay up while fresh ones load, so the sections do not pop in on every opening; a read
     // that fails takes them down rather than leave old ones standing.
@@ -101,10 +104,10 @@ export function SearchOverlay() {
     const desktop = window.matchMedia(DESKTOP_MEDIA);
     const onResize = () => { if (desktop.matches) close(); };
     onResize();
-    desktop.addEventListener("change", onResize);
+    const unwatch = watchMediaQuery(desktop, onResize);
     return () => {
       active = false;
-      desktop.removeEventListener("change", onResize);
+      unwatch();
     };
   }, [shown, locale]);
 
@@ -153,7 +156,7 @@ export function SearchOverlay() {
             ref={input}
             name="q"
             type="search"
-            onInput={(e) => setHasText(!!e.currentTarget.value)}
+            onInput={(e) => setSearchText(e.currentTarget.value)}
             tabIndex={shown ? 0 : -1}
             placeholder={t("搜索标题、摘要…", "Search titles, summaries…")}
             maxLength={200}
@@ -161,14 +164,14 @@ export function SearchOverlay() {
             enterKeyHint="search"
             className="h-10 w-full rounded-full bg-surface pl-10 pr-9 text-ui-body-lg text-ink outline-none ring-1 ring-inset ring-line-strong transition-shadow placeholder:text-ink-4 focus:ring-accent focus:shadow-[0_0_0_3px_var(--accent-soft)] [&::-webkit-search-cancel-button]:hidden"
           />
-          <Presence show={hasText} motion="fade">
+          <Presence show={!!searchText} motion="fade">
             <button
               type="button"
               aria-label={t("清空", "Clear")}
               tabIndex={shown ? 0 : -1}
               onClick={() => {
                 if (input.current) input.current.value = "";
-                setHasText(false);
+                setSearchText("");
                 input.current?.focus();
               }}
               className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full text-ink-4"
@@ -183,7 +186,7 @@ export function SearchOverlay() {
       </Form>
 
       {opened && (
-        <Suspense fallback={null}><SearchLists more={more} keep={keep} /></Suspense>
+        <Suspense fallback={null}><SearchLists more={more} keep={keep} searchText={searchText} /></Suspense>
       )}
     </div>
   );

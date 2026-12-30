@@ -191,8 +191,9 @@ function payloadToBuffer(payload: unknown): Buffer | null {
  */
 export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions = {}): OriginCacheHandle {
   const store = new ResponseStore<CacheEntry>(opts.maxBytes ?? DEFAULT_MAX_BYTES, opts.maxEntries ?? DEFAULT_MAX_ENTRIES);
-  const prefreshing = new Map<string, CacheEntry>();
-  const shutdown = new AbortController();
+  // light-my-request keeps its abort listener for the signal's whole life, and that listener holds the rendered page.
+  // One signal per refresh is collected with it; a process-wide signal kept every page until the heap ran out.
+  const prefreshing = new Map<string, { entry: CacheEntry; abort: AbortController }>();
   const missStates = new WeakMap<IncomingMessage, MissState>();
   const servedFromCache = new WeakSet<IncomingMessage>();
   let cacheActive = opts.listenDb === false;
@@ -210,13 +211,19 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
     entry.hits++;
     if (!canCachePath(entry.pathname) || closing || !dueForRefresh(entry, nowMs, opts.prefreshMinTtlSec ?? 15)
       || prefreshing.has(key) || prefreshing.size >= 16) return;
-    prefreshing.set(key, entry);
+    const abort = new AbortController();
+    prefreshing.set(key, { entry, abort });
     void app.inject({
-      method: "GET", url: entry.refreshUrl, signal: shutdown.signal,
+      method: "GET", url: entry.refreshUrl, signal: abort.signal,
       headers: { "accept-encoding": "identity", "x-aihot-internal-prefresh": PREFRESH_TOKEN },
     }).catch((err: unknown) => {
       if (!closing) app.log.warn({ err }, "origin cache refresh failed");
     }).finally(() => prefreshing.delete(key));
+  }
+
+  function stopPrefreshes() {
+    for (const { abort } of prefreshing.values()) abort.abort();
+    prefreshing.clear();
   }
 
   function invalidate(scope: string): void {
@@ -301,7 +308,7 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
     if (key === null || !isCacheableRequest(req, pathname)) return;
 
     if (isInternalPrefresh(req)) {
-      const old = prefreshing.get(key);
+      const old = prefreshing.get(key)?.entry;
       if (!old || closing || !store.current(key, old)) return reply.code(204).send();
       missStates.set(req.raw, { key, pathname, refreshing: old, matchesClientEtag: () => false });
       return;
@@ -521,14 +528,12 @@ export function attachOriginCache(app: FastifyInstance, opts: OriginCacheOptions
 
   app.addHook("preClose", async () => {
     closing = true;
-    shutdown.abort();
-    prefreshing.clear();
+    stopPrefreshes();
   });
 
   app.addHook("onClose", async () => {
     closing = true;
-    shutdown.abort();
-    prefreshing.clear();
+    stopPrefreshes();
     unbroadcast();
     if (unlisten) {
       const stop = unlisten;

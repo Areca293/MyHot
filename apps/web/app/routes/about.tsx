@@ -4,11 +4,12 @@ import { useLoaderData } from "react-router";
 import type { SiteStats } from "@aihot/contracts/site";
 import { ABOUT, POLICY, REPORTS, SEO_TITLES, SITE, subjectAfter } from "@aihot/site";
 import { maintainer } from "@aihot/site/pages/licenses.ts";
+import { englishPages, registeredPages } from "@aihot/contracts/reader-pages";
 import { ENGLISH } from "@aihot/contracts/english";
 import type { Route } from "./+types/about";
 import { apiGet, cachedPage, pagePathname } from "../lib/api.server";
 import { pageReuse } from "../lib/page-reuse";
-import { breadcrumbLd, organizationLd, pageMeta } from "../lib/seo";
+import { breadcrumbLd, organizationLd, pageMeta, siteUrl } from "../lib/seo";
 import { Kicker } from "../components/ui/Kicker";
 import { buttonClass } from "../components/ui/Controls";
 import { IconArrowRight } from "../components/icons";
@@ -18,7 +19,7 @@ import { licenses } from "../components/shell/nav";
 import type { Screen } from "../components/shell/screens";
 import { Link } from "../lib/link";
 import { useSwapped } from "../lib/motion";
-import { apiIn, L, localeOf, translator, useT, type Text, type Translate } from "../lib/i18n";
+import { apiIn, L, localeOf, localizePath, translator, useLocale, useT, type Locale, type Phrase, type Text, type Translate } from "../lib/i18n";
 
 export const handle: Screen = { tab: "me", name: L("关于", "About") };
 export { pageHeaders as headers } from "../lib/api.server";
@@ -30,18 +31,41 @@ export async function loader({ request }: { request: Request }) {
   return cachedPage(stats ? 86_400 : 0, { stats }, statsHeaders);
 }
 
+// Editions supply their own links. Only advertise data pages installed and public in this language.
+interface References {
+  alsoFounded?: { name: Phrase; url: string };
+  data: readonly { name: Phrase; path: string }[];
+  coverage: readonly { name: Phrase; url: string }[];
+}
+const { references }: typeof ABOUT & { references?: References } = ABOUT;
+function dataPages(locale: Locale) {
+  const pages = locale === "en" ? englishPages() : registeredPages();
+  return references?.data.filter(({ path }) => pages.includes(path)) ?? [];
+}
+
 export function meta({ location }: Route.MetaArgs) {
   const locale = localeOf(location.pathname);
   const t = translator(locale);
+  const title = t(SEO_TITLES.about, ENGLISH?.seoTitles.about ?? SEO_TITLES.about);
+  const org = organizationLd();
+  const base = siteUrl();
+  const url = base + localizePath("/about", locale);
+  const data = dataPages(locale);
   return pageMeta({
     locale,
-    title: t(SEO_TITLES.about, ENGLISH?.seoTitles.about ?? SEO_TITLES.about),
+    title,
     rawTitle: true,
     description: t(ABOUT.description, ENGLISH?.about.description ?? ABOUT.description),
     path: "/about",
     image: "/og/pages/about.png",
     jsonLd: [
-      organizationLd(),
+      org,
+      {
+        "@type": "AboutPage", "@id": url, url, name: title,
+        inLanguage: t(SITE.locale, "en"), mainEntity: { "@id": org["@id"] },
+        relatedLink: data.length ? data.map(({ path }) => base + localizePath(path, locale)) : undefined,
+        citation: references?.coverage.map(({ url }) => url),
+      },
       breadcrumbLd([{ name: SITE.name, path: "/" }, { name: L(`关于 ${SITE.name}`, `About ${SITE.name}`), path: "/about" }], locale),
     ],
   });
@@ -136,6 +160,38 @@ function stagesOf(stats: SiteStats | null, t: Translate): Stage[] {
       note: t("也可以用 RSS、API、MCP 订阅", "Also available via RSS, API and MCP"),
     },
   ];
+}
+
+function ReferenceLinks() {
+  const t = useT();
+  const data = dataPages(useLocale());
+  const coverage = references?.coverage ?? [];
+  if (!data.length && !coverage.length) return null;
+  const link = "inline-flex items-center py-1 text-accent hover:underline touch:min-h-11";
+  return (
+    <div id="references" className="mt-12 grid gap-6 border-t border-line pt-6 text-ui-label-lg leading-relaxed text-ink-3 lg:grid-cols-2 lg:gap-16">
+      {data.length > 0 && (
+        <section>
+          <h2 className="font-semibold text-ink">{t("数据与引用", "Citing our data")}</h2>
+          <p className="mt-2">{t(
+            `引用时建议注明 ${SITE.name}、统计时段和具体页面链接。比较排名时，请核对评分方法是否一致。`,
+            `A useful citation includes ${SITE.name}, the period covered and the page URL. Check that rankings use the same scoring method before comparing them.`,
+          )}</p>
+          <div className="mt-2 flex flex-wrap gap-x-5">
+            {data.map(({ path, name }) => <Link key={path} to={path} className={link}>{t(name)}</Link>)}
+          </div>
+        </section>
+      )}
+      {coverage.length > 0 && (
+        <section>
+          <h2 className="font-semibold text-ink">{t("站外引用与讨论", "Citations and discussion")}</h2>
+          <ul className="mt-1">
+            {coverage.map(({ url, name }) => <li key={url}><a className={link} href={url} target="_blank" rel="noopener noreferrer">{t(name)}</a></li>)}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
 }
 
 /** The latest 精选 under the river's paper; it moves on each time an item reaches the paper. */
@@ -241,6 +297,8 @@ export default function AboutPage() {
           ))}
         </ol>
       </section>
+
+      <ReferenceLinks />
 
       <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-ui-caption-lg text-ink-4">
         <span>{t<string | null>(SITE.footerNote, ENGLISH ? ENGLISH.footerNote : SITE.footerNote)}</span>

@@ -12,7 +12,7 @@ import { queueProcessing } from "@aihot/backend/jobs/content";
 import { QUEUES, stopBoss } from "@aihot/backend/jobs/queue";
 import { defineServerModule, installModules } from "@aihot/backend/modules";
 import { createSource, listSources, sourceDetail, updateSource } from "@aihot/backend/admin/sources";
-import { adaptIntervals } from "@aihot/backend/sources/collect";
+import { adaptIntervals, collectSource } from "@aihot/backend/sources/collect";
 
 const BASE_MODULES = [defineServerModule({
   name: "watcher",
@@ -250,4 +250,92 @@ test("adaptIntervals tightens active free editorial HTTP feeds to 15-30m while k
   assert.equal(rows[activeId], 30, "active free T2 editorial feed (4/day) tightens from 60m to 30m");
   assert.equal(rows[flooredId], 45, "explicit minIntervalMinutes floor still binds active free feeds");
   assert.equal(rows[quietId], 60, "quiet free T2 editorial feed stays at 60m");
+});
+
+test("adaptIntervals backs off non-T1 sources silent for 14+ days while keeping fresh, official, and module-paced sources fast", async () => {
+  const mk = async (id: string, tier: "T1" | "T1_5" | "T2", mode: "editorial" | "hot_signal", config: Record<string, unknown>, createdDaysAgo: number, uses: string[] = [], intervalMinutes = 30) => {
+    const fullId = `dormant-${id}-${T}`;
+    await sql`INSERT INTO sources (id, name, kind, config, tier, participation_mode, uses, interval_minutes, created_at)
+      VALUES (${fullId}, ${id}, 'rss', ${sql.json(config as never)}, ${tier}, ${mode}, ${uses}, ${intervalMinutes},
+        now() - make_interval(days => ${createdDaysAgo}))`;
+    return fullId;
+  };
+  const quietEd = await mk("quiet-ed", "T2", "editorial", { feedUrl: `https://example.com/qe-${T}.xml` }, 20);
+  const newEd = await mk("new-ed", "T2", "editorial", { feedUrl: `https://example.com/ne-${T}.xml` }, 3);
+  const quietT1 = await mk("quiet-t1", "T1", "editorial", { feedUrl: `https://example.com/qt1-${T}.xml` }, 20);
+  const devFeed = await mk("dev-feed", "T1_5", "editorial", { feedUrl: `https://example.com/api-${T}.xml`, publisherRole: "organization" }, 21);
+  const quietSig = await mk("quiet-sig", "T2", "hot_signal", { feedUrl: `https://example.com/qs-${T}.xml` }, 20);
+  const watchedEd = await mk("watched-ed", "T2", "editorial", { feedUrl: `https://example.com/we-${T}.xml` }, 20, ["watch"]);
+
+  await adaptIntervals();
+  const rows = Object.fromEntries((await sql<{ id: string; interval_minutes: number }[]>`
+    SELECT id, interval_minutes FROM sources
+    WHERE id IN ${sql([quietEd, newEd, quietT1, devFeed, quietSig, watchedEd])}`).map((r) => [r.id, r.interval_minutes]));
+  assert.equal(rows[quietEd], 180, "14d-dormant T2 editorial feed backs off to 3h");
+  assert.equal(rows[newEd], 60, "recently added T2 editorial feed stays at 1h");
+  assert.equal(rows[quietT1], 10, "free T1 editorial HTTP stays at 10m");
+  assert.equal(rows[devFeed], 60, "an official T1.5 organization feed avoids the 14-day backoff");
+  assert.equal(rows[quietSig], 360, "14d-dormant hot_signal backs off to 6h");
+  assert.equal(rows[watchedEd], 20, "module use pace still overrides 14d dormant backoff");
+});
+
+test("adaptIntervals preserves official channel pacing through 30 days of silence and backs off other dormant sources", async () => {
+  const mk = async (
+    id: string,
+    kind: "rss" | "web_list",
+    tier: "T1" | "T1_5" | "T2",
+    mode: "editorial" | "hot_signal",
+    config: Record<string, unknown>,
+    createdDaysAgo: number,
+    intervalMinutes: number,
+    uses: string[] = [],
+  ) => {
+    const fullId = `dormant30-${id}-${T}`;
+    await sql`INSERT INTO sources (id, name, kind, config, tier, participation_mode, uses, interval_minutes, created_at)
+      VALUES (${fullId}, ${id}, ${kind}, ${sql.json(config as never)}, ${tier}, ${mode}, ${uses}, ${intervalMinutes},
+        now() - make_interval(days => ${createdDaysAgo}))`;
+    return fullId;
+  };
+
+  const t1Zero = await mk("t1-zero", "rss", "T1", "editorial", { feedUrl: `https://example.com/t1z-${T}.xml` }, 45, 1440);
+  const releaseLog = await mk("release-log", "web_list", "T1", "editorial", { url: `https://example.com/updates-${T}/`, parseMode: "docusaurus_changelog" }, 60, 10, ["watch"]);
+  const t2Zero = await mk("t2-zero", "rss", "T2", "editorial", { feedUrl: `https://example.com/t2z-${T}.xml` }, 35, 30);
+  const usesZero = await mk("uses-zero", "rss", "T2", "editorial", { feedUrl: `https://example.com/uz-${T}.xml` }, 40, 1440, ["watch"]);
+  const backfillOnly = await mk("backfill-only", "rss", "T2", "editorial", { feedUrl: `https://example.com/bf-${T}.xml` }, 45, 60);
+  const freshZero = await mk("fresh-zero", "rss", "T1", "editorial", { feedUrl: `https://example.com/fz-${T}.xml` }, 10, 60);
+
+  // Backfill-only output in the last 30 days does not count as live output.
+  const bfArt = `d30-bf-${T}`;
+  await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at, backfill)
+    VALUES (${bfArt}, ${backfillOnly}, ${bfArt}, ${`https://example.com/${bfArt}`}, 'Backfill', now() - interval '5 days', now() - interval '5 days', true)`;
+
+  await adaptIntervals();
+  const ids = [t1Zero, releaseLog, t2Zero, usesZero, backfillOnly, freshZero];
+  const read = async () => Object.fromEntries((await sql<{ id: string; interval_minutes: number }[]>`
+    SELECT id, interval_minutes FROM sources WHERE id IN ${sql(ids)}`).map((r) => [r.id, r.interval_minutes]));
+
+  const before = await read();
+  assert.equal(before[t1Zero], 10, "restore official feeds already slowed to daily checks");
+  assert.equal(before[releaseLog], 10, "a quiet official changelog shared with another module stays fast");
+  assert.equal(before[t2Zero], 1440, "30d-dormant T2 editorial source converges from 30m to 1440m");
+  assert.equal(before[usesZero], 1440, "30d-dormant module-used source stays at 1440m");
+  assert.equal(before[backfillOnly], 1440, "backfill-only output does not prevent 30d dormancy");
+  assert.equal(before[freshZero], 10, "source younger than 30 days keeps normal T1 10m cadence");
+
+  // Other dormant sources still return to their normal cadence on new output.
+  const wokeArt = `d30-woke-${T}`;
+  await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at, backfill)
+    VALUES (${wokeArt}, ${t2Zero}, ${wokeArt}, ${`https://example.com/${wokeArt}`}, 'Woke up', now() - interval '1 hour', now() - interval '1 hour', false)`;
+  await adaptIntervals();
+  const after = await read();
+  assert.equal(after[t2Zero], 60, "a fresh article restores hourly checks for a quiet T2 feed");
+
+  // Dormant 1440m standalone source keeps >= 1440m next_fetch_at even on ordinary fetch failure (never shortened to 360m).
+  const failingDormant = await mk("fail-dormant", "rss", "T2", "editorial", { feedUrl: "http://127.0.0.1:1/unreachable.xml" }, 45, 1440);
+  const failBefore = Date.now();
+  const failRes = await collectSource(failingDormant, { force: true });
+  assert.equal(failRes.status, "failed");
+  const [failedRow] = await sql<{ next_fetch_at: Date | null }[]>`SELECT next_fetch_at FROM sources WHERE id = ${failingDormant}`;
+  assert.ok(failedRow?.next_fetch_at && failedRow.next_fetch_at.getTime() >= failBefore + 1435 * 60_000,
+    "failing 1440m dormant source must keep >= 1440m backoff instead of capping down to 360m");
 });

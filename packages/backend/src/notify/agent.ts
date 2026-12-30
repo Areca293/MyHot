@@ -6,7 +6,7 @@ import { sql } from "../db.ts";
 import type { Finding } from "../lib/alerts.ts";
 
 interface Event { id: string; type: string; subject: string; summary: string; detail: string; link: string }
-interface Receipt { event: Event; accepted: boolean; queuedAt: string; lastError?: string }
+interface Receipt { event: Event; accepted: boolean; queuedAt: string; lastError?: string; hubEvent?: number; unreadableAt?: number; unrouted?: boolean; paused?: boolean }
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const subject = (key: string) => /^[A-Za-z0-9#._:/@-]{1,100}$/.test(key) ? key : `finding:${hash(key)}`;
 const clip = (text: string, n: number) => text.slice(0, n);
@@ -68,9 +68,12 @@ export async function sendAlert(title: string, lines: string[], privateMessageId
   return "sent";
 }
 
-/** Whether the hub has the event. */
+/** Whether the hub has the event. Accepts both empty HTTP 200 (alert-bridge) and structured hub receipts. */
 async function deliver(key: string, receipt: Receipt): Promise<boolean> {
-  if (receipt.accepted) return true;
+  // A paused digest must not spill the entire daily list to the owner.
+  const taken = (r: Pick<Receipt, "paused" | "unrouted">) =>
+    (!r.paused && !r.unrouted) || receipt.event.type === "alert.digest";
+  if (receipt.accepted) return taken(receipt);
   if (!agentConfigured()) return false;
   let failure = "网络连接失败或超时";
   try {
@@ -78,11 +81,24 @@ async function deliver(key: string, receipt: Receipt): Promise<boolean> {
       method: "POST", redirect: "error", headers: { authorization: `Bearer ${credential("integrations", "WEBHOOK_HUB_KEY")!}`, "content-type": "application/json" },
       body: JSON.stringify(receipt.event), signal: AbortSignal.timeout(15_000),
     });
-    await res.body?.cancel();
     if (res.status === 200) {
-      await sql`UPDATE settings SET value=value || '{"accepted":true}'::jsonb,updated_at=now() WHERE key=${key}`;
-      return true;
+      const text = await res.text();
+      let ack: Partial<Receipt> = { accepted: true };
+      if (text.trim()) {
+        try {
+          const result = JSON.parse(text) as { event?: unknown; paused?: unknown; routed?: unknown };
+          const paused = Array.isArray(result.paused) && result.paused.length > 0;
+          const unrouted = !paused && Array.isArray(result.routed) && !result.routed.length;
+          const hubEvent = typeof result.event === "number" && Number.isSafeInteger(result.event) && result.event > 0 ? result.event : undefined;
+          ack = { accepted: true, ...(hubEvent !== undefined && { hubEvent }), ...(unrouted && { unrouted }), ...(paused && { paused }) };
+        } catch {
+          // Plain HTTP 200 from lightweight alert bridges stays accepted.
+        }
+      }
+      await sql`UPDATE settings SET value=value || ${sql.json(ack as never)},updated_at=now() WHERE key=${key}`;
+      return taken(ack);
     }
+    await res.body?.cancel();
     failure = `HTTP ${res.status}`;
   } catch {
     // Timeout may mean accepted: keep the exact persisted ID for the next attempt. Never block owner alerts.
@@ -100,12 +116,41 @@ export async function agentTransportFindings(now: number): Promise<Finding[]> {
     detail:`${stuck.length} 项未送达；${[...new Set(stuck.map(r=>r.value.lastError ?? '尚未投递'))].join('、')}`}]:[];
 }
 
-/** How many problems under this key were handed to the agent since then: each incident is one event. */
-export async function handoffs(key: string, since: Date): Promise<number> {
-  const [row] = await sql<{n:number}[]>`SELECT count(*)::int AS n FROM settings WHERE key LIKE 'webhook.event.%'
+/** Ends the ID of the event that hands an incident over once more (operations/alerts.ts). */
+const AGAIN = ":again";
+const TAKEOVER = ":takeover";
+type Step = "initial" | "again" | "takeover";
+
+function incidentId(f: Finding, end: string) {
+  const identity = f.agentOnly ? f.key : `${f.key}:${f.since!.toISOString()}`;
+  return (identity.length + end.length <= 200 ? identity : `alert:${hash(identity)}`) + end;
+}
+
+const stepId = (f: Finding, step: Step) => incidentId(f, step === "takeover" ? TAKEOVER : step === "again" ? AGAIN : "");
+
+async function receiptFor(id: string): Promise<Receipt | undefined> {
+  const [row] = await sql<{ value: Receipt }[]>`SELECT value FROM settings WHERE key = ${`webhook.event.${hash(id)}`}`;
+  return row?.value;
+}
+
+/** Transport acceptance and actual routing are different. Only a deliberate pause is a stop. */
+export async function agentReceipt(f: Finding, step: Step = "initial") {
+  const receipt = await receiptFor(stepId(f, step));
+  if (receipt?.paused) return "managed";
+  if (receipt?.unrouted) return "unrouted";
+  if (receipt?.accepted) return "accepted";
+  if (/^HTTP (401|403)$/.test(receipt?.lastError ?? "")) return "refused";
+  return "pending";
+}
+
+/** Prior incidents with timestamps and receipt ids, excluding second attempts and takeovers. */
+export async function handoffs(key: string, since: Date) {
+  const rows = await sql<{at:string; hub:string|null}[]>`SELECT value->>'queuedAt' AS at, value->>'hubEvent' AS hub
+    FROM settings WHERE key LIKE 'webhook.event.%'
     AND value->'event'->>'subject'=${subject(key)} AND value->'event'->>'type' IN ('alert.now','alert.today')
-    AND (value->>'queuedAt')::timestamptz>=${since}`;
-  return row!.n;
+    AND value->'event'->>'id' NOT LIKE ${`%${AGAIN}`} AND value->'event'->>'id' NOT LIKE ${`%${TAKEOVER}`}
+    AND (value->>'queuedAt')::timestamptz>=${since} ORDER BY at DESC`;
+  return rows;
 }
 
 async function publish(event: Event, now = Date.now()): Promise<boolean> {
@@ -123,12 +168,16 @@ export async function flushAgentEvents(): Promise<void> {
   for (const row of rows) if (!await deliver(row.key, row.value)) break;
 }
 
-export async function wakeAgent(f: Finding, now = Date.now()): Promise<boolean> {
-  const identity = f.agentOnly ? f.key : `${f.key}:${f.since!.toISOString()}`;
+/** A recurrence analysis replaces the ordinary wake, keeping its id. A takeover is a fresh
+ * investigation after both earlier rounds ended; it never counts as another incident. */
+export async function wakeAgent(f: Finding, now = Date.now(), again?: string, takeover = false): Promise<boolean> {
+  const end = takeover ? TAKEOVER : again ? AGAIN : "";
+  const prefix = takeover ? "独立接续：" : again ? "再派一次：" : "";
   return publish({
-    id: identity.length <= 200 ? identity : `alert:${hash(identity)}`,
+    id: incidentId(f, end),
     type: f.agentOnly ? f.agentType : f.level === "today" ? "alert.today" : "alert.now",
-    subject: subject(f.key), summary: clip(f.title,200), detail: clip([f.impact,f.detail].filter(Boolean).join("\n"),4000),
+    subject: subject(f.key), summary: clip(prefix + f.title,200),
+    detail: clip([again,f.impact,f.detail].filter(Boolean).join("\n"),4000),
     link: runsLink(),
   }, now);
 }

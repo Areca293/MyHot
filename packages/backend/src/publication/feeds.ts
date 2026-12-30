@@ -22,7 +22,7 @@ import * as english from "./english.ts";
 import { quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
 import { PUBLIC_ITEM_COLUMNS, publicCategoryCondition, exportTranslation, xView, type ItemRow } from "./items.ts";
 import { publicSourceName } from "./rules.ts";
-import { browsedCondition, seatedCondition } from "./scope.ts";
+import { distinctBrowseCondition, seatedCondition } from "./scope.ts";
 import { inChineseItems, readerReady } from "./reader-copy.ts";
 import { siteUrl } from "./links.ts";
 
@@ -214,13 +214,13 @@ export type ItemFeedKind = "selected" | "selected-full" | "all";
 export async function itemFeed(kind: ItemFeedKind, category: PublicApiCategoryKey | null, { now = new Date(), lang = "en" }: { now?: Date; lang?: FeedLanguage } = {}): Promise<string> {
   const includeContent = kind === "selected-full";
   const scope = kind === "all"
-    ? sql`${browsedCondition(now)} AND coalesce(p.published_at, p.discovered_at) > ${now}::timestamptz - interval '7 days'
-        AND coalesce(p.published_at, p.discovered_at) <= ${now}`
-    : sql`${seatedCondition(now)} ${publicCategoryCondition(category)}
+    ? distinctBrowseCondition(now, sql`AND ${readerReady(lang)} AND coalesce(p.published_at, p.discovered_at) > ${now}::timestamptz - interval '7 days'
+        AND coalesce(p.published_at, p.discovered_at) <= ${now}`)
+    : sql`${seatedCondition(now)} AND ${readerReady(lang)} ${publicCategoryCondition(category)}
         ${category ? sql`AND coalesce(p.published_at, p.discovered_at) >= ${new Date(now.getTime() - 7 * 86400_000)}` : sql``}`;
   const rows = await sql<FeedRow[]>`
     WITH page AS MATERIALIZED (
-      SELECT p.article_id FROM publications p WHERE ${scope} AND ${readerReady(lang)}
+      SELECT p.article_id FROM publications p WHERE ${scope}
       ORDER BY coalesce(p.published_at, p.discovered_at) DESC, p.article_id DESC LIMIT ${ITEMS_KEPT}
     )
     SELECT ${PUBLIC_ITEM_COLUMNS}, p.reason, p.tags

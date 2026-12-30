@@ -96,8 +96,6 @@ export interface RedirectRule {
   /** Reader-page aliases follow their destination's editions. */
   readerPage?: boolean;
   keepQuery?: boolean;
-  /** Appended after the query, as `#fragment`. */
-  fragment?: string;
   headers?: Record<string, string>;
   why?: string;
 }
@@ -185,7 +183,6 @@ export function resolveRedirect(pathname: string, search: string): RedirectDecis
       location = inLanguage(location, "zh");
     }
     if (location && rule.keepQuery && search) location += location.includes("?") ? `&${search.slice(1)}` : search;
-    if (location && rule.fragment) location += `#${rule.fragment}`;
     // A redirect that preserves arbitrary query strings in Location must never enter shared caches,
     // because edge cache keys that drop query parameters would replay a queryless 301 and lose them.
     const headers = location && rule.keepQuery && (search || !rule.headers?.["Cache-Control"])

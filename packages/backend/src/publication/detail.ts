@@ -1,4 +1,3 @@
-import { filterCover, stripBodyImages } from "../media/imgproxy.ts";
 // Item detail and Markdown export, both behind the same visibility and licence rules.
 import type { ItemOriginal, OutlineEntry, SiteItemDetail, StoryRef } from "@aihot/contracts/site";
 import type { Locale } from "@aihot/contracts/i18n";
@@ -7,7 +6,7 @@ import { bodyToMarkdown } from "../content/markdown.ts";
 import { withCover, type Cover } from "../content/cover.ts";
 import { sql } from "../db.ts";
 import { isChineseText, isNonEnglishBody, stripTagMarkup } from "../lib/text.ts";
-import { proxyBodyImages } from "../media/imgproxy.ts";
+import { filterCover, proxyBodyImages, stripBodyImages } from "../media/imgproxy.ts";
 import { escHtml, textToHtml } from "../content/sanitize.ts";
 import { collectImageUrls } from "../content/presentation.ts";
 import type { MediaItem } from "../content/materials.ts";
@@ -15,7 +14,7 @@ import { quotedTweetIdSql, xArticleBody } from "../content/posts.ts";
 import { sha256 } from "../lib/ids.ts";
 import { xVideoFigure } from "../content/video.ts";
 import { isXVideoUrl } from "../lib/video-url.ts";
-import { exportTranslation, hasNonEnglishOriginal, isChineseBody, ITEM_COLUMNS, ITEM_FROM, seatHolders, showsPost, storyIndexableCondition, thinPageCondition, toItemSummary, xView, type ItemRow } from "./items.ts";
+import { exportTranslation, FIRST_SELECTION_DATE, hasNonEnglishOriginal, isChineseBody, ITEM_COLUMNS, ITEM_FROM, seatHolders, showsPost, storyIndexableCondition, thinPageCondition, toItemSummary, xView, type ItemRow } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 import { itemUrl, siteUrl } from "./links.ts";
 import { hasItemPage, isConfirmedWithdrawnItem, publicSourceName } from "./rules.ts";
@@ -28,6 +27,7 @@ import { leadRowOf } from "./timeline.ts";
 
 interface DetailRow extends ItemRow {
   published_day: string | null;
+  released_at: Date | null;
   /** A post's long X Article as its page shows it (xArticleHtml); lists leave it out. */
   x_article_html: string | null;
   body_html: string | null;
@@ -74,7 +74,7 @@ function withOutline(html: string): { html: string; outline: OutlineEntry[] } {
 async function loadRow(id: string, now: Date, includeContext: boolean) {
   type Row = Omit<DetailRow, "topics"> & { related: StoryRef[] | null; item_group: SiteItemDetail["group"] };
   const [row] = await sql<Row[]>`
-    SELECT ${ITEM_COLUMNS},
+    SELECT ${ITEM_COLUMNS}, ${FIRST_SELECTION_DATE} AS released_at,
       CASE WHEN p.published_at = a.published_at AND length(a.publication_time) = 10 THEN a.publication_time END AS published_day,
       CASE WHEN p.body_mode = 'full' THEN a.x_article->>'html' END AS x_article_html,
       a.body_html, a.body_text, a.body_status, a.cover,
@@ -275,6 +275,7 @@ export async function loadItemDetail(id: string, language: Locale | "original" =
   const sameEvent = holders.get(row.id) ?? null;
   const item: SiteItemDetail = {
     ...summary,
+    releasedAt: row.released_at?.toISOString() ?? null,
     story: summary.story ? { ...summary.story, indexable: row.story_indexable } : null,
     x,
     ...(sameEvent ? { reason: null, sameEvent } : {}),

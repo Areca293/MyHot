@@ -5,17 +5,14 @@ import type { Tx } from "../db.ts";
 import { isRelease } from "../editorial/vocabulary.ts";
 import { emit } from "../modules.ts";
 import { SECTION_KEY_ORDER, SECTIONS, sectionKeyOf, sectionOf } from "./edition.ts";
+import type { StoredGroup, StoredReport } from "./content.ts";
 
 export async function saveLocalizedPeriod(tx: Tx, id: number, revision: number, copy: { overview: string | null; sections: Record<string, string | null> }) {
   return (await tx`UPDATE reports SET zh_copy = ${tx.json(copy)} WHERE id = ${id} AND revision = ${revision} AND zh_copy IS NULL`).count;
 }
 
-interface Entry { itemId: string; followUp?: string; firstParty?: boolean; official?: boolean; release?: boolean; role?: string; [key: string]: unknown }
-interface Group { key?: string; label?: string; heading?: string; summary?: unknown; items?: Entry[]; storyRefs?: Entry[]; [key: string]: unknown }
-interface Content { sections?: Group[]; themes?: Group[]; metrics?: Record<string, number>; [key: string]: unknown }
-
 /** Resolves a stored group to its canonical section key, falling back to label for historical issues. */
-function groupSectionKey(group: Group, labelKey: "label" | "heading"): string | null {
+function groupSectionKey(group: StoredGroup, labelKey: "label" | "heading"): string | null {
   if (typeof group.key === "string" && SECTION_KEY_ORDER.includes(group.key)) return group.key;
   const label = group[labelKey];
   return label ? (SECTIONS.find((s) => s.label === label)?.key ?? null) : null;
@@ -25,7 +22,7 @@ function groupSectionKey(group: Group, labelKey: "label" | "heading"): string | 
 export async function correctReportClassification(tx: Tx, articleId: string, reason: string): Promise<boolean> {
   const [item] = await tx<{ category: string | null }[]>`SELECT category FROM publications WHERE article_id=${articleId}`;
   if (!item?.category) return false;
-  const reports = await tx<{ id: number; kind: string; content: Content; revision: number; generated_at: Date }[]>`
+  const reports = await tx<{ id: number; kind: string; content: StoredReport; revision: number; generated_at: Date }[]>`
     SELECT id,kind,content,revision,generated_at FROM reports
     WHERE content @> ${tx.json({ sections: [{ items: [{ itemId: articleId }] }] })}
        OR content @> ${tx.json({ themes: [{ storyRefs: [{ itemId: articleId }] }] })}
@@ -64,12 +61,13 @@ export async function correctReportClassification(tx: Tx, articleId: string, rea
       content.sections = arranged;
       // The release figure (dailyMetrics) follows the new classification; without a RELEASE kind there is none.
       if (RELEASE) {
+        // A correction expects the frozen main entries to carry local ids.
         const entries = arranged.flatMap(g => g.items ?? []);
         const rows = await tx<{ article_id: string; category: string | null; tags: string[] }[]>`
-          SELECT article_id,category,tags FROM publications WHERE article_id IN ${tx(entries.map(e => e.itemId))}`;
+          SELECT article_id,category,tags FROM publications WHERE article_id IN ${tx(entries.map(e => e.itemId!))}`;
         const byId = new Map(rows.map(r => [r.article_id, r]));
         content.metrics = { ...content.metrics, modelsReleased: entries.filter(e => {
-          const p = byId.get(e.itemId);
+          const p = byId.get(e.itemId!);
           const isOfficial = typeof e.official === "boolean" ? e.official : (e.firstParty || e.role === "官方" || e.role === "X·官方");
           return (e.release === true || (p && isRelease(p.category, p.tags))) && !e.followUp && isOfficial;
         }).length };
