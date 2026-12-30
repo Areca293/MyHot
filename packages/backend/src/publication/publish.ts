@@ -295,10 +295,12 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
   previousEligible: boolean;
   previousVisibility: string | null;
 } | null> {
+  // Serialize article writers without blocking the foreign key check of a translation
+  // that already holds a publication row. Publishing never changes the article's key.
   const [article] = await tx<ArticleRow[]>`
     SELECT id, revision, source_id, url, title, language, published_at, discovered_at, timeline_at, backfill, body_status,
            body_text, coalesce(btrim(body_html), '') <> '' AS has_body_html, x_post, x_article, grouped_at, grouping_status, selection_adds_value, raw ? 'twitter' AS managed_x
-    FROM articles WHERE id = ${articleId} FOR UPDATE`;
+    FROM articles WHERE id = ${articleId} FOR NO KEY UPDATE`;
   if (!article) return null;
   // Explicit imports carry an already-public editorial decision, not a new pending judgement.
   if (options.releasedAt && article.grouping_status === "pending") {
