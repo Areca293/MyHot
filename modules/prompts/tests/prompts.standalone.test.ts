@@ -355,6 +355,9 @@ test("web SSR renders bilingual /prompts and /prompts/:slug, 404s unknown slugs,
   assert.equal($zhIndex("main article button[aria-label='复制']").length, 0, "list cards omit copy button");
   assert.equal($enIndex("main article button[aria-label='Copy']").length, 0, "English list cards omit copy button");
   assert.equal($zhIndex("main header a[href='/zh/agent']").length, 0, "header omits status/MCP pill chips");
+  assert.equal($zhIndex("main").text().includes("当前显示"), false, "filter bar omits showing count row");
+  assert.equal($enIndex("main").text().includes("Showing "), false, "English filter bar omits showing count row");
+  assert.equal($enIndex("#prompts-search").attr("type"), "text", "search input avoids native duplicate clear icon");
 
   // Filtered URL query renders matching subset and marks noindex
   const $filtered = await fetchHtml("/prompts?audience=builder&kind=agent-config", 200);

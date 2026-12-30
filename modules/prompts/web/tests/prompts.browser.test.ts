@@ -47,9 +47,10 @@ test("interactive filtering, URL sync, local saving, and variable slot rendering
     await page.getByRole("button", { name: /Saved only/ }).click();
     await expect(page.locator("main article")).toHaveCount(1);
 
-    // 2. Detail page interactive slots (input, option pills, Fill examples, Clear) and copy gating
+    // 2. Detail page interactive slots (input, option pills, Fill examples, Clear), filename copy icon, and copy gating
     await visit(page, `${web.origin}/zh/prompts/workplace-writing-polish`);
     await expect(page.getByRole("heading", { level: 1 })).toContainText("职场写作与逻辑润色");
+    await expect(page.getByRole("button", { name: "复制文件名" })).toBeVisible();
     const preview = page.locator("pre").first();
     await expect(preview).toContainText("{{doc_type}}");
     await expect(preview).toContainText("{{draft}}");

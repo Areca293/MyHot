@@ -82,3 +82,58 @@ export function PromptCopyButton({
     </button>
   );
 }
+
+/** Compact icon-only copy button (e.g. beside a recommended filename) backed by lib/clipboard.ts. */
+export function PromptCopyIconButton({
+  text,
+  label,
+  className = "",
+}: {
+  text: string;
+  label?: string;
+  className?: string;
+}) {
+  const t = useT();
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const [pressed, setPressed] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const idle = label ?? t("复制", "Copy");
+  const copied = t("已复制", "Copied");
+  const failed = t("复制失败", "Copy failed");
+  const currentLabel = state === "copied" ? copied : state === "failed" ? failed : idle;
+
+  async function onCopy() {
+    let ok = true;
+    try {
+      await copyText(text);
+    } catch {
+      ok = false;
+    }
+    setPressed(true);
+    setState(ok ? "copied" : "failed");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), ok ? 1600 : 2400);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onCopy}
+      aria-label={currentLabel}
+      title={currentLabel}
+      className={`grid size-7 shrink-0 place-items-center rounded-mark press touch:size-11 ${
+        state === "copied"
+          ? "text-ok"
+          : state === "failed"
+            ? "text-hot"
+            : "text-ink-4 hover:bg-surface hover:text-ink"
+      } ${className}`}
+    >
+      <span key={state} className={`inline-flex ${pressed ? "anim-swap-in" : ""}`}>
+        {state === "copied" ? <IconCheck size={14} /> : <IconCopy size={14} />}
+      </span>
+    </button>
+  );
+}

@@ -328,10 +328,11 @@ export default function PromptsIndexPage() {
             />
             <input
               id="prompts-search"
-              type="search"
+              type="text"
+              enterKeyHint="search"
               value={q}
               onChange={(e) => updateQuery({ q: e.target.value.slice(0, 120) })}
-              placeholder={t("搜索标题、AGENTS.md、代码评审…", "Search title, AGENTS.md, code review…")}
+              placeholder={t("搜索模板或关键词…", "Search templates…")}
               autoComplete="off"
               className="h-11 w-full rounded-full bg-well pl-10 pr-10 text-ui-body-sm text-ink outline-none ring-1 ring-inset ring-line-soft placeholder:text-ink-4 hover:ring-line-strong focus:bg-surface focus:shadow-[0_0_0_3px_var(--accent-soft)] focus:ring-accent lg:h-9 touch:h-11"
             />
@@ -400,24 +401,11 @@ export default function PromptsIndexPage() {
               </button>
             );
           })}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-2.5 text-ui-caption-lg text-ink-4">
-          <span>
-            {t(
-              <>
-                当前显示 <span className="num font-semibold text-ink-2">{visible.length}</span> / {PROMPT_TEMPLATES.length} 套模板
-              </>,
-              <>
-                Showing <span className="num font-semibold text-ink-2">{visible.length}</span> of {PROMPT_TEMPLATES.length} templates
-              </>,
-            )}
-          </span>
           {hasFilters && (
             <button
               type="button"
               onClick={resetAllFilters}
-              className="inline-flex min-h-11 items-center gap-1 font-medium text-accent transition-colors hover:text-accent-ink lg:min-h-0 touch:min-h-11"
+              className="ml-auto inline-flex h-11 items-center gap-1 rounded-full px-2.5 text-ui-caption-lg font-medium text-accent transition-colors hover:bg-accent-softer hover:text-accent-ink lg:h-7 touch:h-11"
             >
               <IconClose size={13} />
               {t("重置筛选", "Reset filters")}
