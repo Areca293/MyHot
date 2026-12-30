@@ -31,7 +31,7 @@ async function release(id: number, error: string, actor: string, note: string | 
       if (!row.awaiting) throw new Conflict("备用模型已接管此请求，原回执仅用于核账。", "superseded_by_fallback");
       throw new Conflict("回执状态已改变，请刷新后重试");
     }
-    const requeued = await resumeAfterRelease(receipt, tx);
+    const requeued = await resumeAfterRelease({ ...receipt, id, autoReleased }, tx);
     await audit(actor, "receipt.release", `receipt:${id}`, note, { status: "unknown" }, { status: "failed", billed, requeued }, { db: tx });
     return { id, status: "failed", subject: receipt.subject, purpose: receipt.purpose, requeued };
   });

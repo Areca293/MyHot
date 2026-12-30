@@ -562,6 +562,24 @@ test("unsupported price policy and fractional charges open a persistent billing 
   assert.equal(hits.posts.length, 2);
 });
 
+test("managed output errors identify invalid editorial fields without recording arbitrary text", async t => {
+  configure(t, { AI_FALLBACK_ENABLED: "false" });
+  const { mock } = transport(t);
+  const reply = result("unused");
+  mock.complete = () => Response.json(reply);
+  const schema = z.strictObject({ title: z.string().min(1, "private validation text"), summary: z.string() });
+  for (const [subject, content, expected] of [
+    ["bad-fields", '{"title":"","private-key":"private-value"}', /title: too_small.*summary: invalid_type/],
+    ["bad-syntax", '{"title":"private-value"","summary":"text"}', /invalid JSON syntax/],
+  ] as const) {
+    reply.choices[0]!.message.content = content;
+    await assert.rejects(chatJson({ ...opts(subject), schema }), ModelOutputError);
+    const [row] = await sql`SELECT error FROM receipts WHERE subject = ${subject} AND status = 'failed'`;
+    assert.match(row!.error, expected);
+    assert.doesNotMatch(row!.error, /private|unused/);
+  }
+});
+
 test("missing costs stay unknown without delaying later requests or calling the ledger", async t => {
   configure(t, { AI_FALLBACK_ENABLED: "false" });
   const { mock, hits } = transport(t);

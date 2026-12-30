@@ -351,14 +351,19 @@ export async function sweepUnprocessed(): Promise<{ enqueued: number }> {
 
 /**
  * After a receipt is released (operations/recover.ts), the article that stopped on it goes straight
- * back to processing: one action, not two. Returns whether it was queued.
+ * back to processing. An older receipt must not reset a different failure's retry budget.
  */
-export async function resumeAfterRelease(receipt: { purpose: string; subject: string | null }, db: Db): Promise<boolean> {
+export async function resumeAfterRelease(receipt: { id: number; purpose: string; subject: string | null; autoReleased: boolean }, db: Db): Promise<boolean> {
   const isAnalysisStep = ANALYSIS_PURPOSES.has(receipt.purpose) || Boolean(editorialPolicy().analysisPurposes?.includes(receipt.purpose));
-  const article = isAnalysisStep ? /^article:([^@:#]+)/.exec(receipt.subject ?? "")?.[1] : undefined;
-  if (!article) return false;
+  const match = isAnalysisStep && /^article:([^@:#]+)(?:@(\d+))?(?:[:#]|$)/.exec(receipt.subject ?? "");
+  if (!match) return false;
+  const article = match[1]!;
+  const revision = match[2] ? db`AND revision::text = ${match[2]}` : db``;
+  // Only an operator may resume a failure whose message has no receipt number.
+  const unnumbered = receipt.autoReleased ? db`` : db`OR processing_error IS NULL OR processing_error IN ('unknown receipt', 'receipt outcome unknown')`;
   const [a] = await db`UPDATE articles SET processing_state = 'new', processing_attempts = 0, processing_retry_at = NULL, processing_error = NULL
-                        WHERE id = ${article} AND processing_state = 'failed' RETURNING id`;
+                        WHERE id = ${article} ${revision} AND processing_state = 'failed'
+                          AND (processing_error = ${`receipt ${receipt.id} outcome unknown`} ${unnumbered}) RETURNING id`;
   return !!a && !!(await queueProcessing(article, { step: "analyze", db }));
 }
 

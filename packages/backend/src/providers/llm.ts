@@ -121,6 +121,18 @@ export interface ChatJsonResult<T> {
   usage: Record<string, unknown> | null;
 }
 
+// A model may put arbitrary content in keys and validation messages. Keep only known
+// editorial field names and validation codes in errors that can reach operations alerts.
+const diagnosticFields = new Set(["title", "summary", "reason", "titleZh", "summaryZh", "fact", "itemType", "authorRole"]);
+function outputProblem(error: unknown) {
+  if (error instanceof SyntaxError) return "invalid JSON syntax";
+  if (!(error instanceof z.ZodError)) return "invalid or incomplete response";
+  return error.issues.map(issue => {
+    const field = issue.path[0];
+    return typeof field === "string" && diagnosticFields.has(field) ? `${field}: ${issue.code}` : issue.code;
+  }).join(", ").slice(0, 200);
+}
+
 function extractJson(text: string): unknown {
   let t = text.trim();
   const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(t);
@@ -823,8 +835,8 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   } catch (error) {
     // Unusable output: record it and let a later attempt pay for a fresh answer. A reasoning model that
     // reasoned up to the output limit leaves an empty or cut-off answer; say so, and where to give it room.
-    const explanation = response._groqInvalidJson ? "Groq HTTP 400: json_validate_failed" : managed || cloudflare ? error instanceof z.ZodError
-      ? error.issues.map(issue => issue.code).join(", ").slice(0, 200) : "invalid or incomplete response" : String(error);
+    const explanation = response._groqInvalidJson ? "Groq HTTP 400: json_validate_failed"
+      : managed || cloudflare ? outputProblem(error) : String(error);
     const detail = response.choices?.[0]?.finish_reason === "length"
       ? `output token limit reached (finish_reason=length): a reasoning model may have spent it reasoning; give it room with ${spec.key === "default" ? "LLM_REASONING_TOKENS" : `reasoningTokens on preset ${spec.key}`}. ${explanation}`
       : explanation;

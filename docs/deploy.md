@@ -350,6 +350,10 @@ MCP 的 `subscriptions/listen` 现在立即返回 HTTP 404 和 JSON-RPC `-32601 
 
 参见 [R2 配置与恢复演练](backup-drill.md)。
 
+只有备份程序写入的小型专用桶可设置 `DB_BACKUP_STORE_MAX_BYTES`。例如设为 `8000000000`，每次上传前检查整个桶和本次数据库、附件的合计字节数。超过上限、发现未完成的分片、列表不完整或查询失败时，本次归档留在本地，远端备份会报错。请核对本地空间及远端用量，保留最后一份已验证的可恢复备份。凭据需允许 ListObjectsV2 和 ListMultipartUploads，清单需在一页内返回。未设置时，原有上传方式保持不变。
+
+此检查只约束当前程序的上传。账户内其他桶、其他写入方、按请求计费及云厂商的定价变化仍需单独核对。
+
 在 `.env` 里配置 `DB_BACKUP_STORE_*`（任何 S3 兼容的对象存储），每天 04:10 自动备份到那里。`DB_BACKUP_STORE_SECRET_ID`、`DB_BACKUP_STORE_SECRET_KEY`、`DB_BACKUP_STORE_BUCKET`、`DB_BACKUP_STORE_REGION` 四项都要填；不填 `DB_BACKUP_STORE_DOMAIN` 时按腾讯云 COS 拼地址（`<桶名>.cos.<地域>.myqcloud.com`），用其他 S3 兼容存储时，把这个存储桶的访问域名（含桶名，例如 AWS S3 的 `<桶名>.s3.<地域>.amazonaws.com`）填进 `DB_BACKUP_STORE_DOMAIN`。
 
 一次完整备份包含同一时间戳的数据库 `.dump` 和文件包 `.tar.gz`，文件名取自数据库名：Docker 里数据库叫 `aihot`，所以是 `aihot-<时间>.dump` 和 `aihot-files-<时间>.tar.gz`。文件包保留 `uploads/` 以及仍存本地的 `feedback-screenshots/`，不包含图片缓存或本地备份目录；这些目录里没有文件时只有 `.dump`。已经转发到飞书的图片只保留数据库中的外部引用，文件包不保存飞书上的图片。

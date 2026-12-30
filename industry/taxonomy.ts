@@ -233,7 +233,8 @@ export const IDENTITY_LEXICON: ReadonlyArray<{ id: string; name: string; pattern
   { id: "windsurf", name: "Windsurf", patterns: [/windsurf/i] },
   { id: "devin", name: "Devin", patterns: [/\bdevin\b/i] },
   { id: "manus", name: "Manus", patterns: [/\bmanus\b/i] },
-  { id: "apple", name: "Apple AI", patterns: [/\bapple\s?(intelligence|silicon|ai)\b|苹果(智能|\s?AI)/i] },
+  { id: "apple", name: "Apple AI", patterns: [/\bapple\s?(intelligence|ai)\b|苹果(智能|\s?AI)/i] },
+  { id: "apple-silicon", name: "Apple Silicon", patterns: [/\bapple\s?silicon\b/i] },
   { id: "amazon", name: "Amazon / AWS", patterns: [/amazon|\baws\b|亚马逊/i] },
   { id: "baidu", name: "百度文心", patterns: [/百度|baidu|文心|\bernie\s?bot\b/i] },
   { id: "world-labs", name: "World Labs", patterns: [/\bworld\s?labs\b/i] },
@@ -258,6 +259,9 @@ export const PUBLISHER_DOMAINS: ReadonlyArray<{ entityId: string; domains: reado
 
 /** 原文里的这些写法也算提到了对应公司。 */
 export const IDENTITY_CONTEXT_ALIASES: ReadonlyArray<{ entityId: string; pattern: RegExp }> = [
+  { entityId: "vllm", pattern: /(?<![\w@])@vllm_project\b/i },
+  { entityId: "microsoft", pattern: /\bMSFT\b/ },
+  { entityId: "apple-silicon", pattern: /\bApple\s+M[1-9]\d?\b/i },
   { entityId: "meta", pattern: /@AIatMeta\b/i },
   { entityId: "zhipu", pattern: /\bZhipu(?:\s+AI\b|['’]s\b)/i },
 ];

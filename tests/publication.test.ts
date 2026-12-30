@@ -16,7 +16,7 @@ import { overrideFields, setVisibility } from "@aihot/backend/admin/content";
 import { updateSource } from "@aihot/backend/admin/sources";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { stopBoss } from "@aihot/backend/jobs/queue";
-import { publishArticle, republishSource } from "@aihot/backend/publication/publish";
+import { publishArticle, publishArticleTx, republishSource } from "@aihot/backend/publication/publish";
 import { computeHotRanking } from "@aihot/backend/events/hot";
 import { latestHotRanking } from "@aihot/backend/publication/hot";
 import { loadPool } from "@aihot/backend/publication/pool";
@@ -72,6 +72,21 @@ async function get(url: string, headers: Record<string, string> = {}) {
   const res = await app.inject({ method: "GET", url, headers });
   return { status: res.statusCode, body: res.body, etag: res.headers.etag as string | undefined, link: String(res.headers.link) };
 }
+
+test("publishing permits foreign key checks for translations but excludes concurrent article writers", async () => {
+  const id = await article();
+  await publishArticle(id, released());
+  await sql.begin(async tx => {
+    await publishArticleTx(tx, id);
+    await sql.begin(async translation => {
+      await translation`SET LOCAL lock_timeout = '1s'`;
+      await translation`INSERT INTO translations (article_id, revision, body_text, origin) VALUES (${id}, 1, '译文', 'source')`;
+    });
+    await assert.rejects(async () => {
+      await sql`SELECT id FROM articles WHERE id = ${id} FOR NO KEY UPDATE NOWAIT`;
+    }, { code: "55P03" });
+  });
+});
 
 // Failure modes: a revoked score falls back to the erroneous model score, zero is treated as
 // missing, republishing loses a correction, invalid scores or stale edits alter public state,
