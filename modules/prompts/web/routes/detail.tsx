@@ -9,7 +9,7 @@ import type { Screen } from "@aihot/web/components/shell/screens";
 import { Badge } from "@aihot/web/components/ui/Badge";
 import { buttonClass } from "@aihot/web/components/ui/Controls";
 import { IntentLink } from "@aihot/web/components/ui/IntentLink";
-import { AsideCard, ReadingLayout } from "@aihot/web/components/ui/Page";
+import { AsideCard } from "@aihot/web/components/ui/Page";
 import { cachedPage } from "@aihot/web/lib/api.server";
 import { useHydrated } from "@aihot/web/lib/hydration";
 import { L, localeOf, localizePath, translator, useLocale, useT } from "@aihot/web/lib/i18n";
@@ -258,8 +258,9 @@ export default function PromptDetailPage() {
   return (
     <>
       <PhoneBar back={{ to: "/prompts", label: L("提示词与模板", "Prompts") }} title={t(template.title)} />
-      <ReadingLayout aside={aside}>
-        <BackLink to="/prompts" label={L("返回提示词与模板", "Back to Prompts")} />
+      <div className="mx-auto grid max-w-[var(--page-max-reading)] items-start gap-8 pb-14 pt-5 lg:pt-0 side:grid-cols-[minmax(0,1fr)_300px] side:gap-10 2xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0">
+          <BackLink to="/prompts" label={L("返回提示词与模板", "Back to Prompts")} />
 
         <header className="mt-2 lg:mt-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -457,7 +458,9 @@ export default function PromptDetailPage() {
             })}
           </pre>
         </section>
-      </ReadingLayout>
+        </div>
+        <aside className="min-w-0 space-y-4">{aside}</aside>
+      </div>
     </>
   );
 }

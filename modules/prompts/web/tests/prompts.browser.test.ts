@@ -47,10 +47,19 @@ test("interactive filtering, URL sync, local saving, and variable slot rendering
     await page.getByRole("button", { name: /Saved only/ }).click();
     await expect(page.locator("main article")).toHaveCount(1);
 
-    // 2. Detail page interactive slots (input, option pills, Fill examples, Clear), filename copy icon, and copy gating
+    // 2. Detail page interactive slots (input, option pills, Fill examples, Clear), filename copy icon, non-sticky aside, and copy gating
     await visit(page, `${web.origin}/zh/prompts/workplace-writing-polish`);
     await expect(page.getByRole("heading", { level: 1 })).toContainText("职场写作与逻辑润色");
     await expect(page.getByRole("button", { name: "复制文件名" })).toBeVisible();
+    await expect(page.locator("main aside").getByRole("heading", { name: "同方向推荐模板" })).toBeVisible();
+    const asideState = await page.locator("main aside").evaluate((el) => ({
+      position: getComputedStyle(el).position,
+      overflowY: getComputedStyle(el).overflowY,
+      clipped: el.scrollHeight - el.clientHeight,
+    }));
+    assert.notEqual(asideState.position, "sticky");
+    assert.equal(asideState.overflowY, "visible");
+    assert.ok(asideState.clipped <= 1, `detail aside should scroll naturally without clipping (clipped=${asideState.clipped}px)`);
     const preview = page.locator("pre").first();
     await expect(preview).toContainText("{{doc_type}}");
     await expect(preview).toContainText("{{draft}}");
