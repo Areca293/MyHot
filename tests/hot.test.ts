@@ -585,7 +585,8 @@ test("hot cards and stories preserve each publication and use complete hours in 
 test("five-minute samples cover every active story even when the ranking stays unchanged", async (t) => {
   setCacheNotifyConnectedForTest(false);
   t.after(() => setCacheNotifyConnectedForTest(null));
-  await sql`DELETE FROM hot_rankings`;
+  // An hour boundary between tests can bring earlier fixtures' reports into this ranking.
+  await sql`TRUNCATE hot_rankings, story_signals`;
   const start = Math.floor(Date.now() / H) * H - H;
   const time = (minutes: number, ms = 0) => new Date(start + minutes * 60_000 + ms);
   const createdAt = time(-8 * 24 * 60);
