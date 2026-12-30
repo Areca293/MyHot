@@ -25,7 +25,7 @@ const KEYS: Record<SourceRow["kind"], string[]> = {
   ],
   // X accounts are collected through Twitter/X providers configured under `twitter`.
   x_search: [...PUBLISHER, "_aihot", "ingestNoiseFilter", "itemUrlPrefixRewrite", "query", "xUserId", "twitter"],
-  mp_account: [...PUBLISHER, "wxid", "ghid", "nickname"],
+  mp_account: [...PUBLISHER, "wxid", "ghid", "biz", "nickname"],
   external: [...PUBLISHER],
 };
 
@@ -79,6 +79,8 @@ export function unsupportedConfig(kind: SourceRow["kind"], config: Record<string
     }
   }
   const out: string[] = [];
+  if (kind === "mp_account" && config.biz !== undefined &&
+      (typeof config.biz !== "string" || !/^[A-Za-z0-9_+/=-]{1,100}$/.test(config.biz))) out.push("biz");
   for (const [key, value] of Object.entries(config ?? {})) {
     const moduleValidator = moduleKeys.get(key);
     if (moduleValidator) {
@@ -88,6 +90,8 @@ export function unsupportedConfig(kind: SourceRow["kind"], config: Record<string
       || value && (!Array.isArray(config.publisherUrlPrefixes) || config.publisherUrlPrefixes.length === 0))) out.push(key);
     else if (key === "twitter" && !twitterAccount(config)) out.push(key);
     else if (key === "xUserId" && (typeof value !== "string" || !/^\d+$/.test(value))) out.push(key);
+    else if (key === "itemsPath" && !(typeof value === "string" || Array.isArray(value) && value.length > 0
+      && value.every((path) => typeof path === "string" && path.trim()))) out.push(key);
     else if (key === "publishedAfter" && !utcInstant(value)) out.push(key);
     else if (key === "minIntervalMinutes" && (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1440)) out.push(key);
     else if (key === "publishedAtForFallbackUrl" && (typeof value !== "boolean"

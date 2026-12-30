@@ -3,6 +3,7 @@
 // decided by rule: a daily from edition.ts without a model; a weekly or monthly is compiled from its
 // dailies and a model only writes its overview and introductions, from the brief in the industry pack
 // (industry/prompts/report-period*.md).
+import type { StoredReport } from "./content.ts";
 import { z } from "zod";
 import { ENGLISH, needsEnglish } from "@aihot/contracts/english";
 import { EDITION_TIMES, REPORTS, SITE } from "@aihot/site";
@@ -11,7 +12,7 @@ import { promptText, promptVersion } from "../editorial/prompts.ts";
 import { MANAGED_MODELS } from "../providers/model-config.ts";
 import { modelFor } from "../editorial/models.ts";
 import { ENTITIES, entityNames, isRelease } from "../editorial/vocabulary.ts";
-import type { ReportKind } from "@aihot/contracts/reports";
+import { reportIssueName, type ReportKind } from "@aihot/contracts/reports";
 import { addDays, beijingAt, beijingDate, beijingTime, isoWeekLabel, isoWeekRange, monthRange } from "@aihot/contracts/time";
 import { sql } from "../db.ts";
 import { logError } from "../lib/log-error.ts";
@@ -54,7 +55,7 @@ async function savedReport(kind: ReportKind, key: string) {
  * it is. With a reason (an explicit regeneration) the issue is replaced and the edition it replaces is
  * kept as a revision. Says whether the issue was written.
  */
-async function saveReport(kind: ReportKind, key: string, start: Date, end: Date, content: Record<string, unknown>, reason: string | undefined, receiptIds: number[]): Promise<boolean> {
+async function saveReport(kind: ReportKind, key: string, start: Date, end: Date, content: StoredReport, reason: string | undefined, receiptIds: number[]): Promise<boolean> {
   return sql.begin(async (tx) => {
     // Serialize issue_number allocation per report kind so concurrent compositions never collide.
     const insert = async () => {
@@ -292,7 +293,7 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
   const [lead] = top as [Candidate, ...Candidate[]];
   const content = {
     kind,
-    title: kind === "weekly" ? `${SITE.name} 周报 · ${key}` : `${SITE.name} 月报 · ${key}`,
+    title: reportIssueName(SITE.name, kind, key),
     ...(kind === "weekly" ? { isoLabel: key } : { monthLabel: key }),
     periodStart: startDate,
     periodEnd: endDateInclusive,
@@ -300,7 +301,7 @@ async function composePeriod(kind: "weekly" | "monthly", key: string, startDate:
     leadItemId: lead.itemId,
     highlights: top.slice(1, 4).map((e) => e.itemId),
     overview,
-    ...(english && overview && !needsEnglish(overview) ? { editorialLocale: "en" } : {}),
+    ...(english && overview && !needsEnglish(overview) ? { editorialLocale: "en" as const } : {}),
     themes: groups.map((g) => ({ key: g.key, heading: g.label, summary: intro(g), storyRefs: g.items.map(({ category: _c, factKey: _f, ...e }) => e) })),
     storyOrder: top.map((e) => e.itemId),
     metrics: { totalStories: top.length, selectedCount, reportsCovered: issues },

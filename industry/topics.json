@@ -29,6 +29,7 @@
       "name": "Anthropic / Claude",
       "group": "company",
       "entityId": "anthropic",
+      "family": { "name": "Claude", "models": ["Sonnet", "Opus", "Haiku"] },
       "definition": "Claude 模型和 Claude Code 的更新，以及 Anthropic 在安全研究与商业上的动向。"
     },
     {
@@ -53,6 +54,7 @@
       "name": "千问 Qwen",
       "group": "company",
       "entityId": "qwen",
+      "titleTerms": ["千问", "Qwen", "QwenCode", "QwenAgent", "QwQ", "QVQ"],
       "definition": "阿里千问 Qwen 从旗舰到端侧小模型的各代发布与开源动态。"
     },
     {
@@ -404,6 +406,7 @@
       "name": "Figure AI",
       "group": "company",
       "entityId": "figure-ai",
+      "ownerLaunchTerms": ["Figure"],
       "definition": "人形机器人公司 Figure AI 的 Helix 具身模型、工厂落地演示与融资进展。"
     },
     {
@@ -449,6 +452,7 @@
       "name": "Apple",
       "group": "company",
       "entityId": "apple",
+      "ownerLaunchTerms": ["Apple 智能"],
       "aliases": [
         "苹果",
         "Apple Intelligence"
@@ -599,12 +603,13 @@
     },
     {
       "slug": "mcp",
-      "name": "MCP 与工具调用",
+      "name": "MCP 协议",
+      "titleTerms": ["MCP", "Model Context Protocol", "模型上下文协议"],
       "group": "field",
       "tags": [
         "MCP/工具调用"
       ],
-      "definition": "让模型连上外部软件和数据的 MCP 协议、工具调用（Function Calling）及各类生态集成。"
+      "definition": "模型上下文协议（MCP）的规范演进、开发工具与应用接入。"
     },
     {
       "slug": "rag",
@@ -629,7 +634,7 @@
       "name": "芯片与算力",
       "group": "field",
       "tags": ["芯片与算力"],
-      "titleTerms": ["GPU", "GPUs", "TPU", "TPUs", "CUDA", "ROCm", "Trainium", "AI chip", "AI chips", "AI accelerator", "data center", "data centers", "data centre", "data centres", "算力", "数据中心", "AI 芯片", "AI芯片", "加速卡"],
+      "fallbackTitleTerms": ["GPU", "GPUs", "TPU", "TPUs", "CUDA", "ROCm", "Trainium", "AI chip", "AI chips", "AI accelerator", "data center", "data centers", "data centre", "data centres", "算力", "数据中心", "AI 芯片", "AI芯片", "加速卡"],
       "definition": "训练和推理芯片、GPU 集群、数据中心建设与电力供应。"
     },
     {
@@ -637,7 +642,7 @@
       "name": "推理加速与服务",
       "group": "field",
       "tags": ["推理加速"],
-      "titleTerms": ["vLLM", "SGLang", "TensorRT-LLM", "llama.cpp", "KV cache", "speculative decoding", "inference engine", "inference server", "inference serving", "inference optimization", "推理加速", "推理引擎", "推理服务", "推理优化", "投机解码"],
+      "fallbackTitleTerms": ["vLLM", "SGLang", "TensorRT-LLM", "llama.cpp", "KV cache", "speculative decoding", "inference engine", "inference server", "inference serving", "inference optimization", "推理加速", "推理引擎", "推理服务", "推理优化", "投机解码"],
       "definition": "推理引擎、请求调度和缓存技术，以及吞吐量、延迟与显存的优化。"
     },
     {
@@ -645,7 +650,7 @@
       "name": "编程智能体",
       "group": "field",
       "tags": ["编程智能体"],
-      "titleTerms": ["coding agent", "coding agents", "Claude Code", "OpenAI Codex", "Codex CLI", "GitHub Copilot", "编程智能体", "编码智能体", "编程 Agent", "编码 Agent"],
+      "fallbackTitleTerms": ["coding agent", "coding agents", "Claude Code", "OpenAI Codex", "Codex CLI", "GitHub Copilot", "编程智能体", "编码智能体", "编程 Agent", "编码 Agent"],
       "definition": "从读写代码、运行测试到提交更改，跟踪能独立完成开发任务的智能体。"
     },
     {
@@ -653,7 +658,7 @@
       "name": "智能体记忆与上下文",
       "group": "field",
       "tags": ["记忆与上下文"],
-      "titleTerms": ["agent memory", "agentic memory", "semantic memory", "memory plugin", "memory for agents", "long-term memory", "context engineering", "context window", "context compression", "智能体记忆", "跨会话记忆", "长期记忆", "上下文窗口", "上下文工程", "上下文压缩"],
+      "fallbackTitleTerms": ["agent memory", "agentic memory", "semantic memory", "memory plugin", "memory for agents", "long-term memory", "context engineering", "context window", "context compression", "智能体记忆", "跨会话记忆", "长期记忆", "上下文窗口", "上下文工程", "上下文压缩"],
       "definition": "智能体如何记住偏好、跨会话调用历史信息，并在有限的上下文中完成长任务。"
     },
     {
@@ -661,7 +666,7 @@
       "name": "强化学习",
       "group": "field",
       "tags": ["强化学习"],
-      "titleTerms": ["reinforcement learning", "RLHF", "RLVR", "GRPO", "强化学习", "可验证奖励"],
+      "fallbackTitleTerms": ["reinforcement learning", "RLHF", "RLVR", "GRPO", "强化学习", "可验证奖励"],
       "definition": "从人类反馈和可验证奖励中学习，涵盖训练算法、奖励设计和实验结果。"
     },
     {
@@ -669,7 +674,7 @@
       "name": "模型压缩与量化",
       "group": "field",
       "tags": ["模型压缩"],
-      "titleTerms": ["TorchAO", "compressed-tensors", "compressed tensors", "GPTQModel", "model quantization", "weight quantization", "quantized", "knowledge distillation", "model distillation", "model pruning", "模型压缩", "模型蒸馏", "知识蒸馏", "模型量化", "低比特量化", "模型剪枝"],
+      "fallbackTitleTerms": ["TorchAO", "compressed-tensors", "compressed tensors", "GPTQModel", "model quantization", "weight quantization", "quantized", "knowledge distillation", "model distillation", "model pruning", "模型压缩", "模型蒸馏", "知识蒸馏", "模型量化", "低比特量化", "模型剪枝"],
       "definition": "用量化、蒸馏和剪枝缩小模型，比较资源占用与精度变化。"
     },
     {
@@ -677,7 +682,7 @@
       "name": "向量检索与嵌入",
       "group": "field",
       "tags": ["向量检索"],
-      "titleTerms": ["vector search", "vector database", "vector databases", "hybrid search", "embedding model", "embedding models", "vector index", "向量检索", "向量搜索", "向量数据库", "混合检索", "嵌入模型"],
+      "fallbackTitleTerms": ["vector search", "vector database", "vector databases", "hybrid search", "embedding model", "embedding models", "vector index", "向量检索", "向量搜索", "向量数据库", "混合检索", "嵌入模型"],
       "definition": "向量数据库、嵌入模型和混合检索，以及召回质量和查询效率的实测。"
     },
     {
@@ -685,7 +690,7 @@
       "name": "AI 科学发现",
       "group": "field",
       "tags": ["科学发现"],
-      "titleTerms": ["AI for science", "scientific discovery", "biology discoveries", "protein design", "protein structure", "drug discovery", "mathematics", "mathematical", "conjecture", "Riemann hypothesis", "theorem proving", "科学发现", "数学证明", "数学难题", "数学定理", "黎曼猜想", "蛋白设计", "蛋白质结构", "药物发现"],
+      "fallbackTitleTerms": ["AI for science", "scientific discovery", "biology discoveries", "protein design", "protein structure", "drug discovery", "mathematics", "mathematical", "conjecture", "Riemann hypothesis", "theorem proving", "科学发现", "数学证明", "数学难题", "数学定理", "黎曼猜想", "蛋白设计", "蛋白质结构", "药物发现"],
       "definition": "用 AI 辅助数学证明、蛋白质设计和药物发现，跟踪研究主张及其独立验证。"
     },
     {

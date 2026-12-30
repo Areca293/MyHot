@@ -140,6 +140,9 @@ export interface TimelineCard {
 }
 
 export interface HotStripEntry {
+  computedAt: string;
+  /** Preserve the clicked chart even if a cached detail predates several updates. */
+  heatHistory?: HeatPoint[];
   rank: number;
   title: string;
   heat: number;
@@ -157,6 +160,11 @@ export interface TimelineFilters {
   tag: string | null;
 }
 
+export interface PoolFilters extends TimelineFilters {
+  fields?: string[];
+  minScore?: number;
+}
+
 export interface TimelineResponse {
   filters: TimelineFilters;
   dayCounts: Record<string, number>;
@@ -171,7 +179,9 @@ export interface TimelineResponse {
 export const FEED_COUNT_BATCH = 42;
 
 export interface PoolResponse {
-  filters: TimelineFilters & { q: string | null; tab: "time" | "relevance" };
+  /** An exact topic identity, independent of text matches in the pool. */
+  historyTopic?: TopicLink;
+  filters: PoolFilters & { q: string | null; tab: "time" | "relevance" };
   items: FeedItemSummary[];
   /** Of the items' tags, each that is a topic's own, with that topic's slug. */
   tagTopics?: Record<string, string>;
@@ -207,6 +217,8 @@ export interface ItemEditionPending {
 }
 
 export interface SiteItemDetail extends ItemSummary {
+  /** First release in this site's selection. The source's date stays in publishedAt / publishedDay. */
+  releasedAt?: string | null;
   /** The source supplied a calendar day without a time. */
   publishedDay: string | null;
   /** The post with all its media; its text is the body, and the post it quotes is set as that body is. */
@@ -293,8 +305,8 @@ export interface HotEntryView {
   participants: HotParticipant[];
   /** Hourly heat over the 24 hours up to the ranking, oldest first; null where an hour isn't shown. */
   spark: Array<number | null>;
-  /** Whether the sparkline includes hours when collection was incomplete. */
-  sparkPartial: boolean;
+  /** Last 24 hours of observed heat, including readings before first entering the ranking. */
+  heatHistory?: HeatPoint[];
   /** A card excerpt of the story's AI digest, else its fact statement; full text is on the event page. */
   summary: string | null;
   /** The latest development, one line. */
@@ -310,9 +322,14 @@ export interface HotResponse {
 }
 
 export interface HeatPoint {
+  /** ISO observation time, including five-minute timestamps in heatHistory. */
   hour: string;
   heat: number;
   participants: number;
+  /** Five-minute observation. Older readings can be more widely spaced. */
+  sampled?: boolean;
+  /** Recalculated from historical evidence for a slot with no recorded reading. */
+  reconstructed?: boolean;
 }
 
 export interface StoryReportView {
@@ -362,6 +379,8 @@ export interface StoriesArchiveResponse {
 }
 
 export interface StoryDetail {
+  /** When this site first published its own digest, independent of subsequent rewrites or reports. */
+  digestPublishedAt?: string | null;
   publicId: string;
   title: string;
   status: "active" | "watching" | "settled";
@@ -384,13 +403,15 @@ export interface StoryDetail {
     recentReports24h: number;
     observationComplete: boolean;
     rank: number | null;
-    /** Heat index from the same ranking as rank. */
-    rankingHeat: number | null;
+    /** Latest heat observed for this ranking. The original hourly field retains its comparison cohort. */
+    rankingHeat?: { heat: number; computedAt: string };
   };
   developments: StoryFactView[];
   officialReports: StoryReportView[];
   timeline: StoryReportView[];
   heat: HeatPoint[];
+  /** Same observations as the ranking card, extended up to seven days. */
+  heatHistory?: HeatPoint[];
   related: Array<StoryRef & { relation: "storyline" | "related" }>;
   /** The topics its reports belong to, most reports first. */
   topics: TopicLink[];
@@ -462,7 +483,49 @@ export interface Brand {
   fill?: boolean;
 }
 
+export interface TopicHistoryCard {
+  name: string;
+  type: "company" | "product" | "model" | "field" | "protocol";
+  aliases: string[];
+  first: { date: string; title: string };
+  last: { date: string; title: string };
+}
+
+export interface TopicReport {
+  id: string;
+  title: string;
+  date: string;
+  source: string;
+}
+
+export interface TopicActivity {
+  since: string;
+  through: string;
+  events: Array<TopicReport & {
+    kind: "news" | "review" | "guide" | "opinion" | "integration";
+    more: TopicReport[];
+  }>;
+}
+
+export interface TopicHistory {
+  intro: string;
+  related: TopicLink[];
+  events: Array<{
+    date: string;
+    stage: string;
+    title: string;
+    change: string;
+    source: string;
+    url: string;
+    major?: boolean;
+    /** Verified first-party report since the last editorial review. */
+    automatic?: boolean;
+    links: TopicReport[];
+  }>;
+}
+
 export interface TopicSummary extends TopicLink {
+  history?: TopicHistoryCard;
   group: TopicGroupKey;
   definition: string;
   /** Companies: their logo mark where the site has one, else their initial. */
@@ -484,7 +547,7 @@ export interface TopicsResponse {
 
 /** Phone search only needs links, not the topic pages or full hot ranking. */
 export interface SearchSuggestions {
-  topics: Array<TopicLink & { group: TopicGroupKey }>;
+  topics: Array<TopicLink & { group: TopicGroupKey; aliases?: string[] }>;
   hot: Array<{ rank: number; title: string; to: string }>;
 }
 
@@ -498,6 +561,7 @@ export interface TopicPageRow {
 }
 
 export interface TopicPage {
+  history?: TopicHistory;
   topic: TopicSummary & { groupName: string; /** Every listed report, selected or not. */ poolTotal: number };
   /** The site's modules' parts of the page, under their names; each module's web part draws its own. */
   modules: Record<string, unknown>;

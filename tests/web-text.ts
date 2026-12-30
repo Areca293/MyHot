@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
-import { parse } from "@babel/parser";
-import { webFiles, type Violation } from "./source-checks.ts";
+import { forEachChild, parseTs, walk, webFiles, type AstNode as Node, type Violation } from "./source-checks.ts";
 
 const CJK = /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/;
 
@@ -8,9 +7,6 @@ const CJK = /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/;
 export const CHINESE_ONLY: Array<{ pattern: RegExp; why: string }> = [
   { pattern: /^apps\/web\/app\/(?:routes\/admin(?:-login\.tsx$|\/)|features\/admin\/)/, why: "the back office shell is for the owner only" },
 ];
-
-// Babel's AST, as far as this check reads it.
-interface Node { type: string; loc?: { start: { line: number } }; [key: string]: unknown }
 
 const calleeName = (callee: Node): string | null =>
   callee.type === "Identifier" ? (callee.name as string)
@@ -43,7 +39,7 @@ function textOf(node: Node): string | null {
 }
 
 function fileTextViolations(source: string): Violation[] {
-  const ast = parse(source, { sourceType: "module", plugins: ["typescript", "jsx"], errorRecovery: false }) as unknown as Node;
+  const ast = parseTs(source);
   const hits: Violation[] = [];
   const path: Node[] = [];
   const visit = (node: Node) => {
@@ -53,12 +49,7 @@ function fileTextViolations(source: string): Violation[] {
       const fix = verdict(path);
       if (fix) hits.push({ line: node.loc?.start.line ?? 0, fix: `${fix}：${text.trim().slice(0, 40)}` });
     }
-    for (const key of Object.keys(node)) {
-      if (key === "loc" || key === "start" || key === "end" || key === "extra" || key.endsWith("Comments")) continue;
-      const value = node[key];
-      if (Array.isArray(value)) { for (const v of value) if (v && typeof v === "object" && typeof (v as Node).type === "string") visit(v as Node); }
-      else if (value && typeof value === "object" && typeof (value as Node).type === "string") visit(value as Node);
-    }
+    forEachChild(node, visit);
     path.pop();
   };
   visit(ast);
@@ -78,7 +69,7 @@ export function webTextViolations(): Map<string, Violation[]> {
 const ROUTER_LINK_EXPORTS = new Set(["Link", "NavLink", "useNavigate"]);
 
 export function fileRouterLinkViolations(source: string): Violation[] {
-  const ast = parse(source, { sourceType: "module", plugins: ["typescript", "jsx"], errorRecovery: false }) as unknown as Node;
+  const ast = parseTs(source);
   const body = ((ast.program as Node).body as Node[]);
   const hits: Violation[] = [];
   const namespaces = new Set<string>();
@@ -98,7 +89,7 @@ export function fileRouterLinkViolations(source: string): Violation[] {
     if (names.length) hits.push({ line: stmt.loc?.start.line ?? 0, fix: `${names.join("、")} 从 lib/link 取：它让英文页上的链接留在 /en` });
   }
   if (namespaces.size > 0) {
-    const visit = (node: Node) => {
+    walk(ast, (node) => {
       if (node.type === "MemberExpression" && (node.object as Node).type === "Identifier" && namespaces.has((node.object as Node).name as string)) {
         const prop = node.property as Node;
         const name = !node.computed && prop.type === "Identifier" ? (prop.name as string)
@@ -122,14 +113,7 @@ export function fileRouterLinkViolations(source: string): Violation[] {
         }
         if (names.length) hits.push({ line: node.loc?.start.line ?? 0, fix: `${names.join("、")} 从 lib/link 取：它让英文页上的链接留在 /en` });
       }
-      for (const key of Object.keys(node)) {
-        if (key === "loc" || key === "start" || key === "end" || key === "extra" || key.endsWith("Comments")) continue;
-        const value = node[key];
-        if (Array.isArray(value)) { for (const v of value) if (v && typeof v === "object" && typeof (v as Node).type === "string") visit(v as Node); }
-        else if (value && typeof value === "object" && typeof (value as Node).type === "string") visit(value as Node);
-      }
-    };
-    visit(ast);
+    });
   }
   return hits;
 }

@@ -11,7 +11,7 @@ import path from "node:path";
 import { config } from "../config.ts";
 import { HOT_SIGNAL_PAYLOAD_DAYS, pruneExpiredHotSignalPayloads } from "../content/materials.ts";
 import { inBatches, sql } from "../db.ts";
-import { pruneStoryHeatHourly } from "../events/hot.ts";
+import { pruneHeatSamples, pruneStoryHeatHourly } from "../events/hot.ts";
 import { pruneGroupingDecisions } from "../events/related.ts";
 import { READING_DAYS, RECALL_DAYS } from "../events/recall.ts";
 import { expireFeedbackBans, pruneFeedbackSubmissionState } from "./feedback.ts";
@@ -130,6 +130,7 @@ export async function dailyRetention(now = new Date()) {
   const deletedIngestEvents = await inBatches(5000, limit => sql`DELETE FROM ingest_events WHERE id IN (
     SELECT id FROM ingest_events WHERE created_at < ${quarterAgo} LIMIT ${limit} FOR UPDATE)`);
   const deletedStoryHeat = await pruneStoryHeatHourly(monthAgo);
+  const deletedHeatSamples = await pruneHeatSamples(now);
   const deletedGroupingDecisions = await pruneGroupingDecisions(quarterAgo);
   const derivedCacheMs = DERIVED_CACHE_DAYS * DAY_MS;
   // Events the hub took (notify/agent.ts): their readers look back a day (handoff counts) or a week.
@@ -162,6 +163,7 @@ export async function dailyRetention(now = new Date()) {
     rolledUpSourceDays,
     deletedIngestEvents,
     deletedStoryHeat,
+    deletedHeatSamples,
     deletedGroupingDecisions,
     deletedAgentEvents,
     prunedCache,

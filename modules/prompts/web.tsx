@@ -1,4 +1,5 @@
-// Web registration for modules/prompts: sidebar Knowledge section, /more tools entry, and lazy /agent MCP part.
+// Web registration for modules/prompts: sidebar Knowledge section and /more tools entry.
+// The /agent MCP part is registered in site/modules/web-agent.ts so it loads with /agent.
 import { defineWebModule } from "@aihot/web/modules";
 import { IconCode } from "@aihot/web/components/icons";
 import { L } from "@aihot/web/lib/i18n";
@@ -15,5 +16,4 @@ export const promptsWeb = defineWebModule({
   tools: [
     { to: "/prompts", label: L("提示词与模板", "Prompts"), icon: <IconCode size={20} /> },
   ],
-  agent: () => import("./web/agent-part.ts"),
 });

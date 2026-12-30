@@ -280,6 +280,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, cache: SsrCache
   const url = new URL(target.startsWith("/") ? `http://web.local${target}` : target, "http://web.local");
   const normalizedPath = decodeURIComponent(url.pathname).replace(/\.data$/, "");
   const privatePage = isPrivatePage(normalizedPath);
+  if (!reading && !privatePage) {
+    res.writeHead(405, {
+      Allow: "GET, HEAD",
+      "Cache-Control": "private, no-store",
+      "X-Accel-Expires": "0",
+      ...(url.pathname.endsWith(".data") ? { "X-Robots-Tag": "noindex" } : {}),
+    });
+    return res.end("Method Not Allowed");
+  }
   const publicRead = reading && !privatePage;
   if (publicRead && url.pathname.endsWith(".data")) {
     url.searchParams.delete("_routes");

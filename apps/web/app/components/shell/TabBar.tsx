@@ -66,7 +66,8 @@ export function TabBar() {
               className={`relative flex flex-col items-center justify-center gap-[2px] text-ui-micro-8 transition-colors ${on ? "font-semibold text-accent" : "text-ink-3 active:text-ink"}`}
             >
               <Icon size={23} />
-              <span>{t(tab.label)}</span>
+              {/* A label may carry a soft hyphen for the narrow rail; the tab bar does not break at it. */}
+              <span className="hyphens-none">{t(tab.label)}</span>
             </IntentLink>
           );
         })}

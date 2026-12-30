@@ -186,6 +186,10 @@ docker compose run --rm setup && docker compose up -d
 
 下面按时间从新到旧列出每次更新要注意的事。
 
+#### 日报发布对齐的领头分类（2026 年 12 月 16 日）
+
+没有迁移。`industry/taxonomy.ts` 的 `RELEASE` 多了可选的 `leadCategory`：这类发布常由另一类报道领头时写那一类（示例行业包是 `ai-products`，产品帖先发新模型），同一件事另有官方的发布报道，日报就把它算进发布栏和报头计数。以前这一类在引擎里固定是 `ai-products`；自己改过 `RELEASE` 的站，要保留这种对齐就补上 `leadCategory`，不填就不对齐。
+
 #### 分类升级与既有数据
 
 软件版本（`software-release`）、可安装技能（`agent-skill`）和具体漏洞公告（`security-advisory`）使用新主分类。六个原分类继续使用已有 API、网页和 RSS 路径。分类升级复用 `category` 和 `tags`，无需数据库迁移。发布后，报告按新栏目编排，已出刊的旧内容沿用既有记录。
@@ -218,7 +222,7 @@ docker compose run --rm setup && docker compose up -d
 
 #### 钉钉内容推送（2026 年 11 月 6 日）
 
-新增一个可选的推送渠道：精选卡片可以推到钉钉群（自定义机器人，markdown 消息，支持加签）。没有迁移必做事项，`setup` 启动时自动执行；已有的飞书推送部署升级后行为不变。要用的话在 `.env` 里设 `DINGTALK_CONTENT_PUSH_ENABLED=true` 和 `DINGTALK_PUSH_WEBHOOK_URL`（机器人开了加签再设 `DINGTALK_PUSH_SECRET`），然后到后台“设置 → 通知目的地”启用“钉钉内容群”，与飞书内容推送互相独立、可同时开。详见 `.env.example` 里的说明。
+新增一个可选的推送渠道：精选卡片可以推到钉钉群（自定义机器人，markdown 消息，支持加签）。没有迁移必做事项，`setup` 启动时自动执行；已有的飞书推送部署升级后行为不变。配置和启用方法见[通知目的地](#通知目的地)，与飞书内容推送互相独立、可同时开。
 
 日报缺期告警按北京时间的具体日期跟踪，跨午夜不会自动恢复；只有对应日报存在才发恢复通知。新缺期检查最近 7 个日历日（含今天），不早于最早的日报或 reports.compose 运行记录；没有历史记录时只检查今天。已告警的日期在这 7 天里一直跟踪，关闭采集/模型或 worker 启动宽限期也不会把缺期当成恢复；超出 7 天仍没有日报的，发一条“没能补出、停止提醒”后不再提醒。旧的 report.daily 状态自动按首次告警时间迁移，保留提醒间隔。出刊后两小时告警、每小时提醒及飞书开关保持不变；无需数据库迁移。自定义 responder 若按旧 `report.daily` 精确匹配，需改为识别 `report.daily:YYYY-MM-DD` 日期键。
 

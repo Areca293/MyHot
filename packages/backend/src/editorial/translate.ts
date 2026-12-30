@@ -223,7 +223,7 @@ async function suppressFromTranslation(articleId: string, revision: number, rece
   });
 }
 
-export async function translateArticle(articleId: string, expectedRevision?: number, concurrency = 3, signal = shutdownSignal.signal, targetLang: BodyLanguage = "zh"): Promise<TranslateResult> {
+export async function translateArticle(articleId: string, expectedRevision?: number, concurrency = 3, signal: AbortSignal = shutdownSignal.signal, targetLang: BodyLanguage = "zh"): Promise<TranslateResult> {
   const [row] = await sql<{ revision: number; channel: string; language: string | null; body_html: string | null; body_text: string | null; x_post: { text?: string } | null; x_article: { title?: string; text?: string; html?: string } | null; title: string; selected: boolean; body_mode: string; visibility: string; licensed: boolean }[]>`
     SELECT a.revision, p.channel, a.language, a.body_html, a.body_text, a.x_post, a.x_article, p.title, p.selected, p.body_mode, p.visibility,
       (s.site_fulltext AND NOT p.suppress_original) AS licensed

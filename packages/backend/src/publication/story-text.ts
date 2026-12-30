@@ -13,6 +13,7 @@ type StoryCopy = { source: { title: string; digest: string | null; summary: stri
 
 export interface StoryText {
   digest: string | null;
+  digestPublishedAt: Date | null;
   digestUpdatedAt: Date | null;
   /** A saved event summary still supported verbatim by a current public report. */
   summary: string | null;
@@ -44,8 +45,9 @@ registerLocalCacheInvalidator((scope) => {
 
 async function readTexts(storyIds: number[], now: Date, lang?: Locale): Promise<Map<number, StoryText>> {
   if (storyIds.length === 0) return new Map();
-  const rows = await sql<{ id: number; digest: string | null; digest_updated_at: Date | null; digest_version: number | null; article_ids: string[] | null; inputs_hash: string | null; current: boolean; summary: string | null; single_report_summary: string | null; latest_id: string | null; latest_title: string; latest_at: Date; zh_copy: StoryCopy | null }[]>`
+  const rows = await sql<{ id: number; digest: string | null; digest_updated_at: Date | null; first_digest_at: Date | null; digest_version: number | null; article_ids: string[] | null; inputs_hash: string | null; current: boolean; summary: string | null; single_report_summary: string | null; latest_id: string | null; latest_title: string; latest_at: Date; zh_copy: StoryCopy | null }[]>`
     SELECT st.id, st.digest, st.digest_updated_at, st.digest_version, saved.article_ids, saved.inputs_hash,
+      (SELECT created_at FROM story_digests WHERE story_id = st.id ORDER BY version LIMIT 1) AS first_digest_at,
       ${lang === "zh" ? sql`st.zh_copy` : sql`NULL`} AS zh_copy,
       CASE WHEN EXISTS (
         SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
@@ -81,6 +83,7 @@ async function readTexts(storyIds: number[], now: Date, lang?: Locale): Promise<
       && digestInputsHashMatches((byStory.get(Number(r.id)) ?? []).filter((p) => saved.has(p.id)), r.inputs_hash, r.digest_version);
     return [Number(r.id), {
       digest: current ? (r.zh_copy?.source.digest === r.digest ? r.zh_copy?.digest ?? r.digest : r.digest) : null,
+      digestPublishedAt: current ? r.first_digest_at : null,
       digestUpdatedAt: current ? r.digest_updated_at : null,
       summary: r.zh_copy?.source.summary === r.summary ? r.zh_copy?.summary ?? r.summary : r.summary,
       singleReportSummary: r.single_report_summary,

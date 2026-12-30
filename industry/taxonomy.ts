@@ -26,9 +26,11 @@ export const CATEGORIES = [
 /**
  * 这个行业最受关注的一类发布（AI 行业是新模型）：日报报头的“N 个新模型”、改分类后修订已出的报告都按它数。
  * category 是类别，tag 是标签，两者都对上才算；unit 接在数字后面。
+ * leadCategory 可不填：这类发布常由另一类报道领头时写那一类（AI 行业是产品帖先发新模型），
+ * 同一件事另有官方的发布报道，日报就把它算进发布；不填就不这样对齐。
  * 没有这样一类的行业设成 null，报头就不显示这个数。
  */
-export const RELEASE: { category: string; tag: string; unit: string } | null = { category: "ai-models", tag: "模型发布", unit: "个新模型" };
+export const RELEASE: { category: string; tag: string; unit: string; leadCategory?: string } | null = { category: "ai-models", tag: "模型发布", unit: "个新模型", leadCategory: "ai-products" };
 
 /** 周报月报的总述可以直接写、不必在报道里找到出处的行业通用词（小写）。站名会自动算进去。 */
 export const PLAIN_TERMS: readonly string[] = ["ai", "api", "llm", "gpu", "agi", "ceo", "ipo"];
@@ -180,6 +182,23 @@ export const ENTITIES: Record<string, { name: string; displayTag: string | null;
   apple: { name: "Apple", displayTag: null, ownerOnly: true, aliases: ["Apple", "苹果"], orgNames: ["Apple", "苹果"] },
 };
 
+// These legacy company slugs identify individual products. When a different actor
+// is on record, a third-party article needs independent evidence of the product.
+export const PRODUCT_TOPICS: Record<string, string[]> = { cursor: ["Grok Build"], kling: [] };
+
+// Extra product names belong to topic browsing only, not to grouping or prompt identity.
+export const TOPIC_IDENTITIES: Record<string, string[]> = {
+  bytedance: ["字节", "Seedance", "Seedream", "Volcano Engine", "字节跳动火山引擎"],
+  tencent: ["混元"],
+  stepfun: ["Step Plan"],
+  "ant-group": ["inclusionAI（蚂蚁）", "inclusionAI（蚂蚁集团 Venus Team）", "Ant Group Bailing"],
+  apple: ["Apple Machine Learning Research", "Apple ML Research", "MacBook", "iPhone", "Apple Intelligence"],
+  amazon: ["Amazon Science", "Amazon Web Services team"],
+  baidu: ["百度文心团队"],
+  xiaohongshu: ["小红书 Dots 团队", "小红书 RedRSI 团队", "小红书大模型基建部（RAI Studio）"],
+  openbmb: ["面壁智能 OpenBMB", "MiniCPM-V 团队"],
+};
+
 /**
  * 身份词典：摘要和标题里出现的公司，必须在原文里也出现过，否则退回原标题、丢掉摘要（防止模型张冠李戴）。
  * 行业没有这个问题时可以留空数组。
@@ -217,6 +236,9 @@ export const IDENTITY_LEXICON: ReadonlyArray<{ id: string; name: string; pattern
   { id: "apple", name: "Apple AI", patterns: [/\bapple\s?(intelligence|silicon|ai)\b|苹果(智能|\s?AI)/i] },
   { id: "amazon", name: "Amazon / AWS", patterns: [/amazon|\baws\b|亚马逊/i] },
   { id: "baidu", name: "百度文心", patterns: [/百度|baidu|文心|\bernie\s?bot\b/i] },
+  { id: "world-labs", name: "World Labs", patterns: [/\bworld\s?labs\b/i] },
+  { id: "thinking-machines", name: "Thinking Machines Lab", patterns: [/\bthinking\s?machines(?:\s+lab)?\b/i] },
+  { id: "amd", name: "AMD", patterns: [/\bAMD\b|advanced\s+micro\s+devices/i] },
 ];
 
 /** 这些域名上的文章，发布方就是对应的公司（托管平台如 GitHub、arXiv 不算）。 */

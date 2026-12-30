@@ -84,7 +84,7 @@ export const RELATED_TOPIC_LABELS: Readonly<Record<string, Phrase>> = {
   "software-engineering": L("软件工程", "Software Engineering"),
   "skill-packs": L("技能包与用法", "Skill Packs & Guides"),
   "agent-skills": L("AI Agent 与 Skills", "AI Agents & Skills"),
-  mcp: L("MCP 与工具调用", "MCP & Tool Use"),
+  mcp: L("MCP 协议", "MCP"),
   "agent-memory": L("智能体记忆与上下文", "Memory & Context"),
   cybersecurity: L("网络安全", "Cybersecurity"),
   coding: L("AI 编码", "AI Coding"),
