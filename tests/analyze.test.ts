@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { after, before, test } from "node:test";
 import { closeDb, sql } from "@aihot/backend/db";
 import { upsertMaterial } from "@aihot/backend/content/materials";
-import { analyzeArticle as analyze, buildMaterial, loadAnalyzeInput, normalizeAnalysis, normalizeStructure, runAnalysis, SCORE_CRITICAL_BAND, selectionThreshold, StructureSchema, type AnalyzeInputArticle, UNDERSTAND_FLOOR } from "@aihot/backend/editorial/analyze";
+import { analyzeArticle as analyze, buildMaterial, loadAnalyzeInput, normalizeAnalysis, normalizeStructure, runAnalysis, runUnderstand, SCORE_CRITICAL_BAND, selectionThreshold, StructureSchema, type AnalyzeInputArticle, UNDERSTAND_FLOOR } from "@aihot/backend/editorial/analyze";
 import { createSource, updateSource } from "@aihot/backend/admin/sources";
 import { processArticle, queueProcessing } from "@aihot/backend/jobs/content";
 import { publishArticle } from "@aihot/backend/publication/publish";
@@ -90,6 +90,15 @@ const provider = await stub(async (_hit, req) => {
   // An outage of the writing model (the outage test's own primary); its backup at another provider answers.
   if (marker.startsWith("OUTAGE") && (body as { model?: string }).model === "test-outage-primary") return new Reply(503, { error: "temporary outage" });
   const answer = (content: unknown) => ({ id: `stub-${requests.length}`, model: "stub", choices: [{ message: { content: typeof content === "string" ? content : JSON.stringify(content) } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+  if (user.includes("TECHNICAL_NAMES")) {
+    if (step === "score") return answer({ attentionScore: 1 });
+    if (step === "structure_summarize") return answer({ ...englishCopy("Robotics lab tests π₁", "The report covers τ-Voice."), scope: "single" });
+    if (step === "understand") {
+      if (user.includes("NO_ROLE")) return answer({ title: "Agency report", summary: "Report published.", reason: "New results." });
+      const summary = user.includes("MATH_GLYPH") ? "It used 𝜏-Voice." : user.includes("MIXED") ? "The lab gave a 演示." : "It also used τ-Voice.";
+      return answer(englishCopy("Robotics lab tests π1", summary));
+    }
+  }
   if (step === "prefilter" && prefilterHold) {
     const waiting = prefilterHold;
     waiting.entered.open();
@@ -404,6 +413,27 @@ test("a short post in Chinese is its own copy; a content-filter refusal is trans
   const sensitive = await analyzeArticle(await article("SENSITIVE"));
   assert.deepEqual([sensitive!.output!.selected, sensitive!.output!.titleZh], [true, "翻译标题 SENSITIVE"]);
   assert.deepEqual(calls("SENSITIVE").filter((s) => s === "understand" || s === "summarize"), ["understand", "summarize"]);
+});
+
+test("English briefs and assessments preserve technical names only when the original supports them", async () => {
+  const check = async (text: string) => {
+    const id = await article("TECHNICAL_NAMES-" + tag(), { title: "TECHNICAL_NAMES", bodyText: text + " " + LONG });
+    const input = (await loadAnalyzeInput(id))!;
+    if (text.startsWith("BRIEF")) return (await runAnalysis(input, { copyLocale: "en" })).writing;
+    return runUnderstand(input, { copyLocale: "en" });
+  };
+  const brief = await check("BRIEF: trial of π1 and 𝜏-Voice.");
+  assert.equal(brief?.titleZh, "Robotics lab tests π₁");
+  assert.equal(brief?.summaryZh, "The report covers τ-Voice.");
+  const full = await check("Testing π₁ and τ-Voice.");
+  assert.equal(full?.titleZh, "Robotics lab tests π1");
+  assert.equal(full?.itemType, "product_launch");
+  await assert.rejects(check("BRIEF: tested π12 and τ-Voice."), ModelOutputError);
+  await assert.rejects(check("BRIEF: tested π1.5B and τ-Voice."), ModelOutputError);
+  await assert.rejects(check("MATH_GLYPH: tested π1 only."), ModelOutputError);
+  await assert.rejects(check("Testing π1 and a different benchmark."), ModelOutputError);
+  await assert.rejects(check("MIXED: π1 and τ-Voice."), ModelOutputError);
+  await assert.rejects(check("NO_ROLE: report."), ModelOutputError);
 });
 
 test("short names support their own entities without implying unrelated products or employers", () => {
