@@ -406,6 +406,19 @@ test("a short post in Chinese is its own copy; a content-filter refusal is trans
   assert.deepEqual(calls("SENSITIVE").filter((s) => s === "understand" || s === "summarize"), ["understand", "summarize"]);
 });
 
+test("short names support their own entities without implying unrelated products or employers", () => {
+  const accepts = (text: string, summaryZh: string) => enforceIdentity(
+    { title: "News", text, sourceKind: "rss" }, { titleZh: "News", summaryZh }, "en",
+  ).identityGuard.outcome === "pass";
+  assert.ok(accepts("Contributions to @vllm_project.", "The contributors worked on vLLM."));
+  assert.ok(accepts("Speakers from MSFT and others.", "The list includes Microsoft."));
+  assert.ok(accepts("Linux on Apple M6", "Linux runs on Apple Silicon."));
+  assert.ok(!accepts("@vllm_project_fan and XMSFT", "Microsoft is working on vLLM."));
+  assert.ok(!accepts("Linux on Apple M6", "Apple Intelligence is supported."));
+  assert.ok(!accepts("Linux on an M6", "Linux runs on Apple Silicon."));
+  assert.ok(!accepts("The committee named Sam Altman.", "OpenAI participated."));
+});
+
 test("guards: a company the input does not name is not written in; long summaries are cut at sentences", () => {
   const input = { title: "某实验室发布新模型", text: "某实验室发布了一个新模型，参数规模和价格都有说明。", sourceKind: "rss" };
   const guarded = enforceIdentity(input, { titleZh: "OpenAI 发布新模型", summaryZh: "某实验室发布新模型。" });
