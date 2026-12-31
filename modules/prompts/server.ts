@@ -1,15 +1,32 @@
-// Server integration for modules/prompts: /api/v1/agent/prompts, MCP get_prompts tool, sitemap entries, and llms.txt.
+// Server integration for modules/prompts:
+// - Public & Admin HTTP routes
+// - /api/v1/agent/prompts, MCP get_prompts, sitemap, and llms.txt reading from backend/read.ts
+// - Phase 2 Worker model step, queue, Europe/Dublin DST-aware schedules, and bounded table retention
 import { z } from "zod";
 import type { Locale } from "@aihot/contracts/i18n";
 import { mcpToolName } from "@aihot/contracts/mcp";
 import { SITE } from "@aihot/site";
 import { config } from "@aihot/backend/config";
-import { sha256, stableJson } from "@aihot/backend/lib/ids";
-import { defineServerModule, type ServerModule } from "@aihot/backend/modules";
+import { enqueueOn, MIN_QUEUE_DELETE_AFTER_SECONDS } from "@aihot/backend/jobs/queue";
+import { defineQueue, defineServerModule, type ServerModule } from "@aihot/backend/modules";
 import { siteUrl } from "@aihot/backend/publication/links";
-import { findPromptTemplate, PROMPT_KINDS, PROMPT_TEMPLATES, type PromptKind } from "./catalog.ts";
+import { registerAdminPromptRoutes, type CurateJobPayload } from "./api/admin.ts";
+import { registerPublicPromptRoutes } from "./api/public.ts";
 import {
-  filterPromptTemplates,
+  discoverPromptProposals,
+  isDublinSlot,
+  promptsCurationEnabled,
+  refreshPromptProposals,
+} from "./backend/curation.ts";
+import {
+  getPublishedPromptBySlug,
+  listPublishedPrompts,
+  revisionForPrompt,
+  revisionForPrompts,
+} from "./backend/read.ts";
+import { prunePromptProposals } from "./backend/store.ts";
+import { PROMPT_KINDS, type PromptKind } from "./catalog.ts";
+import {
   formatPromptDetailMarkdown,
   formatPromptDetailStructured,
   formatPromptNotFound,
@@ -35,8 +52,72 @@ function resolveLang(args: { lang?: unknown; q?: unknown }): Locale {
   return "en";
 }
 
+export const promptsCurateQueue = defineQueue<CurateJobPayload>({
+  name: "prompts.curate",
+  options: {
+    notify: true,
+    policy: "short",
+    retryLimit: 1,
+    retryDelay: 60,
+    expireInSeconds: 1800,
+    deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS,
+  },
+  worker: { batchSize: 1, pollingIntervalSeconds: 5 },
+  run: async (jobs) => {
+    const results = [];
+    for (const job of jobs) {
+      if (job.mode === "discover") results.push(await discoverPromptProposals());
+      else results.push(await refreshPromptProposals());
+    }
+    return results;
+  },
+});
+
 export const promptsServer: ServerModule = defineServerModule({
   name: "prompts",
+  tables: {
+    prompt_templates: "core",
+    prompt_proposals: "bounded",
+  },
+  models: {
+    prompts_curate: {
+      label: "提示词提案与保鲜（从精选文章发现新模板、复核旧模板时效）",
+      env: "PROMPTS_CURATE_MODEL",
+      purposes: ["prompts_discover", "prompts_refresh"],
+    },
+  },
+  queues: [promptsCurateQueue],
+  schedules: [
+    {
+      // Ireland (Europe/Dublin) Wednesday & Saturday 05:30 -> Beijing 12:30 (IST) / 13:30 (GMT).
+      name: "prompts.discover",
+      cron: "30 12,13 * * 3,6",
+      when: () => promptsCurationEnabled(),
+      hasWork: (result) => Boolean(result && typeof result === "object" && (result as { queued?: boolean }).queued),
+      run: async () => {
+        if (!isDublinSlot(new Date(), 5, 30)) return { skipped: "dst-slot" };
+        const jobId = await enqueueOn(promptsCurateQueue, { mode: "discover", trigger: "schedule" });
+        return { queued: true, jobId };
+      },
+    },
+    {
+      // Ireland (Europe/Dublin) Sunday 06:00 -> Beijing 13:00 (IST) / 14:00 (GMT).
+      name: "prompts.refresh",
+      cron: "0 13,14 * * 0",
+      when: () => promptsCurationEnabled(),
+      hasWork: (result) => Boolean(result && typeof result === "object" && (result as { queued?: boolean }).queued),
+      run: async () => {
+        if (!isDublinSlot(new Date(), 6, 0)) return { skipped: "dst-slot" };
+        const jobId = await enqueueOn(promptsCurateQueue, { mode: "refresh", trigger: "schedule" });
+        return { queued: true, jobId };
+      },
+    },
+  ],
+  retention: async (now) => prunePromptProposals(now, 90),
+  http: (app) => {
+    registerPublicPromptRoutes(app);
+    registerAdminPromptRoutes(app, promptsCurateQueue);
+  },
   agent: {
     abilities: [
       {
@@ -45,13 +126,15 @@ export const promptsServer: ServerModule = defineServerModule({
         ask: "实用的提示词、系统指令、AGENTS.md / SKILL.md 配置与多步工作流模板",
         etagPrefix: "agent-prompts",
         cacheControl: "public, max-age=300, s-maxage=3600, must-revalidate",
-        answer: async () =>
-          formatPromptsIndexMarkdown(PROMPT_TEMPLATES, {
+        answer: async () => {
+          const templates = await listPublishedPrompts({ sort: "featured" });
+          return formatPromptsIndexMarkdown(templates, {
             siteName: SITE.name,
             baseUrl: config.siteUrl,
             lang: "zh",
             toolName: TOOL_NAME,
-          }),
+          });
+        },
         mcp: {
           tool: TOOL,
           use: "for curated prompt templates, system prompts, AGENTS.md/SKILL.md configs and workflows",
@@ -69,7 +152,7 @@ export const promptsServer: ServerModule = defineServerModule({
 
             const slug = parsed.slug?.trim();
             if (slug) {
-              const template = findPromptTemplate(slug);
+              const template = await getPublishedPromptBySlug(slug);
               if (!template) return formatPromptNotFound(slug, opts);
               return {
                 text: formatPromptDetailMarkdown(template, opts),
@@ -80,7 +163,7 @@ export const promptsServer: ServerModule = defineServerModule({
             const q = parsed.q?.trim() || undefined;
             const kind: PromptKind | undefined = parsed.kind;
             const audience = parsed.audience;
-            const matched = filterPromptTemplates(PROMPT_TEMPLATES, { kind, audience, q });
+            const matched = await listPublishedPrompts({ kind, audience, q, sort: "featured" });
             const indexOpts = {
               ...opts,
               filters: { kind, audience, q },
@@ -94,28 +177,35 @@ export const promptsServer: ServerModule = defineServerModule({
       },
     ],
   },
-  llms: () => ({
-    pages: [
-      `- [提示词与 Agent 模板库](${siteUrl("/prompts", "zh")}): 精选 ${PROMPT_TEMPLATES.length} 套中英文提示词、系统指令、AGENTS.md / SKILL.md 配置与多步工作流，支持在线变量填槽、一键复制与 Markdown 下载（英文版：${siteUrl("/prompts", "en")}）；也可通过 /api/v1/agent/prompts 或 MCP 工具 ${TOOL_NAME} 读取`,
-    ],
-  }),
+  llms: async () => {
+    const templates = await listPublishedPrompts({ sort: "featured" });
+    return {
+      pages: [
+        `- [提示词与 Agent 模板库](${siteUrl("/prompts", "zh")}): 精选 ${templates.length} 套中英文提示词、系统指令、AGENTS.md / SKILL.md 配置与多步工作流，支持在线变量填槽、一键复制与 Markdown 下载（英文版：${siteUrl("/prompts", "en")}）；也可通过 /api/v1/agent/prompts 或 MCP 工具 ${TOOL_NAME} 读取`,
+      ],
+    };
+  },
   sitemap: {
     entries: async (withRevisions) => {
-      const indexRevision = withRevisions
-        ? sha256(stableJson(PROMPT_TEMPLATES.map((tpl) => [tpl.slug, tpl.title, tpl.summary, tpl.body])))
-        : undefined;
+      const templates = await listPublishedPrompts({ sort: "featured" });
+      const indexRevision = withRevisions ? revisionForPrompts(templates) : undefined;
+      const latestUpdate = templates.reduce<Date | null>((acc, tpl) => {
+        if (!tpl.updatedAt) return acc;
+        const d = new Date(tpl.updatedAt);
+        return !acc || d > acc ? d : acc;
+      }, null);
       return [
         {
           loc: "/prompts",
           english: true,
+          ...(latestUpdate ? { lastmod: latestUpdate } : {}),
           ...(indexRevision ? { revision: indexRevision } : {}),
         },
-        ...PROMPT_TEMPLATES.map((tpl) => ({
+        ...templates.map((tpl) => ({
           loc: `/prompts/${tpl.slug}`,
           english: true,
-          ...(withRevisions
-            ? { revision: sha256(stableJson([tpl.slug, tpl.title, tpl.summary, tpl.body, tpl.variables, tpl.tips])) }
-            : {}),
+          ...(tpl.updatedAt ? { lastmod: new Date(tpl.updatedAt) } : {}),
+          ...(withRevisions ? { revision: revisionForPrompt(tpl) } : {}),
         })),
       ];
     },
