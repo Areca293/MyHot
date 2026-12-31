@@ -585,13 +585,14 @@ export async function topicPageCounts(now?: Date, revisions = false): Promise<To
 const poolCounts = new Map<string, Cached<number>>();
 
 registerLocalCacheInvalidator(scope => {
-  const contentChanged = matchesCacheScope(scope, ["lists"]);
+  const isModule = scope.startsWith("module:");
+  const contentChanged = isModule || matchesCacheScope(scope, ["lists"]);
   if (contentChanged) {
     indexGeneration++;
     indexCaches = new WeakMap();
     for (const count of poolCounts.values()) count.clear();
   }
-  if (matchesCacheScope(scope, [], false)) brandCaches = new WeakMap();
+  if (isModule || matchesCacheScope(scope, [], false)) brandCaches = new WeakMap();
 });
 
 /** Every listed report of the topic, selected or not (收录). */
