@@ -21,7 +21,7 @@ type Lookup = ReturnType<typeof prepareMentionLookup>;
 let dictionaries = new WeakMap<readonly ServerModule[], Cached<Lookup>>();
 
 registerLocalCacheInvalidator((scope) => {
-  if (matchesCacheScope(scope, [], false)) dictionaries = new WeakMap();
+  if (scope.startsWith("module:") || matchesCacheScope(scope, [], false)) dictionaries = new WeakMap();
 });
 
 function dictionary(): Promise<Lookup> {

@@ -169,6 +169,7 @@ export const STATIC_CACHE_SCOPES = [
 export const PREFIXED_CACHE_SCOPES = [
   "article:",
   "content-wide:",
+  "module:",
 ] as const;
 
 export type StaticCacheScope = (typeof STATIC_CACHE_SCOPES)[number];
@@ -219,6 +220,14 @@ export function shouldEvictPath(pathname: string, scope: string): boolean {
   }
   if (scope === "reports") {
     return REPORT_PATH.test(path) || REPORT_API.test(path);
+  }
+  if (scope.startsWith("module:")) {
+    const mod = scope.slice("module:".length);
+    if (!mod) return true;
+    const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(
+      `^(?:/(?:zh/)?${escaped}(?:/|\\.data|$)|/api/v1/(?:agent/)?${escaped}(?:/|$)|/api/v1/agent$|/(?:zh/)?llms\\.txt$|/sitemap\\.xml$|/sitemaps/)`,
+    ).test(path);
   }
   return true;
 }

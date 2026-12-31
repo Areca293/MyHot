@@ -482,6 +482,9 @@ export async function emit<K extends Exclude<keyof EngineHooks, "requestAnswered
   } else if (hook === "storyChanged") {
     const [change, tx] = args as Parameters<EngineHooks["storyChanged"]>;
     await notifyPublicCache(change.digestOnly ? "story-digest" : "lists", tx);
+  } else if (hook === "moduleChanged") {
+    const [change, tx] = args as Parameters<EngineHooks["moduleChanged"]>;
+    await notifyPublicCache(`module:${change.module}`, tx);
   }
   for (const m of installed) {
     const handler = m.on?.[hook] as ((...a: Parameters<EngineHooks[K]>) => Promise<void>) | undefined;
