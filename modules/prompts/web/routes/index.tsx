@@ -1,6 +1,6 @@
 // Prompt & Agent template library index page (/prompts & /zh/prompts).
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useLoaderData, useSearchParams } from "react-router";
 import { SITE } from "@aihot/site";
 import { IconArrowRight, IconBookmark, IconClose, IconSearch } from "@aihot/web/components/icons";
 import { PhoneBar } from "@aihot/web/components/shell/PhoneBar";
@@ -9,7 +9,7 @@ import { buttonClass, ToggleChip } from "@aihot/web/components/ui/Controls";
 import { IntentLink } from "@aihot/web/components/ui/IntentLink";
 import { EmptyState } from "@aihot/web/components/ui/Page";
 import { PillTabs } from "@aihot/web/components/ui/Tabs";
-import { edgeTtl } from "@aihot/web/lib/api.server";
+import { cachedPage, loadOr404 } from "@aihot/web/lib/api.server";
 import { useHydrated } from "@aihot/web/lib/hydration";
 import { L, localeOf, localizePath, translator, useT } from "@aihot/web/lib/i18n";
 import { breadcrumbLd, listPath, pageMeta, siteUrl } from "@aihot/web/lib/seo";
@@ -17,9 +17,7 @@ import {
   PROMPT_KIND_META,
   PROMPT_KINDS,
   PROMPT_SCENARIO_LIST,
-  PROMPT_TEMPLATES,
   type PromptKind,
-  type PromptTemplate,
 } from "../../catalog.ts";
 import {
   filterPromptTemplates,
@@ -28,13 +26,16 @@ import {
   type PromptAudienceFilter,
   type PromptKindFilter,
 } from "../../render.ts";
+import type { PublicPromptsListResponse, PublicPromptTemplate } from "../../schema.ts";
 import { PromptAudienceBadge, PromptKindBadge } from "../components.tsx";
 import { toggleSavedPrompt, useSavedPromptSlugs } from "../storage.ts";
 
 export const handle: Screen = { tab: "me", name: L("提示词与模板", "Prompts") };
+export { pageHeaders as headers } from "@aihot/web/lib/api.server";
 
-export function headers() {
-  return edgeTtl(3600);
+export async function loader({ request }: { request: Request }) {
+  const payload = await loadOr404<PublicPromptsListResponse>("/api/v1/prompts", { signal: request.signal });
+  return cachedPage(300, payload);
 }
 
 const VALID_SCENARIOS = new Set(PROMPT_SCENARIO_LIST.map((s) => s.key));
@@ -58,9 +59,16 @@ function readQueryFilters(search: string): {
   };
 }
 
-export function meta({ location }: { location: { pathname: string; search: string } }) {
+export function meta({
+  loaderData,
+  location,
+}: {
+  loaderData?: PublicPromptsListResponse;
+  location: { pathname: string; search: string };
+}) {
   const locale = localeOf(location.pathname);
   const t = translator(locale);
+  const items = loaderData?.items ?? [];
   const f = readQueryFilters(location.search);
   const filtered = f.audience !== "all" || f.kind !== "all" || !!f.scenario || !!f.q;
   const path = listPath("/prompts", {
@@ -73,8 +81,8 @@ export function meta({ location }: { location: { pathname: string; search: strin
   const url = (p: string) => `${base}${localizePath(p, locale)}`;
   const title = t("提示词与 Agent 模板库", "Prompt & Agent Template Library");
   const description = t(
-    `精选 ${PROMPT_TEMPLATES.length} 套中英文提示词、系统指令、AGENTS.md / SKILL.md 配置与多步工作流，覆盖大众效率与研发工程，支持在线填槽、一键复制与下载。`,
-    `${PROMPT_TEMPLATES.length} curated bilingual prompts, system prompts, AGENTS.md / SKILL.md configs, and workflows for everyday productivity and engineering—fill slots, copy, or download.`,
+    `精选 ${items.length} 套中英文提示词、系统指令、AGENTS.md / SKILL.md 配置与多步工作流，覆盖大众效率与研发工程，支持在线填槽、一键复制与下载。`,
+    `${items.length} curated bilingual prompts, system prompts, AGENTS.md / SKILL.md configs, and workflows for everyday productivity and engineering—fill slots, copy, or download.`,
   );
   return pageMeta({
     locale,
@@ -97,8 +105,8 @@ export function meta({ location }: { location: { pathname: string; search: strin
             isPartOf: { "@id": `${url("/")}#website` },
             mainEntity: {
               "@type": "ItemList",
-              numberOfItems: PROMPT_TEMPLATES.length,
-              itemListElement: PROMPT_TEMPLATES.map((tpl, idx) => ({
+              numberOfItems: items.length,
+              itemListElement: items.map((tpl, idx) => ({
                 "@type": "ListItem",
                 position: idx + 1,
                 name: t(tpl.title),
@@ -120,7 +128,7 @@ function PromptCard({
   bumped,
   onToggleSave,
 }: {
-  template: PromptTemplate;
+  template: PublicPromptTemplate;
   saved: boolean;
   hydrated: boolean;
   bumped: number;
@@ -205,6 +213,7 @@ function PromptCard({
 }
 
 export default function PromptsIndexPage() {
+  const { items: templates } = useLoaderData<typeof loader>();
   const t = useT();
   const [params, setParams] = useSearchParams();
   const hydrated = useHydrated();
@@ -246,15 +255,15 @@ export default function PromptsIndexPage() {
 
   const audienceCounts = useMemo(
     () => ({
-      all: PROMPT_TEMPLATES.length,
-      general: filterPromptTemplates(PROMPT_TEMPLATES, { audience: "general" }).length,
-      builder: filterPromptTemplates(PROMPT_TEMPLATES, { audience: "builder" }).length,
+      all: templates.length,
+      general: filterPromptTemplates(templates, { audience: "general" }).length,
+      builder: filterPromptTemplates(templates, { audience: "builder" }).length,
     }),
-    [],
+    [templates],
   );
 
   const kindCounts = useMemo(() => {
-    const scoped = filterPromptTemplates(PROMPT_TEMPLATES, { audience });
+    const scoped = filterPromptTemplates(templates, { audience });
     const counts: Record<PromptKindFilter, number> = {
       all: scoped.length,
       prompt: 0,
@@ -264,19 +273,19 @@ export default function PromptsIndexPage() {
     };
     for (const tpl of scoped) counts[tpl.kind]++;
     return counts;
-  }, [audience]);
+  }, [templates, audience]);
 
   const visible = useMemo(
     () =>
-      filterPromptTemplates(PROMPT_TEMPLATES, {
+      filterPromptTemplates(templates, {
         audience,
         kind,
         scenario,
         q,
         savedOnly: hydrated && savedOnly,
         savedSlugs: savedSet,
-      }),
-    [audience, kind, scenario, q, hydrated, savedOnly, savedSet],
+      }) as PublicPromptTemplate[],
+    [templates, audience, kind, scenario, q, hydrated, savedOnly, savedSet],
   );
 
   const hasFilters = audience !== "all" || kind !== "all" || !!scenario || q.trim().length > 0 || savedOnly;
@@ -417,22 +426,32 @@ export default function PromptsIndexPage() {
       {visible.length === 0 ? (
         <div className="card mt-6">
           <EmptyState
-            title={savedOnly && savedSlugs.length === 0 ? t("还没有收藏的模板", "No saved templates yet") : t("没有匹配的模板", "No matching templates")}
+            title={
+              templates.length === 0
+                ? t("暂无已发布模板", "No published templates yet")
+                : savedOnly && savedSlugs.length === 0
+                  ? t("还没有收藏的模板", "No saved templates yet")
+                  : t("没有匹配的模板", "No matching templates")
+            }
             action={
-              <button type="button" onClick={resetAllFilters} className={buttonClass("secondary", "md")}>
-                {t("查看全部模板", "Show all templates")}
-              </button>
+              hasFilters ? (
+                <button type="button" onClick={resetAllFilters} className={buttonClass("secondary", "md")}>
+                  {t("查看全部模板", "Show all templates")}
+                </button>
+              ) : undefined
             }
           >
-            {savedOnly && savedSlugs.length === 0
-              ? t(
-                  "点击任意模板卡片右上角的书签图标即可收藏到本机浏览器，方便随时回看。",
-                  "Select the bookmark icon on any template card to save it locally in this browser.",
-                )
-              : t(
-                  "试试放宽受众或形态筛选，或换一个更简短的关键词。",
-                  "Try broadening your audience or kind filter, or search with a shorter keyword.",
-                )}
+            {templates.length === 0
+              ? t("模板库尚未发布条目，请稍后再来查看。", "No templates have been published yet. Please check back soon.")
+              : savedOnly && savedSlugs.length === 0
+                ? t(
+                    "点击任意模板卡片右上角的书签图标即可收藏到本机浏览器，方便随时回看。",
+                    "Select the bookmark icon on any template card to save it locally in this browser.",
+                  )
+                : t(
+                    "试试放宽受众或形态筛选，或换一个更简短的关键词。",
+                    "Try broadening your audience or kind filter, or search with a shorter keyword.",
+                  )}
           </EmptyState>
         </div>
       ) : (

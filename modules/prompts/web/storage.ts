@@ -1,6 +1,6 @@
 // Browser-local saved prompt slugs persisted through the shared createLocalStore primitive.
 import { createLocalStore } from "@aihot/web/lib/local-state";
-import { PROMPT_SLUG_SET } from "../catalog.ts";
+import { PROMPT_SLUG_RE } from "../schema.ts";
 
 const SAVED_PROMPTS_KEY = "myhot-saved-prompts-v1";
 const EMPTY_SLUGS: string[] = [];
@@ -10,7 +10,7 @@ function parseSavedSlugs(raw: unknown): string[] {
   const seen = new Set<string>();
   const valid: string[] = [];
   for (const item of raw) {
-    if (typeof item === "string" && PROMPT_SLUG_SET.has(item) && !seen.has(item)) {
+    if (typeof item === "string" && PROMPT_SLUG_RE.test(item) && !seen.has(item)) {
       seen.add(item);
       valid.push(item);
     }
@@ -30,7 +30,7 @@ export function useIsPromptSaved(slug: string): boolean {
 
 /** Toggle a prompt slug in browser-local saved list; returns the new saved state. */
 export function toggleSavedPrompt(slug: string): boolean {
-  if (!PROMPT_SLUG_SET.has(slug)) return false;
+  if (!PROMPT_SLUG_RE.test(slug)) return false;
   const current = savedPromptsStore.fresh();
   const exists = current.includes(slug);
   const next = exists ? current.filter((item) => item !== slug) : [slug, ...current];
