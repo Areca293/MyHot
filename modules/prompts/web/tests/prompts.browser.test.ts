@@ -86,9 +86,30 @@ function buildPromptsFakeApi() {
       return { item, related, revision: `rev-${item.slug}` };
     }
 
-    // Admin endpoints
-    if (url.pathname === "/api/admin/page-access") {
-      return { name: "Test Admin" };
+    // Admin endpoints require an authenticated admin session cookie
+    if (url.pathname.startsWith("/api/admin/")) {
+      if (!req.headers.cookie?.includes("myhot_admin=fixture")) {
+        res.statusCode = 401;
+        return { code: "unauthorized", detail: "Sign in to the admin first." };
+      }
+      if (url.pathname === "/api/admin/me") {
+        return { name: "Test Admin", csrf: "browser-test-csrf", dev: false };
+      }
+      if (url.pathname === "/api/admin/nav-counts") {
+        const pending = proposals.filter((p) => p.status === "pending").length;
+        return {
+          feedback: 2,
+          sources: 1,
+          runs: 0,
+          ...(pending > 0 ? { modules: { "prompts-proposals": pending } } : {}),
+        };
+      }
+      if (url.pathname === "/api/admin/content" && req.method === "GET") {
+        return { rows: [] };
+      }
+      if (url.pathname === "/api/admin/page-access") {
+        return { name: "Test Admin" };
+      }
     }
     if (url.pathname === "/api/admin/prompts" && req.method === "GET") {
       const counts = {
@@ -228,22 +249,107 @@ test("interactive filtering, URL sync, local saving, and variable slot rendering
   }
 });
 
-test("/admin/prompts renders template list, creates a template, and manages AI proposals", async () => {
+test("/admin/prompts integrates with the main admin sidebar, locale switching, toast feedback, badge counts, and auth redirect", async () => {
+  // Unauthenticated access redirects to login via admin-layout and is never cached
+  const unauth = await fetch(`${web.origin}/admin/prompts`, { redirect: "manual" });
+  assert.equal(unauth.status, 302);
+  assert.equal(unauth.headers.get("location"), "/api/auth/login?return=%2Fadmin%2Fprompts");
+  assert.match(unauth.headers.get("cache-control") ?? "", /no-store/);
+
   const context = await chrome.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
   try {
+    await context.addCookies([{ name: "myhot_admin", value: "fixture", url: web.origin }]);
     const page = await context.newPage();
-    await visit(page, `${web.origin}/admin/prompts`);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+    // Start on /admin/content and click into /admin/prompts from the unified main sidebar
+    await visit(page, `${web.origin}/admin/content`);
+    const sidebar = page.locator("aside");
+    const promptsLink = sidebar.getByRole("link", { name: /Prompt templates/ });
+    await expect(promptsLink).toBeVisible();
+    await expect(promptsLink).toContainText("1");
+    await promptsLink.click();
+    await expect(page).toHaveURL(/\/admin\/prompts$/);
+
+    // Full main admin navigation, sign-out button, and active state stay visible on /admin/prompts
+    for (const label of ["Content diagnostics", "Sources", "Feedback", "Prompt templates", "Runs", "Models and usage", "Settings", "Audit log"]) {
+      await expect(sidebar.getByRole("link", { name: new RegExp(label) })).toBeVisible();
+    }
+    await expect(sidebar.getByRole("link", { name: /Prompt templates/ })).toHaveAttribute("aria-current", "page");
+    await expect(sidebar.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Prompt & Template Management");
     await expect(page.getByRole("table").getByText("agents-md-blueprint")).toBeVisible();
 
-    // Switch to AI Proposals tab, verify update diff is visible, and reject it
-    await page.getByRole("button", { name: /AI Proposals|AI 提案队列/ }).click();
-    await expect(page.getByText("2027-q1")).toBeVisible();
-    await page.getByRole("button", { name: /Reject|忽略/ }).first().click();
-    await page.getByRole("button", { name: /Reject proposal|确认忽略/ }).click();
-    await expect(page.getByRole("status")).toBeVisible();
+    // Switch admin language to Chinese and verify both sidebar and page update live & persist across routes
+    await sidebar.getByRole("button", { name: "中文", exact: true }).click();
+    await expect(sidebar.getByRole("link", { name: /提示词模板/ })).toBeVisible();
+    await expect(sidebar.getByRole("link", { name: /内容诊断/ })).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: "退出登录" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("提示词与模板管理");
+
+    await sidebar.getByRole("link", { name: /内容诊断/ }).click();
+    await expect(page).toHaveURL(/\/admin\/content$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("内容诊断");
+    await sidebar.getByRole("link", { name: /提示词模板/ }).click();
+    await expect(page).toHaveURL(/\/admin\/prompts$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("提示词与模板管理");
+
+    // Create a template and verify CSRF-checked write + unified Toaster notification
+    const fieldControl = (label: string) => page.locator("label", { hasText: label }).locator("input, textarea").first();
+    await page.getByRole("button", { name: "+ 新建模板" }).click();
+    await page.getByPlaceholder("例如 agents-md-spec").fill("unified-admin-test-tpl");
+    await fieldControl("中文标题").fill("统一后台测试模板");
+    await fieldControl("英文标题").fill("Unified Admin Test Template");
+    await fieldControl("中文摘要").fill("验证统一后台下的新建模板流程。");
+    await fieldControl("英文摘要").fill("Verify creating a template inside the unified admin shell.");
+    await fieldControl("适配模型说明（中文）").fill("通用模型");
+    await fieldControl("适配模型说明（英文）").fill("General models");
+    await page.getByPlaceholder("中文建议").fill("保持清晰变量说明");
+    await page.getByPlaceholder("英文建议").fill("Keep variable hints clear");
+    await page.getByRole("button", { name: "保存并发布" }).click();
+    await expect(page.getByRole("status")).toContainText("模板已创建并发布。");
+    await expect(page.getByRole("table").getByText("unified-admin-test-tpl")).toBeVisible();
+
+    // Switch to AI Proposals tab, verify localized diff in Chinese & English, reject it, and verify badge clears
+    await page.getByRole("button", { name: /AI 提案队列/ }).click();
+    await expect(page.getByText("2027 Q1 新一代长上下文模型")).toBeVisible();
+    await sidebar.getByRole("button", { name: "EN", exact: true }).click();
+    await expect(page.getByText("2027 Q1 long-context models")).toBeVisible();
+    await page.getByRole("button", { name: "Reject", exact: true }).first().click();
+    await page.getByRole("button", { name: "Reject proposal", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("Proposal rejected.");
+    await expect(sidebar.getByRole("link", { name: /Prompt templates/ })).not.toContainText("1");
   } finally {
     await context.close();
+  }
+});
+
+test("/admin/prompts keeps desktop and mobile admin navigation usable without overflow in Chinese and English", async () => {
+  for (const locale of ["zh", "en"] as const) {
+    for (const width of [320, 393, 669, 941, 1280]) {
+      const context = await chrome.newContext({
+        viewport: { width, height: 873 },
+        isMobile: width < 941,
+        reducedMotion: "reduce",
+      });
+      try {
+        await context.addCookies([
+          { name: "myhot_admin", value: "fixture", url: web.origin },
+          { name: "myhot_admin_locale", value: locale, url: web.origin },
+        ]);
+        const page = await context.newPage();
+        await visit(page, `${web.origin}/admin/prompts`);
+        await expect(page.locator("main h1")).toHaveText(locale === "zh" ? "提示词与模板管理" : "Prompt & Template Management");
+        const navLabel = locale === "zh" ? /提示词模板/ : /Prompt templates/;
+        const contentLabel = locale === "zh" ? /内容诊断/ : /Content diagnostics/;
+        const visibleNav = page.locator("nav").filter({ visible: true }).first();
+        await expect(visibleNav.getByRole("link", { name: navLabel })).toHaveAttribute("aria-current", "page");
+        await expect(visibleNav.getByRole("link", { name: contentLabel })).toBeVisible();
+        const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+        assert.ok(scrollWidth <= width + 1, `/admin/prompts (${locale}) at ${width}px overflowed to ${scrollWidth}px`);
+      } finally {
+        await context.close();
+      }
+    }
   }
 });
 

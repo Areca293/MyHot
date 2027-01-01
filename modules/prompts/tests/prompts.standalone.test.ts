@@ -5,10 +5,13 @@ import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
 import { pageCacheKey, shouldEvictPath } from "@aihot/contracts/http-cache";
 import { resolveRedirect } from "@aihot/contracts/http-policy";
+import { L } from "@aihot/contracts/i18n";
 import { mcpToolName } from "@aihot/contracts/mcp";
+import { defineModule } from "@aihot/contracts/modules";
 import { TOPIC_EN } from "@aihot/industry/english";
 import { fakeApi, startWebServer, type WebServer } from "../../../apps/web/tests/web-server.ts";
 import { isDublinSlot } from "../backend/curation.ts";
+import { promptsModule } from "../module.ts";
 import {
   findPromptTemplate,
   PROMPT_AUDIENCE_META,
@@ -172,6 +175,33 @@ test("isDublinSlot handles winter (GMT) and summer (IST) Europe/Dublin times", (
   // Sunday 06:00 Dublin
   assert.equal(isDublinSlot(new Date("2026-01-18T06:00:00Z"), 6, 0), true);
   assert.equal(isDublinSlot(new Date("2026-07-19T05:00:00Z"), 6, 0), true);
+});
+
+test("defineModule supports bilingual admin nav labels, groups, and badge keys while rejecting empty nav", () => {
+  const adminPage = promptsModule.pages?.find((p) => "admin" in p && p.admin);
+  assert.ok(adminPage && !("layout" in adminPage));
+  assert.deepEqual(adminPage.nav, L("提示词模板", "Prompt templates"));
+  assert.equal(adminPage.navGroup, "content");
+  assert.equal(adminPage.navCountKey, "prompts-proposals");
+
+  assert.doesNotThrow(() =>
+    defineModule({
+      name: "demo-string-nav",
+      pages: [{ path: "demo", file: "web/routes/admin.tsx", admin: true, nav: "Demo" }],
+    }),
+  );
+  assert.throws(() =>
+    defineModule({
+      name: "demo-empty-nav",
+      pages: [{ path: "demo", file: "web/routes/admin.tsx", admin: true, nav: "   " }],
+    }),
+  );
+  assert.throws(() =>
+    defineModule({
+      name: "demo-partial-phrase",
+      pages: [{ path: "demo", file: "web/routes/admin.tsx", admin: true, nav: L("演示", "  ") }],
+    }),
+  );
 });
 
 test("shared HTTP cache key, module invalidation scope, and canonical redirect rules cover /prompts routes", () => {

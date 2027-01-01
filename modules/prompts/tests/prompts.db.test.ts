@@ -7,6 +7,7 @@ import Fastify from "fastify";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { mcpToolName } from "@aihot/contracts/mcp";
 import { passwordLogin, SESSION_COOKIE } from "@aihot/backend/admin/auth";
+import { navCounts } from "@aihot/backend/admin/navigation";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { installModules, serverModules } from "@aihot/backend/modules";
@@ -386,6 +387,10 @@ test("Phase 2 worker curation (discover + refresh) with fake LLM, dedup, approva
   assert.ok(newProp);
   assert.ok(updProp);
 
+  // Admin navigation badge reports pending proposals via ServerModule.adminNavCounts
+  const beforeCounts = await navCounts();
+  assert.equal(beforeCounts.modules?.["prompts-proposals"], proposals.length);
+
   const approved = await approvePromptProposal(newProp!.id, "admin:test", { publish: true, reason: "Looks great" });
   assert.ok(approved);
   assert.equal(approved!.template.slug, "mcp-tool-spec-v2");
@@ -394,6 +399,14 @@ test("Phase 2 worker curation (discover + refresh) with fake LLM, dedup, approva
   const rejected = await rejectPromptProposal(updProp!.id, "admin:test", { reason: "Keep current version" });
   assert.ok(rejected);
   assert.equal(rejected!.status, "rejected");
+
+  // Once all pending proposals are settled, the prompts badge count is omitted
+  for (const remaining of proposals) {
+    if (remaining.id === newProp!.id || remaining.id === updProp!.id) continue;
+    await rejectPromptProposal(remaining.id, "admin:test", { reason: "Clear remaining fixture" });
+  }
+  const afterCounts = await navCounts();
+  assert.equal(afterCounts.modules?.["prompts-proposals"], undefined);
 
   // Retention cleanup: insert an old settled proposal (>100 days) and verify prunePromptProposals deletes only old settled rows
   const oldDraft = catalogTemplateToInput(PROMPT_TEMPLATES[0]!, 99);
