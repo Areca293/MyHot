@@ -1025,14 +1025,14 @@ export default function PromptsAdminPage() {
             <Card
               title={t("模板列表", "Template catalog")}
               right={
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as PromptStatus | "all")} className="w-32">
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                  <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as PromptStatus | "all")} className="sm:!w-32">
                     <option value="all">{t("全部状态", "All statuses")}</option>
                     <option value="published">{t("已发布", "Published")}</option>
                     <option value="draft">{t("草稿", "Draft")}</option>
                     <option value="archived">{t("已归档", "Archived")}</option>
                   </Select>
-                  <Select value={kindFilter} onChange={(e) => setKindFilter(e.target.value as PromptKind | "all")} className="w-36">
+                  <Select value={kindFilter} onChange={(e) => setKindFilter(e.target.value as PromptKind | "all")} className="sm:!w-36">
                     <option value="all">{t("全部形态", "All kinds")}</option>
                     {PROMPT_KINDS.map((k) => (
                       <option key={k} value={k}>{t(PROMPT_KIND_META[k].label)}</option>
@@ -1042,7 +1042,7 @@ export default function PromptsAdminPage() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder={t("搜索标题或 slug…", "Search title or slug…")}
-                    className="w-48"
+                    className="sm:!w-48"
                   />
                 </div>
               }
@@ -1059,14 +1059,14 @@ export default function PromptsAdminPage() {
             <Card
               title={t("AI 提案队列", "AI proposal queue")}
               right={
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select value={proposalStatusFilter} onChange={(e) => setProposalStatusFilter(e.target.value as ProposalStatus | "all")} className="w-32">
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                  <Select value={proposalStatusFilter} onChange={(e) => setProposalStatusFilter(e.target.value as ProposalStatus | "all")} className="sm:!w-36">
                     <option value="pending">{t(`待审核 (${proposals.counts.pending})`, `Pending (${proposals.counts.pending})`)}</option>
                     <option value="approved">{t(`已采纳 (${proposals.counts.approved})`, `Approved (${proposals.counts.approved})`)}</option>
                     <option value="rejected">{t(`已忽略 (${proposals.counts.rejected})`, `Rejected (${proposals.counts.rejected})`)}</option>
                     <option value="all">{t("全部", "All")}</option>
                   </Select>
-                  <Select value={proposalKindFilter} onChange={(e) => setProposalKindFilter(e.target.value as ProposalKind | "all")} className="w-32">
+                  <Select value={proposalKindFilter} onChange={(e) => setProposalKindFilter(e.target.value as ProposalKind | "all")} className="sm:!w-32">
                     <option value="all">{t("全部类型", "All types")}</option>
                     <option value="new">{t("新增模板", "New")}</option>
                     <option value="update">{t("保鲜更新", "Update")}</option>
