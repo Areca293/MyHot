@@ -1,7 +1,10 @@
 // Admin management UI for modules/prompts at /admin/prompts.
-// Uses adminPageGet + GRAY_HEADERS, reuses @aihot/web/features/admin/ui, and sends x-csrf-token on all writes.
+// Uses adminPageGet + GRAY_HEADERS, shares the main admin locale/toast shell, and sends x-csrf-token on all writes.
 import { useMemo, useState } from "react";
 import { data, useLoaderData, useRevalidator } from "react-router";
+import { SITE } from "@aihot/site";
+import { useAdminLocale, useAdminT } from "@aihot/web/features/admin/locale";
+import { toast } from "@aihot/web/features/admin/toast";
 import {
   AdminPage,
   Badge,
@@ -19,7 +22,7 @@ import {
   type Column,
 } from "@aihot/web/features/admin/ui";
 import { adminPageGet, GRAY_HEADERS } from "@aihot/web/lib/admin.server";
-import { L, useT } from "@aihot/web/lib/i18n";
+import { L } from "@aihot/web/lib/i18n";
 import { Link } from "@aihot/web/lib/link";
 import {
   PROMPT_AUDIENCE_META,
@@ -39,6 +42,7 @@ import {
   type AdminPromptTemplate,
   type AdminPromptsPayload,
   type AdminProposalsPayload,
+  type PromptImportItemResult,
   type PromptImportResponse,
   type PromptStatus,
   type PromptTemplateInput,
@@ -57,7 +61,7 @@ export async function loader({ request }: { request: Request }) {
 export const headers = () => ({ ...GRAY_HEADERS, "X-Robots-Tag": "noindex, nofollow" });
 
 export const meta = () => [
-  { title: "Prompts Admin" },
+  { title: `Prompt templates · ${SITE.name} Admin` },
   { name: "robots", content: "noindex, nofollow" },
 ];
 
@@ -223,7 +227,8 @@ function proposalStatusTone(status: ProposalStatus): "warn" | "ok" | "muted" {
 export default function PromptsAdminPage() {
   const { prompts, proposals } = useLoaderData<typeof loader>();
   const revalidator = useRevalidator();
-  const t = useT();
+  const t = useAdminT();
+  const locale = useAdminLocale();
 
   const [tab, setTab] = useState<TabKey>("templates");
   const [statusFilter, setStatusFilter] = useState<PromptStatus | "all">("all");
@@ -233,7 +238,7 @@ export default function PromptsAdminPage() {
   const [proposalKindFilter, setProposalKindFilter] = useState<ProposalKind | "all">("all");
 
   const [editor, setEditor] = useState<EditorDraft | null>(null);
-  const [previewLang, setPreviewLang] = useState<"zh" | "en">("zh");
+  const [previewLang, setPreviewLang] = useState<"zh" | "en">(locale);
   const [editorErrors, setEditorErrors] = useState<string[]>([]);
 
   const [importOpen, setImportOpen] = useState(false);
@@ -242,7 +247,20 @@ export default function PromptsAdminPage() {
 
   const [rejectTarget, setRejectTarget] = useState<AdminPromptProposal | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+
+  function openEditor(draft: EditorDraft) {
+    setEditorErrors([]);
+    setPreviewLang(locale);
+    setEditor(draft);
+  }
+
+  function importActionLabel(action: PromptImportItemResult["action"]): string {
+    if (action === "inserted") return t("已新增", "Inserted");
+    if (action === "updated") return t("已更新", "Updated");
+    if (action === "skipped") return t("已跳过", "Skipped");
+    if (action === "valid") return t("校验通过", "Valid");
+    return action ?? "";
+  }
 
   async function mutate<T = unknown>(
     key: string,
@@ -252,7 +270,6 @@ export default function PromptsAdminPage() {
     successText?: string,
   ): Promise<T | null> {
     setBusyKey(key);
-    setNotice(null);
     try {
       const res = await fetch(path, {
         method,
@@ -264,21 +281,21 @@ export default function PromptsAdminPage() {
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       if (res.status === 401) {
-        window.location.href = `/api/auth/login?return=${encodeURIComponent(window.location.pathname)}`;
+        window.location.href = `/api/auth/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;
         return null;
       }
       const raw = await res.text();
       const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
       if (!res.ok) {
-        const detail = typeof parsed?.detail === "string" ? parsed.detail : `HTTP ${res.status}`;
-        setNotice({ tone: "bad", text: detail });
+        const detail = typeof parsed?.detail === "string" ? parsed.detail : t(`请求失败（${res.status}）`, `Request failed (${res.status}).`);
+        toast(detail, "error");
         return null;
       }
-      if (successText) setNotice({ tone: "ok", text: successText });
+      if (successText) toast(successText, "ok");
       revalidator.revalidate();
       return (parsed ?? {}) as T;
     } catch {
-      setNotice({ tone: "bad", text: t("网络错误，请稍后重试。", "Network error. Please try again.") });
+      toast(t("网络错误，请稍后重试。", "Network error. Please try again."), "error");
       return null;
     } finally {
       setBusyKey(null);
@@ -389,13 +406,13 @@ export default function PromptsAdminPage() {
       undefined,
     );
     if (res) {
-      setNotice({
-        tone: "ok",
-        text: t(
+      toast(
+        t(
           `种子导入完成：新增 ${res.inserted} 条，跳过已存在 ${res.skipped} 条。`,
           `Seed complete: ${res.inserted} inserted, ${res.skipped} skipped.`,
         ),
-      });
+        "ok",
+      );
     }
   }
 
@@ -404,7 +421,7 @@ export default function PromptsAdminPage() {
     try {
       parsed = JSON.parse(importText);
     } catch {
-      setNotice({ tone: "bad", text: t("JSON 格式无效，请检查语法。", "Invalid JSON syntax.") });
+      toast(t("JSON 格式无效，请检查语法。", "Invalid JSON syntax."), "error");
       return;
     }
     const items = Array.isArray(parsed) ? parsed : [parsed];
@@ -453,12 +470,15 @@ export default function PromptsAdminPage() {
       role: "primary",
       render: (row) => (
         <div className="min-w-0">
-          <div className="font-medium text-ink">{row.title.zh}</div>
-          <div className="mt-0.5 text-ui-caption text-ink-3">{row.title.en}</div>
+          <div className="font-medium text-ink">{locale === "zh" ? row.title.zh : row.title.en}</div>
+          <div className="mt-0.5 text-ui-caption text-ink-3">{locale === "zh" ? row.title.en : row.title.zh}</div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <code className="mono rounded-mark bg-bg-sunk px-1.5 py-0.5 text-ui-caption-sm text-ink-3">{row.slug}</code>
             {row.status === "published" && (
-              <Link to={`/prompts/${row.slug}`} className="text-ui-caption-md text-accent hover:underline">
+              <Link
+                to={locale === "zh" ? `/zh/prompts/${row.slug}` : `/prompts/${row.slug}`}
+                className="text-ui-caption-md text-accent hover:underline"
+              >
                 {t("查看公开页", "View public")}
               </Link>
             )}
@@ -505,7 +525,7 @@ export default function PromptsAdminPage() {
       role: "action",
       render: (row) => (
         <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" onClick={() => { setEditorErrors([]); setEditor(templateToDraft(row)); }}>
+          <Button size="sm" onClick={() => openEditor(templateToDraft(row))}>
             {t("编辑", "Edit")}
           </Button>
           {row.status !== "published" ? (
@@ -545,25 +565,12 @@ export default function PromptsAdminPage() {
           <Button size="sm" onClick={handleExportJson}>
             {t("导出 JSON", "Export JSON")}
           </Button>
-          <Button size="sm" tone="primary" onClick={() => { setEditorErrors([]); setEditor(emptyDraft()); }}>
+          <Button size="sm" tone="primary" onClick={() => openEditor(emptyDraft())}>
             {t("+ 新建模板", "+ New template")}
           </Button>
         </>
       }
     >
-      {notice && (
-        <div
-          role="status"
-          className={`mb-4 rounded-control px-4 py-2.5 text-ui-label ring-1 ${
-            notice.tone === "ok"
-              ? "bg-ok/10 text-ok ring-ok/25"
-              : "bg-hot-soft text-hot ring-hot/25"
-          }`}
-        >
-          {notice.text}
-        </div>
-      )}
-
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label={t("已发布", "Published")} value={prompts.counts.published} tone="ok" />
         <Stat label={t("草稿", "Draft")} value={prompts.counts.draft} tone={prompts.counts.draft > 0 ? "warn" : undefined} />
@@ -617,7 +624,7 @@ export default function PromptsAdminPage() {
               <ul className="space-y-1">
                 {importResult.results.map((r) => (
                   <li key={`${r.index}-${r.slug}`} className={r.ok ? "text-ok" : "text-hot"}>
-                    <span className="mono">{r.slug}</span>: {r.ok ? r.action : r.errors?.join("; ")}
+                    <span className="mono">{r.slug}</span>: {r.ok ? importActionLabel(r.action) : r.errors?.join("; ")}
                   </li>
                 ))}
               </ul>
@@ -653,12 +660,12 @@ export default function PromptsAdminPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)]">
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Slug">
+                <Field label={t("Slug 标识", "Slug")}>
                   <Input
                     value={editor.slug}
                     disabled={editor.mode === "edit"}
                     onChange={(e) => setEditor({ ...editor, slug: e.target.value })}
-                    placeholder="e.g. agents-md-spec"
+                    placeholder={t("例如 agents-md-spec", "e.g. agents-md-spec")}
                   />
                 </Field>
                 <Field label={t("推荐文件名", "Recommended filename")}>
@@ -802,7 +809,7 @@ export default function PromptsAdminPage() {
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <Input
                         value={v.key}
-                        placeholder="key"
+                        placeholder={t("变量键名", "Variable key")}
                         onChange={(e) => {
                           const next = [...editor.variables];
                           next[idx] = { ...v, key: e.target.value };
@@ -1115,11 +1122,12 @@ export default function PromptsAdminPage() {
                       </div>
 
                       <h3 className="mt-2.5 text-ui-body-sm font-semibold text-ink">
-                        {p.draft.title.zh} <span className="font-normal text-ink-3">/ {p.draft.title.en}</span>
+                        {locale === "zh" ? p.draft.title.zh : p.draft.title.en}{" "}
+                        <span className="font-normal text-ink-3">/ {locale === "zh" ? p.draft.title.en : p.draft.title.zh}</span>
                       </h3>
                       {(p.rationale.zh || p.rationale.en) && (
                         <p className="mt-1.5 text-ui-label leading-relaxed text-ink-2">
-                          {p.rationale.zh || p.rationale.en}
+                          {locale === "zh" ? (p.rationale.zh || p.rationale.en) : (p.rationale.en || p.rationale.zh)}
                         </p>
                       )}
 
@@ -1127,12 +1135,12 @@ export default function PromptsAdminPage() {
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-caption text-ink-3">
                           <span>{t("来源：", "Sources:")}</span>
                           {p.sourceArticles?.map((a) => (
-                            <a key={a.id} href={a.url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                            <a key={a.id} href={a.url} target="_blank" rel="noreferrer" className="break-words text-accent hover:underline">
                               {a.title}
                             </a>
                           ))}
                           {!p.sourceArticles?.length && p.sourceUrls.map((u) => (
-                            <a key={u} href={u} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                            <a key={u} href={u} target="_blank" rel="noreferrer" className="break-all text-accent hover:underline">
                               {u}
                             </a>
                           ))}
@@ -1143,13 +1151,13 @@ export default function PromptsAdminPage() {
                         <div className="mt-3 grid grid-cols-1 gap-3 rounded-control bg-bg-sunk/60 p-3 text-ui-caption-lg ring-1 ring-line sm:grid-cols-2">
                           <div>
                             <div className="font-medium text-ink-3">{t("当前版本", "Current")} ({p.targetCurrent.modelEra || "—"})</div>
-                            <div className="mt-1 text-ink-2">{p.targetCurrent.modelFit.zh}</div>
-                            <pre className="mono mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap text-ui-caption text-ink-3">{p.targetCurrent.body.zh}</pre>
+                            <div className="mt-1 text-ink-2">{t(p.targetCurrent.modelFit)}</div>
+                            <pre className="mono mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-ui-caption text-ink-3">{t(p.targetCurrent.body)}</pre>
                           </div>
                           <div>
                             <div className="font-medium text-ok">{t("建议修订", "Proposed")} ({p.draft.modelEra || "—"})</div>
-                            <div className="mt-1 text-ink-2">{p.draft.modelFit.zh}</div>
-                            <pre className="mono mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap text-ui-caption text-ink">{p.draft.body.zh}</pre>
+                            <div className="mt-1 text-ink-2">{t(p.draft.modelFit)}</div>
+                            <pre className="mono mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-ui-caption text-ink">{t(p.draft.body)}</pre>
                           </div>
                         </div>
                       )}
@@ -1159,10 +1167,7 @@ export default function PromptsAdminPage() {
                           <Button
                             size="sm"
                             tone="primary"
-                            onClick={() => {
-                              setEditorErrors([]);
-                              setEditor(proposalToDraft(p));
-                            }}
+                            onClick={() => openEditor(proposalToDraft(p))}
                           >
                             {t("编辑后发布", "Edit & publish")}
                           </Button>
@@ -1199,7 +1204,7 @@ export default function PromptsAdminPage() {
       <ReasonDialog
         open={rejectTarget !== null}
         title={t("忽略这条 AI 提案", "Reject AI proposal")}
-        description={rejectTarget ? `${rejectTarget.draft.title.zh} (${rejectTarget.targetSlug ?? rejectTarget.draft.slug})` : undefined}
+        description={rejectTarget ? `${t(rejectTarget.draft.title)} (${rejectTarget.targetSlug ?? rejectTarget.draft.slug})` : undefined}
         confirmLabel={t("确认忽略", "Reject proposal")}
         reasonMode="optional"
         busy={rejectTarget !== null && busyKey === `reject-${rejectTarget.id}`}
