@@ -62,7 +62,10 @@ export interface AdminRerun {
 }
 
 /** Items waiting for the admin, shown on the navigation. */
-export type AdminNavCounts = Partial<Record<"feedback" | "sources" | "runs", number>>;
+export type AdminNavCounts = Partial<Record<"feedback" | "sources" | "runs", number>> & {
+  /** Module-contributed attention counts, keyed by ModulePage.navCountKey. */
+  modules?: Record<string, number>;
+};
 
 /** One manual change (audit_log), as a history list shows it. */
 export interface AdminAuditEntry {

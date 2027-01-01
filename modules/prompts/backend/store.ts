@@ -750,6 +750,14 @@ export async function rejectPromptProposal(
   });
 }
 
+/** Count pending AI prompt proposals for the admin navigation badge. */
+export async function countPendingPromptProposals(): Promise<number> {
+  const [row] = await sql<{ count: number }[]>`
+    SELECT count(*)::int AS count FROM prompt_proposals WHERE status = 'pending'
+  `;
+  return row?.count ?? 0;
+}
+
 /** Daily retention cleanup for bounded table `prompt_proposals`: prune settled proposals older than 90 days. */
 export async function prunePromptProposals(now: Date, retentionDays = 90): Promise<{ deletedProposals: number }> {
   const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);

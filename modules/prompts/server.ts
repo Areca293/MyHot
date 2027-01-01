@@ -24,7 +24,7 @@ import {
   revisionForPrompt,
   revisionForPrompts,
 } from "./backend/read.ts";
-import { prunePromptProposals } from "./backend/store.ts";
+import { countPendingPromptProposals, prunePromptProposals } from "./backend/store.ts";
 import { PROMPT_KINDS, type PromptKind } from "./catalog.ts";
 import {
   formatPromptDetailMarkdown,
@@ -75,6 +75,9 @@ export const promptsCurateQueue = defineQueue<CurateJobPayload>({
 
 export const promptsServer: ServerModule = defineServerModule({
   name: "prompts",
+  adminNavCounts: async () => ({
+    "prompts-proposals": await countPendingPromptProposals(),
+  }),
   tables: {
     prompt_templates: "core",
     prompt_proposals: "bounded",
