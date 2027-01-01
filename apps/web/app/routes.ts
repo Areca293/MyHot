@@ -1,5 +1,6 @@
 import { type RouteConfig, type RouteConfigEntry, index, layout, route } from "@react-router/dev/routes";
 import type { ModulePage } from "@aihot/contracts/modules";
+import { ADMIN } from "@aihot/site";
 import { MODULES } from "@aihot/site/modules";
 import { registeredPages, READER_PAGES } from "@aihot/contracts/reader-pages";
 
@@ -38,8 +39,8 @@ const PAGES: RouteConfigEntry[] = [
 export default [
   ...PAGES,
   ...inChinese(PAGES),
-  // The modules' admin pages (ModulePage.admin), for the admins a site module names, in their own back-office shell.
-  ...(adminPages.length ? [layout("routes/admin/module-layout.tsx", { id: "module-admin-layout" }, adminPages)] : []),
+  // Sites without the engine back office (ADMIN === null) keep module admin pages in their own shell.
+  ...(!ADMIN && adminPages.length ? [layout("routes/admin/module-layout.tsx", { id: "module-admin-layout" }, adminPages)] : []),
   route("admin/login", "routes/admin-login.tsx"),
   // A site without admin pages (null ADMIN settings) answers 404 here (the layout); signing in serves every site.
   layout("routes/admin/layout.tsx", { id: "admin-layout" }, [
@@ -54,5 +55,6 @@ export default [
     route("admin/models", "routes/admin/models.tsx"),
     route("admin/settings", "routes/admin/settings.tsx"),
     route("admin/audit", "routes/admin/audit.tsx"),
+    ...(ADMIN ? adminPages : []),
   ]),
 ] satisfies RouteConfig;

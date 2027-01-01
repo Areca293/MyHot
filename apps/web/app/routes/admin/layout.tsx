@@ -2,22 +2,49 @@ import { AdminLanguageSwitch, AdminLocaleProvider, adminLocaleFrom, useAdminLoca
 import type { Translate } from "../../lib/i18n";
 import { Suspense } from "react";
 import { ADMIN, SITE } from "@aihot/site";
+import { MODULES } from "@aihot/site/modules";
 import { Await, data, Outlet, useLocation, useNavigation, type ShouldRevalidateFunction } from "react-router";
 import type { Route } from "./+types/layout";
 import { LogoMark, Wordmark } from "@aihot/site/brand/Logo.tsx";
 import { NavigationProgress } from "../../components/shell/Chrome";
 import type { AdminMe, AdminNavCounts } from "@aihot/contracts/admin";
+import type { AdminNavBadgeTone, AdminNavGroup } from "@aihot/contracts/modules";
 import { Toaster } from "../../features/admin/toast";
 import { adminGet } from "../../lib/admin.server";
 import { NavLink } from "../../lib/link";
 
+type EngineNavCountKey = "feedback" | "sources" | "runs";
+
 interface AdminNavEntry {
   to: string;
   label: string;
-  /** The badge: one of the navigation counts. */
-  count?: keyof AdminNavCounts;
-  tone?: "bad" | "accent";
+  /** The badge: one of the engine navigation counts or a module count key in AdminNavCounts.modules. */
+  count?: EngineNavCountKey;
+  moduleCount?: string;
+  tone?: AdminNavBadgeTone;
 }
+
+const MODULE_ADMIN_NAV = MODULES.flatMap((m) =>
+  (m.pages ?? []).flatMap((p) =>
+    "layout" in p || !p.admin || p.path.includes(":")
+      ? []
+      : [{
+          to: `/admin/${p.path}`,
+          nav: p.nav ?? p.path,
+          group: (p.navGroup ?? "content") as AdminNavGroup,
+          moduleCount: p.navCountKey,
+          tone: (p.navCountTone ?? "accent") as AdminNavBadgeTone,
+        }],
+  ),
+);
+
+const moduleNavItems = (group: AdminNavGroup, t: Translate): AdminNavEntry[] =>
+  MODULE_ADMIN_NAV.filter((p) => p.group === group).map((p) => ({
+    to: p.to,
+    label: t(p.nav),
+    moduleCount: p.moduleCount,
+    tone: p.tone,
+  }));
 
 export async function loader({ request }: Route.LoaderArgs) {
   // A site without admin pages (null ADMIN settings) has no admin API behind them either.
@@ -42,6 +69,7 @@ const nav = (t: Translate): Array<{ group: string; items: AdminNavEntry[] }> => 
       { to: "/admin/content", label: t("内容诊断", "Content diagnostics") },
       { to: "/admin/sources", label: t("信源", "Sources"), count: "sources", tone: "bad" },
       { to: "/admin/feedback", label: t("反馈", "Feedback"), count: "feedback", tone: "accent" },
+      ...moduleNavItems("content", t),
     ],
   },
   {
@@ -51,24 +79,34 @@ const nav = (t: Translate): Array<{ group: string; items: AdminNavEntry[] }> => 
       { to: "/admin/models", label: t("模型与用量", "Models and usage") },
       { to: "/admin/settings", label: t("设置", "Settings") },
       { to: "/admin/audit", label: t("审计记录", "Audit log") },
+      ...moduleNavItems("system", t),
     ],
   },
 ];
 
 type Counts = Pick<Route.ComponentProps["loaderData"], "counts" | "countsKey">;
 
-function NavCount({ counts, countsKey, name, className }: Counts & { name: keyof AdminNavCounts | undefined; className: string }) {
-  if (!name) return null;
+function NavCount({
+  counts,
+  countsKey,
+  name,
+  moduleName,
+  className,
+}: Counts & { name: EngineNavCountKey | undefined; moduleName?: string; className: string }) {
+  if (!name && !moduleName) return null;
   return (
     <Suspense key={countsKey} fallback={null}>
       <Await resolve={counts} errorElement={null}>
-        {(resolved: AdminNavCounts) => resolved[name] ? <span className={className}>{resolved[name]}</span> : null}
+        {(resolved: AdminNavCounts) => {
+          const value = name ? resolved[name] : moduleName ? resolved.modules?.[moduleName] : undefined;
+          return value ? <span className={className}>{value}</span> : null;
+        }}
       </Await>
     </Suspense>
   );
 }
 
-function NavItem({ to, label, count, counts, countsKey, tone }: AdminNavEntry & Counts) {
+function NavItem({ to, label, count, moduleCount, counts, countsKey, tone }: AdminNavEntry & Counts) {
   return (
     <NavLink
       to={to}
@@ -77,7 +115,7 @@ function NavItem({ to, label, count, counts, countsKey, tone }: AdminNavEntry & 
       }
     >
       <span>{label}</span>
-      <NavCount counts={counts} countsKey={countsKey} name={count} className={`num min-w-5 rounded-full px-1.5 text-center text-ui-caption-sm font-semibold leading-5 ${tone === "bad" ? "bg-hot text-white" : "bg-accent-soft text-accent"}`} />
+      <NavCount counts={counts} countsKey={countsKey} name={count} moduleName={moduleCount} className={`num min-w-5 rounded-full px-1.5 text-center text-ui-caption-sm font-semibold leading-5 ${tone === "bad" ? "bg-hot text-white" : "bg-accent-soft text-accent"}`} />
     </NavLink>
   );
 }
@@ -139,7 +177,7 @@ function AdminShell({ loaderData }: Pick<Route.ComponentProps, "loaderData">) {
               return (
                 <NavLink key={i.to} to={i.to} className={`rounded-full px-2.5 py-1 text-ui-caption-lg leading-tight ${active ? "bg-ink text-bg" : "text-ink-3 hover:text-ink"}`}>
                   {i.label}
-                  <NavCount counts={counts} countsKey={countsKey} name={i.count} className="num ml-1 text-ui-caption-sm opacity-70" />
+                  <NavCount counts={counts} countsKey={countsKey} name={i.count} moduleName={i.moduleCount} className="num ml-1 text-ui-caption-sm opacity-70" />
                 </NavLink>
               );
             })}
