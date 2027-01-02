@@ -1176,9 +1176,9 @@ export default function PromptsAdminPage() {
                       : null;
 
                     return (
-                      <article key={p.id} className="rounded-panel bg-surface p-4 ring-1 ring-line">
+                      <article key={p.id} className="min-w-0 rounded-panel bg-surface p-4 ring-1 ring-line">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                             <Badge tone={p.proposalKind === "new" ? "accent" : "warn"}>
                               {p.proposalKind === "new" ? t("新增提案", "New template") : t("保鲜更新", "Freshness update")}
                             </Badge>
@@ -1213,26 +1213,26 @@ export default function PromptsAdminPage() {
                                 {t("自动执行：auto:llm-review", "Auto: auto:llm-review")}
                               </Badge>
                             )}
-                            <code className="mono text-ui-caption text-ink-3">{p.targetSlug ?? p.draft.slug}</code>
-                            {p.modelUsed && <span className="text-ui-caption text-ink-4">{p.modelUsed}</span>}
+                            <code className="mono break-all text-ui-caption text-ink-3">{p.targetSlug ?? p.draft.slug}</code>
+                            {p.modelUsed && <span className="break-all text-ui-caption text-ink-4">{p.modelUsed}</span>}
                           </div>
                           <span className="text-ui-caption text-ink-4"><Time at={p.createdAt} /></span>
                         </div>
 
-                        <h3 className="mt-2.5 text-ui-body-sm font-semibold text-ink">
+                        <h3 className="mt-2.5 break-words text-ui-body-sm font-semibold text-ink">
                           {locale === "zh" ? p.draft.title.zh : p.draft.title.en}{" "}
                           <span className="font-normal text-ink-3">/ {locale === "zh" ? p.draft.title.en : p.draft.title.zh}</span>
                         </h3>
                         {(p.rationale.zh || p.rationale.en) && (
-                          <p className="mt-1.5 text-ui-label leading-relaxed text-ink-2">
+                          <p className="mt-1.5 break-words text-ui-label leading-relaxed text-ink-2">
                             {locale === "zh" ? (p.rationale.zh || p.rationale.en) : (p.rationale.en || p.rationale.zh)}
                           </p>
                         )}
 
                         {reviewDetail && (
-                          <div className="mt-3 space-y-2.5 rounded-control bg-bg-sunk/60 p-3 ring-1 ring-line">
+                          <div className="mt-3 min-w-0 space-y-2.5 rounded-control bg-bg-sunk/60 p-3 ring-1 ring-line">
                             <div className="flex flex-wrap items-center justify-between gap-2 text-ui-caption">
-                              <span className="font-medium text-ink-2">
+                              <span className="min-w-0 break-words font-medium text-ink-2">
                                 {t("自动风险评审结果", "Automated risk review")}
                                 {reviewDetail.reviewerModel && (
                                   <span className="ml-1.5 font-normal text-ink-4">({reviewDetail.reviewerModel})</span>
@@ -1247,10 +1247,10 @@ export default function PromptsAdminPage() {
                                   const val = reviewDetail.scores![dim.key];
                                   const redLineFailed = dim.key === "safety" && val < 90;
                                   return (
-                                    <div key={dim.key} className="rounded-mark bg-surface px-2.5 py-1.5 ring-1 ring-line">
-                                      <div className="flex items-center justify-between gap-1 text-ui-caption-sm text-ink-4">
-                                        <span>{t(dim.label)}</span>
-                                        <span>{dim.weight}</span>
+                                    <div key={dim.key} className="min-w-0 rounded-mark bg-surface px-2 py-1.5 ring-1 ring-line">
+                                      <div className="flex min-w-0 items-center justify-between gap-1 text-ui-caption-sm text-ink-4">
+                                        <span className="min-w-0 truncate">{t(dim.label)}</span>
+                                        <span className="shrink-0">{dim.weight}</span>
                                       </div>
                                       <div className={`num mt-0.5 text-ui-label font-semibold ${redLineFailed ? "text-hot" : "text-ink"}`}>
                                         {val}
@@ -1267,11 +1267,11 @@ export default function PromptsAdminPage() {
                             )}
 
                             {reviewDetail.riskFlags.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                 <span className="text-ui-caption text-ink-3">{t("风险标记：", "Risk flags:")}</span>
                                 {reviewDetail.riskFlags.map((flag) => (
                                   <Badge key={flag} tone="bad">
-                                    <code className="mono">{flag}</code>
+                                    <code className="mono break-all">{flag}</code>
                                   </Badge>
                                 ))}
                               </div>
@@ -1280,8 +1280,8 @@ export default function PromptsAdminPage() {
                             {reviewDetail.guard.failures.length > 0 && (
                               <ul className="list-disc space-y-0.5 pl-5 text-ui-caption text-hot">
                                 {reviewDetail.guard.failures.map((f, idx) => (
-                                  <li key={`${f.code}-${idx}`}>
-                                    <code className="mono mr-1">{f.code}</code>
+                                  <li key={`${f.code}-${idx}`} className="break-words">
+                                    <code className="mono mr-1 break-all">{f.code}</code>
                                     {t(f.message)}
                                   </li>
                                 ))}
@@ -1289,7 +1289,7 @@ export default function PromptsAdminPage() {
                             )}
 
                             {reviewDetail.reason && (reviewDetail.reason.zh || reviewDetail.reason.en) && (
-                              <p className="text-ui-caption-lg leading-relaxed text-ink-2">
+                              <p className="break-words text-ui-caption-lg leading-relaxed text-ink-2">
                                 {locale === "zh"
                                   ? (reviewDetail.reason.zh || reviewDetail.reason.en)
                                   : (reviewDetail.reason.en || reviewDetail.reason.zh)}
