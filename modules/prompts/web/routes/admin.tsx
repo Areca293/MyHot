@@ -44,6 +44,7 @@ import {
   type AdminProposalsPayload,
   type PromptImportItemResult,
   type PromptImportResponse,
+  type PromptRiskLevel,
   type PromptStatus,
   type PromptTemplateInput,
   type ProposalKind,
@@ -224,6 +225,26 @@ function proposalStatusTone(status: ProposalStatus): "warn" | "ok" | "muted" {
   return status === "pending" ? "warn" : status === "approved" ? "ok" : "muted";
 }
 
+function riskTone(level: PromptRiskLevel | null | undefined): "ok" | "warn" | "bad" | "muted" {
+  if (level === "low") return "ok";
+  if (level === "medium") return "warn";
+  if (level === "high") return "bad";
+  return "muted";
+}
+
+function scoreTone(score: number | null | undefined): "ok" | "bad" | "muted" {
+  if (score === null || score === undefined) return "muted";
+  return score >= 60 ? "ok" : "bad";
+}
+
+const DIMENSION_LABELS = [
+  { key: "utility", weight: "30%", label: L("实用复用", "Utility") },
+  { key: "differentiation", weight: "20%", label: L("差异增量", "Differentiation") },
+  { key: "bilingual", weight: "20%", label: L("双语质量", "Bilingual") },
+  { key: "faithfulness", weight: "15%", label: L("证据忠实", "Faithfulness") },
+  { key: "safety", weight: "15%", label: L("安全合规", "Safety") },
+] as const;
+
 export default function PromptsAdminPage() {
   const { prompts, proposals } = useLoaderData<typeof loader>();
   const revalidator = useRevalidator();
@@ -234,7 +255,9 @@ export default function PromptsAdminPage() {
   const [statusFilter, setStatusFilter] = useState<PromptStatus | "all">("all");
   const [kindFilter, setKindFilter] = useState<PromptKind | "all">("all");
   const [search, setSearch] = useState("");
-  const [proposalStatusFilter, setProposalStatusFilter] = useState<ProposalStatus | "all">("pending");
+  const [proposalStatusFilter, setProposalStatusFilter] = useState<ProposalStatus | "all">(
+    proposals.counts.pending > 0 ? "pending" : "all",
+  );
   const [proposalKindFilter, setProposalKindFilter] = useState<ProposalKind | "all">("all");
 
   const [editor, setEditor] = useState<EditorDraft | null>(null);
@@ -246,6 +269,7 @@ export default function PromptsAdminPage() {
   const [importResult, setImportResult] = useState<PromptImportResponse | null>(null);
 
   const [rejectTarget, setRejectTarget] = useState<AdminPromptProposal | null>(null);
+  const [rollbackTarget, setRollbackTarget] = useState<AdminPromptTemplate | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   function openEditor(draft: EditorDraft) {
@@ -541,6 +565,17 @@ export default function PromptsAdminPage() {
                 {t("归档", "Archive")}
               </Button>
             </>
+          )}
+          {row.previousSnapshot && (
+            <Button
+              size="sm"
+              tone="warn"
+              busy={busyKey === `rollback-${row.slug}`}
+              title={t(`回滚至历史版本 v${row.previousSnapshot.version}`, `Rollback to saved version v${row.previousSnapshot.version}`)}
+              onClick={() => setRollbackTarget(row)}
+            >
+              {t("回滚上一版", "Rollback")}
+            </Button>
           )}
         </div>
       ),
@@ -1092,108 +1127,273 @@ export default function PromptsAdminPage() {
                 </div>
               }
             >
-              {!prompts.curationEnabled && (
-                <div className="mb-4 rounded-control bg-bg-sunk px-3.5 py-2.5 text-ui-caption-lg text-ink-3 ring-1 ring-line">
-                  {t(
-                    "安全阀未开启：设置 MODEL_CALLS_ENABLED=true 与 PROMPTS_CURATION_ENABLED=true 后可启用定时与手动 AI 扫描。",
-                    "Safety valve is off: set MODEL_CALLS_ENABLED=true and PROMPTS_CURATION_ENABLED=true to enable scheduled and manual AI scans.",
-                  )}
+              <div className="mb-4 flex flex-col gap-2.5 rounded-control bg-bg-sunk px-3.5 py-3 text-ui-caption-lg text-ink-2 ring-1 ring-line">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-ink">{t("安全阀状态：", "Safety valves:")}</span>
+                  <Badge tone={prompts.curationEnabled ? "ok" : "muted"}>
+                    {prompts.curationEnabled ? t("AI 扫描：开启", "AI scan: ON") : t("AI 扫描：关闭", "AI scan: OFF")}
+                  </Badge>
+                  <Badge tone={prompts.autoReviewEnabled ? "ok" : "muted"}>
+                    {prompts.autoReviewEnabled ? t("自动评审：开启", "Auto-review: ON") : t("自动评审：关闭", "Auto-review: OFF")}
+                  </Badge>
+                  <Badge tone={prompts.autoPublishEnabled ? "ok" : prompts.autoReviewEnabled ? "warn" : "muted"}>
+                    {prompts.autoPublishEnabled
+                      ? t("全自动发布：开启", "Auto-publish: ON")
+                      : prompts.autoReviewEnabled
+                        ? t("全自动发布：关闭（评分观察模式）", "Auto-publish: OFF (shadow mode)")
+                        : t("全自动发布：关闭", "Auto-publish: OFF")}
+                  </Badge>
                 </div>
-              )}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-ui-caption text-ink-3">
+                  <span className="num">
+                    {t(
+                      `滚动 ${prompts.autoPublishQuota.windowDays} 天自动新增配额：${prompts.autoPublishQuota.newUsed} / ${prompts.autoPublishQuota.newLimit}`,
+                      `Rolling ${prompts.autoPublishQuota.windowDays}d auto-new quota: ${prompts.autoPublishQuota.newUsed} / ${prompts.autoPublishQuota.newLimit}`,
+                    )}
+                  </span>
+                  <span className="num">
+                    {t(
+                      `滚动 ${prompts.autoPublishQuota.windowDays} 天自动更新配额：${prompts.autoPublishQuota.updateUsed} / ${prompts.autoPublishQuota.updateLimit}`,
+                      `Rolling ${prompts.autoPublishQuota.windowDays}d auto-update quota: ${prompts.autoPublishQuota.updateUsed} / ${prompts.autoPublishQuota.updateLimit}`,
+                    )}
+                  </span>
+                  <span>
+                    {t("自动发布门槛：加权总分 ≥ 60 且 安全 ≥ 90", "Auto-publish bar: weighted score >= 60 and safety >= 90")}
+                  </span>
+                </div>
+              </div>
 
               {filteredProposals.length === 0 ? (
                 <Empty>{t("当前筛选下暂无提案。", "No proposals in this view.")}</Empty>
               ) : (
                 <div className="space-y-4">
-                  {filteredProposals.map((p) => (
-                    <article key={p.id} className="rounded-panel bg-surface p-4 ring-1 ring-line">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge tone={p.proposalKind === "new" ? "accent" : "warn"}>
-                            {p.proposalKind === "new" ? t("新增提案", "New template") : t("保鲜更新", "Freshness update")}
-                          </Badge>
-                          <Badge tone={proposalStatusTone(p.status)}>
-                            {p.status === "pending" ? t("待审核", "Pending") : p.status === "approved" ? t("已采纳", "Approved") : t("已忽略", "Rejected")}
-                          </Badge>
-                          <code className="mono text-ui-caption text-ink-3">{p.targetSlug ?? p.draft.slug}</code>
-                          {p.modelUsed && <span className="text-ui-caption text-ink-4">{p.modelUsed}</span>}
-                        </div>
-                        <span className="text-ui-caption text-ink-4"><Time at={p.createdAt} /></span>
-                      </div>
+                  {filteredProposals.map((p) => {
+                    const reviewDetail = p.reviewDetail;
+                    const rollbackCandidate = p.status === "approved"
+                      && p.proposalKind === "update"
+                      && p.targetCurrent?.previousSnapshot
+                      ? p.targetCurrent
+                      : null;
 
-                      <h3 className="mt-2.5 text-ui-body-sm font-semibold text-ink">
-                        {locale === "zh" ? p.draft.title.zh : p.draft.title.en}{" "}
-                        <span className="font-normal text-ink-3">/ {locale === "zh" ? p.draft.title.en : p.draft.title.zh}</span>
-                      </h3>
-                      {(p.rationale.zh || p.rationale.en) && (
-                        <p className="mt-1.5 text-ui-label leading-relaxed text-ink-2">
-                          {locale === "zh" ? (p.rationale.zh || p.rationale.en) : (p.rationale.en || p.rationale.zh)}
-                        </p>
-                      )}
-
-                      {(p.sourceArticles?.length || p.sourceUrls.length > 0) && (
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-caption text-ink-3">
-                          <span>{t("来源：", "Sources:")}</span>
-                          {p.sourceArticles?.map((a) => (
-                            <a key={a.id} href={a.url} target="_blank" rel="noreferrer" className="break-words text-accent hover:underline">
-                              {a.title}
-                            </a>
-                          ))}
-                          {!p.sourceArticles?.length && p.sourceUrls.map((u) => (
-                            <a key={u} href={u} target="_blank" rel="noreferrer" className="break-all text-accent hover:underline">
-                              {u}
-                            </a>
-                          ))}
-                        </div>
-                      )}
-
-                      {p.proposalKind === "update" && p.targetCurrent && (
-                        <div className="mt-3 grid grid-cols-1 gap-3 rounded-control bg-bg-sunk/60 p-3 text-ui-caption-lg ring-1 ring-line sm:grid-cols-2">
-                          <div>
-                            <div className="font-medium text-ink-3">{t("当前版本", "Current")} ({p.targetCurrent.modelEra || "—"})</div>
-                            <div className="mt-1 text-ink-2">{t(p.targetCurrent.modelFit)}</div>
-                            <pre className="mono mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-ui-caption text-ink-3">{t(p.targetCurrent.body)}</pre>
+                    return (
+                      <article key={p.id} className="rounded-panel bg-surface p-4 ring-1 ring-line">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone={p.proposalKind === "new" ? "accent" : "warn"}>
+                              {p.proposalKind === "new" ? t("新增提案", "New template") : t("保鲜更新", "Freshness update")}
+                            </Badge>
+                            <Badge tone={proposalStatusTone(p.status)}>
+                              {p.status === "pending" ? t("待审核", "Pending") : p.status === "approved" ? t("已采纳", "Approved") : t("已忽略", "Rejected")}
+                            </Badge>
+                            {p.reviewScore !== null && (
+                              <Badge tone={scoreTone(p.reviewScore)}>
+                                {t(`总分 ${p.reviewScore}`, `Score ${p.reviewScore}`)}
+                              </Badge>
+                            )}
+                            {p.reviewRiskLevel && (
+                              <Badge tone={riskTone(p.reviewRiskLevel)}>
+                                {p.reviewRiskLevel === "low"
+                                  ? t("低风险", "Low risk")
+                                  : p.reviewRiskLevel === "medium"
+                                    ? t("中风险", "Medium risk")
+                                    : t("高风险", "High risk")}
+                              </Badge>
+                            )}
+                            {p.reviewState === "deferred" && (
+                              <Badge tone="warn">{t("配额顺延", "Deferred (quota)")}</Badge>
+                            )}
+                            {p.reviewState === "passed" && p.status === "pending" && (
+                              <Badge tone="ok">{t("观察通过", "Shadow pass")}</Badge>
+                            )}
+                            {p.reviewedBy === "auto:guard" && (
+                              <Badge tone="bad">{t("自动执行：auto:guard", "Auto: auto:guard")}</Badge>
+                            )}
+                            {p.reviewedBy === "auto:llm-review" && (
+                              <Badge tone={p.status === "approved" ? "ok" : "bad"}>
+                                {t("自动执行：auto:llm-review", "Auto: auto:llm-review")}
+                              </Badge>
+                            )}
+                            <code className="mono text-ui-caption text-ink-3">{p.targetSlug ?? p.draft.slug}</code>
+                            {p.modelUsed && <span className="text-ui-caption text-ink-4">{p.modelUsed}</span>}
                           </div>
-                          <div>
-                            <div className="font-medium text-ok">{t("建议修订", "Proposed")} ({p.draft.modelEra || "—"})</div>
-                            <div className="mt-1 text-ink-2">{t(p.draft.modelFit)}</div>
-                            <pre className="mono mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-ui-caption text-ink">{t(p.draft.body)}</pre>
-                          </div>
+                          <span className="text-ui-caption text-ink-4"><Time at={p.createdAt} /></span>
                         </div>
-                      )}
 
-                      {p.status === "pending" && (
-                        <div className="mt-3.5 flex flex-wrap gap-2">
-                          <Button
-                            size="sm"
-                            tone="primary"
-                            onClick={() => openEditor(proposalToDraft(p))}
-                          >
-                            {t("编辑后发布", "Edit & publish")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            tone="secondary"
-                            busy={busyKey === `approve-draft-${p.id}`}
-                            onClick={() =>
-                              mutate(
-                                `approve-draft-${p.id}`,
-                                "POST",
-                                `/api/admin/prompts/proposals/${p.id}/approve`,
-                                { publish: false },
-                                t("提案已采纳并保存为草稿。", "Proposal saved as draft."),
-                              )
-                            }
-                          >
-                            {t("保存为草稿", "Save as draft")}
-                          </Button>
-                          <Button size="sm" tone="ghost" onClick={() => setRejectTarget(p)}>
-                            {t("忽略", "Reject")}
-                          </Button>
-                        </div>
-                      )}
-                    </article>
-                  ))}
+                        <h3 className="mt-2.5 text-ui-body-sm font-semibold text-ink">
+                          {locale === "zh" ? p.draft.title.zh : p.draft.title.en}{" "}
+                          <span className="font-normal text-ink-3">/ {locale === "zh" ? p.draft.title.en : p.draft.title.zh}</span>
+                        </h3>
+                        {(p.rationale.zh || p.rationale.en) && (
+                          <p className="mt-1.5 text-ui-label leading-relaxed text-ink-2">
+                            {locale === "zh" ? (p.rationale.zh || p.rationale.en) : (p.rationale.en || p.rationale.zh)}
+                          </p>
+                        )}
+
+                        {reviewDetail && (
+                          <div className="mt-3 space-y-2.5 rounded-control bg-bg-sunk/60 p-3 ring-1 ring-line">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-ui-caption">
+                              <span className="font-medium text-ink-2">
+                                {t("自动风险评审结果", "Automated risk review")}
+                                {reviewDetail.reviewerModel && (
+                                  <span className="ml-1.5 font-normal text-ink-4">({reviewDetail.reviewerModel})</span>
+                                )}
+                              </span>
+                              <span className="text-ink-4"><Time at={reviewDetail.reviewedAt} /></span>
+                            </div>
+
+                            {reviewDetail.scores && (
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                                {DIMENSION_LABELS.map((dim) => {
+                                  const val = reviewDetail.scores![dim.key];
+                                  const redLineFailed = dim.key === "safety" && val < 90;
+                                  return (
+                                    <div key={dim.key} className="rounded-mark bg-surface px-2.5 py-1.5 ring-1 ring-line">
+                                      <div className="flex items-center justify-between gap-1 text-ui-caption-sm text-ink-4">
+                                        <span>{t(dim.label)}</span>
+                                        <span>{dim.weight}</span>
+                                      </div>
+                                      <div className={`num mt-0.5 text-ui-label font-semibold ${redLineFailed ? "text-hot" : "text-ink"}`}>
+                                        {val}
+                                        {dim.key === "safety" && (
+                                          <span className="ml-1 text-ui-caption-sm font-normal text-ink-4">
+                                            {t("≥90", ">=90")}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {reviewDetail.riskFlags.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-ui-caption text-ink-3">{t("风险标记：", "Risk flags:")}</span>
+                                {reviewDetail.riskFlags.map((flag) => (
+                                  <Badge key={flag} tone="bad">
+                                    <code className="mono">{flag}</code>
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+
+                            {reviewDetail.guard.failures.length > 0 && (
+                              <ul className="list-disc space-y-0.5 pl-5 text-ui-caption text-hot">
+                                {reviewDetail.guard.failures.map((f, idx) => (
+                                  <li key={`${f.code}-${idx}`}>
+                                    <code className="mono mr-1">{f.code}</code>
+                                    {t(f.message)}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+
+                            {reviewDetail.reason && (reviewDetail.reason.zh || reviewDetail.reason.en) && (
+                              <p className="text-ui-caption-lg leading-relaxed text-ink-2">
+                                {locale === "zh"
+                                  ? (reviewDetail.reason.zh || reviewDetail.reason.en)
+                                  : (reviewDetail.reason.en || reviewDetail.reason.zh)}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {(p.sourceArticles?.length || p.sourceUrls.length > 0) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-caption text-ink-3">
+                            <span>{t("来源：", "Sources:")}</span>
+                            {p.sourceArticles?.map((a) => (
+                              <a key={a.id} href={a.url} target="_blank" rel="noreferrer" className="break-words text-accent hover:underline">
+                                {a.title}
+                              </a>
+                            ))}
+                            {!p.sourceArticles?.length && p.sourceUrls.map((u) => (
+                              <a key={u} href={u} target="_blank" rel="noreferrer" className="break-all text-accent hover:underline">
+                                {u}
+                              </a>
+                            ))}
+                          </div>
+                        )}
+
+                        {p.proposalKind === "update" && p.targetCurrent && (
+                          <div className="mt-3 grid grid-cols-1 gap-3 rounded-control bg-bg-sunk/60 p-3 text-ui-caption-lg ring-1 ring-line sm:grid-cols-2">
+                            <div>
+                              <div className="font-medium text-ink-3">{t("当前版本", "Current")} ({p.targetCurrent.modelEra || "—"})</div>
+                              <div className="mt-1 text-ink-2">{t(p.targetCurrent.modelFit)}</div>
+                              <pre className="mono mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-ui-caption text-ink-3">{t(p.targetCurrent.body)}</pre>
+                            </div>
+                            <div>
+                              <div className="font-medium text-ok">{t("建议修订", "Proposed")} ({p.draft.modelEra || "—"})</div>
+                              <div className="mt-1 text-ink-2">{t(p.draft.modelFit)}</div>
+                              <pre className="mono mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-ui-caption text-ink">{t(p.draft.body)}</pre>
+                            </div>
+                          </div>
+                        )}
+
+                        {(p.status === "pending" || rollbackCandidate) && (
+                          <div className="mt-3.5 flex flex-wrap gap-2">
+                            {p.status === "pending" && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  tone="primary"
+                                  onClick={() => openEditor(proposalToDraft(p))}
+                                >
+                                  {t("编辑后发布", "Edit & publish")}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  tone="secondary"
+                                  busy={busyKey === `approve-draft-${p.id}`}
+                                  onClick={() =>
+                                    mutate(
+                                      `approve-draft-${p.id}`,
+                                      "POST",
+                                      `/api/admin/prompts/proposals/${p.id}/approve`,
+                                      { publish: false },
+                                      t("提案已采纳并保存为草稿。", "Proposal saved as draft."),
+                                    )
+                                  }
+                                >
+                                  {t("保存为草稿", "Save as draft")}
+                                </Button>
+                                {prompts.autoReviewEnabled && (
+                                  <Button
+                                    size="sm"
+                                    tone="accent"
+                                    busy={busyKey === `review-${p.id}`}
+                                    onClick={() =>
+                                      mutate(
+                                        `review-${p.id}`,
+                                        "POST",
+                                        `/api/admin/prompts/proposals/${p.id}/review`,
+                                        undefined,
+                                        t("已加入自动风险评审队列。", "Queued for automated risk review."),
+                                      )
+                                    }
+                                  >
+                                    {t("执行自动评审", "Run auto-review")}
+                                  </Button>
+                                )}
+                                <Button size="sm" tone="ghost" onClick={() => setRejectTarget(p)}>
+                                  {t("忽略", "Reject")}
+                                </Button>
+                              </>
+                            )}
+                            {rollbackCandidate && (
+                              <Button
+                                size="sm"
+                                tone="warn"
+                                busy={busyKey === `rollback-${rollbackCandidate.slug}`}
+                                onClick={() => setRollbackTarget(rollbackCandidate)}
+                              >
+                                {t("回滚上一版", "Rollback")}
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </Card>
@@ -1221,6 +1421,54 @@ export default function PromptsAdminPage() {
           return ok !== null;
         }}
       />
+
+      <ReasonDialog
+        open={rollbackTarget !== null}
+        title={t("回滚到上一版快照", "Rollback to previous version")}
+        description={
+          rollbackTarget?.previousSnapshot
+            ? t(
+              `将把模板 ${rollbackTarget.slug} 从 v${rollbackTarget.version} 回滚至历史版本 v${rollbackTarget.previousSnapshot.version}，并立即刷新公开页面与缓存。`,
+              `Revert ${rollbackTarget.slug} from v${rollbackTarget.version} back to v${rollbackTarget.previousSnapshot.version} and invalidate public caches immediately.`,
+            )
+            : undefined
+        }
+        confirmLabel={t("确认回滚", "Confirm rollback")}
+        danger
+        reasonMode="optional"
+        busy={rollbackTarget !== null && busyKey === `rollback-${rollbackTarget.slug}`}
+        onClose={() => setRollbackTarget(null)}
+        onSubmit={async (reason) => {
+          if (!rollbackTarget) return false;
+          const ok = await mutate(
+            `rollback-${rollbackTarget.slug}`,
+            "POST",
+            `/api/admin/prompts/${encodeURIComponent(rollbackTarget.slug)}/rollback`,
+            { reason: reason || undefined },
+            t("模板已回滚到上一版，公开缓存已刷新。", "Template rolled back to previous version and cache invalidated."),
+          );
+          return ok !== null;
+        }}
+      >
+        {rollbackTarget?.previousSnapshot && (
+          <div className="grid grid-cols-1 gap-2.5 rounded-control bg-bg-sunk p-3 text-ui-caption ring-1 ring-line sm:grid-cols-2">
+            <div>
+              <div className="font-medium text-ink-3">
+                {t(`当前线上 (v${rollbackTarget.version})`, `Current live (v${rollbackTarget.version})`)}
+              </div>
+              <div className="mt-1 font-medium text-ink">{t(rollbackTarget.title)}</div>
+              <div className="mt-0.5 mono text-ink-4">{rollbackTarget.modelEra || "—"}</div>
+            </div>
+            <div>
+              <div className="font-medium text-ok">
+                {t(`将恢复至 (v${rollbackTarget.previousSnapshot.version})`, `Restore target (v${rollbackTarget.previousSnapshot.version})`)}
+              </div>
+              <div className="mt-1 font-medium text-ink">{t(rollbackTarget.previousSnapshot.title)}</div>
+              <div className="mt-0.5 mono text-ink-4">{rollbackTarget.previousSnapshot.modelEra || "—"}</div>
+            </div>
+          </div>
+        )}
+      </ReasonDialog>
     </AdminPage>
   );
 }

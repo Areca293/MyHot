@@ -63,6 +63,16 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 
 ### 更新
 
+#### 提示词模板自动风险评审与全自动发布闭环
+
+升级时会执行模块在线迁移 `0341` 至 `0346`：为 `prompt_templates` 新增可空列 `previous_revision`（保存更新前的完整旧版用于一键回滚），为 `prompt_proposals` 新增评审状态与打分列（`review_state`、`review_score`、`review_risk_level`、`review_detail`）及并发部分索引 `prompt_proposals_review_state_idx`。所有迁移均为在线单语句变更，不删除或重写既有模板与提案。
+
+新增两个默认关闭的安全阀与一个可选模型变量：
+- `PROMPTS_AUTO_REVIEW_ENABLED=false`：设为 `true` 且 `MODEL_CALLS_ENABLED=true` 时，新起草的 `new` / `update` 提案会自动经过确定性硬门槛与独立裁判模型（`prompts_review`，可选用 `PROMPTS_REVIEW_MODEL` 或在后台 `/admin/models` 独立配置）评审并记录五维得分、风险等级和理由；未开启下方全自动发布开关时处于**评分观察模式**，保持提案为 `pending`。
+- `PROMPTS_AUTO_PUBLISH_ENABLED=false`：设为 `true` 且同时开启 `PROMPTS_AUTO_REVIEW_ENABLED=true` 时，加权总分 ≥ 60 且安全维度 ≥ 90 且无红线风险的提案会自动发布（受滚动 7 天配额限制，超配额顺延由每日 `prompts.review-sweep` 按分数择优发布），未达标提案自动拒绝。更新已有模板前会保存旧版快照，可在 `/admin/prompts` 或调用 `POST /api/admin/prompts/:slug/rollback` 一键回滚。
+
+推荐分阶段开启：先仅设 `PROMPTS_AUTO_REVIEW_ENABLED=true` 观察几轮评分分布并核对独立裁判模型，再开启 `PROMPTS_AUTO_PUBLISH_ENABLED=true`。
+
 已有站点升级不会覆盖后台维护的信源。使用示范配置的站点先更新 API 和 worker，再在信源管理中对照 `industry/sources.json` 的 `web-perplexity`、`web-register-ai` 和 `industry/additional-sources.json` 的 `rss-next-platform`、`rss-gizmodo-ai` 更新对应的类型和采集配置。保留站点已有的采集起始时间、频率、启停状态和全文权限，预览确认标题、日期与原文链接后再保存。
 
 精选同步接口按当前 `SITE_URL` 生成文章和署名链接，包括从其他域名导入的历史记录。本次升级及以后更换域名时，旧的分页和增量游标会返回 HTTP 409 `snapshot_required`。客户端需重新读取完整的 `/api/v1/selected/snapshot`，再用新游标同步。配置了 CDN 时同时清除精选快照和增量接口的缓存。
