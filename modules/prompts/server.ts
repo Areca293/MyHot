@@ -10,7 +10,7 @@ import { config } from "@aihot/backend/config";
 import { enqueueOn, MIN_QUEUE_DELETE_AFTER_SECONDS } from "@aihot/backend/jobs/queue";
 import { defineQueue, defineServerModule, type ServerModule } from "@aihot/backend/modules";
 import { siteUrl } from "@aihot/backend/publication/links";
-import { registerAdminPromptRoutes, type CurateJobPayload } from "./api/admin.ts";
+import { registerAdminPromptRoutes, type CurateJobPayload, type ReviewJobPayload } from "./api/admin.ts";
 import { registerPublicPromptRoutes } from "./api/public.ts";
 import {
   discoverPromptProposals,
@@ -24,6 +24,13 @@ import {
   revisionForPrompt,
   revisionForPrompts,
 } from "./backend/read.ts";
+import {
+  listUnreviewedPendingProposalIds,
+  promoteDeferredProposals,
+  promptsAutoPublishEnabled,
+  promptsAutoReviewEnabled,
+  reviewPromptProposal,
+} from "./backend/review.ts";
 import { countPendingPromptProposals, prunePromptProposals } from "./backend/store.ts";
 import { PROMPT_KINDS, type PromptKind } from "./catalog.ts";
 import {
@@ -52,6 +59,27 @@ function resolveLang(args: { lang?: unknown; q?: unknown }): Locale {
   return "en";
 }
 
+export const promptsReviewQueue = defineQueue<ReviewJobPayload>({
+  name: "prompts.review",
+  options: {
+    notify: true,
+    policy: "short",
+    retryLimit: 2,
+    retryDelay: 60,
+    retryBackoff: true,
+    expireInSeconds: 600,
+    deleteAfterSeconds: MIN_QUEUE_DELETE_AFTER_SECONDS,
+  },
+  worker: { batchSize: 1, pollingIntervalSeconds: 5 },
+  run: async (jobs) => {
+    const results = [];
+    for (const job of jobs) {
+      results.push(await reviewPromptProposal(job.proposalId));
+    }
+    return results;
+  },
+});
+
 export const promptsCurateQueue = defineQueue<CurateJobPayload>({
   name: "prompts.curate",
   options: {
@@ -64,10 +92,18 @@ export const promptsCurateQueue = defineQueue<CurateJobPayload>({
   },
   worker: { batchSize: 1, pollingIntervalSeconds: 5 },
   run: async (jobs) => {
+    const enqueueReview = promptsAutoReviewEnabled()
+      ? (proposalId: number) =>
+          enqueueOn(
+            promptsReviewQueue,
+            { proposalId, trigger: "curate" },
+            { singletonKey: `prompts-review:${proposalId}` },
+          )
+      : undefined;
     const results = [];
     for (const job of jobs) {
-      if (job.mode === "discover") results.push(await discoverPromptProposals());
-      else results.push(await refreshPromptProposals());
+      if (job.mode === "discover") results.push(await discoverPromptProposals({ enqueueReview }));
+      else results.push(await refreshPromptProposals({ enqueueReview }));
     }
     return results;
   },
@@ -88,8 +124,13 @@ export const promptsServer: ServerModule = defineServerModule({
       env: "PROMPTS_CURATE_MODEL",
       purposes: ["prompts_discover", "prompts_refresh"],
     },
+    prompts_review: {
+      label: "提示词自动风险评审（独立裁判打分与自动发布把关）",
+      env: "PROMPTS_REVIEW_MODEL",
+      purposes: ["prompts_review"],
+    },
   },
-  queues: [promptsCurateQueue],
+  queues: [promptsCurateQueue, promptsReviewQueue],
   schedules: [
     {
       // Ireland (Europe/Dublin) Wednesday & Saturday 05:30 -> Beijing 12:30 (IST) / 13:30 (GMT).
@@ -115,11 +156,44 @@ export const promptsServer: ServerModule = defineServerModule({
         return { queued: true, jobId };
       },
     },
+    {
+      // Ireland (Europe/Dublin) daily 07:00 -> Beijing 14:00 (IST) / 15:00 (GMT).
+      // Promotes highest-scoring deferred proposals when rolling 7-day quota opens and queues any unreviewed pending proposals.
+      name: "prompts.review-sweep",
+      cron: "0 14,15 * * *",
+      when: () => promptsAutoReviewEnabled(),
+      hasWork: (result) => {
+        if (!result || typeof result !== "object") return false;
+        const r = result as { promoted?: number; queued?: number; rejected?: number };
+        return Boolean((r.promoted ?? 0) > 0 || (r.queued ?? 0) > 0 || (r.rejected ?? 0) > 0);
+      },
+      run: async () => {
+        if (!isDublinSlot(new Date(), 7, 0)) return { skipped: "dst-slot" };
+        const deferred = promptsAutoPublishEnabled()
+          ? await promoteDeferredProposals()
+          : { checked: 0, promoted: 0, rejected: 0, reQueued: 0, stillDeferred: 0 };
+        const unreviewed = await listUnreviewedPendingProposalIds(20);
+        for (const proposalId of unreviewed) {
+          await enqueueOn(
+            promptsReviewQueue,
+            { proposalId, trigger: "schedule" },
+            { singletonKey: `prompts-review:${proposalId}` },
+          );
+        }
+        return {
+          promoted: deferred.promoted,
+          rejected: deferred.rejected,
+          reQueued: deferred.reQueued,
+          stillDeferred: deferred.stillDeferred,
+          queued: unreviewed.length,
+        };
+      },
+    },
   ],
   retention: async (now) => prunePromptProposals(now, 90),
   http: (app) => {
     registerPublicPromptRoutes(app);
-    registerAdminPromptRoutes(app, promptsCurateQueue);
+    registerAdminPromptRoutes(app, promptsCurateQueue, promptsReviewQueue);
   },
   agent: {
     abilities: [

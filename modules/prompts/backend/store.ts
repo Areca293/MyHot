@@ -3,22 +3,39 @@ import { L } from "@aihot/contracts/i18n";
 import { audit, Conflict } from "@aihot/backend/audit";
 import { sql, type Db } from "@aihot/backend/db";
 import { emit } from "@aihot/backend/modules";
+import {
+  AUTO_NEW_MIN_SORT_ORDER,
+  AUTO_PUBLISH_7D_NEW_LIMIT,
+  AUTO_PUBLISH_7D_UPDATE_LIMIT,
+  AUTO_PUBLISH_WINDOW_DAYS,
+  AUTO_UPDATE_COOLDOWN_DAYS,
+} from "./guard.ts";
 import { PROMPT_TEMPLATES } from "../catalog.ts";
 import {
   catalogTemplateToInput,
+  promptRevisionSnapshotSchema,
   promptTemplateInputSchema,
   validatePromptTemplateInput,
   type AdminPromptProposal,
   type AdminPromptTemplate,
+  type PromptAutoPublishQuota,
   type PromptImportItemResult,
   type PromptImportResponse,
   type PromptProposalSourceArticle,
+  type PromptReviewDetail,
+  type PromptReviewState,
+  type PromptRiskLevel,
   type PromptStatus,
   type PromptTemplateInput,
+  type PromptTemplateRevisionSnapshot,
   type ProposalKind,
   type ProposalStatus,
 } from "../schema.ts";
 import { rowToPublicPrompt, type PromptTemplateRow } from "./read.ts";
+
+export interface AdminPromptTemplateRow extends PromptTemplateRow {
+  previous_revision: PromptTemplateRevisionSnapshot | null;
+}
 
 export interface PromptProposalRow {
   id: string | number;
@@ -32,12 +49,46 @@ export interface PromptProposalRow {
   source_article_ids: string[];
   source_urls: string[];
   model_used: string | null;
+  review_state: PromptReviewState;
+  review_score: number | null;
+  review_risk_level: PromptRiskLevel | null;
+  review_detail: PromptReviewDetail | null;
   reviewed_by: string | null;
   reviewed_at: Date | null;
   created_at: Date;
 }
 
-export function rowToAdminPrompt(row: PromptTemplateRow): AdminPromptTemplate {
+export function buildRevisionSnapshot(
+  row: PromptTemplateRow,
+  opts: { savedBy: string; proposalId?: number | null; now?: Date },
+): PromptTemplateRevisionSnapshot {
+  const pub = rowToPublicPrompt(row);
+  return promptRevisionSnapshotSchema.parse({
+    version: row.version,
+    status: row.status,
+    kind: row.kind,
+    audience: row.audience,
+    title: pub.title,
+    summary: pub.summary,
+    scenarios: row.scenarios ?? [],
+    modelFit: pub.modelFit,
+    modelEra: row.model_era ?? "",
+    filename: row.filename,
+    variables: pub.variables,
+    body: pub.body,
+    tips: pub.tips,
+    relatedTopics: row.related_topics ?? [],
+    sourceUrls: row.source_urls ?? [],
+    sortOrder: row.sort_order,
+    reviewedAt: row.reviewed_at ? row.reviewed_at.toISOString() : null,
+    publishedAt: row.published_at ? row.published_at.toISOString() : null,
+    savedAt: (opts.now ?? new Date()).toISOString(),
+    savedBy: opts.savedBy,
+    proposalId: opts.proposalId ?? null,
+  });
+}
+
+export function rowToAdminPrompt(row: AdminPromptTemplateRow): AdminPromptTemplate {
   const pub = rowToPublicPrompt(row);
   return {
     ...pub,
@@ -48,12 +99,13 @@ export function rowToAdminPrompt(row: PromptTemplateRow): AdminPromptTemplate {
     version: row.version,
     reviewedAt: row.reviewed_at ? row.reviewed_at.toISOString() : null,
     publishedAt: row.published_at ? row.published_at.toISOString() : null,
+    previousSnapshot: row.previous_revision ?? null,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
 }
 
-function rowToAdminProposal(
+export function rowToAdminProposal(
   row: PromptProposalRow,
   sourceArticles?: readonly PromptProposalSourceArticle[],
   targetCurrent?: AdminPromptTemplate | null,
@@ -71,6 +123,10 @@ function rowToAdminProposal(
     ...(sourceArticles ? { sourceArticles } : {}),
     ...(targetCurrent !== undefined ? { targetCurrent } : {}),
     modelUsed: row.model_used,
+    reviewState: row.review_state ?? "unreviewed",
+    reviewScore: row.review_score === null || row.review_score === undefined ? null : Number(row.review_score),
+    reviewRiskLevel: row.review_risk_level ?? null,
+    reviewDetail: row.review_detail ?? null,
     reviewedBy: row.reviewed_by,
     reviewedAt: row.reviewed_at ? row.reviewed_at.toISOString() : null,
     createdAt: row.created_at.toISOString(),
@@ -144,11 +200,11 @@ export async function listAdminPrompts(filters: {
   pendingProposalCount: number;
 }> {
   const [rows, countRows, proposalRows] = await Promise.all([
-    sql<PromptTemplateRow[]>`
+    sql<AdminPromptTemplateRow[]>`
       SELECT slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
              scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
              body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-             sort_order, version, reviewed_at, published_at, created_at, updated_at
+             sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
       FROM prompt_templates
       ORDER BY sort_order ASC, updated_at DESC, slug ASC
     `,
@@ -207,7 +263,7 @@ export async function createPromptTemplate(
     const [existing] = await tx<{ slug: string }[]>`SELECT slug FROM prompt_templates WHERE slug = ${input.slug}`;
     if (existing) throw new Conflict(`模板 slug "${input.slug}" 已存在`, "slug_exists");
 
-    const [row] = await tx<PromptTemplateRow[]>`
+    const [row] = await tx<AdminPromptTemplateRow[]>`
       INSERT INTO prompt_templates (
         slug, kind, audience, status,
         title_zh, title_en, summary_zh, summary_en,
@@ -226,7 +282,7 @@ export async function createPromptTemplate(
       RETURNING slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
                 scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
                 body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-                sort_order, version, reviewed_at, published_at, created_at, updated_at
+                sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
     `;
     const created = rowToAdminPrompt(row!);
     await audit(actor, "prompt.create", `prompt:${created.slug}`, opts.reason ?? null, null, { slug: created.slug, status: created.status, version: created.version }, { db: tx, requestId: opts.requestId });
@@ -248,21 +304,22 @@ export async function updatePromptTemplate(
   const tipsEn = input.tips.map((t) => t.en);
 
   return sql.begin(async (tx) => {
-    const [before] = await tx<PromptTemplateRow[]>`
+    const [before] = await tx<AdminPromptTemplateRow[]>`
       SELECT slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
              scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
              body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-             sort_order, version, reviewed_at, published_at, created_at, updated_at
+             sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
       FROM prompt_templates WHERE slug = ${slug} FOR UPDATE
     `;
     if (!before) return null;
 
+    const snapshot = buildRevisionSnapshot(before, { savedBy: actor });
     const nextStatus: PromptStatus = input.status ?? before.status;
     const publishedAtExpr = nextStatus === "published"
       ? (before.published_at ? before.published_at : new Date())
       : before.published_at;
 
-    const [row] = await tx<PromptTemplateRow[]>`
+    const [row] = await tx<AdminPromptTemplateRow[]>`
       UPDATE prompt_templates SET
         kind = ${input.kind},
         audience = ${input.audience},
@@ -287,12 +344,13 @@ export async function updatePromptTemplate(
         version = version + 1,
         reviewed_at = now(),
         published_at = ${publishedAtExpr},
+        previous_revision = ${tx.json(snapshot as never)},
         updated_at = now()
       WHERE slug = ${slug}
       RETURNING slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
                 scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
                 body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-                sort_order, version, reviewed_at, published_at, created_at, updated_at
+                sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
     `;
     const updated = rowToAdminPrompt(row!);
     await audit(
@@ -320,11 +378,11 @@ export async function transitionPromptStatus(
   opts: { reason?: string | null; requestId?: string } = {},
 ): Promise<AdminPromptTemplate | null> {
   return sql.begin(async (tx) => {
-    const [before] = await tx<PromptTemplateRow[]>`
+    const [before] = await tx<AdminPromptTemplateRow[]>`
       SELECT slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
              scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
              body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-             sort_order, version, reviewed_at, published_at, created_at, updated_at
+             sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
       FROM prompt_templates WHERE slug = ${slug} FOR UPDATE
     `;
     if (!before) return null;
@@ -334,7 +392,7 @@ export async function transitionPromptStatus(
     const nextPublishedAt = action === "publish" ? (before.published_at ?? new Date()) : before.published_at;
     const nextReviewedAt = action === "review" || action === "publish" ? new Date() : before.reviewed_at;
 
-    const [row] = await tx<PromptTemplateRow[]>`
+    const [row] = await tx<AdminPromptTemplateRow[]>`
       UPDATE prompt_templates SET
         status = ${nextStatus},
         published_at = ${nextPublishedAt},
@@ -344,7 +402,7 @@ export async function transitionPromptStatus(
       RETURNING slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
                 scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
                 body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-                sort_order, version, reviewed_at, published_at, created_at, updated_at
+                sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
     `;
     const updated = rowToAdminPrompt(row!);
     await audit(
@@ -513,7 +571,8 @@ export async function listAdminProposals(filters: {
     sql<PromptProposalRow[]>`
       SELECT id, proposal_kind, target_slug, status, fingerprint, draft,
              rationale_zh, rationale_en, source_article_ids, source_urls,
-             model_used, reviewed_by, reviewed_at, created_at
+             model_used, review_state, review_score, review_risk_level, review_detail,
+             reviewed_by, reviewed_at, created_at
       FROM prompt_proposals
       WHERE (${statusFilter}::text IS NULL OR status = ${statusFilter})
         AND (${kindFilter}::text IS NULL OR proposal_kind = ${kindFilter})
@@ -538,11 +597,11 @@ export async function listAdminProposals(filters: {
         `
       : Promise.resolve([]),
     targetSlugs.length
-      ? sql<PromptTemplateRow[]>`
+      ? sql<AdminPromptTemplateRow[]>`
           SELECT slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
                  scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
                  body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-                 sort_order, version, reviewed_at, published_at, created_at, updated_at
+                 sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
           FROM prompt_templates WHERE slug = ANY(${targetSlugs})
         `
       : Promise.resolve([]),
@@ -600,7 +659,8 @@ export async function approvePromptProposal(
     const [proposalRow] = await tx<PromptProposalRow[]>`
       SELECT id, proposal_kind, target_slug, status, fingerprint, draft,
              rationale_zh, rationale_en, source_article_ids, source_urls,
-             model_used, reviewed_by, reviewed_at, created_at
+             model_used, review_state, review_score, review_risk_level, review_detail,
+             reviewed_by, reviewed_at, created_at
       FROM prompt_proposals WHERE id = ${id} FOR UPDATE
     `;
     if (!proposalRow) return null;
@@ -618,13 +678,18 @@ export async function approvePromptProposal(
     const tipsZh = draft.tips.map((t) => t.zh);
     const tipsEn = draft.tips.map((t) => t.en);
 
-    const [existing] = await tx<{ status: PromptStatus }[]>`
-      SELECT status FROM prompt_templates WHERE slug = ${draft.slug} FOR UPDATE
+    const [existing] = await tx<AdminPromptTemplateRow[]>`
+      SELECT slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
+             scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
+             body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
+             sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
+      FROM prompt_templates WHERE slug = ${draft.slug} FOR UPDATE
     `;
 
-    let templateRow: PromptTemplateRow;
+    let templateRow: AdminPromptTemplateRow;
     if (existing) {
-      const [updated] = await tx<PromptTemplateRow[]>`
+      const snapshot = buildRevisionSnapshot(existing, { savedBy: actor, proposalId: id });
+      const [updated] = await tx<AdminPromptTemplateRow[]>`
         UPDATE prompt_templates SET
           kind = ${draft.kind},
           audience = ${draft.audience},
@@ -649,16 +714,17 @@ export async function approvePromptProposal(
           version = version + 1,
           reviewed_at = now(),
           published_at = CASE WHEN ${opts.publish ? "published" : existing.status} = 'published' THEN coalesce(published_at, now()) ELSE published_at END,
+          previous_revision = ${tx.json(snapshot as never)},
           updated_at = now()
         WHERE slug = ${draft.slug}
         RETURNING slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
                   scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
                   body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-                  sort_order, version, reviewed_at, published_at, created_at, updated_at
+                  sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
       `;
       templateRow = updated!;
     } else {
-      const [inserted] = await tx<PromptTemplateRow[]>`
+      const [inserted] = await tx<AdminPromptTemplateRow[]>`
         INSERT INTO prompt_templates (
           slug, kind, audience, status,
           title_zh, title_en, summary_zh, summary_en,
@@ -677,7 +743,7 @@ export async function approvePromptProposal(
         RETURNING slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
                   scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
                   body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
-                  sort_order, version, reviewed_at, published_at, created_at, updated_at
+                  sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
       `;
       templateRow = inserted!;
     }
@@ -691,7 +757,8 @@ export async function approvePromptProposal(
       WHERE id = ${id}
       RETURNING id, proposal_kind, target_slug, status, fingerprint, draft,
                 rationale_zh, rationale_en, source_article_ids, source_urls,
-                model_used, reviewed_by, reviewed_at, created_at
+                model_used, review_state, review_score, review_risk_level, review_detail,
+                reviewed_by, reviewed_at, created_at
     `;
 
     const template = rowToAdminPrompt(templateRow);
@@ -735,7 +802,8 @@ export async function rejectPromptProposal(
       WHERE id = ${id}
       RETURNING id, proposal_kind, target_slug, status, fingerprint, draft,
                 rationale_zh, rationale_en, source_article_ids, source_urls,
-                model_used, reviewed_by, reviewed_at, created_at
+                model_used, review_state, review_score, review_risk_level, review_detail,
+                reviewed_by, reviewed_at, created_at
     `;
     await audit(
       actor,
@@ -748,6 +816,367 @@ export async function rejectPromptProposal(
     );
     return rowToAdminProposal(updated!);
   });
+}
+
+/** Roll back a template to its saved `previous_revision`, increment version, clear snapshot, audit, and invalidate cache. */
+export async function rollbackPromptTemplate(
+  slug: string,
+  actor: string,
+  opts: { reason?: string | null; requestId?: string } = {},
+): Promise<{ item: AdminPromptTemplate; restoredFromVersion: number } | null> {
+  return sql.begin(async (tx) => {
+    const [before] = await tx<AdminPromptTemplateRow[]>`
+      SELECT slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
+             scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
+             body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
+             sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
+      FROM prompt_templates WHERE slug = ${slug} FOR UPDATE
+    `;
+    if (!before) return null;
+    if (!before.previous_revision) {
+      throw new Conflict(`模板 "${slug}" 没有可回滚的历史版本快照`, "no_previous_revision");
+    }
+
+    const prev = promptRevisionSnapshotSchema.parse(before.previous_revision);
+    const tipsZh = prev.tips.map((t) => t.zh);
+    const tipsEn = prev.tips.map((t) => t.en);
+    const restoredPublishedAt = prev.status === "published"
+      ? (prev.publishedAt ? new Date(prev.publishedAt) : (before.published_at ?? new Date()))
+      : (prev.publishedAt ? new Date(prev.publishedAt) : before.published_at);
+
+    const [row] = await tx<AdminPromptTemplateRow[]>`
+      UPDATE prompt_templates SET
+        kind = ${prev.kind},
+        audience = ${prev.audience},
+        status = ${prev.status},
+        title_zh = ${prev.title.zh},
+        title_en = ${prev.title.en},
+        summary_zh = ${prev.summary.zh},
+        summary_en = ${prev.summary.en},
+        scenarios = ${prev.scenarios},
+        model_fit_zh = ${prev.modelFit.zh},
+        model_fit_en = ${prev.modelFit.en},
+        model_era = ${prev.modelEra},
+        filename = ${prev.filename},
+        variables = ${tx.json(prev.variables as never)},
+        body_zh = ${prev.body.zh},
+        body_en = ${prev.body.en},
+        tips_zh = ${tipsZh},
+        tips_en = ${tipsEn},
+        related_topics = ${prev.relatedTopics},
+        source_urls = ${prev.sourceUrls},
+        sort_order = ${prev.sortOrder},
+        version = version + 1,
+        reviewed_at = now(),
+        published_at = ${restoredPublishedAt},
+        previous_revision = NULL,
+        updated_at = now()
+      WHERE slug = ${slug}
+      RETURNING slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
+                scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
+                body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
+                sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
+    `;
+
+    const restored = rowToAdminPrompt(row!);
+    await audit(
+      actor,
+      "prompt.rollback",
+      `prompt:${slug}`,
+      opts.reason ?? null,
+      { version: before.version, status: before.status, title: before.title_zh, modelEra: before.model_era },
+      {
+        version: restored.version,
+        restoredFromVersion: prev.version,
+        status: restored.status,
+        title: restored.title.zh,
+        modelEra: restored.modelEra,
+        proposalId: prev.proposalId,
+      },
+      { db: tx, requestId: opts.requestId },
+    );
+
+    if (before.status === "published" || restored.status === "published") {
+      await notifyPromptsChanged("rollback", tx, slug);
+    }
+
+    return { item: restored, restoredFromVersion: prev.version };
+  });
+}
+
+/** Rolling 7-day auto-publish usage counts against configured per-kind caps. */
+export async function getAutoPublishQuota(
+  now = new Date(),
+  opts: { newLimit?: number; updateLimit?: number; windowDays?: number } = {},
+  db: Db = sql,
+): Promise<PromptAutoPublishQuota> {
+  const windowDays = opts.windowDays ?? AUTO_PUBLISH_WINDOW_DAYS;
+  const newLimit = opts.newLimit ?? AUTO_PUBLISH_7D_NEW_LIMIT;
+  const updateLimit = opts.updateLimit ?? AUTO_PUBLISH_7D_UPDATE_LIMIT;
+  const cutoff = new Date(now.getTime() - windowDays * 86_400_000);
+  const rows = await db<{ proposal_kind: ProposalKind; count: number }[]>`
+    SELECT proposal_kind, count(*)::int AS count
+    FROM prompt_proposals
+    WHERE status = 'approved'
+      AND reviewed_by = 'auto:llm-review'
+      AND reviewed_at >= ${cutoff}
+    GROUP BY proposal_kind
+  `;
+  let newUsed = 0;
+  let updateUsed = 0;
+  for (const r of rows) {
+    if (r.proposal_kind === "new") newUsed = r.count;
+    else if (r.proposal_kind === "update") updateUsed = r.count;
+  }
+  return { windowDays, newUsed, newLimit, updateUsed, updateLimit };
+}
+
+/** Check whether `targetSlug` was already auto-updated within the cooldown window. */
+export async function hasRecentAutoUpdate(
+  targetSlug: string,
+  now = new Date(),
+  cooldownDays = AUTO_UPDATE_COOLDOWN_DAYS,
+  db: Db = sql,
+): Promise<boolean> {
+  const cutoff = new Date(now.getTime() - cooldownDays * 86_400_000);
+  const [row] = await db<{ id: string }[]>`
+    SELECT id FROM prompt_proposals
+    WHERE proposal_kind = 'update'
+      AND target_slug = ${targetSlug}
+      AND status = 'approved'
+      AND reviewed_by = 'auto:llm-review'
+      AND reviewed_at >= ${cutoff}
+    LIMIT 1
+  `;
+  return Boolean(row);
+}
+
+/** Atomically auto-publish a reviewed passing proposal (checking rolling 7d quota & live consistency under lock). */
+export async function autoPublishProposalTx(
+  tx: Db,
+  params: {
+    proposal: PromptProposalRow;
+    draft: PromptTemplateInput;
+    totalScore: number;
+    riskLevel: PromptRiskLevel;
+    detailBase: Omit<PromptReviewDetail, "decision">;
+    now: Date;
+    newLimit?: number;
+    updateLimit?: number;
+    cooldownDays?: number;
+  },
+): Promise<
+  | { outcome: "published"; template: AdminPromptTemplate; proposal: AdminPromptProposal }
+  | { outcome: "deferred"; proposal: AdminPromptProposal }
+  | { outcome: "rejected_race"; proposal: AdminPromptProposal; reason: string }
+> {
+  const { proposal, draft, totalScore, riskLevel, detailBase, now } = params;
+  const proposalId = Number(proposal.id);
+
+  // Serialize quota & publication checks so concurrent review workers cannot overshoot 7-day caps.
+  await tx`SELECT pg_advisory_xact_lock(hashtext('prompts:auto-publish'))`;
+
+  const quota = await getAutoPublishQuota(
+    now,
+    { newLimit: params.newLimit, updateLimit: params.updateLimit },
+    tx,
+  );
+  const overQuota = proposal.proposal_kind === "new"
+    ? quota.newUsed >= quota.newLimit
+    : quota.updateUsed >= quota.updateLimit;
+
+  if (overQuota) {
+    const deferredDetail: PromptReviewDetail = { ...detailBase, decision: "deferred_quota" };
+    const [updated] = await tx<PromptProposalRow[]>`
+      UPDATE prompt_proposals SET
+        review_state = 'deferred',
+        review_score = ${totalScore},
+        review_risk_level = ${riskLevel},
+        review_detail = ${tx.json(deferredDetail as never)}
+      WHERE id = ${proposalId}
+      RETURNING id, proposal_kind, target_slug, status, fingerprint, draft,
+                rationale_zh, rationale_en, source_article_ids, source_urls,
+                model_used, review_state, review_score, review_risk_level, review_detail,
+                reviewed_by, reviewed_at, created_at
+    `;
+    return { outcome: "deferred", proposal: rowToAdminProposal(updated!) };
+  }
+
+  const tipsZh = draft.tips.map((t) => t.zh);
+  const tipsEn = draft.tips.map((t) => t.en);
+  const targetSlug = proposal.proposal_kind === "update" ? (proposal.target_slug ?? draft.slug) : draft.slug;
+
+  const [existing] = await tx<AdminPromptTemplateRow[]>`
+    SELECT slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
+           scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
+           body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
+           sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
+    FROM prompt_templates WHERE slug = ${targetSlug} FOR UPDATE
+  `;
+
+  const rejectRace = async (code: string, zh: string, en: string) => {
+    const raceDetail: PromptReviewDetail = {
+      ...detailBase,
+      guard: {
+        ...detailBase.guard,
+        passed: false,
+        failures: [...detailBase.guard.failures, { code, message: L(zh, en) }],
+      },
+      riskFlags: [...new Set([...detailBase.riskFlags, code])],
+      reason: L(zh, en),
+      decision: "auto_rejected_guard",
+    };
+    const [rejected] = await tx<PromptProposalRow[]>`
+      UPDATE prompt_proposals SET
+        status = 'rejected',
+        review_state = 'failed_guard',
+        review_score = ${totalScore},
+        review_risk_level = 'high',
+        review_detail = ${tx.json(raceDetail as never)},
+        reviewed_by = 'auto:guard',
+        reviewed_at = ${now}
+      WHERE id = ${proposalId}
+      RETURNING id, proposal_kind, target_slug, status, fingerprint, draft,
+                rationale_zh, rationale_en, source_article_ids, source_urls,
+                model_used, review_state, review_score, review_risk_level, review_detail,
+                reviewed_by, reviewed_at, created_at
+    `;
+    await audit(
+      "auto:guard",
+      "prompt.proposal.auto_reject",
+      `prompt_proposal:${proposalId}`,
+      en,
+      { status: "pending", slug: targetSlug },
+      { status: "rejected", code, score: totalScore },
+      { db: tx },
+    );
+    return { outcome: "rejected_race" as const, proposal: rowToAdminProposal(rejected!), reason: en };
+  };
+
+  let templateRow: AdminPromptTemplateRow;
+  if (proposal.proposal_kind === "new") {
+    if (existing) {
+      return rejectRace("duplicate_slug", `模板 slug "${targetSlug}" 已被占用`, `Template slug "${targetSlug}" already exists`);
+    }
+    const safeSortOrder = Math.max(draft.sortOrder, AUTO_NEW_MIN_SORT_ORDER);
+    const [inserted] = await tx<AdminPromptTemplateRow[]>`
+      INSERT INTO prompt_templates (
+        slug, kind, audience, status,
+        title_zh, title_en, summary_zh, summary_en,
+        scenarios, model_fit_zh, model_fit_en, model_era, filename,
+        variables, body_zh, body_en, tips_zh, tips_en,
+        related_topics, source_urls, sort_order, version,
+        reviewed_at, published_at, previous_revision
+      ) VALUES (
+        ${draft.slug}, ${draft.kind}, ${draft.audience}, 'published',
+        ${draft.title.zh}, ${draft.title.en}, ${draft.summary.zh}, ${draft.summary.en},
+        ${draft.scenarios}, ${draft.modelFit.zh}, ${draft.modelFit.en}, ${draft.modelEra}, ${draft.filename},
+        ${tx.json(draft.variables as never)}, ${draft.body.zh}, ${draft.body.en}, ${tipsZh}, ${tipsEn},
+        ${draft.relatedTopics}, ${draft.sourceUrls}, ${safeSortOrder}, 1,
+        ${now}, ${now}, NULL
+      )
+      RETURNING slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
+                scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
+                body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
+                sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
+    `;
+    templateRow = inserted!;
+  } else {
+    if (!existing || existing.status !== "published") {
+      return rejectRace(
+        "update_target_missing",
+        `目标模板 "${targetSlug}" 不存在或已下架`,
+        `Target template "${targetSlug}" does not exist or is no longer published`,
+      );
+    }
+    if (await hasRecentAutoUpdate(targetSlug, now, params.cooldownDays, tx)) {
+      return rejectRace(
+        "update_cooldown_active",
+        `目标模板 "${targetSlug}" 处于自动更新冷却期内`,
+        `Target template "${targetSlug}" is inside the auto-update cooldown window`,
+      );
+    }
+    const snapshot = buildRevisionSnapshot(existing, { savedBy: "auto:llm-review", proposalId, now });
+    const [updated] = await tx<AdminPromptTemplateRow[]>`
+      UPDATE prompt_templates SET
+        kind = ${existing.kind},
+        audience = ${draft.audience},
+        status = 'published',
+        title_zh = ${draft.title.zh},
+        title_en = ${draft.title.en},
+        summary_zh = ${draft.summary.zh},
+        summary_en = ${draft.summary.en},
+        scenarios = ${draft.scenarios},
+        model_fit_zh = ${draft.modelFit.zh},
+        model_fit_en = ${draft.modelFit.en},
+        model_era = ${draft.modelEra},
+        filename = ${draft.filename},
+        variables = ${tx.json(draft.variables as never)},
+        body_zh = ${draft.body.zh},
+        body_en = ${draft.body.en},
+        tips_zh = ${tipsZh},
+        tips_en = ${tipsEn},
+        related_topics = ${draft.relatedTopics},
+        source_urls = ${draft.sourceUrls},
+        sort_order = ${existing.sort_order},
+        version = version + 1,
+        reviewed_at = ${now},
+        published_at = coalesce(published_at, ${now}),
+        previous_revision = ${tx.json(snapshot as never)},
+        updated_at = ${now}
+      WHERE slug = ${targetSlug}
+      RETURNING slug, kind, audience, status, title_zh, title_en, summary_zh, summary_en,
+                scenarios, model_fit_zh, model_fit_en, model_era, filename, variables,
+                body_zh, body_en, tips_zh, tips_en, related_topics, source_urls,
+                sort_order, version, reviewed_at, published_at, previous_revision, created_at, updated_at
+    `;
+    templateRow = updated!;
+  }
+
+  const publishedDetail: PromptReviewDetail = { ...detailBase, decision: "auto_published" };
+  const [updatedProposal] = await tx<PromptProposalRow[]>`
+    UPDATE prompt_proposals SET
+      status = 'approved',
+      draft = ${tx.json(draft as never)},
+      review_state = 'passed',
+      review_score = ${totalScore},
+      review_risk_level = ${riskLevel},
+      review_detail = ${tx.json(publishedDetail as never)},
+      reviewed_by = 'auto:llm-review',
+      reviewed_at = ${now}
+    WHERE id = ${proposalId}
+    RETURNING id, proposal_kind, target_slug, status, fingerprint, draft,
+              rationale_zh, rationale_en, source_article_ids, source_urls,
+              model_used, review_state, review_score, review_risk_level, review_detail,
+              reviewed_by, reviewed_at, created_at
+  `;
+
+  const template = rowToAdminPrompt(templateRow);
+  await audit(
+    "auto:llm-review",
+    "prompt.proposal.auto_publish",
+    `prompt:${template.slug}`,
+    detailBase.reason?.en ?? `Auto-published proposal #${proposalId} (score ${totalScore})`,
+    existing ? { version: existing.version, status: existing.status, title: existing.title_zh } : null,
+    {
+      proposalId,
+      proposalKind: proposal.proposal_kind,
+      version: template.version,
+      status: template.status,
+      sortOrder: template.sortOrder,
+      score: totalScore,
+      scores: detailBase.scores ?? null,
+      riskLevel,
+    },
+    { db: tx },
+  );
+  await notifyPromptsChanged("auto-publish", tx, template.slug);
+
+  return {
+    outcome: "published",
+    template,
+    proposal: rowToAdminProposal(updatedProposal!),
+  };
 }
 
 /** Count pending AI prompt proposals for the admin navigation badge. */

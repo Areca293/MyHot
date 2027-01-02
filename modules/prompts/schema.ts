@@ -26,6 +26,23 @@ export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
+export const PROMPT_REVIEW_STATES = ["unreviewed", "passed", "deferred", "failed_guard", "failed_llm"] as const;
+export type PromptReviewState = (typeof PROMPT_REVIEW_STATES)[number];
+
+export const PROMPT_RISK_LEVELS = ["low", "medium", "high"] as const;
+export type PromptRiskLevel = (typeof PROMPT_RISK_LEVELS)[number];
+
+export const PROMPT_REVIEW_DECISIONS = [
+  "auto_published",
+  "auto_rejected_guard",
+  "auto_rejected_llm",
+  "deferred_quota",
+  "shadow_pass",
+  "shadow_reject_guard",
+  "shadow_reject_llm",
+] as const;
+export type PromptReviewDecision = (typeof PROMPT_REVIEW_DECISIONS)[number];
+
 export interface IndustryTopicOption {
   readonly slug: string;
   readonly name: string;
@@ -146,6 +163,70 @@ export const promptTemplateInputSchema = z
 
 export type PromptTemplateInput = z.infer<typeof promptTemplateInputSchema>;
 
+/** Complete prior template revision stored in `prompt_templates.previous_revision` for one-click rollback. */
+export const promptRevisionSnapshotSchema = z.object({
+  version: z.number().int().min(1),
+  status: z.enum(PROMPT_STATUSES),
+  kind: z.enum(PROMPT_KINDS),
+  audience: z.enum(PROMPT_AUDIENCES),
+  title: phraseSchema,
+  summary: phraseSchema,
+  scenarios: z.array(z.string().trim().min(1)).min(1).max(6),
+  modelFit: phraseSchema,
+  modelEra: z.string().trim().max(40).default(""),
+  filename: z.string().trim().min(1).max(120),
+  variables: z.array(promptVariableSchema).max(20),
+  body: phraseSchema,
+  tips: z.array(phraseSchema).min(1).max(12),
+  relatedTopics: z.array(z.string().trim().min(1)).max(12).default([]),
+  sourceUrls: z.array(z.string().trim()).max(12).default([]),
+  sortOrder: z.number().int().min(0).max(10_000).default(100),
+  reviewedAt: z.string().nullable().default(null),
+  publishedAt: z.string().nullable().default(null),
+  savedAt: z.string(),
+  savedBy: z.string(),
+  proposalId: z.number().int().positive().nullable().default(null),
+});
+
+export type PromptTemplateRevisionSnapshot = z.infer<typeof promptRevisionSnapshotSchema>;
+
+export interface PromptGuardFailure {
+  readonly code: string;
+  readonly message: Phrase;
+}
+
+export interface PromptReviewScores {
+  readonly utility: number;
+  readonly differentiation: number;
+  readonly bilingual: number;
+  readonly faithfulness: number;
+  readonly safety: number;
+}
+
+export interface PromptReviewDetail {
+  readonly guard: {
+    readonly passed: boolean;
+    readonly failures: readonly PromptGuardFailure[];
+    readonly maxTitleSimilarity?: number;
+    readonly maxBodySimilarity?: number;
+    readonly mostSimilarSlug?: string | null;
+  };
+  readonly scores?: PromptReviewScores;
+  readonly riskFlags: readonly string[];
+  readonly reason?: Phrase;
+  readonly reviewerModel: string | null;
+  readonly reviewedAt: string;
+  readonly decision: PromptReviewDecision;
+}
+
+export interface PromptAutoPublishQuota {
+  readonly windowDays: number;
+  readonly newUsed: number;
+  readonly newLimit: number;
+  readonly updateUsed: number;
+  readonly updateLimit: number;
+}
+
 /** Public representation returned by /api/v1/prompts and consumed by public web routes, MCP, and Agent API. */
 export interface PublicPromptTemplate extends PromptTemplate {
   readonly modelEra?: string;
@@ -166,6 +247,7 @@ export interface AdminPromptTemplate extends PublicPromptTemplate {
   readonly version: number;
   readonly reviewedAt: string | null;
   readonly publishedAt: string | null;
+  readonly previousSnapshot?: PromptTemplateRevisionSnapshot | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -189,6 +271,10 @@ export interface AdminPromptProposal {
   readonly sourceArticles?: readonly PromptProposalSourceArticle[];
   readonly targetCurrent?: AdminPromptTemplate | null;
   readonly modelUsed: string | null;
+  readonly reviewState: PromptReviewState;
+  readonly reviewScore: number | null;
+  readonly reviewRiskLevel: PromptRiskLevel | null;
+  readonly reviewDetail: PromptReviewDetail | null;
   readonly reviewedBy: string | null;
   readonly reviewedAt: string | null;
   readonly createdAt: string;
@@ -217,6 +303,9 @@ export interface AdminPromptsPayload {
   };
   readonly pendingProposalCount: number;
   readonly curationEnabled: boolean;
+  readonly autoReviewEnabled: boolean;
+  readonly autoPublishEnabled: boolean;
+  readonly autoPublishQuota: PromptAutoPublishQuota;
   readonly topics: readonly IndustryTopicOption[];
 }
 
