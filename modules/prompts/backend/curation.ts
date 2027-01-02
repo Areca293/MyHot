@@ -107,15 +107,17 @@ export interface CurationRunResult {
   scanned: number;
   proposed: number;
   deduped: number;
+  proposalIds: number[];
   stoppedEarly?: string;
 }
 
 export async function discoverPromptProposals(opts: {
   now?: Date;
   lookbackDays?: number;
+  enqueueReview?: (proposalId: number) => Promise<unknown>;
 } = {}): Promise<CurationRunResult> {
   if (!promptsCurationEnabled()) {
-    return { mode: "discover", skipped: "disabled", scanned: 0, proposed: 0, deduped: 0 };
+    return { mode: "discover", skipped: "disabled", scanned: 0, proposed: 0, deduped: 0, proposalIds: [] };
   }
 
   const now = opts.now ?? new Date();
@@ -139,7 +141,7 @@ export async function discoverPromptProposals(opts: {
 
   const candidates = articles.filter(isDiscoveryCandidate);
   if (!candidates.length) {
-    return { mode: "discover", scanned: 0, proposed: 0, deduped: 0 };
+    return { mode: "discover", scanned: 0, proposed: 0, deduped: 0, proposalIds: [] };
   }
 
   const fingerprints = candidates.map((a) => sha256(`discover:${a.article_id}`));
@@ -154,6 +156,7 @@ export async function discoverPromptProposals(opts: {
   let scanned = 0;
   let proposed = 0;
   let deduped = 0;
+  const proposalIds: number[] = [];
   let stoppedEarly: string | undefined;
 
   for (let i = 0; i < candidates.length; i++) {
@@ -194,7 +197,8 @@ export async function discoverPromptProposals(opts: {
         maxTokens: 3500,
       });
 
-      await sql.begin(async (tx) => {
+      const insertedId = await sql.begin(async (tx) => {
+        let newId: number | null = null;
         if (result.data.worthProposing && result.data.template) {
           const draft = {
             ...result.data.template,
@@ -212,10 +216,19 @@ export async function discoverPromptProposals(opts: {
             ON CONFLICT (fingerprint) DO NOTHING
             RETURNING id
           `;
-          if (inserted.length > 0) proposed++;
+          if (inserted.length > 0) newId = Number(inserted[0]!.id);
         }
         await completeReceipt(tx, result.receiptId);
+        return newId;
       });
+
+      if (insertedId !== null) {
+        proposed++;
+        proposalIds.push(insertedId);
+        if (opts.enqueueReview) {
+          await opts.enqueueReview(insertedId).catch(() => {});
+        }
+      }
     } catch (error) {
       if (stopsBatchRun(error)) {
         stoppedEarly = (error as Error).message.slice(0, 120);
@@ -224,16 +237,17 @@ export async function discoverPromptProposals(opts: {
     }
   }
 
-  return { mode: "discover", scanned, proposed, deduped, ...(stoppedEarly ? { stoppedEarly } : {}) };
+  return { mode: "discover", scanned, proposed, deduped, proposalIds, ...(stoppedEarly ? { stoppedEarly } : {}) };
 }
 
 export async function refreshPromptProposals(opts: {
   now?: Date;
   staleDays?: number;
   recentDays?: number;
+  enqueueReview?: (proposalId: number) => Promise<unknown>;
 } = {}): Promise<CurationRunResult> {
   if (!promptsCurationEnabled()) {
-    return { mode: "refresh", skipped: "disabled", scanned: 0, proposed: 0, deduped: 0 };
+    return { mode: "refresh", skipped: "disabled", scanned: 0, proposed: 0, deduped: 0, proposalIds: [] };
   }
 
   const now = opts.now ?? new Date();
@@ -261,7 +275,7 @@ export async function refreshPromptProposals(opts: {
   ]);
 
   if (!published.length) {
-    return { mode: "refresh", scanned: 0, proposed: 0, deduped: 0 };
+    return { mode: "refresh", scanned: 0, proposed: 0, deduped: 0, proposalIds: [] };
   }
 
   const pendingTargetSet = new Set(pendingTargets.map((r) => r.target_slug));
@@ -270,6 +284,7 @@ export async function refreshPromptProposals(opts: {
   let scanned = 0;
   let proposed = 0;
   let deduped = 0;
+  const proposalIds: number[] = [];
   let stoppedEarly: string | undefined;
 
   for (const tpl of published) {
@@ -342,7 +357,8 @@ export async function refreshPromptProposals(opts: {
         maxTokens: 3500,
       });
 
-      await sql.begin(async (tx) => {
+      const insertedId = await sql.begin(async (tx) => {
+        let newId: number | null = null;
         if (result.data.needsUpdate && result.data.template) {
           const draft = { ...result.data.template, slug: tpl.slug };
           const inserted = await tx<{ id: string | number }[]>`
@@ -357,10 +373,19 @@ export async function refreshPromptProposals(opts: {
             ON CONFLICT (fingerprint) DO NOTHING
             RETURNING id
           `;
-          if (inserted.length > 0) proposed++;
+          if (inserted.length > 0) newId = Number(inserted[0]!.id);
         }
         await completeReceipt(tx, result.receiptId);
+        return newId;
       });
+
+      if (insertedId !== null) {
+        proposed++;
+        proposalIds.push(insertedId);
+        if (opts.enqueueReview) {
+          await opts.enqueueReview(insertedId).catch(() => {});
+        }
+      }
     } catch (error) {
       if (stopsBatchRun(error)) {
         stoppedEarly = (error as Error).message.slice(0, 120);
@@ -369,5 +394,5 @@ export async function refreshPromptProposals(opts: {
     }
   }
 
-  return { mode: "refresh", scanned, proposed, deduped, ...(stoppedEarly ? { stoppedEarly } : {}) };
+  return { mode: "refresh", scanned, proposed, deduped, proposalIds, ...(stoppedEarly ? { stoppedEarly } : {}) };
 }
