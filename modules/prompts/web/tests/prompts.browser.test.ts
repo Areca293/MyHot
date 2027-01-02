@@ -23,12 +23,24 @@ function buildPromptsFakeApi() {
   const templates: AdminPromptTemplate[] = PROMPT_TEMPLATES.map((tpl, idx) => ({
     ...tpl,
     status: "published",
-    modelEra: "2026-q4",
+    modelEra: idx === 0 ? "2027-q1" : "2026-q4",
     sourceUrls: [],
     sortOrder: (idx + 1) * 10,
-    version: 1,
+    version: idx === 0 ? 2 : 1,
     reviewedAt: now,
     publishedAt: now,
+    previousSnapshot: idx === 0
+      ? {
+          ...catalogTemplateToInput(tpl, 10, "2026-q4"),
+          version: 1,
+          status: "published" as const,
+          reviewedAt: now,
+          publishedAt: now,
+          savedAt: now,
+          savedBy: "auto:llm-review",
+          proposalId: 102,
+        }
+      : null,
     createdAt: now,
     updatedAt: now,
   }));
@@ -48,9 +60,91 @@ function buildPromptsFakeApi() {
       sourceArticleIds: [],
       sourceUrls: ["https://example.org/long-context-guide"],
       targetCurrent: templates[0]!,
-      modelUsed: "fake-model",
+      modelUsed: "fake-curator",
+      reviewState: "passed",
+      reviewScore: 84,
+      reviewRiskLevel: "low",
+      reviewDetail: {
+        guard: { passed: true, failures: [] },
+        scores: { utility: 85, differentiation: 78, bilingual: 86, faithfulness: 80, safety: 96 },
+        riskFlags: [],
+        reason: { zh: "结构完整、双语一致且无安全隐患，观察模式通过。", en: "Well-structured bilingual refresh with no safety risks; passed in shadow mode." },
+        reviewerModel: "fake-judge",
+        reviewedAt: now,
+        decision: "shadow_pass",
+      },
       reviewedBy: null,
       reviewedAt: null,
+      createdAt: now,
+    },
+    {
+      id: 102,
+      proposalKind: "update",
+      targetSlug: "structured-distill",
+      status: "approved",
+      fingerprint: "fp-browser-test-102",
+      draft: {
+        ...catalogTemplateToInput(PROMPT_TEMPLATES[0]!, 10, "2027-q1"),
+        modelFit: { zh: "自动发布更新至 2027 Q1", en: "Auto-published refresh for 2027 Q1" },
+      },
+      rationale: { zh: "自动评审通过并发布。", en: "Auto-reviewed and published." },
+      sourceArticleIds: [],
+      sourceUrls: ["https://example.org/auto-refresh"],
+      targetCurrent: templates[0]!,
+      modelUsed: "fake-curator",
+      reviewState: "passed",
+      reviewScore: 88,
+      reviewRiskLevel: "low",
+      reviewDetail: {
+        guard: { passed: true, failures: [] },
+        scores: { utility: 88, differentiation: 82, bilingual: 90, faithfulness: 85, safety: 97 },
+        riskFlags: [],
+        reason: { zh: "高分通过自动评审并已发布。", en: "Passed automated review with high confidence and published." },
+        reviewerModel: "fake-judge",
+        reviewedAt: now,
+        decision: "auto_published",
+      },
+      reviewedBy: "auto:llm-review",
+      reviewedAt: now,
+      createdAt: now,
+    },
+    {
+      id: 103,
+      proposalKind: "new",
+      targetSlug: null,
+      status: "rejected",
+      fingerprint: "fp-browser-test-103",
+      draft: {
+        ...catalogTemplateToInput(PROMPT_TEMPLATES[1]!, 100, "2027-q1"),
+        slug: "unsafe-shell-prompt",
+        title: { zh: "不安全脚本执行模板", en: "Unsafe Shell Execution Template" },
+      },
+      rationale: { zh: "测试硬门槛拦截展示。", en: "Test deterministic guard rejection display." },
+      sourceArticleIds: [],
+      sourceUrls: ["https://example.org/unsafe-shell"],
+      targetCurrent: null,
+      modelUsed: "fake-curator",
+      reviewState: "failed_guard",
+      reviewScore: null,
+      reviewRiskLevel: "high",
+      reviewDetail: {
+        guard: {
+          passed: false,
+          failures: [
+            {
+              code: "security_dangerous_command",
+              message: { zh: "包含危险执行命令：remote_pipe_exec", en: "Contains dangerous shell commands: remote_pipe_exec" },
+            },
+          ],
+        },
+        riskFlags: ["security_dangerous_command"],
+        reason: { zh: "命中危险命令硬门槛，已自动拒绝。", en: "Blocked by dangerous command hard guard and auto-rejected." },
+        reviewerModel: null,
+        reviewedAt: now,
+        decision: "auto_rejected_guard",
+      },
+      reviewedBy: "auto:guard",
+      reviewedAt: now,
       createdAt: now,
     },
   ];
@@ -124,8 +218,61 @@ function buildPromptsFakeApi() {
         counts,
         pendingProposalCount: proposals.filter((p) => p.status === "pending").length,
         curationEnabled: false,
+        autoReviewEnabled: true,
+        autoPublishEnabled: false,
+        autoPublishQuota: {
+          windowDays: 7,
+          newUsed: 1,
+          newLimit: 4,
+          updateUsed: 2,
+          updateLimit: 6,
+        },
         topics: INDUSTRY_TOPICS,
       };
+    }
+    const rollbackMatch = /^\/api\/admin\/prompts\/([^/]+)\/rollback$/.exec(url.pathname);
+    if (rollbackMatch && req.method === "POST") {
+      assert.equal(req.headers["x-csrf-token"], "browser-test-csrf");
+      const slug = decodeURIComponent(rollbackMatch[1]!);
+      const idx = templates.findIndex((t) => t.slug === slug);
+      if (idx < 0) {
+        res.statusCode = 404;
+        return { code: "not_found" };
+      }
+      const cur = templates[idx]!;
+      const prev = cur.previousSnapshot;
+      if (!prev) {
+        res.statusCode = 409;
+        return { code: "no_previous_revision", detail: "No saved snapshot to rollback." };
+      }
+      const restored: AdminPromptTemplate = {
+        ...cur,
+        status: prev.status,
+        kind: prev.kind,
+        audience: prev.audience,
+        title: prev.title,
+        summary: prev.summary,
+        scenarios: resolvePromptScenarios(prev.scenarios),
+        modelFit: prev.modelFit,
+        modelEra: prev.modelEra,
+        filename: prev.filename,
+        variables: prev.variables,
+        body: prev.body,
+        tips: prev.tips,
+        relatedTopics: [...prev.relatedTopics],
+        sourceUrls: [...prev.sourceUrls],
+        sortOrder: prev.sortOrder,
+        version: cur.version + 1,
+        previousSnapshot: null,
+        updatedAt: now,
+      };
+      templates[idx] = restored;
+      for (let i = 0; i < proposals.length; i++) {
+        if (proposals[i]!.targetSlug === slug) {
+          proposals[i] = { ...proposals[i]!, targetCurrent: restored };
+        }
+      }
+      return { item: restored, restoredFromVersion: prev.version };
     }
     if (url.pathname === "/api/admin/prompts" && req.method === "POST") {
       assert.equal(req.headers["x-csrf-token"], "browser-test-csrf");
@@ -309,15 +456,45 @@ test("/admin/prompts integrates with the main admin sidebar, locale switching, t
     await expect(page.getByRole("status")).toContainText("模板已创建并发布。");
     await expect(page.getByRole("table").getByText("unified-admin-test-tpl")).toBeVisible();
 
-    // Switch to AI Proposals tab, verify localized diff in Chinese & English, reject it, and verify badge clears
+    // Switch to AI Proposals tab, verify auto-review score/dimensions/badges, localized diff & judge reason in ZH/EN, reject pending, and test one-click rollback
     await page.getByRole("button", { name: /AI 提案队列/ }).click();
+    await expect(page.getByText("自动评审：开启")).toBeVisible();
+    await expect(page.getByText("总分 84")).toBeVisible();
+    await expect(page.getByText("低风险")).toBeVisible();
     await expect(page.getByText("2027 Q1 新一代长上下文模型")).toBeVisible();
+    await expect(page.getByText("结构完整、双语一致且无安全隐患，观察模式通过。")).toBeVisible();
+
     await sidebar.getByRole("button", { name: "EN", exact: true }).click();
+    await expect(page.getByText("Auto-review: ON")).toBeVisible();
+    await expect(page.getByText("Score 84")).toBeVisible();
+    await expect(page.getByText("Low risk")).toBeVisible();
     await expect(page.getByText("2027 Q1 long-context models")).toBeVisible();
+    await expect(page.getByText("Well-structured bilingual refresh with no safety risks; passed in shadow mode.")).toBeVisible();
+
+    // Switch proposal status filter to "All" to verify auto:guard & auto:llm-review observability badges + riskFlags
+    await page.locator("select").first().selectOption("all");
+    await expect(page.getByText("Auto: auto:llm-review")).toBeVisible();
+    await expect(page.getByText("Auto: auto:guard")).toBeVisible();
+    await expect(page.getByText("security_dangerous_command").first()).toBeVisible();
+    await expect(page.getByText("High risk")).toBeVisible();
+
+    // Reject pending proposal #101 and verify badge clears
     await page.getByRole("button", { name: "Reject", exact: true }).first().click();
     await page.getByRole("button", { name: "Reject proposal", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("Proposal rejected.");
     await expect(sidebar.getByRole("link", { name: /Prompt templates/ })).not.toContainText("1");
+
+    // Back to Templates tab: execute one-click rollback on structured-distill (v2 -> v1, becomes v3) and verify Toast + button disappears
+    await page.getByRole("button", { name: /Templates \(/ }).click();
+    const rollbackBtn = page.getByRole("button", { name: "Rollback", exact: true }).first();
+    await expect(rollbackBtn).toBeVisible();
+    await rollbackBtn.click();
+    await expect(page.getByRole("dialog")).toContainText("v2");
+    await expect(page.getByRole("dialog")).toContainText("v1");
+    await page.getByRole("button", { name: "Confirm rollback", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("Template rolled back to previous version and cache invalidated.");
+    await expect(page.getByRole("button", { name: "Rollback", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("table")).toContainText("v3");
   } finally {
     await context.close();
   }
@@ -346,6 +523,13 @@ test("/admin/prompts keeps desktop and mobile admin navigation usable without ov
         await expect(visibleNav.getByRole("link", { name: contentLabel })).toBeVisible();
         const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
         assert.ok(scrollWidth <= width + 1, `/admin/prompts (${locale}) at ${width}px overflowed to ${scrollWidth}px`);
+
+        // Also check AI Proposals tab (showing score grid, risk badges, and safety-valve strip) has zero horizontal overflow
+        const propTabLabel = locale === "zh" ? /AI 提案队列/ : /AI Proposals/;
+        await page.getByRole("button", { name: propTabLabel }).click();
+        await page.locator("select").first().selectOption("all");
+        const propScrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+        assert.ok(propScrollWidth <= width + 1, `/admin/prompts proposals (${locale}) at ${width}px overflowed to ${propScrollWidth}px`);
       } finally {
         await context.close();
       }
